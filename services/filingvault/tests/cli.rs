@@ -176,8 +176,10 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 }
 
 /// Everything but the mutation: the plan comes back, says the store is absent, and no store,
-/// lease or log is made. Mutations 2026-11-27, each red here: the dry run opening the writer;
-/// `store` left out of the report (review EF4).
+/// lease or log is made; the lag the run would date filings by is the committed file's 86,741 s.
+/// Mutations 2026-11-27, each red here: the dry run opening the writer; `store` left out of the
+/// report (review EF4). Mutation 2026-11-28, `filings collect` handing the run a lag of 0 s
+/// after reading the file: red here.
 #[test]
 fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -211,6 +213,7 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
                 > 4,
             store.exists(),
             std::fs::read_dir(root.path())?.count(),
+            report["lag"]["seconds"].clone(),
         ),
         (
             Some(0),
@@ -218,7 +221,8 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
             serde_json::json!("absent"),
             true,
             false,
-            0
+            0,
+            serde_json::json!(86_741)
         )
     );
     Ok(())

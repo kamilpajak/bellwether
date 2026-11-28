@@ -11,8 +11,8 @@ use pit::MeasuredLag;
 use crate::discover::SOURCE;
 use crate::error::FilingsError;
 
-/// An absent file is `input_absent`; a file `LagPolicy` refuses, or one naming no lag for this
-/// source's archive reads, is `input_unparseable`. Never a lag of 0.
+/// An absent file is `input_absent`; a file `LagPolicy` refuses, one naming no lag for this
+/// source's archive reads, or a negative lag, is `input_unparseable`. Never a lag of 0.
 pub fn read(path: &Path) -> Result<MeasuredLag, FilingsError> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -26,8 +26,12 @@ pub fn read(path: &Path) -> Result<MeasuredLag, FilingsError> {
         why,
     };
     let policy = LagPolicy::read(&bytes).map_err(|why| refused(why.to_string()))?;
-    policy
+    let lag = policy
         .lag(&SourceId::new(SOURCE), Provenance::VendorArchive)
         .cloned()
-        .ok_or_else(|| refused(format!("no lag for {SOURCE} vendor_archive")))
+        .ok_or_else(|| refused(format!("no lag for {SOURCE} vendor_archive")))?;
+    if lag.seconds < 0 {
+        return Err(refused(format!("a negative lag of {} s", lag.seconds)));
+    }
+    Ok(lag)
 }

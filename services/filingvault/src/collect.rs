@@ -14,6 +14,7 @@ use news_provider::{
     OutcomeKind, PaceRoot, Provenance, RawResponse, Reservation, RunId, SendFailure, SourceId,
     TransportError, TransportProfile, Unreserved, Verdict, Wire,
 };
+use pit::datedness::Published;
 use pit::{MeasuredLag, ObservationTime};
 use sec_edgar::{listed_writes, Caller, Quarter};
 use serde_json::{json, Value};
@@ -127,9 +128,11 @@ struct Driver<'a> {
     listings: Vec<Value>,
     days: Vec<Value>,
     manifests: Vec<Value>,
-    /// Manifests the run planned, and those whose `FILING-DATE` is not their index row's.
+    /// Manifests the run planned, those whose `FILING-DATE` is not their index row's, and those
+    /// whose stated `ACCEPTANCE-DATETIME` did not parse, so the filed day dates them (row FV2).
     manifests_planned: usize,
     filed_day_differs: u32,
+    acceptance_unread: u32,
 }
 
 impl Driver<'_> {
@@ -364,32 +367,40 @@ impl Driver<'_> {
         let turn = match self.turn(described, Provenance::VendorArchive, |answer| {
             let (verdict, read) = manifest_read(answer, &listed.accession);
             match read {
-                ManifestRead::Read { manifest, primary } => {
-                    let differs = manifest.filed
-                        != listed.filed_day.format(sec_edgar::INDEX_DATE).to_string();
-                    match filed(*manifest, primary, &listed, lag, version) {
-                        Ok(rows) => (
-                            verdict,
-                            Commit {
-                                filed: Some(rows),
-                                ..Commit::default()
-                            },
-                            Ok((None, differs)),
-                        ),
+                ManifestRead::Read {
+                    manifest,
+                    primary,
+                    days,
+                } => {
+                    let differs = days.filed != listed.filed_day;
+                    let stated = manifest.acceptance.is_some();
+                    match filed(*manifest, primary, days, &listed, lag, version) {
+                        Ok(rows) => {
+                            let unread = stated && matches!(rows.valid, Published::On { .. });
+                            (
+                                verdict,
+                                Commit {
+                                    filed: Some(rows),
+                                    ..Commit::default()
+                                },
+                                Ok((None, differs, unread)),
+                            )
+                        }
                         Err(why) => (Verdict::TransientFailure, Commit::default(), Err(why)),
                     }
                 }
                 ManifestRead::Refused(name) => {
-                    (verdict, Commit::default(), Ok((Some(name), false)))
+                    (verdict, Commit::default(), Ok((Some(name), false, false)))
                 }
-                ManifestRead::NotRead => (verdict, Commit::default(), Ok((None, false))),
+                ManifestRead::NotRead => (verdict, Commit::default(), Ok((None, false, false))),
             }
         })? {
             Ok(turn) => turn,
             Err(stop) => return Ok(Err(stop)),
         };
-        let (refusal, differs) = turn.got?;
+        let (refusal, differs, unread) = turn.got?;
         self.filed_day_differs += u32::from(differs);
+        self.acceptance_unread += u32::from(unread);
         let mut row = turn.row;
         row["accession"] = json!(filing.accession);
         row["refusal"] = json!(refusal);
@@ -533,6 +544,11 @@ fn fill_start(first: NaiveDate, fill_days: u32) -> Result<NaiveDate, FilingsErro
         .ok_or_else(|| FilingsError::FillWindow(format!("{fill_days} days before {first}")))
 }
 
+/// The lag every filing of the run is dated by, as the report states it.
+fn lag_of(lag: &MeasuredLag) -> Value {
+    json!({"probe_id": lag.probe_id, "seconds": lag.seconds})
+}
+
 /// `filing_contract::manifest_version`, or `input_unparseable` naming it.
 fn manifest_version() -> Result<String, FilingsError> {
     filing_contract::manifest_version()
@@ -596,6 +612,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         manifests: Vec::new(),
         manifests_planned: 0,
         filed_day_differs: 0,
+        acceptance_unread: 0,
     };
     let stop = match driver.collect(&ask.rules, &ask.lag, started.date_naive()) {
         Ok(_) if driver.traffic_403s >= TRAFFIC_403_STOP => Some(Stop::Traffic403),
@@ -640,7 +657,9 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             "closed": counts.closed,
             "left_open": counts.left_open,
             "filed_day_differs": driver.filed_day_differs,
+            "acceptance_unread": driver.acceptance_unread,
         },
+        "lag": lag_of(&ask.lag),
         "stopped_by": stop.as_ref().map(Stop::name),
         "changed": true,
         "exit": {
@@ -726,6 +745,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
             "manifests": manifests,
         },
         "budget": {"budget": ask.rules.filing_budget, "planned": open},
+        "lag": lag_of(&ask.lag),
         "changed": false,
         "exit": {"code": 0, "error_code": null, "retryable": false},
     });

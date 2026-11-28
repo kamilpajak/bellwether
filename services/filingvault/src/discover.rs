@@ -15,8 +15,8 @@ use news_provider::{
 use pit::datedness::{archive_observation, Published};
 use pit::{MeasuredLag, ObservationTime, ValidTime};
 use sec_edgar::{
-    acceptance_instant, body_of_200, filing_of, index_lines, index_row, listed_writes, Quarter,
-    ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
+    acceptance_instant, body_of_200, bytes_of_200, filing_of, index_lines, index_row,
+    listed_writes, Quarter, ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
 };
 
 use crate::error::FilingsError;
@@ -118,6 +118,15 @@ pub const ACCESSION_MISMATCH: &str = "manifest_accession_mismatch";
 /// No entry's type is the form, or more than one is.
 pub const NO_PRIMARY_DOCUMENT: &str = "no_primary_document";
 pub const PRIMARY_DOCUMENT_AMBIGUOUS: &str = "primary_document_ambiguous";
+/// A `FILING-DATE`, `PERIOD` or `DATE-CHANGED` of 8 digits that is no calendar day, `20261399`.
+pub const MANIFEST_DAY_UNREADABLE: &str = "manifest_day_unreadable";
+
+/// A usable manifest's days, read once by [`manifest_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManifestDays {
+    pub filed: NaiveDate,
+    pub period: Option<NaiveDate>,
+}
 
 /// A manifest read: the page and its primary document, or the refusal a usable 200 became.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,32 +134,37 @@ pub enum ManifestRead {
     Read {
         manifest: Box<Manifest>,
         primary: Document,
+        days: ManifestDays,
     },
-    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the three above.
+    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the four above.
     Refused(&'static str),
     /// Any other answer; its verdict says what it was.
     NotRead,
 }
 
-/// A manifest's verdict: a 200 that reads, names the listed accession and one entry whose type
-/// is its form is usable; a 200 that does not is a permanent failure with its body kept.
+/// A manifest's verdict: a 200 that reads, names the listed accession, states calendar days and
+/// one entry whose type is its form is usable; a 200 that does not is a permanent failure with
+/// its body kept, so the filing is not asked again.
 #[must_use]
 pub fn manifest_read(
     answer: &Result<RawResponse, TransportError>,
     accession: &str,
 ) -> (Verdict, ManifestRead) {
-    let body = match body_of_200(answer) {
+    let body = match bytes_of_200(answer) {
         Ok(body) => body,
         Err(verdict) => return (verdict, ManifestRead::NotRead),
     };
     let refused = |name| (Verdict::PermanentFailure, ManifestRead::Refused(name));
-    let manifest = match filing_contract::manifest(body.as_bytes()) {
+    let manifest = match filing_contract::manifest(body) {
         Ok(manifest) => manifest,
         Err(why) => return refused(why.name()),
     };
     if manifest.accession != accession {
         return refused(ACCESSION_MISMATCH);
     }
+    let Some(days) = manifest_days(&manifest) else {
+        return refused(MANIFEST_DAY_UNREADABLE);
+    };
     let typed: Vec<&Document> = manifest
         .documents
         .iter()
@@ -166,17 +180,26 @@ pub fn manifest_read(
         ManifestRead::Read {
             manifest: Box::new(manifest),
             primary,
+            days,
         },
     )
 }
 
-/// A manifest's `YYYYMMDD` day.
-fn manifest_day(text: &str, accession: &str) -> Result<NaiveDate, FilingsError> {
-    NaiveDate::parse_from_str(text, sec_edgar::INDEX_DATE).map_err(|why| {
-        FilingsError::Unparseable {
-            what: format!("the manifest day {text:?} of {accession}"),
-            why: why.to_string(),
-        }
+/// Every `YYYYMMDD` the page states as a calendar day, or `None` when one is not.
+fn manifest_days(manifest: &Manifest) -> Option<ManifestDays> {
+    let day = |text: &str| NaiveDate::parse_from_str(text, sec_edgar::INDEX_DATE).ok();
+    let changed = manifest
+        .filers
+        .iter()
+        .flat_map(|filer| &filer.former_names)
+        .all(|former| day(&former.date_changed).is_some());
+    let period = match manifest.period.as_deref() {
+        Some(text) => Some(day(text)?),
+        None => None,
+    };
+    changed.then_some(ManifestDays {
+        filed: day(&manifest.filed)?,
+        period,
     })
 }
 
@@ -187,16 +210,15 @@ fn manifest_day(text: &str, accession: &str) -> Result<NaiveDate, FilingsError> 
 pub fn filed(
     manifest: Manifest,
     primary: Document,
+    days: ManifestDays,
     filing: &ToAsk,
     lag: &MeasuredLag,
     manifest_version: &str,
 ) -> Result<Filed, FilingsError> {
-    let filed_day = manifest_day(&manifest.filed, &manifest.accession)?;
-    let period = manifest
-        .period
-        .as_deref()
-        .map(|period| manifest_day(period, &manifest.accession))
-        .transpose()?;
+    let ManifestDays {
+        filed: filed_day,
+        period,
+    } = days;
     let valid = manifest
         .acceptance
         .as_deref()

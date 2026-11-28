@@ -966,3 +966,133 @@ fn the_last_run_reports_its_closed_and_left_open_and_its_versions() -> TestResul
     );
     Ok(())
 }
+
+fn open_entry(open: &serde_json::Value, accession: &str) -> serde_json::Value {
+    open["open_filings"]["filings"]
+        .as_array()
+        .and_then(|filings| {
+            filings
+                .iter()
+                .find(|filing| filing["accession"] == accession)
+        })
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// `--at` between two runs: the 10 filings a second run listed first are not open yet, and the
+/// manifest the second run read is not shown. Mutations 2026-11-28, each red here: the listing's
+/// `--at` bound dropped from `OPEN_FILINGS` (count 20); the manifest's dropped from `filed_at`.
+#[test]
+fn as_of_between_two_runs_the_second_runs_listings_and_manifests_are_not_shown() -> TestResult {
+    let temp = TempDir::new()?;
+    let url = manifest_url("1517413", FASTLY);
+    run(
+        temp.path(),
+        &listing_of(&["2026-11-10"]).replacing(&url, Reply::Transport),
+        RUN,
+    )??;
+    run(
+        temp.path(),
+        &listing_of(&["2026-11-10", "2026-11-11"]).replacing(
+            &index_url("2026-11-11"),
+            Reply::Status(OK, distinct_index("2026-11-11")),
+        ),
+        NEXT_RUN,
+    )??;
+    let between = checked(temp.path(), "2026-11-12T12:00:00Z")?.report;
+    assert_eq!(
+        (
+            between["open_filings"]["count"].clone(),
+            open_entry(&between, FASTLY)["manifest"].clone()
+        ),
+        (serde_json::json!(10), serde_json::Value::Null)
+    );
+    Ok(())
+}
+
+/// Inside a run, `last_run.manifest_versions` names no manifest that closed after `--at`.
+/// Mutation 2026-11-28, its `--at` bound dropped: red here.
+#[test]
+fn the_last_runs_manifest_versions_count_only_manifests_closed_by_at() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&FIRST), RUN)??;
+    let inside = checked(temp.path(), "2026-11-12T06:10:05Z")?.report;
+    assert_eq!(
+        inside["last_run"]["manifest_versions"],
+        serde_json::json!([])
+    );
+    Ok(())
+}
+
+/// The lowest CIK is read over every day that listed the filing, not over its earliest day's
+/// rows. Mutation 2026-11-28, the earliest day's CIK kept: red here.
+#[test]
+fn an_open_filings_lowest_cik_counts_every_day_that_listed_it() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut index = String::from_utf8_lossy(&index_of("2026-11-10")).into_owned();
+    index.push_str(&format!(
+        "10-K/A           FASTLY CO-FILER                                               883107      20261110    edgar/data/883107/{FASTLY}.txt\n"
+    ));
+    let stub = listing_of(&["2026-11-09", "2026-11-10"]).replacing(
+        &index_url("2026-11-10"),
+        Reply::Status(OK, index.into_bytes()),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let entry = open_entry(
+        &checked(temp.path(), "2026-11-16T12:00:00Z")?.report,
+        FASTLY,
+    );
+    assert_eq!(
+        (entry["index_day"].clone(), entry["lowest_cik"].clone()),
+        (serde_json::json!("2026-11-09"), serde_json::json!("883107"))
+    );
+    Ok(())
+}
+
+/// Each open filing states its last manifest attempt closed by `--at`, or `null` when none was:
+/// a filing the budget left unasked and one whose manifest failed in transit read apart.
+#[test]
+fn each_open_filing_states_its_last_manifest_attempt_or_none() -> TestResult {
+    let budget = TempDir::new()?;
+    let mut asked = support::ask(budget.path());
+    asked.rules.filing_budget = 31;
+    run_ask(&asked, &distinct_filings(), RUN)??;
+    let unasked = rows(
+        budget.path(),
+        "SELECT l.accession FROM listings l WHERE NOT EXISTS (SELECT 1 FROM attempts a
+          WHERE a.kind = 'manifest' AND a.target = l.accession) ORDER BY 1 LIMIT 1",
+    )?;
+    let transit = TempDir::new()?;
+    run(
+        transit.path(),
+        &listing_of(&["2026-11-10"]).replacing(&manifest_url("1517413", FASTLY), Reply::Transport),
+        RUN,
+    )??;
+    let at = "2026-11-16T12:00:00Z";
+    let state = |entry: serde_json::Value| {
+        let attempt = &entry["manifest_attempt"];
+        (attempt["outcome"].clone(), attempt["verdict"].clone())
+    };
+    let none = state(open_entry(
+        &checked(budget.path(), at)?.report,
+        unasked.first().map_or("", String::as_str),
+    ));
+    let failed = state(open_entry(&checked(transit.path(), at)?.report, FASTLY));
+    let read = state(open_entry(
+        &checked(transit.path(), at)?.report,
+        "0000004127-26-000055",
+    ));
+    assert_eq!(
+        (unasked.len(), none, failed, read),
+        (
+            1,
+            (serde_json::Value::Null, serde_json::Value::Null),
+            (
+                serde_json::json!("failed"),
+                serde_json::json!("transient_failure")
+            ),
+            (serde_json::json!("ok"), serde_json::json!("usable")),
+        )
+    );
+    Ok(())
+}

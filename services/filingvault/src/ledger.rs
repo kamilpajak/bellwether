@@ -183,6 +183,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
             "index_day": filing.index_day,
             "form": filing.form,
             "lowest_cik": filing.lowest_cik,
+            "manifest_attempt": store::last_manifest_attempt(&db, &filing.accession, &until)?,
             "manifest": store::filed_at(&db, &filing.accession, &until)?,
         }));
     }

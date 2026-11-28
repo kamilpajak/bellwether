@@ -498,6 +498,11 @@ pub fn is_traffic_403(answer: &Result<RawResponse, TransportError>) -> bool {
 /// The shared-IP traffic 403 is TRANSIENT: it cleared by waiting (predecessor issues #379, #382,
 /// #383). Permanent: the S3 403 `AccessDenied`, and a body over the limit whatever its status.
 pub fn body_of_200(answer: &Result<RawResponse, TransportError>) -> Result<Cow<'_, str>, Verdict> {
+    bytes_of_200(answer).map(String::from_utf8_lossy)
+}
+
+/// [`body_of_200`] as SEC sent the bytes, for a reader that refuses a byte that is not UTF-8.
+pub fn bytes_of_200(answer: &Result<RawResponse, TransportError>) -> Result<&[u8], Verdict> {
     let response = match answer {
         Ok(response) => response,
         Err(failed) if failed.kind() == TransportKind::BodyOverLimit => {
@@ -505,9 +510,8 @@ pub fn body_of_200(answer: &Result<RawResponse, TransportError>) -> Result<Cow<'
         }
         Err(_) => return Err(Verdict::TransientFailure),
     };
-    let body = String::from_utf8_lossy(response.body());
     match response.status() {
-        OK => Ok(body),
+        OK => Ok(response.body()),
         FORBIDDEN if !is_traffic_403(answer) => Err(Verdict::PermanentFailure),
         FORBIDDEN | TOO_MANY_REQUESTS | REQUEST_TIMEOUT => Err(Verdict::TransientFailure),
         status if SERVER_ERRORS.contains(&status) => Err(Verdict::TransientFailure),

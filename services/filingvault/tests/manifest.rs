@@ -249,8 +249,9 @@ fn a_filing_is_dated_by_its_manifests_acceptance_read_in_new_york() -> TestResul
 }
 
 /// Section 8 row FV2: no acceptance, or one that does not parse, dates the filing by its filed
-/// day in New York, never a midnight instant, and the observation by that day's end. Mutation
-/// 2026-11-28, the fallback stored as the day's first instant in `valid_at`: red here.
+/// day in New York, never a midnight instant, and the observation by that day's end; a stated
+/// acceptance that does not parse is counted in `filings.acceptance_unread`, an absent one not.
+/// Mutation 2026-11-28, the fallback stored as the day's first instant in `valid_at`: red here.
 #[test]
 fn a_manifest_with_no_acceptance_dates_the_filing_by_the_filed_day_and_never_a_midnight(
 ) -> TestResult {
@@ -261,20 +262,31 @@ fn a_manifest_with_no_acceptance_dates_the_filing_by_the_filed_day_and_never_a_m
             "<ACCEPTANCE-DATETIME>20261110172801",
             "<ACCEPTANCE-DATETIME>2026111017",
         ),
+        MANIFEST.replace(
+            "<ACCEPTANCE-DATETIME>20261110172801",
+            "<ACCEPTANCE-DATETIME>20261110250000",
+        ),
     ] {
         let temp = TempDir::new()?;
         let stub = one_day().replacing(&fastly_url(), Reply::Status(OK, page.into_bytes()));
-        run(temp.path(), &stub, RUN)??;
-        found.extend(dated(temp.path())?);
+        let report = run(temp.path(), &stub, RUN)??;
+        found.push((
+            dated(temp.path())?,
+            report.value["filings"]["acceptance_unread"].clone(),
+        ));
     }
+    let day = |raw: &str| {
+        vec![format!(
+            "{raw}|null|2026-11-10|America/New_York|2026-11-12T05:05:40.999999Z"
+        )]
+    };
     assert_eq!(
         found,
-        [
-            "null|null|2026-11-10|America/New_York|2026-11-12T05:05:40.999999Z",
-            "2026111017|null|2026-11-10|America/New_York|2026-11-12T05:05:40.999999Z",
+        vec![
+            (day("null"), serde_json::json!(0)),
+            (day("2026111017"), serde_json::json!(1)),
+            (day("20261110250000"), serde_json::json!(1)),
         ]
-        .map(str::to_owned)
-        .to_vec()
     );
     Ok(())
 }
@@ -400,13 +412,13 @@ fn older_days_filings_are_asked_up_to_the_budget_and_one_past_it_opens_no_attemp
                 8,
                 30,
                 vec!["10|30|0|0|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 0, "left_open": 0, "filed_day_differs": 20}),
+                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 0, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0}),
             ),
             (
                 8,
                 31,
                 vec!["31|40|0|9|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 0, "left_open": 9, "filed_day_differs": 21}),
+                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 0, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0}),
             ),
         ]
     );
@@ -511,17 +523,178 @@ fn a_filing_the_lag_cannot_date_closes_its_attempt_and_ends_the_run_2() -> TestR
 
 /// The committed lag file holds the measured entry (86,741 s, 2026-11-25, section 12.3); a policy
 /// without a filings entry is refused, never read as a lag of 0 (row R6), and an absent one is
-/// `input_absent`. Mutation 2026-11-28, the missing entry read as a lag of 0 s: red here.
+/// `input_absent`. A negative lag is refused here, before the store, where `pit` would refuse it
+/// only after the first manifest was asked. Mutation 2026-11-28, the missing entry read as a lag
+/// of 0 s: red here.
 #[test]
-fn the_committed_lag_policy_holds_the_measured_entry_and_one_without_it_is_refused() {
+fn the_committed_lag_policy_holds_the_measured_entry_and_one_without_it_is_refused() -> TestResult {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = TempDir::new()?;
+    let negative = temp.path().join("observation-lag.json");
+    std::fs::write(
+        &negative,
+        r#"{"schema": "observation_lag_policy/1", "lags": [{"source": "edgar_filings",
+            "provenance": "vendor_archive", "probe_id": "p", "probes": 1, "leaks": 0,
+            "seconds": -1}]}"#,
+    )?;
     let read = |path: &Path| filingvault::lag::read(path).map_err(|why| why.code().name());
     assert_eq!(
         (
             read(&manifest.join("policy/observation-lag.json")),
             read(&manifest.join("../../news-provider/policy/observation-lag.json")),
             read(&manifest.join("policy/absent.json")),
+            read(&negative),
         ),
-        (Ok(lag()), Err("input_unparseable"), Err("input_absent"))
+        (
+            Ok(lag()),
+            Err("input_unparseable"),
+            Err("input_absent"),
+            Err("input_unparseable")
+        )
     );
+    Ok(())
+}
+
+/// A `FILING-DATE`, `PERIOD` or `DATE-CHANGED` of 8 digits that is no calendar day refuses the
+/// page by name, permanent with its body kept: the run asks every other filing and the next
+/// asks none. Before 2026-11-28 each closed transient and ended every run `input_unparseable`
+/// at the same filing, the first one asked.
+#[test]
+fn a_manifest_day_that_is_no_calendar_day_is_refused_and_every_other_filing_is_asked() -> TestResult
+{
+    let mut found = Vec::new();
+    for (from, to) in [
+        ("<FILING-DATE>20261110", "<FILING-DATE>20261399"),
+        ("<PERIOD>20251231", "<PERIOD>20250231"),
+        ("<DATE-CHANGED>20110405", "<DATE-CHANGED>20110431"),
+    ] {
+        let temp = TempDir::new()?;
+        let stub = one_day().replacing(&fastly_url(), fastly_page(|page| page.replace(from, to)));
+        let report = run(temp.path(), &stub, RUN)?;
+        let refusal = report.as_ref().ok().and_then(|report| {
+            report.value["manifests"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["accession"] == FASTLY))
+                .map(|row| row["refusal"].clone())
+        });
+        let next = one_day();
+        let again = run(temp.path(), &next, NEXT_RUN)?;
+        found.push((
+            report
+                .map(|report| report.exit)
+                .map_err(|why| why.code().name()),
+            refusal,
+            rows(temp.path(), "SELECT count(*) FROM filings")?,
+            again
+                .map(|report| report.exit)
+                .map_err(|why| why.code().name()),
+            asked_manifests(&next).len(),
+        ));
+    }
+    let refused = (
+        Ok(8),
+        Some(serde_json::json!("manifest_day_unreadable")),
+        vec!["9".to_owned()],
+        Ok(0),
+        0,
+    );
+    assert_eq!(found, vec![refused.clone(), refused.clone(), refused]);
+    Ok(())
+}
+
+/// robots.txt is read on the manifest path as on every other: a rule disallowing the filing
+/// folders opens no manifest attempt (section 12.2). Mutation 2026-11-28, the manifest's
+/// robots check dropped: red here.
+#[test]
+fn robots_disallowing_the_filing_folders_opens_no_manifest_attempt() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = one_day().replacing(
+        ROBOTS_URL,
+        Reply::Status(
+            OK,
+            b"User-agent: *\nDisallow: /Archives/edgar/data/\n".to_vec(),
+        ),
+    );
+    let report = run(temp.path(), &stub, RUN)?;
+    assert_eq!(
+        (
+            report.err().map(|why| why.code().name()),
+            rows(
+                temp.path(),
+                "SELECT count(*) FROM attempts WHERE kind = 'manifest'"
+            )?,
+            asked_manifests(&stub),
+        ),
+        (
+            Some("robots_stopped"),
+            vec!["0".to_owned()],
+            Vec::<String>::new()
+        )
+    );
+    Ok(())
+}
+
+/// A filing whose manifest closed `permanent_failure` leaves the open filings the budget counts:
+/// 10 listed, 9 planned. Mutation 2026-11-28, `OPEN` read as every listing: red here.
+#[test]
+fn a_filing_whose_manifest_failed_for_good_leaves_the_budget_count() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = one_day().replacing(&fastly_url(), Reply::Status(404, b"Not Found".to_vec()));
+    run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        rows(temp.path(), "SELECT planned FROM runs")?,
+        vec!["9".to_owned()]
+    );
+    Ok(())
+}
+
+/// Two rows of one filing on its earliest index day: the lowest CIK's row, whose CIK names the
+/// url, is the one whose `Date Filed` dates it (step 11's plan Q7 and Q13). Its 20261109 is a
+/// late row, so the observation runs from the day's end and the filed day differs. Mutation
+/// 2026-11-28, the planner keeping an accession's last row: red here.
+#[test]
+fn the_lowest_ciks_row_of_the_earliest_day_dates_a_filing_two_ciks_list() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut index = String::from_utf8_lossy(&index_of("2026-11-10")).into_owned();
+    index.push_str(&format!(
+        "10-K/A           FASTLY CO-FILER                                               883107      20261109    edgar/data/883107/{FASTLY}.txt\n"
+    ));
+    let stub = one_day()
+        .replacing(
+            &index_url("2026-11-10"),
+            Reply::Status(OK, index.into_bytes()),
+        )
+        .replacing(
+            &manifest_url("883107", FASTLY),
+            fastly_page(|page| page.replace(EARLY.0, EARLY.1)),
+        );
+    let report = run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        (
+            rows(
+                temp.path(),
+                &format!("SELECT observed_at FROM filings WHERE accession = '{FASTLY}'")
+            )?,
+            report.value["filings"]["filed_day_differs"].clone(),
+        ),
+        (
+            vec!["2026-11-12T05:05:40.999999Z".to_owned()],
+            serde_json::json!(1)
+        )
+    );
+    Ok(())
+}
+
+/// `attempts.rules_version` is the sha256 of the rules file's bytes (section 12.4); the stub
+/// runs' rules carry a fixed digest, so only this reads the committed file. Mutation 2026-11-28,
+/// the version a constant: red here.
+#[test]
+fn the_rules_version_is_the_sha256_of_the_files_bytes() -> TestResult {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rules/filingvault.rules.json");
+    let read = filingvault::rules::read(&path)?;
+    assert_eq!(
+        read.version,
+        canon::FileDigest::of(&std::fs::read(&path)?).hex()
+    );
+    Ok(())
 }

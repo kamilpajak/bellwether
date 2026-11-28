@@ -2,7 +2,9 @@
 //! section 12.2). Schema version 1 is created or another version refused; no migration exists
 //! before the deploy step. The writer is the attempt sink: `Opened` is committed before the slot
 //! hands out its permit, and `Finalised` commits the answer's blob row, listings, and a usable
-//! manifest's filing, filers and primary document with it. First sighting wins in every table.
+//! manifest's filing, filers and primary document with it. First sighting wins: `ON CONFLICT DO
+//! NOTHING` for blobs and listings; for a filing, the planner, which never asks a held one again,
+//! and a second insert fails the close on the primary key.
 
 use std::path::{Path, PathBuf};
 
@@ -493,8 +495,9 @@ impl Writer {
     }
 }
 
-/// A usable manifest's rows, in the transaction that closes its attempt. A filing already held
-/// keeps its rows: first sighting wins.
+/// A usable manifest's rows, in the transaction that closes its attempt. No `ON CONFLICT`: the
+/// planner asks no held filing and the contract refuses a CIK two blocks state, so a conflict is
+/// a fault the close fails on.
 fn insert_filed(
     transaction: &rusqlite::Transaction<'_>,
     attempt_id: &AttemptId,
@@ -506,13 +509,12 @@ fn insert_filed(
         Published::On { day, tz } => (None, Some(day_text(day)), Some(tz)),
         Published::AtMinute(_) | Published::Unknown => (None, None, None),
     };
-    let inserted = transaction.execute(
+    transaction.execute(
         "INSERT INTO filings (accession, form, period, filed_day, acceptance_raw, valid_at,
                               valid_day, valid_tz, observed_at, provenance, lowest_cik,
                               manifest_seq, manifest_version)
          SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'vendor_archive', ?11, seq, ?12
-           FROM attempts WHERE attempt_id = ?1
-         ON CONFLICT (accession) DO NOTHING",
+           FROM attempts WHERE attempt_id = ?1",
         params![
             attempt_id.hex(),
             manifest.accession,
@@ -528,9 +530,6 @@ fn insert_filed(
             filed.manifest_version,
         ],
     )?;
-    if inserted == 0 {
-        return Ok(());
-    }
     for filer in &manifest.filers {
         let former: Vec<serde_json::Value> = filer
             .former_names
@@ -541,8 +540,7 @@ fn insert_filed(
             .collect();
         transaction.execute(
             "INSERT INTO filers (accession, cik, name, sic, state_of_incorporation, former_names)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (accession, cik) DO NOTHING",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 manifest.accession,
                 filer.cik,
@@ -554,8 +552,7 @@ fn insert_filed(
         )?;
     }
     transaction.execute(
-        "INSERT INTO documents (accession, file, type, sequence) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (accession, file) DO NOTHING",
+        "INSERT INTO documents (accession, file, type, sequence) VALUES (?1, ?2, ?3, ?4)",
         params![
             manifest.accession,
             filed.primary.file,
@@ -983,6 +980,31 @@ pub fn open_filings_at(db: &Connection, until: &str) -> Result<Vec<OpenFiling>, 
         (&left.index_day, &left.accession).cmp(&(&right.index_day, &right.accession))
     });
     Ok(open)
+}
+
+/// The outcome, verdict and close of the last manifest attempt on `accession` closed by `until`, or `None`
+/// when none was: "asked and failed" and "never asked" stay apart.
+pub fn last_manifest_attempt(
+    db: &Connection,
+    accession: &str,
+    until: &str,
+) -> Result<Option<serde_json::Value>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT outcome, verdict, closed_at FROM attempts
+              WHERE kind = 'manifest' AND target = ?1 AND closed_at <= ?2
+              ORDER BY closed_at DESC, seq DESC LIMIT 1",
+            [accession, until],
+            |row| {
+                Ok(serde_json::json!({
+                    "outcome": row.get::<_, Option<String>>(0)?,
+                    "verdict": row.get::<_, Option<String>>(1)?,
+                    "closed_at": row.get::<_, String>(2)?,
+                }))
+            },
+        )
+        .optional()?;
+    Ok(found)
 }
 
 /// The rows a usable manifest closed by `until` committed for `accession`, or `None`.
