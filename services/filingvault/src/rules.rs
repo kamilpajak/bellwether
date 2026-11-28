@@ -17,7 +17,8 @@ pub struct Rules {
     pub forms: Vec<String>,
     /// Days before the first collect run's UTC date the fill reaches back to.
     pub fill_days: u32,
-    /// No unasked day past the trailing ones is asked once this many filings are open.
+    /// No older day, before the first collect run's UTC date, is asked once this many filings are
+    /// open; the trailing and forward days are asked whatever the count.
     pub filing_budget: u32,
 }
 

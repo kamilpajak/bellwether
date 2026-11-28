@@ -5341,7 +5341,10 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - Forward days are not held back (owner decision 2026-11-28). Rejected: a forward day not asked while in the trailing 3 read as an older day, as built first. Symptom (review 2026-11-28, F3, a stub run): a first run at budget 10, then runs on 11-19, 11-20 and 11-23; each ended `budget`, exit 8; 11-12 and 11-13 were never asked; `ledger check` gave exit 1 with `forward_unasked` 2.
     - The same runs since the change, 2026-11-28: each ends `budget`, exit 8; the 11-19 run asks 11-18, 11-17, 11-16, 11-13 and 11-12; `ledger check --at 2026-11-27T12:00:00Z` gives `forward_unasked` 0 (`tests/collect.rs::forward_days_are_asked_past_the_filing_budget`).
     - The 15-month fill is about 10,433 filings against the budget of 1,800 (§12.9), so the first fill night reaches the budget.
-    - Not bounded: the forward days' filings. A store whose collector missed many forward days asks all of them in one run whatever the budget; only `--deadline` bounds that run, and a run without it has no bound. Unmeasured: how many forward days a run meets after an outage.
+    - Bounded: a run's index requests. It asks at most the listed days from the first collect run's UTC date to its own date, plus older days under the budget, each request at least 500 ms apart (the transport profile, below). About 250 index days a year: an estimate from SEC's weekday calendar, not a measurement.
+    - Three cases ask every such day in one run whatever the budget: a collector that missed days; a changed `forms` list (each day stored `narrower`); days SEC rewrote (each rewritten day). `ledger check` counts `narrower` as unasked, so the two agree.
+    - Measured 2026-11-28 (review of step 11a, a stub run, no socket): a first run on 2026-11-12 at budget 10, then a run on 2026-12-31 whose listing names the 35 weekdays 11-12 to 12-30. It asked 35 index days, exit 8 `budget`, against 3 at `66839a1`, before the change. A next run with `8-K` added to `forms` asked the 35 again, against 3.
+    - Not bounded: the forward days' filings. Only `--deadline` limits their fetch (step 11b); a run without it fetches all of them.
 - A filing past the budget is not issued and leaves no attempt row; it stays open for the next run. Not built: no manifest is issued before step 11b.
 - No in-run retry of a transient failure; the next night asks it. Rejected: an in-run retry as row R21 has for news. Reference data loses nothing by a day, and it is one mechanism fewer.
 - Three consecutive traffic 403 answers (a 403 without `AccessDenied`, `sec_edgar::is_traffic_403`) stop the run: no fourth attempt is opened, `stopped_by` is `traffic_403`, exit 7, `traffic_stopped` (§5.1). Built 2026-11-28 (§12.8, step 11a as built).
@@ -6787,6 +6790,21 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       - Tests: 1,475 pass (`cargo test --locked --no-fail-fast` inside the offline sandbox, 2026-11-28); 2 names added in `tests/collect.rs`.
       - The CLI contract did not change: `filingvault schema --format json` is the same 4,255 bytes, sha256 `a305e3c3…`.
       - The size rule, the same construction: source 37,358 → 37,366 (+8), tests 59,223 → 59,297 (+74), from `c72acbd`.
+      - Review of 2026-11-28 on `b76d9b4`: two lenses (point in time, 4 stub probes; mutation, 14 mutants, 3 survivors). Each finding was run before it was judged:
+
+        | finding | verdict | done |
+        |---|---|---|
+        | pit F1: §12.2 said a run without `--deadline` has no bound | confirmed, a stub run: 35 index requests after a 35-day outage | index requests bounded, the filings not (§12.2's budget table, the lines below it) |
+        | pit F2: a changed `forms` list and rewritten days also re-ask past the budget | confirmed, a stub run: 35 days, against 3 at `66839a1` | stated beside the outage case (§12.2) |
+        | pit F3: `Rules::filing_budget`'s comment named every unasked day past the trailing ones | confirmed | comment names the older days only |
+        | pit F4: a test comment said `FORWARD` starts after `RUN` | confirmed: it starts on `RUN`'s date | comment corrected |
+        | mut M11: the forward list dropping every `Asked` day survived | confirmed | `tests/collect.rs::a_rewritten_forward_day_is_asked_again`, red under it |
+        | mut M12: a cut forward day asked again survived | confirmed | `…::a_truncated_forward_day_is_not_asked_again`, red under it |
+        | mut M06: the dry run planning forward days twice under the budget survived | confirmed | `…::a_dry_run_under_the_budget_plans_each_forward_day_once`, red under it |
+
+        - Each of the 3 mutations run alone inside the offline sandbox with a 900 s limit, the file restored from a byte copy (2026-11-28): 100 pass, 1 fails, the named test; no connect was refused.
+        - Tests: 1,478 pass (`cargo test --offline --locked --no-fail-fast` inside the offline sandbox, 2026-11-28); 3 names added in `tests/collect.rs`.
+        - The size rule, the same construction: source 37,366 → 37,367 (+1), tests 59,297 → 59,384 (+87), from `b76d9b4`.
     - Step 11b is blocked (named gap, 2026-11-28): no measured `-index-headers.html` page is in the tree. at `02912e7`, `git grep index-headers` names 3 lines, all in this document; no fixture holds one. Neither probe of §12.10 is kept. The `<SEC-HEADER>` lines of `providers/edgar-press/tests/fixtures/filing_8k_*.txt` are the complete-submission `.txt` form, not the manifest page, and no combined filing was seen (§12.10, "Not measured by either probe"). Unrecorded: the field labels as the page spells them, the HTML wrapping of the header, how `FILER` blocks nest, how a document entry is delimited, which state `filers.state` holds, how a former name is dated, and the manifest's folder in its url.
       - The parser is not written from an invented page. Owner question Q1, open: recommended, a probe registered in §12.10 before any request (robots.txt once, at most 8 GETs of `-index-headers.html` at least 1 s apart, a stop on any 403 or 429; the 10 annual rows of `providers/edgar-press/tests/fixtures/form.20261110.real.idx` plus one 20-F, one 40-F and one combined filing), its pages committed under `filing-contract/tests/fixtures/` with the folder url recorded.
       - Also open for step 11b: Q2 (the lag file arrives with its reader in step 11b, against "after step 17" in §12.3 and above), Q4 (readers of `filers.*`, `lowest_cik`, `period`, `manifest_version`), Q5 ("a dry run from the VPS": the capability, or a run on the VPS, which line "After step 17" places after the deploy), Q7 (which listing dates a filing listed on two days), Q8 (`filers.state`, `former_names`), Q13 (the url folder).
