@@ -5126,7 +5126,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | `blobs` | stored payload | `digest` | `bytes`, `stored_bytes` | the attempt's commit, from `vault_core::blobs::Stored` (built 2026-11-27, §12.8 step 10); `ON CONFLICT (digest) DO NOTHING` | `blobs verify`, the size metrics |
 | `listings` | row of a listed form in an index payload | (`index_day`, `cik`, `accession`) | `form`, `filed_day` (the row's `Date Filed`; `NOT NULL`), `first_seq` (the first attempt that listed it; `ON CONFLICT DO NOTHING`). `cik` is digits with no leading zero. A line of a listed form that `sec_edgar::filing_of` cannot read whole (CIK digits, `YYYYMMDD`, path `edgar/data/<CIK>/<accession>.txt`, accession `##########-##-######`) fails its day `permanent_failure`: no row is made up or dropped (review 2026-11-27, F2 and F8) | the index attempt's commit, in the transaction of its `Finalised` (built 2026-11-27) | the planner, `ledger check`, `filings show` |
 | `filings` | accession with a usable manifest | `accession` | `form`, `period`, `filed_day`, `acceptance_raw`, exactly one of `valid_at` or `valid_day` + `valid_tz`, `observed_at`, `provenance`, `lowest_cik`, `manifest_seq`, `manifest_version`, `closed_seq` | the manifest attempt's commit | `filings show`, the planner |
-| `filers` | `FILER` block of a manifest | (`accession`, `cik`) | `name`, `sic`, `state`, `former_names` | the same commit | `filings show` |
+| `filers` | `FILER` block of a manifest: one per filer, 2 on the one combined filing read (§12.10, the manifest probe) | (`accession`, `cik`) | `name`, `sic`, `state` (which state is open: the page gives the state of incorporation and the business address's, §12.10), `former_names` | the same commit | `filings show` |
 | `documents` | file the rules select from a manifest | (`accession`, `file`) | `type`, `sequence`, `raw_blob`, `bytes`, `truncated`, `last_modified`, `seq`, `verdict` | the manifest commit (the row), the document attempt's commit (the blob) | the planner, `sections extract`, `filings show` |
 | `sections` | (`raw_blob`, `form`, `extract_version`, section name) | that tuple | §12.4 | `sections extract` | `filings show` |
 
@@ -5520,7 +5520,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
 | what | value | rule |
 |---|---|---|
-| the filing | the accession number | SEC's row identity and the primary key of `filings`. The index row and the manifest's header must agree on it, or the manifest is refused `manifest_accession_mismatch` |
+| the filing | the accession number | SEC's row identity and the primary key of `filings`. The index row and the manifest's header must agree on it, or the manifest is refused `manifest_accession_mismatch`. The page states it three times (`<TITLE>`, `ACCESSION-NUMBER`, `ACCESSION NUMBER:`); all three equalled the row's on 8 of 8 pages (§12.10, the manifest probe) |
 | a stored file | (accession, file name) | the primary key of `documents`; two filings whose primary documents share a name are two rows |
 | the bytes | `raw_blob`, sha256 of the payload as received | identity of bytes, never the dedup key |
 
@@ -5593,11 +5593,13 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   | level | request | on a usable answer |
   |---|---|---|
   | 1 | `form.<day>.idx` | one `listings` row per row of a listed form |
-  | 2 | `<accession>-index-headers.html`, under the lowest CIK that listed it | the `filings` row, its `filers` rows, one `documents` row per selected file |
+  | 2 | `/Archives/edgar/data/<lowest CIK that listed it, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`: 7 of 7 answered so, and a combined filing's page was the same bytes under its other CIK (§12.10, the manifest probe, 2026-11-28; 1 combined accession, whose filer prefix is its lowest CIK) | the `filings` row, its `filers` rows, one `documents` row per selected file |
   | 3 | each selected file | the blob on its `documents` row |
 
 - `filingvault` drives its own fetches. Rejected: `news_provider::collect`. Its `Archive` trait asks for the held set, relisting, deferral and released cuts, which a filing has not.
 - The manifest parser is `filing-contract::manifest`: header fields and the typed document list, or a named refusal. A page with no document list is refused, never read as an empty filing.
+  - The page's format, measured on 7 accessions 2026-11-28 (§12.10, the manifest probe; labels and shapes there): the header twice, as raw SGML inside an HTML comment in `<HEAD>` and as labelled lines inside `<PRE>`; the document list only inside `<PRE>`, as escaped SGML; no size on any entry; the acceptance only as the tag `ACCEPTANCE-DATETIME`, in both copies.
+  - Open for step 11b: which header copy the parser reads. The document list can be read only from `<PRE>`.
 - robots.txt is read once per run under a `robots` attempt:
 
   | answer | the run |
@@ -6774,7 +6776,141 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | probe 1: SIC absent from the submissions JSON | 7 of 50 | field empty |
 | probe 1: primary-document transfer | median 1.29 s, 43 documents, from a laptop | per request |
 
-- Not measured by either probe: an amendment; a combined filing (each of the 43 manifests names one company); a filer with no listed security; compression of manifests, exhibits and index files; any transfer time from the VPS.
+- Not measured by either probe: an amendment (the manifest probe below read 2 `10-K/A` manifests); a combined filing (each of the 43 manifests names one company; the manifest probe below read one, a 10-Q: one filer block per filer, one shared document list); a filer with no listed security; compression of manifests, exhibits and index files (the manifest probe below: 7 manifests sent gzip at 14.9% of their decoded bytes, 17,785 of 119,520 B; zstd at rest not measured); any transfer time from the VPS.
+- The manifest probe: the page's format, which no committed byte records (§12.3 level 2), so `filing-contract::manifest` (step 11b) is written from real pages. Standing owner permission for registered probes, 2026-11-28. Registered 2026-11-28, before any request:
+
+  | registered 2026-11-28, before the run | value |
+  |---|---|
+  | sample source | committed data only: `providers/edgar-press/tests/fixtures/form.20261110.real.idx`, the one committed real form index (502 lines, an excerpt of the day's 5,429 rows, commit `9b15b29`). The other committed `form.*.idx` files are hand-written |
+  | sample rule | 10-K: the first 4 of its 7 rows, in the index's own order. 10-K/A: the first 2 of its 3. Combined filing: of the 6 accessions the index lists under two or more CIKs (5 `8-K`, 1 `10-Q`), the one whose form carries a period of report, the `10-Q`; the first in index order had there been more. Nothing is selected on a former name: the index carries none |
+  | absent from the committed data, so not asked | 20-F and 40-F (0 rows each); an annual combined filing (0) |
+  | requests | 9: robots.txt of `www.sec.gov` once, then the 8 GETs of the next table in its order; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | folder hypothesis under test | `/Archives/edgar/data/<lowest listed CIK, no leading zeros>/<accession without dashes>/<accession>-index-headers.html` |
+  | request head | `news_provider::wire`'s, as `filingvault` sends it: `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), no other header (`discover.rs` adds none). Refused before any request unless `sec_edgar::contact_is_addressed` holds. The value is neither recorded nor printed |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it, as `wire.rs` does (`GZIP`); every stop below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing `/Archives/edgar/data/` to `*`; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded` (SEC's traffic pages), whatever its status. Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; the raw body bytes; the decoded body bytes. Kept outside the tree, as the QS-3 run's |
+
+  | # | path | row | why |
+  |---|---|---|---|
+  | 1 | `/robots.txt` | none | the robots check, as the QS-3 run's |
+  | 2 | `/Archives/edgar/data/1889106/000149315226050839/0001493152-26-050839-index-headers.html` | 10-K, ALPHATIME ACQUISITION CORP | 10-K rule, row 1 of 7 |
+  | 3 | `/Archives/edgar/data/1829311/000162828026072846/0001628280-26-072846-index-headers.html` | 10-K, BITMINE IMMERSION TECHNOLOGIES, INC. | 10-K rule, row 2 of 7 |
+  | 4 | `/Archives/edgar/data/1734713/000119312526455474/0001193125-26-455474-index-headers.html` | 10-K, BrightView Holdings, Inc. | 10-K rule, row 3 of 7 |
+  | 5 | `/Archives/edgar/data/1995920/000199592026000017/0001995920-26-000017-index-headers.html` | 10-K, E-Smart Corp. | 10-K rule, row 4 of 7 |
+  | 6 | `/Archives/edgar/data/1517413/000151741326000357/0001517413-26-000357-index-headers.html` | 10-K/A, Fastly, Inc. | 10-K/A rule, row 1 of 3 |
+  | 7 | `/Archives/edgar/data/883107/000199937126025091/0001999371-26-025091-index-headers.html` | 10-K/A, SOLESENCE, INC. | 10-K/A rule, row 2 of 3 |
+  | 8 | `/Archives/edgar/data/2030772/000203077226000037/0002030772-26-000037-index-headers.html` | 10-Q, listed under CIK 2030772 and 2050229 | combined rule, under the lowest CIK |
+  | 9 | `/Archives/edgar/data/2050229/000203077226000037/0002030772-26-000037-index-headers.html` | the same accession | the same page under the other CIK: tests "under the lowest CIK" |
+
+  | # | registered question | how it is read |
+  |---|---|---|
+  | Q1 | the header block's field labels and HTML shape | per page: each label as the page spells it, and the element holding it (`<pre>`, a table, escaped SGML or other), for the acceptance datetime, form, period, filed date and, per filer block, company name, CIK, SIC, state of incorporation, business-address state, and former names with their dates |
+  | Q2 | the document list's shape | per page: whether each entry carries sequence, type, file name, description and size; how an entry is delimited; the entry count; the entry whose type equals the form |
+  | Q3 | whether the folder form works | per request 2 to 8: 200 with a decoded body holding its accession reads "works"; any other answer reads "does not", with its status |
+  | Q4 | a combined filing | request 8: the number of filer blocks and whether each filer is its own block. Request 9: its status, and whether its decoded body equals request 8's (sha256) |
+  | Q5 | the page's accession against the index row's | per page answering 200: the accession the page states equals the row's, character for character |
+
+  - Decision use: Q1 to Q5 become the parser's spec and fixtures for step 11b; committing any page under `tests/fixtures/` is that PR's change. Q3 "does not" for any request: the manifest url builder is not written from this folder form. Nothing is decided about a threshold.
+  - Known before registering: probe 2 (above) had this page answer 200 in 43 of 43 and found the fields counted in the table; its urls, labels and bodies are not in the tree.
+  - Not shown by it:
+    - A 20-F, a 40-F or an annual combined filing: none is in the committed data. The combined filing is a 10-Q.
+    - Request 8's accession prefix is its lowest CIK (2030772), so "the lowest CIK" and "the accession's filer prefix" are one folder there; request 9 still tells "only the lowest" from "any listed CIK".
+    - Combined-ness of the 10-K and 10-K/A rows is read from the excerpt only; that it holds every such row of the day is not checked. A second filer would show on the page as a second filer block.
+    - A former name: not selected on, so whether one appears is chance.
+    - One day, one moment, one source address: the machine it runs from.
+- The manifest probe's run, 2026-11-28, 14:06:15Z to 14:06:26Z: the registered sample, requests, order, spacing and stops; not the registered client or its header order (next bullets). Every number below was recomputed 2026-11-28 from the kept bodies.
+  - 9 requests, each 200 on its one attempt; no stop fired and no retry was needed. Every body was sent `Content-Encoding: gzip` and decoded before it was read.
+  - Gap from one answer's end to the next request's start: 1.005 s to 1.010 s, over 8 gaps.
+  - The client was a Python script, not `filingvault`. Its head, captured from one request to a loopback listener before the run: the request line, then `host`, `user-agent` (the contact), `accept-encoding: gzip`, in that order, and no other header. The set of headers is the registered one; the order is not: `news_provider::wire` sends `accept-encoding` first (`MAIN_REQUEST_HEAD` in `news-provider/src/wire.rs`, measured 2026-11-16). The contact passed `contact_is_addressed`'s rule, written again in the script.
+  - robots.txt was read by Python's `urllib.robotparser`, not `news_provider::robots`: `/Archives/edgar/data/` allowed to `*`. The file's one group, `User-agent: *`, holds `Allow: /Archives/edgar/data` and 7 `Disallow: /Archives/...` lines; one of the 7 names a single file under `/Archives/edgar/data/1473971/`, and none matches a requested path.
+  - Kept outside the tree: each response's headers, raw body and decoded body, and the request log. Step 11b commits the pages it uses as fixtures (decision use, above). The probe scripts are not kept (CONTRIBUTING rule 3).
+
+  | # | row | status | start, UTC | end, UTC | raw B | decoded B | decoded sha256, first 16 |
+  |---|---|---|---|---|---|---|---|
+  | 1 | robots.txt | 200 | 14:06:15.537 | 14:06:15.862 | 916 | 2,736 | `f83678ce2bb4a1f7` |
+  | 2 | 10-K, ALPHATIME | 200 | 14:06:16.871 | 14:06:17.187 | 2,177 | 13,098 | `89791a3909f99e0b` |
+  | 3 | 10-K, BITMINE | 200 | 14:06:18.195 | 14:06:18.614 | 2,990 | 21,711 | `a60ef5836c098149` |
+  | 4 | 10-K, BrightView | 200 | 14:06:19.621 | 14:06:19.912 | 3,103 | 24,480 | `eb0211bd4ace3f56` |
+  | 5 | 10-K, E-Smart | 200 | 14:06:20.922 | 14:06:21.254 | 2,068 | 10,607 | `73ae17ee8b79cf5a` |
+  | 6 | 10-K/A, Fastly | 200 | 14:06:22.262 | 14:06:22.579 | 1,560 | 5,595 | `063aef7b18391837` |
+  | 7 | 10-K/A, SOLESENCE | 200 | 14:06:23.584 | 14:06:23.936 | 2,876 | 20,799 | `c3ed150464d9831d` |
+  | 8 | 10-Q, combined, CIK 2030772 | 200 | 14:06:24.946 | 14:06:25.262 | 3,011 | 23,230 | `fe7f6ec21db97277` |
+  | 9 | the same, CIK 2050229 | 200 | 14:06:26.267 | 14:06:26.910 | 3,011 | 23,230 | `fe7f6ec21db97277` |
+
+  - Page size, the 7 accessions (requests 2 to 8), decoded: 5,595 B to 24,480 B, mean 17,074 B. Probe 2's mean of 31,075 B is over 43 other filings.
+  - Q1, the header's shape: every page holds it twice.
+
+    | copy | where | shape |
+    |---|---|---|
+    | (a) | an HTML comment, `<!--` to `-->`, in `<HEAD>` right after `<TITLE>` | raw SGML from `<SEC-HEADER>` to `</SEC-HEADER>`, one tag a line. A leaf value has no closing tag; a block (`FILER`, `COMPANY-DATA`, `FILING-VALUES`, `BUSINESS-ADDRESS`, `MAIL-ADDRESS`, `FORMER-COMPANY`) has one. Values are not escaped: `<ORGANIZATION-NAME>05 Real Estate & Construction` (page 2) |
+    | (b) | `<BODY><PRE>` | 3 lines of escaped SGML (`&lt;SEC-DOCUMENT&gt;`, `&lt;SEC-HEADER&gt;`, `&lt;ACCEPTANCE-DATETIME&gt;`), then `LABEL:` lines aligned by tabs and nested by leading tabs, then `&lt;/SEC-HEADER&gt;`. Values are escaped: `05 Real Estate &amp; Construction` |
+
+    | field | (a) tag | (b) label |
+    |---|---|---|
+    | acceptance | `ACCEPTANCE-DATETIME`, `YYYYMMDDhhmmss` | none: only the escaped tag |
+    | form | `TYPE`; per filer, `FORM-TYPE` inside `FILING-VALUES` | `CONFORMED SUBMISSION TYPE`; per filer, `FORM TYPE` |
+    | period | `PERIOD` | `CONFORMED PERIOD OF REPORT` |
+    | filed date | `FILING-DATE` | `FILED AS OF DATE` |
+    | filed date's change | `DATE-OF-FILING-DATE-CHANGE` | `DATE AS OF CHANGE` |
+    | company name | `CONFORMED-NAME` | `COMPANY CONFORMED NAME` |
+    | CIK | `CIK`, 10 digits with leading zeros | `CENTRAL INDEX KEY` |
+    | SIC | `ASSIGNED-SIC`, the code only | `STANDARD INDUSTRIAL CLASSIFICATION`, `NAME [code]` |
+    | state of incorporation | `STATE-OF-INCORPORATION` | `STATE OF INCORPORATION` |
+    | business-address state | `STATE` inside `BUSINESS-ADDRESS` | `STATE` under `BUSINESS ADDRESS:` |
+    | former name | a `FORMER-COMPANY` block: `FORMER-CONFORMED-NAME`, `DATE-CHANGED` (`YYYYMMDD`) | `FORMER COMPANY:`, `FORMER CONFORMED NAME:`, `DATE OF NAME CHANGE:` |
+
+    | page | acceptance | form | period | filed | SIC | state of incorporation | business state | former names |
+    |---|---|---|---|---|---|---|---|---|
+    | 2 | 20261109215601 | 10-K | 20251231 | 20261110 | 6770 | E9 | NY | 0 |
+    | 3 | 20261110172339 | 10-K | 20260831 | 20261110 | 6199 | DE | CT | 1 |
+    | 4 | 20261110161259 | 10-K | 20260930 | 20261110 | 0700 | DE | PA | 0 |
+    | 5 | 20261110162534 | 10-K | 20260831 | 20261110 | 7371 | NV | none: a non-US address | 0 |
+    | 6 | 20261110172801 | 10-K/A | 20251231 | 20261110 | 7372 | DE | CA | 1 |
+    | 7 | 20261110163543 | 10-K/A | 20241231 | 20261110 | 2844 | DE | IL | 2 |
+    | 8 and 9, each filer | 20261110172436 | 10-Q | 20260930 | 20261110 | 6282 | DE | NY | 0 |
+
+    - Page 2: the acceptance is the evening before its `FILING-DATE`, and its `DATE-OF-FILING-DATE-CHANGE` is 20261109. On the other 6 accessions that field equals `FILING-DATE`.
+    - Page 5: `BUSINESS-ADDRESS` holds `ADDRESS-IS-A-NON-US-LOCATION` `YES` and `PROVINCE-COUNTRY` `U3`, and no `STATE`. The page's only `<STATE>` line is the mail address's, `PA`, so a first-match tag lookup over the header reads the mail state as the business state.
+    - `STATE-OF-INCORPORATION` on 8 of 8 filer blocks; a business-address `STATE` on 7 of 8. Page 2's `E9` is no US state's code.
+    - Former names on 3 of 7 accessions, none selected on: page 3 `Sandy Springs Holdings, Inc.` 20201021; page 6 `Skycache, Inc.(DE)` 20110405; page 7 `NANOPHASE TECHNOLOGIES Corp` 20160208, then `NANOPHASE TECHNOLOGIES CORPORATION` 19970305, newest first.
+    - After `</PRE>` every page carries a `<script>` element with a site-relative `src`, then `</BODY></HTML>`.
+  - Q2, the document list: only in (b), after `&lt;/SEC-HEADER&gt;`; never in (a).
+    - One entry per `&lt;DOCUMENT&gt;` … `&lt;/DOCUMENT&gt;`; the list ends `&lt;/SEC-DOCUMENT&gt;</PRE>`. An entry: `&lt;TYPE&gt;`, `&lt;SEQUENCE&gt;`, `&lt;FILENAME&gt;`, `&lt;DESCRIPTION&gt;` when there is one, `&lt;TEXT&gt;`, then one `<a href>` line per link.
+    - No entry carries a size: no `SIZE` and no `bytes` in any list.
+    - 2 entries a page carry two links, a rendering under `xsl/` and the raw file: 8 of 8 pages.
+    - The entry count equals `PUBLIC-DOCUMENT-COUNT` on 8 of 8 pages. Sequences have gaps, so the highest sequence is above the count.
+    - Exactly one entry whose type equals the form, at `SEQUENCE` 1, on 8 of 8 pages. Its description is not always the form.
+
+    | page | entries = `PUBLIC-DOCUMENT-COUNT` | highest sequence | sequences missing | entries with no description | the form's entry: file, description |
+    |---|---|---|---|---|---|
+    | 2 | 52 | 55 | 13, 50, 52 | 0 | `form10-k.htm`, `10-K` |
+    | 3 | 92 | 96 | 17, 90, 92, 93 | 2 | `bmnr-20260831.htm`, `10-K` |
+    | 4 | 108 | 112 | 21, 106, 108, 109 | 0 | `bv-20260930.htm`, `10-K` |
+    | 5 | 39 | 43 | 10, 37, 39, 40 | 1 | `esmart_10k2026.htm`, `FORM 10-K` |
+    | 6 | 13 | 16 | 7, 11, 13 | 0 | `fsly-20251231.htm`, `10-K/A` |
+    | 7 | 87 | 91 | 12, 85, 87, 88 | 0 | `solesence-10ka_123124.htm`, `AMENDMENT TO FORM 10-K` |
+    | 8 and 9 | 92 | 96 | 19, 90, 92, 93 | 0 | `bxinfra-20260930.htm`, `10-Q` |
+
+  - Q3, the folder form: works for 7 of 7 (requests 2 to 8): 200, the decoded body holding its accession.
+  - Q4, the combined filing: request 8 holds 2 filer blocks, each its own `<FILER>` … `</FILER>`, and (b) repeats `FILER:` twice.
+    - Each block has its own `COMPANY-DATA`, `FILING-VALUES` (`FILE-NUMBER` 000-56672 and 000-56838) and `BUSINESS-ADDRESS`. The document list is one, shared: 92 entries.
+    - Request 9: 200, and its decoded body equals request 8's (sha256 `fe7f6ec21db97277950163e2e1408a51e029e0624c4ccf74072c62d42337327b`); the raw bodies are equal too. The page is served under any listed CIK, not only the lowest: 1 accession, whose filer prefix is its lowest CIK (registered caveat above).
+    - Pages 2 to 7 each hold 1 filer block: the 6 annual rows are single-filer.
+  - Q5, the accession: the page's equals the index row's, character for character, on 8 of 8 pages, in `<TITLE>`, (a)'s `ACCESSION-NUMBER` and (b)'s `ACCESSION NUMBER:`. Page 9 states `0002030772-26-000037` although asked under CIK 2050229.
+  - What the run settles, against step 11's build plan of 2026-11-28 (its questions Q7, Q8, Q13):
+
+    | question | before the run | after |
+    |---|---|---|
+    | Q13, the manifest url's folder | not measured; no url builder written | settled: the folder form above works (Q3); §12.3 level 2 amended |
+    | a combined filing | not measured by probe 1 or 2 | one `filers` row per filer block, one shared document list (Q4), 1 accession, a 10-Q |
+    | Q8, `filers.state` | open | still open, now an owner choice between two measured fields: state of incorporation (8 of 8 blocks) or business-address state (7 of 8; absent for a non-US address) |
+    | Q8, `former_names` shape | open | the page's format settled: (name, `YYYYMMDD`) pairs, 0 to 2 a filer here, newest first on the one page with two. How `filers.former_names` stores them is not decided by the run (the plan proposes a JSON array) |
+    | Q7, which listing dates a filing listed on two days | open | still open: no page shows it |
+    | Q7, the manifest's filed date against the index row's | open | still open: equal on 7 of 7 accessions (`FILING-DATE` 20261110, every row's `Date Filed` 20261110), so no difference was seen |
+
+  - Not shown by the run, beyond the registered list: a page with no document list, which §12.3 refuses; a size per document, which no page carries.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
