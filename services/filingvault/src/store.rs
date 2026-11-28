@@ -1164,7 +1164,9 @@ mod tests {
     /// The store refuses a row its keys or CHECKs exclude, and a slot whose described request is
     /// not the one sent. Mutations 2026-11-27, each red here: both pragmas dropped (foreign keys
     /// off); the `forms` CHECK dropped; the slot's window check dropped. Mutations 2026-11-28, each
-    /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped.
+    /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped. Mutations
+    /// 2026-11-28, each red here: the `rules_version`, `valid_at` and `valid_tz` CHECKs, the
+    /// `runs.closed` CHECK and the `filers` foreign key dropped.
     #[test]
     fn the_store_refuses_a_row_its_schema_or_its_slot_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;

@@ -23,9 +23,8 @@ fn former(name: &str, date: &str) -> FormerName {
     }
 }
 
-/// Every field of one page, its filer and its first and last entry. Mutations 2026-11-28, each
-/// red here: a header field read from the next line; the last entry dropped; a former name's
-/// date read from its name's line.
+/// Every field of one page, its filer and its first and last entry. Mutation 2026-11-28, the
+/// last entry dropped: red here.
 #[test]
 fn a_manifest_reads_its_header_fields_filers_and_typed_document_list() {
     let read = read(FASTLY);
@@ -324,8 +323,8 @@ fn a_page_with_no_document_list_is_refused_by_name() {
 }
 
 /// A body that is no manifest: S3's `AccessDenied` 403 body (section 12.2's shape), an empty body,
-/// and a page whose comment holds no SEC header. Mutation 2026-11-28, such a body read as a
-/// manifest of no field: red here.
+/// and a page whose comment holds no SEC header. Mutation 2026-11-28, a page with no header
+/// read as an empty header: red here.
 #[test]
 fn a_page_that_is_no_manifest_is_refused_by_name() {
     let pages = [
@@ -338,8 +337,8 @@ fn a_page_that_is_no_manifest_is_refused_by_name() {
 }
 
 /// Each way a header or an entry is not whole is a named refusal. Mutations 2026-11-28, each red
-/// here: the accession's shape not checked; a missing filer block read as a filing of no filer;
-/// an entry without a file name kept; a list with no end read whole.
+/// here: the accession's shape not checked; a header with no filer block read as a filing of
+/// none; a list with no end read whole.
 #[test]
 fn each_unreadable_header_or_entry_is_refused_by_name() {
     let cases = [

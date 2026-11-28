@@ -100,7 +100,7 @@ fn a_usable_manifest_writes_its_filing_filers_and_primary_document() -> TestResu
 /// Each 200 that is not this filing's whole manifest, and a 404, closes it `permanent_failure`
 /// with no filing row and its refusal named; `runs.closed` counts it, and the next run does not
 /// ask it again. Mutations 2026-11-28, each red here: the accession check dropped; the first
-/// typed entry taken when two are; the refusal replaced by an empty document list.
+/// typed entry taken when two are.
 #[test]
 fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filing() -> TestResult {
     let cases = [
@@ -155,7 +155,8 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
 
 /// The manifest is asked until one copy is usable and never again: a transient answer is asked
 /// the next night, a usable one is not. Mutations 2026-11-28, each red here: a usable manifest
-/// planned again; a transient failure read as closing the filing.
+/// planned again; a transient failure read as closing the filing; `left_open` counting a filing
+/// this run asked.
 #[test]
 fn a_usable_manifest_is_not_asked_again_and_a_transient_one_is() -> TestResult {
     let temp = TempDir::new()?;
@@ -370,9 +371,9 @@ fn manifests_are_asked_newest_index_day_first_then_by_accession() -> TestResult 
 
 /// Filings of the trailing days are asked whatever the budget; older days' filings while the
 /// manifests this run asked are under it, and a filing past it opens no attempt and is counted
-/// `left_open`; the run ends `budget`, exit 8. Mutations 2026-11-28, each red here: the budget
-/// not compared; `>` for `>=`; the trailing days' filings counted against it; `left_open` read
-/// over every run's attempts.
+/// `left_open`; the run ends `budget`, exit 8. The template page states `FILING-DATE`
+/// 20261110, so every asked filing of another index day counts in `filed_day_differs`. Mutations 2026-11-28, each red here: the budget
+/// not compared; `>` for `>=`; the trailing days' filings counted against it.
 #[test]
 fn older_days_filings_are_asked_up_to_the_budget_and_one_past_it_opens_no_attempt() -> TestResult {
     let mut found = Vec::new();

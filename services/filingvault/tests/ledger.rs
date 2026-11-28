@@ -913,6 +913,22 @@ fn open_filings_are_listed_oldest_first_with_their_filers_and_a_closed_manifest_
             ),
         )
     );
+    let distinct = TempDir::new()?;
+    run(distinct.path(), &distinct_filings(), RUN)??;
+    let days: Vec<serde_json::Value> = checked(distinct.path(), "2026-11-16T12:00:00Z")?.report
+        ["open_filings"]["filings"]
+        .as_array()
+        .map(|filings| filings.iter().map(|f| f["index_day"].clone()).collect())
+        .unwrap_or_default();
+    let oldest_first = |at: usize| days.get(at).cloned().unwrap_or_default();
+    assert_eq!(
+        (days.len(), oldest_first(0), oldest_first(49)),
+        (
+            50,
+            serde_json::json!("2026-11-05"),
+            serde_json::json!("2026-11-11")
+        )
+    );
     Ok(())
 }
 
