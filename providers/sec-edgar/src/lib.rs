@@ -720,6 +720,24 @@ mod tests {
         assert_eq!(read, [true, true, false, false]);
     }
 
+    /// A phrase matches in SEC's own case only, so no document holding it in another case pays
+    /// the cost of section 12.6. Mutation 2026-11-29, body and phrases lowercased: red here.
+    #[test]
+    fn a_traffic_phrase_in_another_case_is_no_traffic_page() {
+        assert!(!is_traffic_page(
+            b"<title>sec.gov | request rate threshold exceeded</title>"
+        ));
+    }
+
+    /// A body holding a byte that is not UTF-8 is still read for the phrases. Mutation 2026-11-29,
+    /// strict UTF-8 with an invalid body read as no traffic page: red here.
+    #[test]
+    fn a_traffic_page_holding_a_byte_that_is_not_utf8_is_still_a_traffic_page() {
+        assert!(is_traffic_page(
+            b"\xff\xfe<title>SEC.gov | Request Rate Threshold Exceeded</title>"
+        ));
+    }
+
     /// Section 12.2's split of SEC's ceiling: the filings row is 500 ms per IP and per host, the
     /// other two 110 ms. Mutation 2026-11-27, `Caller::Filings` at `SEC_MIN_INTERVAL`: red here.
     #[test]

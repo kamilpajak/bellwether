@@ -156,7 +156,8 @@ fn a_document_answering_access_denied_or_404_closes_its_filing_not_held() -> Tes
 }
 
 /// A transient answer leaves the row and the filing open, and the next run asks the document
-/// alone and closes it. Mutation 2026-11-28, a transient answer setting `seq`: red here.
+/// alone and closes it, counting no traffic page. Mutations, each red here: a transient answer
+/// setting `seq` (2026-11-28); every transient document answer counted a traffic page (2026-11-29).
 #[test]
 fn a_transient_document_leaves_its_filing_open_and_is_asked_next_run() -> TestResult {
     let temp = TempDir::new()?;
@@ -173,13 +174,15 @@ fn a_transient_document_leaves_its_filing_open_and_is_asked_next_run() -> TestRe
             first.exit,
             open,
             asked_documents(&next),
-            fastly_close(temp.path())?
+            fastly_close(temp.path())?,
+            first.value["filings"]["traffic_pages"].clone(),
         ),
         (
             8,
             vec!["0|0|null|transient_failure".to_owned()],
             vec![fastly_document()],
             vec!["1|1|1|transient_failure,usable".to_owned()],
+            serde_json::json!(0),
         )
     );
     Ok(())
@@ -250,8 +253,9 @@ fn a_document_over_the_limit_is_stored_cut_and_closes_its_filing() -> TestResult
     Ok(())
 }
 
-/// A 200 with an empty body is refused `document_empty`, never read `usable` (row R6). Mutation
-/// 2026-11-28, the empty check dropped: red here.
+/// A 200 with an empty body is refused `document_empty`, never read `usable`, and counts no
+/// traffic page (row R6). Mutations, each red here: the empty check dropped (2026-11-28); every
+/// refusal counted a traffic page (2026-11-29).
 #[test]
 fn an_empty_200_document_is_refused_by_name_and_never_held() -> TestResult {
     let temp = TempDir::new()?;
@@ -264,12 +268,14 @@ fn an_empty_200_document_is_refused_by_name_and_never_held() -> TestResult {
             row["verdict"].clone(),
             row["refusal"].clone(),
             fastly_close(temp.path())?,
+            report.value["filings"]["traffic_pages"].clone(),
         ),
         (
             8,
             serde_json::json!("permanent_failure"),
             serde_json::json!("document_empty"),
             vec!["1|1|1|permanent_failure".to_owned()],
+            serde_json::json!(0),
         )
     );
     Ok(())
@@ -527,15 +533,23 @@ fn a_run_reports_its_documents_closed_and_left_open() -> TestResult {
     Ok(())
 }
 
-/// One traffic 403 on a document is transient: the row and its filing stay open.
+/// One traffic 403 on a document is transient: the row and its filing stay open, and its body,
+/// holding a traffic phrase, counts no 200 traffic page. Mutation 2026-11-29, every transient
+/// document answer counted a traffic page: red here.
 #[test]
 fn a_traffic_403_document_leaves_its_filing_open() -> TestResult {
     let temp = TempDir::new()?;
     let stub = one_day().replacing(&fastly_document(), Reply::Status(403, TRAFFIC_403.to_vec()));
-    drop(run(temp.path(), &stub, RUN)?);
+    let report = run(temp.path(), &stub, RUN)??;
     assert_eq!(
-        fastly_close(temp.path())?,
-        vec!["0|0|null|transient_failure".to_owned()]
+        (
+            fastly_close(temp.path())?,
+            report.value["filings"]["traffic_pages"].clone(),
+        ),
+        (
+            vec!["0|0|null|transient_failure".to_owned()],
+            serde_json::json!(0),
+        )
     );
     Ok(())
 }

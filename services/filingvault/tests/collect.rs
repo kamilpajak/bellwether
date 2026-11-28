@@ -953,6 +953,35 @@ fn a_rewrite_after_a_failed_reask_is_asked() -> TestResult {
     Ok(())
 }
 
+/// SEC's traffic page served 200 to the listing or to an index is read as no listing or no index:
+/// `permanent_failure`, since owner decision 2026-11-28 covers the document only (section 12.6).
+/// Mutations 2026-11-29, each red here: the traffic check added to `discover::listing_read`;
+/// added to `discover::index_read`.
+#[test]
+fn a_200_traffic_page_to_the_listing_or_an_index_is_a_permanent_failure() -> TestResult {
+    let page = format!(
+        "<html><head><title>SEC.gov | {}</title></head></html>",
+        sec_edgar::TRAFFIC_PAGE_PHRASES[1]
+    );
+    let mut found = Vec::new();
+    for (kind, url) in [
+        ("listing", listing_url(LISTED[0])),
+        ("index", index_url(LISTED[0])),
+    ] {
+        let temp = TempDir::new()?;
+        let stub =
+            listing_of(&LISTED).replacing(&url, Reply::Status(OK, page.clone().into_bytes()));
+        drop(run(temp.path(), &stub, RUN)?);
+        found.push(rows(
+            temp.path(),
+            &format!("SELECT DISTINCT verdict FROM attempts WHERE kind = '{kind}' AND verdict <> 'usable'"),
+        )?);
+    }
+    let refused = vec!["permanent_failure".to_owned()];
+    assert_eq!(found, vec![refused.clone(), refused]);
+    Ok(())
+}
+
 /// A listing naming a `form.*.idx` of a day outside its own quarter is refused, not read
 /// (review 2026-11-27, N2: `form.20271231.idx` in 2026 Q4's listing hid its two missing last
 /// days, exit 0). Mutation 2026-11-27, the quarter check dropped: red here.

@@ -153,6 +153,33 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
     Ok(())
 }
 
+/// SEC's traffic page served 200 to a manifest is no manifest: refused `not_a_manifest`, it closes
+/// its filing for good, since owner decision 2026-11-28 covers the document only (section 12.6).
+/// Mutation 2026-11-29, the traffic check added to `discover::manifest_read`: red here.
+#[test]
+fn a_200_traffic_page_manifest_is_refused_not_a_manifest() -> TestResult {
+    let temp = TempDir::new()?;
+    let page = format!(
+        "<html><head><title>SEC.gov | {}</title></head></html>",
+        sec_edgar::TRAFFIC_PAGE_PHRASES[1]
+    );
+    let stub = one_day().replacing(&fastly_url(), Reply::Status(OK, page.into_bytes()));
+    let report = run(temp.path(), &stub, RUN)??;
+    let row = report.value["manifests"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["accession"] == FASTLY))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        (row["verdict"].clone(), row["refusal"].clone()),
+        (
+            serde_json::json!("permanent_failure"),
+            serde_json::json!("not_a_manifest")
+        )
+    );
+    Ok(())
+}
+
 /// The manifest is asked until one copy is usable and never again: a transient answer is asked
 /// the next night, a usable one is not. Mutations 2026-11-28, each red here: a usable manifest
 /// planned again; a transient failure read as closing the filing; `left_open` counting a filing
