@@ -7202,6 +7202,38 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   - Recorded, deciding nothing: `Content-Encoding`, `Content-Type`, `Content-Length`, `Last-Modified` and whether it parses as an IMF-fixdate, `ETag`, `Age`, `x-cache`, `Via`, `Server`; decoded size; `Last-Modified` less the page's `ACCEPTANCE-DATETIME` read in New York; transfer time.
   - Known before registering: the 8 committed pages link each file by its bare name, relative to the page (`<a href="fsly-20251231.htm">`, `filing-contract/tests/fixtures/10-ka_fastly.html`); probe 2 (2026-11-24) fetched 43 primary documents and found `Last-Modified` on 43, but its urls and bodies are not in the tree.
   - Not shown by it: a 20-F or 40-F; a document over 64 MiB; one moment and one source address (the machine it runs from, not the VPS); a file of a filing whose folder differs from its manifest's.
+- The document probe's run, 2026-11-28, 19:08:22Z to 19:08:32Z: the registered sample, requests, order, head, spacing and stops. Every number below was recomputed 2026-11-28 from the kept log and bodies.
+  - Outcome, by the registered rule: **(B)**. Requests 2 to 8 each answered 200 on their one attempt, with a decoded body that is not empty, not cut and holds `<html`. `sec_edgar::document_url` is built on the folder form (§12.8 step 12).
+  - 9 requests, no stop fired, no retry. Gap from one answer's end to the next request's start: 1.008 s to 1.015 s, over 8 gaps.
+  - The client was a Python script (`http.client`, no redirect followed), not `filingvault`. Its head, captured from one request to a loopback listener before the run: the request line, then `accept-encoding: gzip`, `host`, `user-agent` (the contact), in that order, and no other header: the registered head. robots.txt read by Python's `urllib.robotparser`: none of the 8 paths disallowed to `*`; the body's sha256 equals the manifest probe's (`f83678ce2bb4a1f7`). The scripts are not kept (CONTRIBUTING rule 3).
+
+  | # | file | status | start, UTC | end, UTC | raw B | decoded B | decoded sha256, first 16 | `Last-Modified` less acceptance, s |
+  |---|---|---|---|---|---|---|---|---|
+  | 1 | robots.txt | 200 | 19:08:22.068 | 19:08:22.478 | 916 | 2,736 | `f83678ce2bb4a1f7` | — |
+  | 2 | `form10-k.htm` | 200 | 19:08:23.492 | 19:08:23.799 | 215,152 | 1,630,645 | `1c06d66cd90951a8` | 29,276 |
+  | 3 | `bmnr-20260831.htm` | 200 | 19:08:24.814 | 19:08:25.019 | 152,438 | 1,683,895 | `04d7632ac836c760` | 42 |
+  | 4 | `bv-20260930.htm` | 200 | 19:08:26.034 | 19:08:26.376 | 262,393 | 4,063,386 | `40ec5eece5a2f648` | 30 |
+  | 5 | `esmart_10k2026.htm` | 200 | 19:08:27.384 | 19:08:27.595 | 45,247 | 343,267 | `f3d57c443ea088bf` | 30 |
+  | 6 | `fsly-20251231.htm` | 200 | 19:08:28.605 | 19:08:28.735 | 9,224 | 66,777 | `ce23af06341de1b4` | 24 |
+  | 7 | `solesence-10ka_123124.htm` | 200 | 19:08:29.743 | 19:08:29.932 | 106,724 | 1,071,237 | `cbd113b381c45297` | 37 |
+  | 8 | `bxinfra-20260930.htm` | 200 | 19:08:30.944 | 19:08:31.293 | 212,571 | 3,739,228 | `b8a65b626b5a981a` | 29 |
+  | 9 | `fsly-not-listed.htm` | 404 | 19:08:32.308 | 19:08:32.894 | 328 | 328 | `20af3eeb0ab4ac8f` | — |
+
+  - Request 9: 404, `application/xml`, no `Content-Encoding`, an S3 error body with `<Code>NoSuchKey</Code>` and no `AccessDenied`. A file missing from a filing folder reads 404 `permanent_failure`, as §12.3's table says; the daily-index folder's `AccessDenied` 403 (§12.2, the absent-index probe) is not what a filing folder answers here.
+  - Recorded, deciding nothing, requests 2 to 8:
+
+    | header or value | seen |
+    |---|---|
+    | `Content-Encoding` | `gzip` on 7 of 7 |
+    | `Content-Type` | `text/html` on 7 of 7 |
+    | `Content-Length` | on 1 of 7 (request 6, 9,224, the raw length); the other 6 `Transfer-Encoding` chunked |
+    | `Last-Modified` | on 7 of 7, each an IMF-fixdate (`Tue, 10 Nov 2026 22:28:25 GMT`) |
+    | `Last-Modified` less acceptance | 24 s to 42 s on 6 of 7; 29,276 s = 8.13 h on request 2, whose acceptance is 21:56:01 New York the evening before its `FILING-DATE` (§12.10, the manifest probe's page 2) |
+    | `ETag`, `Age`, `x-cache`, `Via`, `Server` | none on any; `x-amz-*` headers (S3) and `x-akamai-transformed` on 7 of 7 |
+    | decoded size | 66,777 B to 4,063,386 B, mean 1,799,776 B, median 1,630,645 B; decoded over raw 12.55× pooled |
+    | transfer time, request start to answer end | 0.130 s to 0.349 s |
+
+  - Not shown by the run, beyond the registered list: a redirect (none answered); a file whose name needs escaping in a url.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
