@@ -52,14 +52,16 @@ struct Rows {
     accessions: BTreeSet<String>,
 }
 
-/// The first day of the unbroken run of complete days ending at the newest listed one, or `None`
-/// when that day is not complete. `days` is oldest first.
-fn complete_from(days: &[(NaiveDate, bool)]) -> Option<NaiveDate> {
-    days.iter()
+/// The first and the last day of the unbroken run of complete days ending at the newest listed
+/// one, or `None` when that day is not complete. `days` is oldest first.
+fn complete_run(days: &[(NaiveDate, bool)]) -> Option<(NaiveDate, NaiveDate)> {
+    let (through, _) = days.last().filter(|(_, complete)| *complete)?;
+    let (from, _) = days
+        .iter()
         .rev()
         .take_while(|(_, complete)| *complete)
-        .last()
-        .map(|(day, _)| *day)
+        .last()?;
+    Some((*from, *through))
 }
 
 pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError> {
@@ -227,6 +229,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     } else {
         0
     };
+    let window = complete_run(&completeness);
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,
@@ -239,7 +242,8 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "forward_open": forward_open,
         "complete_days": complete_days,
         "open_days": open_days,
-        "complete_from": complete_from(&completeness).map(store::day_text),
+        "complete_from": window.map(|(from, _)| store::day_text(from)),
+        "complete_through": window.map(|(_, through)| store::day_text(through)),
         "usable_listings": usable_listings,
         "last_data_received_mismatch": data_day_mismatch,
         "listed_rows": rows.values().map(|held| held.listed).sum::<u32>(),

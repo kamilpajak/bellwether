@@ -1506,3 +1506,28 @@ fn an_open_documents_last_attempt_is_its_newest() -> TestResult {
     );
     Ok(())
 }
+
+/// The report names the last day of the complete run: the newest listed day before `--at`'s
+/// date. Weekdays after it that no listing names are outside the run and counted in
+/// `forward_unlisted` (review of PR #103: at 11-30 the run read from 11-05 with nothing saying
+/// it stopped at 11-11).
+#[test]
+fn complete_through_is_the_newest_listed_day_and_unlisted_days_after_it_are_not_in_the_run(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&LISTED), RUN)??;
+    let read = checked(temp.path(), "2026-11-30T12:00:00Z")?;
+    assert_eq!(
+        (
+            read.report["complete_from"].clone(),
+            read.report["complete_through"].clone(),
+            read.report["forward_unlisted"].clone()
+        ),
+        (
+            serde_json::json!("2026-11-05"),
+            serde_json::json!("2026-11-11"),
+            serde_json::json!(10)
+        )
+    );
+    Ok(())
+}
