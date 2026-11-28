@@ -5593,7 +5593,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   | level | request | on a usable answer |
   |---|---|---|
   | 1 | `form.<day>.idx` | one `listings` row per row of a listed form |
-  | 2 | `/Archives/edgar/data/<lowest CIK that listed it, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`: 7 of 7 answered so, and a combined filing's page was the same bytes under its other CIK (§12.10, the manifest probe, 2026-11-28) | the `filings` row, its `filers` rows, one `documents` row per selected file |
+  | 2 | `/Archives/edgar/data/<lowest CIK that listed it, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`: 7 of 7 answered so, and a combined filing's page was the same bytes under its other CIK (§12.10, the manifest probe, 2026-11-28; 1 combined accession, whose filer prefix is its lowest CIK) | the `filings` row, its `filers` rows, one `documents` row per selected file |
   | 3 | each selected file | the blob on its `documents` row |
 
 - `filingvault` drives its own fetches. Rejected: `news_provider::collect`. Its `Archive` trait asks for the held set, relisting, deferral and released cuts, which a filing has not.
@@ -6776,7 +6776,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | probe 1: SIC absent from the submissions JSON | 7 of 50 | field empty |
 | probe 1: primary-document transfer | median 1.29 s, 43 documents, from a laptop | per request |
 
-- Not measured by either probe: an amendment; a combined filing (each of the 43 manifests names one company; the manifest probe below read one, a 10-Q: one filer block per filer, one shared document list); a filer with no listed security; compression of manifests, exhibits and index files; any transfer time from the VPS.
+- Not measured by either probe: an amendment (the manifest probe below read 2 `10-K/A` manifests); a combined filing (each of the 43 manifests names one company; the manifest probe below read one, a 10-Q: one filer block per filer, one shared document list); a filer with no listed security; compression of manifests, exhibits and index files (the manifest probe below: 7 manifests sent gzip at 14.9% of their decoded bytes, 17,785 of 119,520 B; zstd at rest not measured); any transfer time from the VPS.
 - The manifest probe: the page's format, which no committed byte records (§12.3 level 2), so `filing-contract::manifest` (step 11b) is written from real pages. Standing owner permission for registered probes, 2026-11-28. Registered 2026-11-28, before any request:
 
   | registered 2026-11-28, before the run | value |
@@ -6820,11 +6820,11 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - Combined-ness of the 10-K and 10-K/A rows is read from the excerpt only; that it holds every such row of the day is not checked. A second filer would show on the page as a second filer block.
     - A former name: not selected on, so whether one appears is chance.
     - One day, one moment, one source address: the machine it runs from.
-- The manifest probe's run, 2026-11-28, 14:06:15Z to 14:06:26Z, as registered. Every number below was recomputed 2026-11-28 from the kept bodies.
+- The manifest probe's run, 2026-11-28, 14:06:15Z to 14:06:26Z: the registered sample, requests, order, spacing and stops; not the registered client or its header order (next bullets). Every number below was recomputed 2026-11-28 from the kept bodies.
   - 9 requests, each 200 on its one attempt; no stop fired and no retry was needed. Every body was sent `Content-Encoding: gzip` and decoded before it was read.
   - Gap from one answer's end to the next request's start: 1.005 s to 1.010 s, over 8 gaps.
-  - The client was a Python script, not `filingvault`. Its head, captured from one request to a loopback listener before the run: the request line, then `host`, `user-agent` (the contact), `accept-encoding: gzip`, in that order, and no other header. The contact passed `contact_is_addressed`'s rule, written again in the script.
-  - robots.txt was read by Python's `urllib.robotparser`, not `news_provider::robots`: `/Archives/edgar/data/` allowed to `*`; the file holds no `Archives` line.
+  - The client was a Python script, not `filingvault`. Its head, captured from one request to a loopback listener before the run: the request line, then `host`, `user-agent` (the contact), `accept-encoding: gzip`, in that order, and no other header. The set of headers is the registered one; the order is not: `news_provider::wire` sends `accept-encoding` first (`MAIN_REQUEST_HEAD` in `news-provider/src/wire.rs`, measured 2026-11-16). The contact passed `contact_is_addressed`'s rule, written again in the script.
+  - robots.txt was read by Python's `urllib.robotparser`, not `news_provider::robots`: `/Archives/edgar/data/` allowed to `*`. The file's one group, `User-agent: *`, holds `Allow: /Archives/edgar/data` and 7 `Disallow: /Archives/...` lines; one of the 7 names a single file under `/Archives/edgar/data/1473971/`, and none matches a requested path.
   - Kept outside the tree: each response's headers, raw body and decoded body, and the request log. Step 11b commits the pages it uses as fixtures (decision use, above). The probe scripts are not kept (CONTRIBUTING rule 3).
 
   | # | row | status | start, UTC | end, UTC | raw B | decoded B | decoded sha256, first 16 |
@@ -6906,7 +6906,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     | Q13, the manifest url's folder | not measured; no url builder written | settled: the folder form above works (Q3); §12.3 level 2 amended |
     | a combined filing | not measured by probe 1 or 2 | one `filers` row per filer block, one shared document list (Q4), 1 accession, a 10-Q |
     | Q8, `filers.state` | open | still open, now an owner choice between two measured fields: state of incorporation (8 of 8 blocks) or business-address state (7 of 8; absent for a non-US address) |
-    | Q8, `former_names` shape | open | settled: a list of (name, `YYYYMMDD`) pairs, 0 to 2 a filer here, newest first on the one page with two |
+    | Q8, `former_names` shape | open | the page's format settled: (name, `YYYYMMDD`) pairs, 0 to 2 a filer here, newest first on the one page with two. How `filers.former_names` stores them is not decided by the run (the plan proposes a JSON array) |
     | Q7, which listing dates a filing listed on two days | open | still open: no page shows it |
     | Q7, the manifest's filed date against the index row's | open | still open: equal on 7 of 7 accessions (`FILING-DATE` 20261110, every row's `Date Filed` 20261110), so no difference was seen |
 
