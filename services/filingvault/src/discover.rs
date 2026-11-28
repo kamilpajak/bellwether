@@ -355,35 +355,55 @@ pub fn rewritten_days(
         .collect())
 }
 
-/// The index days a run asks, newest first: the trailing [`TRAILING_DAYS`] listed days before
-/// the run's date, then every other listed day of the fill window not asked or cut, or asked and
-/// `rewritten` since.
+/// The index days a run asks, each list newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaysToAsk {
+    /// The trailing [`TRAILING_DAYS`] listed days before the run's date, not cut: asked whatever
+    /// the filing budget says.
+    pub trailing: Vec<NaiveDate>,
+    /// Every other listed day on or after `forward_from`, the first collect run's date, not
+    /// asked or cut, or asked and `rewritten` since: asked whatever the budget says.
+    pub forward: Vec<NaiveDate>,
+    /// The same of the fill window before `forward_from`: asked while the open filings are
+    /// under the budget (section 12.2).
+    pub older: Vec<NaiveDate>,
+}
+
 #[must_use]
 pub fn days_to_ask(
     listed: &BTreeSet<NaiveDate>,
     states: &BTreeMap<NaiveDate, DayState>,
     rewritten: &BTreeSet<NaiveDate>,
     fill_start: NaiveDate,
+    forward_from: NaiveDate,
     run_date: NaiveDate,
-) -> Vec<NaiveDate> {
+) -> DaysToAsk {
     let window: Vec<NaiveDate> = listed
         .iter()
         .rev()
         .copied()
         .filter(|day| *day < run_date && *day >= fill_start)
         .collect();
-    let (trailing, older) = window.split_at(window.len().min(TRAILING_DAYS));
+    let (trailing, rest) = window.split_at(window.len().min(TRAILING_DAYS));
     let state = |day: &NaiveDate| states.get(day).copied().unwrap_or(DayState::Unasked);
-    trailing
+    let (forward, older) = rest
         .iter()
         .copied()
-        .filter(|day| state(day) != DayState::Truncated)
-        .chain(older.iter().copied().filter(|day| match state(day) {
+        .filter(|day| match state(day) {
             DayState::Asked => rewritten.contains(day),
             DayState::Truncated => false,
             _ => true,
-        }))
-        .collect()
+        })
+        .partition(|day| *day >= forward_from);
+    DaysToAsk {
+        trailing: trailing
+            .iter()
+            .copied()
+            .filter(|day| state(day) != DayState::Truncated)
+            .collect(),
+        forward,
+        older,
+    }
 }
 
 #[cfg(test)]
@@ -635,7 +655,15 @@ mod tests {
             &BTreeSet::new(),
             day("2026-11-01"),
             day("2026-11-12"),
+            day("2026-11-12"),
         );
-        assert_eq!(asked, ["2026-11-10", "2026-11-09", "2026-11-05"].map(day));
+        assert_eq!(
+            (asked.trailing, asked.forward, asked.older),
+            (
+                ["2026-11-10", "2026-11-09"].map(day).to_vec(),
+                Vec::new(),
+                vec![day("2026-11-05")]
+            )
+        );
     }
 }
