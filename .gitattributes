@@ -2,5 +2,6 @@
 news-provider/tests/fixtures/** -text
 providers/*/tests/fixtures/** -text
 services/*/tests/fixtures/** -text
+filing-contract/tests/fixtures/** -text
 probes/observation_lag/quarter_index.*.json -text
 *.parquet binary

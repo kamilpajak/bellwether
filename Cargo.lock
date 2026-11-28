@@ -766,6 +766,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "filing-contract"
+version = "0.1.0"
+dependencies = [
+ "canon",
+]
+
+[[package]]
 name = "filingvault"
 version = "0.1.0"
 dependencies = [
