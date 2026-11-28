@@ -56,6 +56,12 @@ const MONTH_DAY: &str = "%B %d, %Y";
 /// A listing item's `last-modified`: `11/10/2026 10:01:42 PM`, in [`LISTING_ZONE`].
 const LISTING_WRITTEN: &str = "%m/%d/%Y %I:%M:%S %p";
 const LISTING_ZONE: &str = "America/New_York";
+/// The page name a filing's manifest ends in, after its accession.
+const MANIFEST_SUFFIX: &str = "-index-headers.html";
+/// A filing header's `ACCEPTANCE-DATETIME`: 14 digits, local time in [`ACCEPTANCE_ZONE`]. 43 of 43
+/// equal the submissions JSON instant read so (architecture.md section 12.10, probe 2).
+pub const ACCEPTANCE_FORMAT: &str = "%Y%m%d%H%M%S";
+pub const ACCEPTANCE_ZONE: &str = "America/New_York";
 const ACCESS_DENIED: &str = "<Code>AccessDenied</Code>";
 const REQUEST_TIMEOUT: u16 = 408;
 const TOO_MANY_REQUESTS: u16 = 429;
@@ -205,6 +211,31 @@ pub fn index_url(day: NaiveDate) -> String {
 #[must_use]
 pub fn archive_url(path: &str) -> String {
     format!("https://{HOST}{ARCHIVES}{path}")
+}
+
+/// A filing's header-and-manifest page: `<accession>-index-headers.html` in the folder of a CIK
+/// that listed it, no leading zeros, and the accession without dashes. Answered so for 7 of 7
+/// accessions, and a combined filing's page was the same bytes under its other CIK (the manifest
+/// probe, 2026-11-28, architecture.md section 12.10). `None` unless the CIK is digits and the
+/// accession `##########-##-######`.
+#[must_use]
+pub fn manifest_url(cik: &str, accession: &str) -> Option<String> {
+    let folder = cik.trim_start_matches('0');
+    let digits = !cik.is_empty() && cik.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && !folder.is_empty() && accession_shaped(accession)).then(|| {
+        format!(
+            "https://{HOST}{ARCHIVES}edgar/data/{folder}/{}/{accession}{MANIFEST_SUFFIX}",
+            accession.replace('-', "")
+        )
+    })
+}
+
+fn accession_shaped(accession: &str) -> bool {
+    let groups: Vec<&str> = accession.split('-').collect();
+    groups.len() == ACCESSION_GROUPS.len()
+        && groups.iter().zip(ACCESSION_GROUPS).all(|(group, width)| {
+            group.len() == width && group.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 /// The accession an EDGAR document url ends in:
@@ -412,11 +443,7 @@ pub fn filing_of(row: &IndexRow) -> Option<Filing> {
         return None;
     };
     let accession = file.strip_suffix(".txt")?;
-    let groups: Vec<&str> = accession.split('-').collect();
-    let shaped = groups.len() == ACCESSION_GROUPS.len()
-        && groups.iter().zip(ACCESSION_GROUPS).all(|(group, width)| {
-            group.len() == width && group.bytes().all(|byte| byte.is_ascii_digit())
-        });
+    let shaped = accession_shaped(accession);
     let dated = row.filed.len() == INDEX_DATE_WIDTH;
     (shaped && dated && number(directory)? == cik).then_some(())?;
     Some(Filing {
@@ -494,6 +521,39 @@ mod tests {
 
     fn day(text: &str) -> Option<NaiveDate> {
         NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
+    }
+
+    /// The folder is the CIK with no leading zero and the accession with no dash. Mutations
+    /// 2026-11-28, each red here: the dashes kept in the folder; the leading zeros kept.
+    #[test]
+    fn the_manifest_url_is_the_accession_page_under_the_ciks_folder() {
+        let page = |folder: &str, accession: &str| {
+            Some(format!(
+                "https://{HOST}/Archives/edgar/data/{folder}/{}/{accession}-index-headers.html",
+                accession.replace('-', "")
+            ))
+        };
+        let urls = [
+            manifest_url("1517413", "0001517413-26-000357"),
+            manifest_url("0002030772", "0002030772-26-000037"),
+            manifest_url("", "0001517413-26-000357"),
+            manifest_url("15x7413", "0001517413-26-000357"),
+            manifest_url("1517413", "0001517413-26-357"),
+        ];
+        assert_eq!(
+            urls,
+            [
+                page("1517413", "0001517413-26-000357"),
+                page("2030772", "0002030772-26-000037"),
+                None,
+                None,
+                None,
+            ]
+        );
+        assert_eq!(
+            urls[0].as_deref(),
+            Some("https://www.sec.gov/Archives/edgar/data/1517413/000151741326000357/0001517413-26-000357-index-headers.html")
+        );
     }
 
     /// Each quarter's first and last day. Mutation 2026-11-25, `month / 3 + 1`: red here, and
