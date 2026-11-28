@@ -1,7 +1,8 @@
 //! A stub `Exchange` that answers each url as a test sets it, a clock that moves one second per
 //! read, and SEC's daily-index and manifest bodies cut from real ones. A manifest url no test
 //! set is answered with the real 10-K/A page of `filing-contract`'s fixtures under that url's
-//! accession and CIK. No test here sends a request to SEC.
+//! accession and CIK, and any other filing-folder url no test set with [`DOCUMENT`]. No test
+//! here sends a request to SEC.
 
 #![allow(dead_code)]
 
@@ -57,6 +58,11 @@ pub const MANIFEST: &str =
 const MANIFEST_ACCESSION: &str = "0001517413-26-000357";
 const MANIFEST_CIK: &str = "0001517413";
 const MANIFEST_SUFFIX: &str = "-index-headers.html";
+/// The primary document [`MANIFEST`] names, the one entry typed as its form.
+pub const PRIMARY: &str = "fsly-20251231.htm";
+/// A synthetic primary document: a filing-folder url no test set answers it.
+pub const DOCUMENT: &[u8] = b"<html><body>a primary document</body></html>";
+const FILING_FOLDERS: &str = "https://www.sec.gov/Archives/edgar/data/";
 
 pub fn lag() -> MeasuredLag {
     MeasuredLag {
@@ -113,6 +119,32 @@ pub fn manifests_answering(stub: Stub, reply: &Reply) -> Stub {
         .fold(stub, |stub, (cik, accession)| {
             stub.replacing(&manifest_url(cik, accession), reply.clone())
         })
+}
+
+/// The url of [`PRIMARY`] in a filing's folder under `cik`.
+pub fn document_url(cik: &str, accession: &str) -> String {
+    sec_edgar::document_url(cik, accession, PRIMARY).unwrap_or_default()
+}
+
+/// `stub` with every annual filing's primary document answering `reply`.
+pub fn documents_answering(stub: Stub, reply: &Reply) -> Stub {
+    annual_filings()
+        .iter()
+        .fold(stub, |stub, (cik, accession)| {
+            stub.replacing(&document_url(cik, accession), reply.clone())
+        })
+}
+
+/// The document urls a stub was asked, in order.
+pub fn asked_documents(stub: &Stub) -> Vec<String> {
+    stub.asked()
+        .into_iter()
+        .filter(|url| is_document(url))
+        .collect()
+}
+
+fn is_document(url: &str) -> bool {
+    url.starts_with(FILING_FOLDERS) && !url.ends_with(MANIFEST_SUFFIX)
 }
 
 /// The (CIK, accession) a manifest url names.
@@ -251,6 +283,10 @@ pub enum Reply {
 pub struct Stub {
     replies: RefCell<BTreeMap<String, Vec<Reply>>>,
     pub asked: RefCell<Vec<String>>,
+    /// `Request.phase` of each send, in order.
+    pub phases: RefCell<Vec<&'static str>>,
+    /// The answer of a filing-folder url no test set; `None` is [`DOCUMENT`].
+    document_reply: Option<Reply>,
     past_deadline: BTreeSet<String>,
     /// Called at each send with the attempt id, before the answer is made.
     pub on_send: Option<OnSend>,
@@ -263,6 +299,13 @@ impl Stub {
             .entry(url.to_owned())
             .or_default()
             .push(reply);
+        self
+    }
+
+    /// Every document url no test set fails in transport, so each filing whose manifest is
+    /// usable stays open, as before the document level existed.
+    pub fn documents_failing(mut self) -> Self {
+        self.document_reply = Some(Reply::Transport);
         self
     }
 
@@ -316,6 +359,7 @@ impl Exchange for Stub {
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());
+        self.phases.borrow_mut().push(request.phase.name());
         let attempt = permit.attempt_id().clone();
         if let Some(check) = &self.on_send {
             check(attempt.hex());
@@ -337,6 +381,13 @@ impl Exchange for Stub {
                 .or_else(|| {
                     manifest_named(&request.url)
                         .map(|(cik, accession)| Reply::Status(OK, manifest_of(&accession, &cik)))
+                })
+                .or_else(|| {
+                    is_document(&request.url).then(|| {
+                        self.document_reply
+                            .clone()
+                            .unwrap_or_else(|| Reply::Status(OK, DOCUMENT.to_vec()))
+                    })
                 })
         };
         match reply {

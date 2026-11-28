@@ -144,7 +144,7 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
         (
             (8, serde_json::json!("permanent_failure"), refusal),
             vec!["0".to_owned()],
-            vec!["1".to_owned(), "0".to_owned()],
+            vec!["10".to_owned(), "0".to_owned()],
             Vec::<String>::new(),
         )
     })
@@ -411,14 +411,14 @@ fn older_days_filings_are_asked_up_to_the_budget_and_one_past_it_opens_no_attemp
             (
                 8,
                 30,
-                vec!["10|30|0|0|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 0, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0}),
+                vec!["10|0|30|0|budget|8".to_owned()],
+                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 30, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0}),
             ),
             (
                 8,
                 31,
-                vec!["31|40|0|9|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 0, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0}),
+                vec!["31|9|31|9|budget|8".to_owned()],
+                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 31, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0}),
             ),
         ]
     );
@@ -639,7 +639,9 @@ fn robots_disallowing_the_filing_folders_opens_no_manifest_attempt() -> TestResu
 #[test]
 fn a_filing_whose_manifest_failed_for_good_leaves_the_budget_count() -> TestResult {
     let temp = TempDir::new()?;
-    let stub = one_day().replacing(&fastly_url(), Reply::Status(404, b"Not Found".to_vec()));
+    let stub = one_day()
+        .documents_failing()
+        .replacing(&fastly_url(), Reply::Status(404, b"Not Found".to_vec()));
     run(temp.path(), &stub, RUN)??;
     assert_eq!(
         rows(temp.path(), "SELECT planned FROM runs")?,
