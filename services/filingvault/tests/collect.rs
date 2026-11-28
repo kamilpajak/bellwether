@@ -1371,7 +1371,7 @@ fn distinct_filings() -> Stub {
     })
 }
 
-/// The weekdays after [`RUN`] a later listing names, oldest first.
+/// The weekdays from [`RUN`]'s own date on that a later listing names, oldest first.
 const FORWARD: [&str; 5] = [
     "2026-11-12",
     "2026-11-13",
@@ -1505,6 +1505,93 @@ fn a_dry_run_plans_forward_days_past_the_filing_budget() -> TestResult {
             serde_json::json!(FORWARD.into_iter().rev().collect::<Vec<_>>()),
             serde_json::json!({"budget": 10, "planned": 10}),
         )
+    );
+    Ok(())
+}
+
+/// A forward day rewritten after its stored answer is asked again once it has left the trailing
+/// three: 11-12, forward from the first run of 11-12, rewritten on 11-18. Mutation 2026-11-28,
+/// the forward list dropping every `Asked` day: red.
+#[test]
+fn a_rewritten_forward_day_is_asked_again() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&LISTED), RUN)??;
+    let first: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
+    let one = listing_of(&first).replacing(
+        &index_url("2026-11-12"),
+        Reply::Dated(OK, index_of("2026-11-12"), "Fri, 13 Nov 2026 03:00:00 GMT"),
+    );
+    run(temp.path(), &one, NEXT_RUN)??;
+    let later = [
+        &first[..],
+        &["2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"],
+    ]
+    .concat();
+    let mut written: Vec<(&str, String)> = later
+        .iter()
+        .map(|text| {
+            (
+                *text,
+                format!("{}/{}/2026 10:00:00 PM", &text[5..7], &text[8..]),
+            )
+        })
+        .collect();
+    written[5].1 = "11/18/2026 09:00:00 PM".to_owned();
+    let two = listing_of(&later)
+        .replacing(
+            &listing_url(LISTED[0]),
+            Reply::Status(OK, listing_written(&written)),
+        )
+        .replacing(
+            &index_url("2026-11-12"),
+            Reply::Dated(OK, index_of("2026-11-12"), "Thu, 19 Nov 2026 02:00:00 GMT"),
+        );
+    run(temp.path(), &two, "2026-11-19T06:10:00Z")??;
+    assert!(asked_days(&two).contains(&"2026-11-12".to_owned()));
+    Ok(())
+}
+
+/// A forward day stored cut is not asked again under the same limit once it has left the
+/// trailing three: 11-12 cut on 11-13, not asked on 11-19. Mutation 2026-11-28, a cut forward
+/// day asked again: red.
+#[test]
+fn a_truncated_forward_day_is_not_asked_again() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&LISTED), RUN)??;
+    let first: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
+    let one =
+        listing_of(&first).replacing(&index_url("2026-11-12"), Reply::OverLimit(b"cut".to_vec()));
+    run(temp.path(), &one, NEXT_RUN)??;
+    let later = [
+        &first[..],
+        &["2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"],
+    ]
+    .concat();
+    let two = listing_of(&later);
+    run(temp.path(), &two, "2026-11-19T06:10:00Z")??;
+    assert_eq!(
+        asked_days(&two),
+        ["2026-11-18", "2026-11-17", "2026-11-16", "2026-11-13"]
+            .map(str::to_owned)
+            .to_vec()
+    );
+    Ok(())
+}
+
+/// Under the budget the dry run plans each forward day once. Mutation 2026-11-28, forward days
+/// also added to the budget-gated older days, so planned twice: red.
+#[test]
+fn a_dry_run_under_the_budget_plans_each_forward_day_once() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut days: Vec<&str> = LISTED.to_vec();
+    days.extend(FORWARD);
+    run(temp.path(), &listing_of(&days), RUN)??;
+    let mut dry = support::ask(temp.path());
+    dry.dry_run = true;
+    let report = run_ask(&dry, &Stub::default(), "2026-11-19T06:10:00Z")??.value;
+    assert_eq!(
+        report["planned"]["days"].clone(),
+        serde_json::json!(FORWARD.into_iter().rev().collect::<Vec<_>>())
     );
     Ok(())
 }
