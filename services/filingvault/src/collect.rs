@@ -302,8 +302,8 @@ impl Driver<'_> {
                 merge(days.entry(quarter).or_default(), turn.got);
             }
         }
-        let planned = plan(self.writer.db(), &days, rules, window.fill_start, run_date)?;
-        for day in planned.trailing {
+        let planned = plan(self.writer.db(), &days, rules, &window, run_date)?;
+        for day in [planned.trailing, planned.forward].concat() {
             if let Err(stop) = self.ask_day(day, rules, robots.as_ref())? {
                 return Ok(Some(stop));
             }
@@ -354,6 +354,8 @@ impl Driver<'_> {
 /// The fill window and what the store already holds of its quarters.
 struct Window {
     fill_start: NaiveDate,
+    /// The first collect run's UTC date, or this run's: a listed day on or after it is forward.
+    forward_from: NaiveDate,
     current: Quarter,
     /// The days any held listing of each quarter names, each with its newest listed write.
     held_days: BTreeMap<Quarter, Writes>,
@@ -374,11 +376,11 @@ impl Window {
         rules: &Rules,
         run_date: NaiveDate,
     ) -> Result<Self, FilingsError> {
-        let first = match store::collect_starts(db, None)?.first() {
+        let forward_from = match store::collect_starts(db, None)?.first() {
             Some(started) => instant(started)?.date_naive(),
             None => run_date,
         };
-        let fill_start = fill_start(first, rules.fill_days)?;
+        let fill_start = fill_start(forward_from, rules.fill_days)?;
         let current = Quarter::of(run_date.pred_opt().unwrap_or(run_date));
         let mut held_days: BTreeMap<Quarter, Writes> = BTreeMap::new();
         let mut complete = BTreeSet::new();
@@ -404,6 +406,7 @@ impl Window {
         }
         Ok(Self {
             fill_start,
+            forward_from,
             current,
             held_days,
             complete,
@@ -426,7 +429,7 @@ fn plan(
     db: &rusqlite::Connection,
     listed: &BTreeMap<Quarter, Writes>,
     rules: &Rules,
-    fill_start: NaiveDate,
+    window: &Window,
     run_date: NaiveDate,
 ) -> Result<DaysToAsk, FilingsError> {
     let writes: Writes = listed.values().flatten().map(|(d, w)| (*d, *w)).collect();
@@ -435,7 +438,12 @@ fn plan(
     let states = day_states(&attempts, &rules.forms, BODY_LIMIT);
     let rewritten = rewritten_days(&writes, &attempts)?;
     Ok(days_to_ask(
-        &days, &states, &rewritten, fill_start, run_date,
+        &days,
+        &states,
+        &rewritten,
+        window.fill_start,
+        window.forward_from,
+        run_date,
     ))
 }
 
@@ -568,13 +576,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
                 store::WRITE_POLICY,
             );
             let window = Window::read(&db, &blobs, &ask.rules, run_date)?;
-            let planned = plan(
-                &db,
-                &window.held_days,
-                &ask.rules,
-                window.fill_start,
-                run_date,
-            )?;
+            let planned = plan(&db, &window.held_days, &ask.rules, &window, run_date)?;
             let open = store::open_filings(&db)?;
             let older = if open < u64::from(ask.rules.filing_budget) {
                 planned.older
@@ -584,7 +586,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
             (
                 STORE_HELD,
                 quarters_to_ask(window.fill_start, window.current, &window.complete)?,
-                [planned.trailing, older].concat(),
+                [planned.trailing, planned.forward, older].concat(),
                 open,
             )
         }

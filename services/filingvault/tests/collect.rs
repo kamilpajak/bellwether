@@ -1371,6 +1371,15 @@ fn distinct_filings() -> Stub {
     })
 }
 
+/// The weekdays after [`RUN`] a later listing names, oldest first.
+const FORWARD: [&str; 5] = [
+    "2026-11-12",
+    "2026-11-13",
+    "2026-11-16",
+    "2026-11-17",
+    "2026-11-18",
+];
+
 fn budgeted(store: &std::path::Path, budget: u32) -> filingvault::collect::Ask {
     let mut asked = support::ask(store);
     asked.rules.filing_budget = budget;
@@ -1432,6 +1441,69 @@ fn the_trailing_three_days_are_asked_past_the_filing_budget() -> TestResult {
             ["2026-11-11", "2026-11-10", "2026-11-09"]
                 .map(str::to_owned)
                 .to_vec()
+        )
+    );
+    Ok(())
+}
+
+/// Forward days are asked past the filing budget, as the trailing three are (owner decision
+/// 2026-11-28, section 12.2). Before it, at budget 10 the runs of 11-19, 11-20 and 11-23 never
+/// asked 11-12 or 11-13, and `forward_unasked` stayed 2 (review 2026-11-28, F3).
+#[test]
+fn forward_days_are_asked_past_the_filing_budget() -> TestResult {
+    let temp = TempDir::new()?;
+    run_ask(&budgeted(temp.path(), 10), &listing_of(&LISTED), RUN)??;
+    let mut days: Vec<&str> = LISTED.to_vec();
+    days.extend(FORWARD);
+    let mut runs = Vec::new();
+    for (at, next) in [
+        ("2026-11-19T06:10:00Z", "2026-11-19"),
+        ("2026-11-20T06:10:00Z", "2026-11-20"),
+        ("2026-11-23T06:10:00Z", "2026-11-23"),
+    ] {
+        let stub = listing_of(&days);
+        let report = run_ask(&budgeted(temp.path(), 10), &stub, at)??;
+        runs.push((report.exit, asked_days(&stub)));
+        days.push(next);
+    }
+    let asked = filingvault::ledger::Asked {
+        at: "2026-11-27T12:00:00Z".parse()?,
+        store: temp.path().to_path_buf(),
+        rules: rules(10),
+        holidays: holidays()?,
+    };
+    let checked = filingvault::ledger::check(&asked, "2026-12-01T00:00:00Z".parse()?)?;
+    let first: Vec<&str> = FORWARD.into_iter().rev().collect();
+    let second = ["2026-11-19", "2026-11-18", "2026-11-17"];
+    let third = ["2026-11-20", "2026-11-19", "2026-11-18"];
+    assert_eq!(
+        (runs, checked.report["forward_unasked"].clone()),
+        (
+            [&first[..], &second, &third]
+                .map(|days| (8, days.iter().copied().map(str::to_owned).collect()))
+                .to_vec(),
+            serde_json::json!(0)
+        )
+    );
+    Ok(())
+}
+
+/// The dry run plans forward days past the budget as a run asks them: a store at budget 10
+/// whose held listing names 11-12 to 11-18, planned on 11-19.
+#[test]
+fn a_dry_run_plans_forward_days_past_the_filing_budget() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut days: Vec<&str> = LISTED.to_vec();
+    days.extend(FORWARD);
+    run_ask(&budgeted(temp.path(), 10), &listing_of(&days), RUN)??;
+    let mut dry = budgeted(temp.path(), 10);
+    dry.dry_run = true;
+    let report = run_ask(&dry, &Stub::default(), "2026-11-19T06:10:00Z")??.value;
+    assert_eq!(
+        (report["planned"]["days"].clone(), report["budget"].clone()),
+        (
+            serde_json::json!(FORWARD.into_iter().rev().collect::<Vec<_>>()),
+            serde_json::json!({"budget": 10, "planned": 10}),
         )
     );
     Ok(())
