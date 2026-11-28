@@ -18,8 +18,9 @@ const ACCESS_DENIED: &[u8] =
     b"<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
 const NOT_FOUND_PAGE: &[u8] = b"<html><body>Page Not Found</body></html>";
 
-/// Section 8 row R4, the filings clause: at every send, a second connection already reads the
-/// attempt's row, open. Mutation 2026-11-27, the `Opened` insert moved into `finalised`: red.
+/// Section 8 row R4, the filings clause: at every send, manifests included, a second connection
+/// already reads the attempt's row, open. Mutation 2026-11-27, the `Opened` insert moved into
+/// `finalised`: red.
 #[test]
 fn no_vendor_call_leaves_without_an_open_attempt_row() -> TestResult {
     let temp = TempDir::new()?;
@@ -475,8 +476,8 @@ fn a_robots_crawl_delay_over_500_ms_or_a_body_that_does_not_parse_asks_nothing()
     assert_eq!(
         reasons,
         vec![
-            (None, 7),
-            (None, 7),
+            (None, 17),
+            (None, 17),
             (Some(serde_json::json!("crawl_delay_over_interval")), 1),
             (Some(serde_json::json!("unparseable")), 1),
             (Some(serde_json::json!("not_answered")), 1),
@@ -1122,7 +1123,7 @@ fn an_attempts_instants_follow_one_another_from_the_runs_start() -> TestResult {
     let all = rows(temp.path(), "SELECT count(*) FROM attempts")?;
     assert_eq!(
         (out_of_order, all),
-        (Vec::<String>::new(), vec!["7".to_owned()])
+        (Vec::<String>::new(), vec!["17".to_owned()])
     );
     Ok(())
 }
@@ -1194,6 +1195,7 @@ fn a_dry_run_over_a_store_plans_the_trailing_three_days() -> TestResult {
             serde_json::json!({
                 "listings": ["2026/QTR4"],
                 "days": ["2026-11-11", "2026-11-10", "2026-11-09"],
+                "manifests": [],
             }),
             0
         )
@@ -1361,16 +1363,6 @@ fn a_budget_or_robots_stop_after_three_traffic_403s_ends_traffic_403() -> TestRe
     Ok(())
 }
 
-/// [`Stub::sec`] with each listed day's index naming 10 filings no other day names: the
-/// accessions' year digits replaced by the day of the month.
-fn distinct_filings() -> Stub {
-    LISTED.iter().fold(Stub::sec(), |stub, text| {
-        let body =
-            String::from_utf8_lossy(&index_of(text)).replace("-26-", &format!("-{}-", &text[8..]));
-        stub.replacing(&index_url(text), Reply::Status(OK, body.into_bytes()))
-    })
-}
-
 /// The weekdays from [`RUN`]'s own date on that a later listing names, oldest first.
 const FORWARD: [&str; 5] = [
     "2026-11-12",
@@ -1471,6 +1463,7 @@ fn forward_days_are_asked_past_the_filing_budget() -> TestResult {
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let checked = filingvault::ledger::check(&asked, "2026-12-01T00:00:00Z".parse()?)?;
     let first: Vec<&str> = FORWARD.into_iter().rev().collect();

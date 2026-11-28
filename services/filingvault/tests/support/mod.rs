@@ -1,5 +1,7 @@
 //! A stub `Exchange` that answers each url as a test sets it, a clock that moves one second per
-//! read, and SEC's daily-index bodies cut from a real one. No test here sends a request to SEC.
+//! read, and SEC's daily-index and manifest bodies cut from real ones. A manifest url no test
+//! set is answered with the real 10-K/A page of `filing-contract`'s fixtures under that url's
+//! accession and CIK. No test here sends a request to SEC.
 
 #![allow(dead_code)]
 
@@ -17,7 +19,7 @@ use news_provider::{
     BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
     SendPermit, TransportError, TransportKind, Unreserved,
 };
-use pit::ObservationTime;
+use pit::{MeasuredLag, ObservationTime};
 use rusqlite::Connection;
 use vault_core::sqlite::read_only;
 
@@ -46,6 +48,82 @@ pub const ANNUAL: [&str; 2] = ["10-K", "10-K/A"];
 /// The committed rules file's budget: no stub run lists as many filings.
 pub const FILING_BUDGET: u32 = 1_800;
 pub const OK: u16 = 200;
+/// The committed lag policy's one entry: `tests/collect.rs` holds the file equal to it.
+pub const LAG_SECONDS: i64 = 86_741;
+pub const LAG_PROBE: &str = "edgar_index_write_annual-20261125";
+/// A real manifest page, read by `include_str!` so a renamed fixture fails the build.
+pub const MANIFEST: &str =
+    include_str!("../../../../filing-contract/tests/fixtures/10-ka_fastly.html");
+const MANIFEST_ACCESSION: &str = "0001517413-26-000357";
+const MANIFEST_CIK: &str = "0001517413";
+const MANIFEST_SUFFIX: &str = "-index-headers.html";
+
+pub fn lag() -> MeasuredLag {
+    MeasuredLag {
+        probe_id: LAG_PROBE.to_owned(),
+        probes: 23,
+        leaks: 0,
+        seconds: LAG_SECONDS,
+    }
+}
+
+/// [`MANIFEST`] stating `accession` under the 10-digit `cik`.
+pub fn manifest_of(accession: &str, cik: &str) -> Vec<u8> {
+    MANIFEST
+        .replace(MANIFEST_ACCESSION, accession)
+        .replace(&format!("<CIK>{MANIFEST_CIK}"), &format!("<CIK>{cik:0>10}"))
+        .into_bytes()
+}
+
+/// The manifest url of a filing under `cik`.
+pub fn manifest_url(cik: &str, accession: &str) -> String {
+    sec_edgar::manifest_url(cik, accession).unwrap_or_default()
+}
+
+/// The (CIK, accession) of each annual row of [`INDEX`], in file order: 10 rows, 10 accessions.
+pub fn annual_filings() -> Vec<(String, String)> {
+    sec_edgar::index_rows(INDEX)
+        .unwrap_or_default()
+        .iter()
+        .filter(|row| ANNUAL.contains(&row.form.as_str()))
+        .filter_map(sec_edgar::filing_of)
+        .map(|filing| (filing.cik, filing.accession))
+        .collect()
+}
+
+/// [`Stub::sec`] with each listed day's index naming 10 filings no other day names: the
+/// accessions' year digits replaced by the day of the month.
+pub fn distinct_filings() -> Stub {
+    LISTED.iter().fold(Stub::sec(), |stub, text| {
+        stub.replacing(&index_url(text), Reply::Status(OK, distinct_index(text)))
+    })
+}
+
+/// [`index_of`] with its accessions' year digits replaced by `text`'s day of the month.
+pub fn distinct_index(text: &str) -> Vec<u8> {
+    String::from_utf8_lossy(&index_of(text))
+        .replace("-26-", &format!("-{}-", &text[8..]))
+        .into_bytes()
+}
+
+/// `stub` with every annual filing's manifest answering `reply`.
+pub fn manifests_answering(stub: Stub, reply: &Reply) -> Stub {
+    annual_filings()
+        .iter()
+        .fold(stub, |stub, (cik, accession)| {
+            stub.replacing(&manifest_url(cik, accession), reply.clone())
+        })
+}
+
+/// The (CIK, accession) a manifest url names.
+fn manifest_named(url: &str) -> Option<(String, String)> {
+    let mut parts = url.rsplit('/');
+    let page = parts.next()?;
+    let accession = page.strip_suffix(MANIFEST_SUFFIX)?;
+    let _folder = parts.next()?;
+    let cik = parts.next()?;
+    Some((cik.to_owned(), accession.to_owned()))
+}
 
 pub fn day(text: &str) -> NaiveDate {
     NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap_or_default()
@@ -111,6 +189,7 @@ pub fn rules(fill_days: u32) -> Rules {
         forms: ANNUAL.map(str::to_owned).to_vec(),
         fill_days,
         filing_budget: FILING_BUDGET,
+        version: canon::FileDigest::of(b"the test rules").hex().to_owned(),
     }
 }
 
@@ -126,6 +205,7 @@ pub fn ask(store: &Path) -> Ask {
     Ask {
         store: store.to_path_buf(),
         rules: rules(10),
+        lag: lag(),
         deadline: None,
         dry_run: false,
     }
@@ -245,13 +325,19 @@ impl Exchange for Stub {
         let failed = || TransportError::new(attempt.clone(), at, back, "stub".to_owned());
         let reply = {
             let mut replies = self.replies.borrow_mut();
-            replies.get_mut(&request.url).and_then(|queue| {
-                if queue.len() > 1 {
-                    Some(queue.remove(0))
-                } else {
-                    queue.first().cloned()
-                }
-            })
+            replies
+                .get_mut(&request.url)
+                .and_then(|queue| {
+                    if queue.len() > 1 {
+                        Some(queue.remove(0))
+                    } else {
+                        queue.first().cloned()
+                    }
+                })
+                .or_else(|| {
+                    manifest_named(&request.url)
+                        .map(|(cik, accession)| Reply::Status(OK, manifest_of(&accession, &cik)))
+                })
         };
         match reply {
             Some(Reply::Status(status, body)) => {

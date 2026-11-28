@@ -1,0 +1,13 @@
+{
+  "schema": "observation_lag_policy/1",
+  "lags": [
+    {
+      "source": "edgar_filings",
+      "provenance": "vendor_archive",
+      "probe_id": "edgar_index_write_annual-20261125",
+      "probes": 23,
+      "leaks": 0,
+      "seconds": 86741
+    }
+  ]
+}

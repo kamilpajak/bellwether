@@ -10,6 +10,7 @@ publish = false
 canon = { path = "../../canon" }
 chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive"] }
+filing-contract = { path = "../../filing-contract" }
 news-provider = { path = "../../news-provider" }
 pit = { path = "../../pit" }
 # As `newsvault` declares it: the system library, opened only through `vault-core` (row T1).

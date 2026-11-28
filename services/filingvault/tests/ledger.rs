@@ -18,6 +18,7 @@ fn checked(store: &Path, at: &str) -> Result<Checked, Box<dyn std::error::Error>
         store: store.to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     Ok(check(&asked, NOW.parse::<DateTime<Utc>>()?)?)
 }
@@ -206,6 +207,7 @@ fn ledger_check_without_a_store_exits_4_and_creates_nothing() -> TestResult {
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let code = check(&asked, NOW.parse()?).err().map(|why| why.code());
     assert_eq!(
@@ -410,6 +412,7 @@ fn ledger_check_refuses_an_at_after_now() -> TestResult {
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let code = check(&asked, NOW.parse()?)
         .err()
@@ -437,6 +440,7 @@ fn the_days_of_a_quarter_never_listed_are_unlisted() -> TestResult {
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let read = check(&asked, "2027-02-01T00:00:00Z".parse()?)?;
     assert_eq!(
@@ -610,6 +614,7 @@ fn a_quarter_ending_on_an_observed_holiday_leaves_no_day_unlisted() -> TestResul
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let read = check(&asked, "2029-01-01T00:00:00Z".parse()?)?;
     assert_eq!(
@@ -716,6 +721,7 @@ fn a_holiday_list_not_covering_a_forward_day_aborts_the_check() -> TestResult {
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: filingvault::holidays::read(&path)?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let code = check(&asked, NOW.parse()?)
         .err()
@@ -748,6 +754,7 @@ fn a_holiday_list_not_covering_an_owed_weekend_day_aborts_the_check() -> TestRes
         store: temp.path().to_path_buf(),
         rules: rules(10),
         holidays: filingvault::holidays::read(&path)?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
     };
     let code = check(&asked, "2029-01-01T00:00:00Z".parse()?)
         .err()
@@ -821,6 +828,124 @@ fn the_last_run_reports_its_budget_and_the_filings_it_left_planned() -> TestResu
         (
             serde_json::json!([FILING_BUDGET, null]),
             serde_json::json!([FILING_BUDGET, 10])
+        )
+    );
+    Ok(())
+}
+
+const FASTLY: &str = "0001517413-26-000357";
+
+fn checked_limit(
+    store: &Path,
+    at: &str,
+    limit: usize,
+) -> Result<Checked, Box<dyn std::error::Error>> {
+    let asked = Asked {
+        at: at.parse()?,
+        store: store.to_path_buf(),
+        rules: rules(10),
+        holidays: holidays()?,
+        limit,
+    };
+    Ok(check(&asked, NOW.parse::<DateTime<Utc>>()?)?)
+}
+
+/// Open filings as of `--at`, oldest index day first, then accession, each with its manifest's
+/// rows once a usable one closed by `--at`; a filing whose manifest closed `permanent_failure` by
+/// `--at` is not open; `--limit` cuts the list and not the count. Mutations 2026-11-28, each red
+/// here: a `permanent_failure` manifest read open; the `--at` bound dropped from that check; the
+/// list ordered newest first; `--limit` applied to the count.
+#[test]
+fn open_filings_are_listed_oldest_first_with_their_filers_and_a_closed_manifest_is_not_open(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let url = manifest_url("1517413", FASTLY);
+    run(
+        temp.path(),
+        &listing_of(&FIRST).replacing(&url, Reply::Transport),
+        RUN,
+    )??;
+    run(
+        temp.path(),
+        &listing_of(&FIRST).replacing(&url, Reply::Status(404, b"Not Found".to_vec())),
+        NEXT_RUN,
+    )??;
+    let open = |at: &str, limit: usize| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        Ok(checked_limit(temp.path(), at, limit)?.report["open_filings"].clone())
+    };
+    let between = open("2026-11-12T12:00:00Z", 50)?;
+    let after = open("2026-11-16T12:00:00Z", 2)?;
+    let fastly = between["filings"]
+        .as_array()
+        .and_then(|filings| filings.iter().find(|filing| filing["accession"] == FASTLY))
+        .cloned()
+        .unwrap_or_default();
+    let first = &after["filings"][0];
+    let filers = &first["manifest"]["filers"];
+    assert_eq!(
+        (
+            (between["count"].clone(), fastly["manifest"].clone()),
+            (
+                after["count"].clone(),
+                after["filings"].as_array().map(Vec::len)
+            ),
+            (
+                first["index_day"].clone(),
+                first["accession"].clone(),
+                first["lowest_cik"].clone(),
+                first["manifest"]["form"].clone(),
+                first["manifest"]["provenance"].clone(),
+                filers.as_array().map(Vec::len),
+                first["manifest"]["documents"][0]["sequence"].clone(),
+            ),
+        ),
+        (
+            (serde_json::json!(10), serde_json::Value::Null),
+            (serde_json::json!(9), Some(2)),
+            (
+                serde_json::json!("2026-11-05"),
+                serde_json::json!("0000004127-26-000055"),
+                serde_json::json!("4127"),
+                serde_json::json!("10-K/A"),
+                serde_json::json!("vendor_archive"),
+                Some(1),
+                serde_json::json!(1),
+            ),
+        )
+    );
+    Ok(())
+}
+
+/// The last run's manifest counts and the versions its manifests were read under, as of `--at`
+/// (owner decision 2026-11-28, step 11's plan Q4). Mutations 2026-11-28, each red here: `closed`
+/// counting every run's failures; `rules_versions` read over every run.
+#[test]
+fn the_last_run_reports_its_closed_and_left_open_and_its_versions() -> TestResult {
+    let temp = TempDir::new()?;
+    let url = manifest_url("1517413", FASTLY);
+    run(
+        temp.path(),
+        &listing_of(&FIRST).replacing(&url, Reply::Status(404, b"Not Found".to_vec())),
+        RUN,
+    )??;
+    run(temp.path(), &listing_of(&FIRST), NEXT_RUN)??;
+    let last = |at: &str| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let last = checked(temp.path(), at)?.report["last_run"].clone();
+        Ok(serde_json::json!([
+            last["closed"],
+            last["left_open"],
+            last["rules_versions"],
+            last["manifest_versions"]
+        ]))
+    };
+    let version = filing_contract::manifest_version()
+        .map(|version| version.hex().to_owned())
+        .unwrap_or_default();
+    assert_eq!(
+        (last("2026-11-12T12:00:00Z")?, last("2026-11-16T12:00:00Z")?),
+        (
+            serde_json::json!([1, 0, [support::rules(10).version], [version]]),
+            serde_json::json!([0, 0, [], []])
         )
     );
     Ok(())

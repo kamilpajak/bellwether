@@ -1,6 +1,6 @@
 //! The context's rules file: the forms an index day is read for (architecture.md section 12.3),
-//! how far back the first runs fill and how many filings a run plans (section 12.2). Not hashed:
-//! `rules_version` arrives with its first reader, the manifest level (section 12.8, step 11b).
+//! how far back the first runs fill and how many filings a run plans (section 12.2). Its sha256 is
+//! `attempts.rules_version` on every manifest attempt (section 12.8, step 11b).
 
 use std::path::Path;
 
@@ -20,6 +20,8 @@ pub struct Rules {
     /// No older day, before the first collect run's UTC date, is asked once this many filings are
     /// open; the trailing and forward days are asked whatever the count.
     pub filing_budget: u32,
+    /// sha256 of the file's bytes as read.
+    pub version: String,
 }
 
 /// An absent file is `input_absent`; anything this reader cannot take whole is
@@ -75,5 +77,6 @@ pub fn read(path: &Path) -> Result<Rules, FilingsError> {
         forms,
         fill_days,
         filing_budget,
+        version: canon::FileDigest::of(&text).hex().to_owned(),
     })
 }

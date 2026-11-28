@@ -779,6 +779,7 @@ dependencies = [
  "canon",
  "chrono",
  "clap",
+ "filing-contract",
  "news-provider",
  "pit",
  "rusqlite",
