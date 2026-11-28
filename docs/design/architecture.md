@@ -6774,7 +6774,50 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | probe 1: SIC absent from the submissions JSON | 7 of 50 | field empty |
 | probe 1: primary-document transfer | median 1.29 s, 43 documents, from a laptop | per request |
 
-- Not measured by either probe: an amendment; a combined filing (each of the 43 manifests names one company); a filer with no listed security; compression of manifests, exhibits and index files; any transfer time from the VPS.
+- Not measured by either probe: an amendment; a combined filing (each of the 43 manifests names one company; the manifest probe below asks one); a filer with no listed security; compression of manifests, exhibits and index files; any transfer time from the VPS.
+- The manifest probe: the page's format, which no committed byte records (§12.3 level 2), so `filing-contract::manifest` (step 11b) is written from real pages. Standing owner permission for registered probes, 2026-11-28. Registered 2026-11-28, before any request:
+
+  | registered 2026-11-28, before the run | value |
+  |---|---|
+  | sample source | committed data only: `providers/edgar-press/tests/fixtures/form.20261110.real.idx`, the one committed real form index (502 lines, an excerpt of the day's 5,429 rows, commit `9b15b29`). The other committed `form.*.idx` files are hand-written |
+  | sample rule | 10-K: the first 4 of its 7 rows, in the index's own order. 10-K/A: the first 2 of its 3. Combined filing: of the 6 accessions the index lists under two or more CIKs (5 `8-K`, 1 `10-Q`), the one whose form carries a period of report, the `10-Q`; the first in index order had there been more. Nothing is selected on a former name: the index carries none |
+  | absent from the committed data, so not asked | 20-F and 40-F (0 rows each); an annual combined filing (0) |
+  | requests | 9: robots.txt of `www.sec.gov` once, then the 8 GETs of the next table in its order; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | folder hypothesis under test | `/Archives/edgar/data/<lowest listed CIK, no leading zeros>/<accession without dashes>/<accession>-index-headers.html` |
+  | request head | `news_provider::wire`'s, as `filingvault` sends it: `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), no other header (`discover.rs` adds none). Refused before any request unless `sec_edgar::contact_is_addressed` holds. The value is neither recorded nor printed |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it, as `wire.rs` does (`GZIP`); every stop below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing `/Archives/edgar/data/` to `*`; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded` (SEC's traffic pages), whatever its status. Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; the raw body bytes; the decoded body bytes. Kept outside the tree, as the QS-3 run's |
+
+  | # | path | row | why |
+  |---|---|---|---|
+  | 1 | `/robots.txt` | none | the robots check, as the QS-3 run's |
+  | 2 | `/Archives/edgar/data/1889106/000149315226050839/0001493152-26-050839-index-headers.html` | 10-K, ALPHATIME ACQUISITION CORP | 10-K rule, row 1 of 7 |
+  | 3 | `/Archives/edgar/data/1829311/000162828026072846/0001628280-26-072846-index-headers.html` | 10-K, BITMINE IMMERSION TECHNOLOGIES, INC. | 10-K rule, row 2 of 7 |
+  | 4 | `/Archives/edgar/data/1734713/000119312526455474/0001193125-26-455474-index-headers.html` | 10-K, BrightView Holdings, Inc. | 10-K rule, row 3 of 7 |
+  | 5 | `/Archives/edgar/data/1995920/000199592026000017/0001995920-26-000017-index-headers.html` | 10-K, E-Smart Corp. | 10-K rule, row 4 of 7 |
+  | 6 | `/Archives/edgar/data/1517413/000151741326000357/0001517413-26-000357-index-headers.html` | 10-K/A, Fastly, Inc. | 10-K/A rule, row 1 of 3 |
+  | 7 | `/Archives/edgar/data/883107/000199937126025091/0001999371-26-025091-index-headers.html` | 10-K/A, SOLESENCE, INC. | 10-K/A rule, row 2 of 3 |
+  | 8 | `/Archives/edgar/data/2030772/000203077226000037/0002030772-26-000037-index-headers.html` | 10-Q, listed under CIK 2030772 and 2050229 | combined rule, under the lowest CIK |
+  | 9 | `/Archives/edgar/data/2050229/000203077226000037/0002030772-26-000037-index-headers.html` | the same accession | the same page under the other CIK: tests "under the lowest CIK" |
+
+  | # | registered question | how it is read |
+  |---|---|---|
+  | Q1 | the header block's field labels and HTML shape | per page: each label as the page spells it, and the element holding it (`<pre>`, a table, escaped SGML or other), for the acceptance datetime, form, period, filed date and, per filer block, company name, CIK, SIC, state of incorporation, business-address state, and former names with their dates |
+  | Q2 | the document list's shape | per page: whether each entry carries sequence, type, file name, description and size; how an entry is delimited; the entry count; the entry whose type equals the form |
+  | Q3 | whether the folder form works | per request 2 to 8: 200 with a decoded body holding its accession reads "works"; any other answer reads "does not", with its status |
+  | Q4 | a combined filing | request 8: the number of filer blocks and whether each filer is its own block. Request 9: its status, and whether its decoded body equals request 8's (sha256) |
+  | Q5 | the page's accession against the index row's | per page answering 200: the accession the page states equals the row's, character for character |
+
+  - Decision use: Q1 to Q5 become the parser's spec and fixtures for step 11b; committing any page under `tests/fixtures/` is that PR's change. Q3 "does not" for any request: the manifest url builder is not written from this folder form. Nothing is decided about a threshold.
+  - Known before registering: probe 2 (above) had this page answer 200 in 43 of 43 and found the fields counted in the table; its urls, labels and bodies are not in the tree.
+  - Not shown by it:
+    - A 20-F, a 40-F or an annual combined filing: none is in the committed data. The combined filing is a 10-Q.
+    - Request 8's accession prefix is its lowest CIK (2030772), so "the lowest CIK" and "the accession's filer prefix" are one folder there; request 9 still tells "only the lowest" from "any listed CIK".
+    - Combined-ness of the 10-K and 10-K/A rows is read from the excerpt only; that it holds every such row of the day is not checked. A second filer would show on the page as a second filer block.
+    - A former name: not selected on, so whether one appears is chance.
+    - One day, one moment, one source address: the machine it runs from.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
