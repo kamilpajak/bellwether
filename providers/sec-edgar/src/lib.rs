@@ -220,11 +220,32 @@ pub fn archive_url(path: &str) -> String {
 /// accession `##########-##-######`.
 #[must_use]
 pub fn manifest_url(cik: &str, accession: &str) -> Option<String> {
+    accession_folder(cik, accession).map(|folder| format!("{folder}{accession}{MANIFEST_SUFFIX}"))
+}
+
+/// A file of a filing: [`manifest_url`]'s folder with `file` in place of the page's name, as 7
+/// of 7 primary documents answered 200 (the document probe, 2026-11-28, architecture.md section
+/// 12.10). `None` unless [`manifest_url`]'s conditions hold and `file` is [`addressable`].
+#[must_use]
+pub fn document_url(cik: &str, accession: &str, file: &str) -> Option<String> {
+    let folder = accession_folder(cik, accession)?;
+    addressable(file).then(|| format!("{folder}{file}"))
+}
+
+/// Whether a url carries `file` as it is spelled: one path segment of `A-Z a-z 0-9 . _ -`, not
+/// dots alone. 188 of 188 distinct names on the committed manifest pages are (2026-11-28).
+#[must_use]
+pub fn addressable(file: &str) -> bool {
+    let named = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-');
+    file.bytes().all(named) && file.bytes().any(|byte| byte != b'.')
+}
+
+fn accession_folder(cik: &str, accession: &str) -> Option<String> {
     let folder = cik.trim_start_matches('0');
     let digits = !cik.is_empty() && cik.bytes().all(|byte| byte.is_ascii_digit());
     (digits && !folder.is_empty() && accession_shaped(accession)).then(|| {
         format!(
-            "https://{HOST}{ARCHIVES}edgar/data/{folder}/{}/{accession}{MANIFEST_SUFFIX}",
+            "https://{HOST}{ARCHIVES}edgar/data/{folder}/{}/",
             accession.replace('-', "")
         )
     })
@@ -557,6 +578,44 @@ mod tests {
         assert_eq!(
             urls[0].as_deref(),
             Some("https://www.sec.gov/Archives/edgar/data/1517413/000151741326000357/0001517413-26-000357-index-headers.html")
+        );
+    }
+
+    /// A file is asked in its manifest's folder by its name as spelled. Mutations 2026-11-28,
+    /// each red here: the dashes kept; the zeros kept; `?`, `#` and `%` admitted.
+    #[test]
+    fn the_document_url_is_the_file_in_the_accession_folder_and_refuses_an_unaddressable_name() {
+        let folder = "https://www.sec.gov/Archives/edgar/data";
+        let urls = [
+            document_url("0001517413", "0001517413-26-000357", "fsly-20251231.htm"),
+            document_url(
+                "883107",
+                "0001999371-26-025091",
+                "solesence-10ka_123124.htm",
+            ),
+            document_url("1517413", "0001517413-26-000357", "a.htm?b"),
+            document_url("1517413", "0001517413-26-000357", "a#b.htm"),
+            document_url("1517413", "0001517413-26-000357", "a%2Fb.htm"),
+            document_url("1517413", "0001517413-26-000357", ".."),
+            document_url("1517413", "0001517413-26-000357", ""),
+            document_url("1517413", "0001517413-26-357", "fsly-20251231.htm"),
+        ];
+        assert_eq!(
+            urls,
+            [
+                Some(format!(
+                    "{folder}/1517413/000151741326000357/fsly-20251231.htm"
+                )),
+                Some(format!(
+                    "{folder}/883107/000199937126025091/solesence-10ka_123124.htm"
+                )),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ]
         );
     }
 
