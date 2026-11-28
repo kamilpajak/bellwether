@@ -526,3 +526,54 @@ fn a_run_reports_its_documents_closed_and_left_open() -> TestResult {
     );
     Ok(())
 }
+
+/// One traffic 403 on a document is transient: the row and its filing stay open.
+#[test]
+fn a_traffic_403_document_leaves_its_filing_open() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = one_day().replacing(&fastly_document(), Reply::Status(403, TRAFFIC_403.to_vec()));
+    drop(run(temp.path(), &stub, RUN)?);
+    assert_eq!(
+        fastly_close(temp.path())?,
+        vec!["0|0|null|transient_failure".to_owned()]
+    );
+    Ok(())
+}
+
+/// A filing an earlier run held counts against the budget for its document: at budget 21, the
+/// 50 held filings ask the 30 exempt days' documents and hold back the 20 older ones.
+#[test]
+fn held_filings_count_against_the_budget() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut asked = support::ask(temp.path());
+    asked.rules.filing_budget = 50;
+    run_ask(&asked, &distinct_filings().documents_failing(), RUN)??;
+    asked.rules.filing_budget = 21;
+    let next = distinct_filings();
+    let report = run_ask(&asked, &next, NEXT_RUN)??;
+    assert_eq!(
+        (
+            asked_documents(&next).len(),
+            report.value["filings"]["asked"].clone()
+        ),
+        (30, serde_json::json!(30))
+    );
+    Ok(())
+}
+
+/// The dry run plans what the run asks: at budget 21, 30 of 50 held filings' documents.
+#[test]
+fn a_dry_run_counts_held_filings_against_the_budget() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut asked = support::ask(temp.path());
+    asked.rules.filing_budget = 50;
+    run_ask(&asked, &distinct_filings().documents_failing(), RUN)??;
+    asked.rules.filing_budget = 21;
+    asked.dry_run = true;
+    let report = run_ask(&asked, &Stub::default(), NEXT_RUN)??.value;
+    assert_eq!(
+        report["planned"]["documents"].as_array().map(Vec::len),
+        Some(30)
+    );
+    Ok(())
+}

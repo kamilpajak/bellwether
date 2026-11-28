@@ -598,6 +598,8 @@ mod tests {
             document_url("1517413", "0001517413-26-000357", "a%2Fb.htm"),
             document_url("1517413", "0001517413-26-000357", ".."),
             document_url("1517413", "0001517413-26-000357", ""),
+            document_url("1517413", "0001517413-26-000357", "a/b.htm"),
+            document_url("1517413", "0001517413-26-000357", "../x.htm"),
             document_url("1517413", "0001517413-26-357", "fsly-20251231.htm"),
         ];
         assert_eq!(
@@ -609,6 +611,8 @@ mod tests {
                 Some(format!(
                     "{folder}/883107/000199937126025091/solesence-10ka_123124.htm"
                 )),
+                None,
+                None,
                 None,
                 None,
                 None,

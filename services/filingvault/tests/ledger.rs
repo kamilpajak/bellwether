@@ -1351,3 +1351,158 @@ fn each_open_filing_states_its_documents_last_attempt_or_none() -> TestResult {
     );
     Ok(())
 }
+
+/// Fastly's first attempt of `kind` whose verdict is `verdict`: its `requested_at`.
+fn requested_at(
+    store: &Path,
+    kind: &str,
+    verdict: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let found = rows(
+        store,
+        &format!(
+            "SELECT requested_at FROM attempts WHERE kind = '{kind}' AND verdict = '{verdict}'
+                AND target LIKE '{FASTLY}%'
+              ORDER BY seq LIMIT 1"
+        ),
+    )?;
+    Ok(found.into_iter().next().unwrap_or_default())
+}
+
+/// As of the instant the closing document was requested, its answer not yet read, the day is
+/// open: a close is dated by its observation, `closed_at`.
+#[test]
+fn as_of_the_closing_documents_request_its_day_is_open() -> TestResult {
+    let temp = TempDir::new()?;
+    let one = |reply: Reply| listing_of(&["2026-11-10"]).replacing(&fastly_document(), reply);
+    run(temp.path(), &one(Reply::Transport), RUN)??;
+    run(
+        temp.path(),
+        &one(Reply::Status(OK, DOCUMENT.to_vec())),
+        NEXT_RUN,
+    )??;
+    let at = requested_at(temp.path(), "document", "usable")?;
+    let read = checked(temp.path(), &at)?;
+    assert_eq!(
+        day_close(&read, "2026-11-10"),
+        serde_json::json!([false, 1, 0, 1])
+    );
+    Ok(())
+}
+
+/// As of the instant a manifest's 404 was requested, its answer not yet read, its filing and its
+/// day are open.
+#[test]
+fn as_of_a_manifests_request_its_404_has_not_closed_the_day() -> TestResult {
+    let temp = TempDir::new()?;
+    let one = |reply: Reply| {
+        listing_of(&["2026-11-10"]).replacing(&manifest_url("1517413", FASTLY), reply)
+    };
+    run(temp.path(), &one(Reply::Transport), RUN)??;
+    run(
+        temp.path(),
+        &one(Reply::Status(404, b"Not Found".to_vec())),
+        NEXT_RUN,
+    )??;
+    let at = requested_at(temp.path(), "manifest", "permanent_failure")?;
+    let read = checked(temp.path(), &at)?;
+    assert_eq!(
+        day_close(&read, "2026-11-10"),
+        serde_json::json!([false, 1, 0, 1])
+    );
+    Ok(())
+}
+
+/// A listed day no attempt read is not complete, though it holds no open filing.
+#[test]
+fn an_unasked_day_is_not_complete() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = listing_of(&LISTED).past_deadline(&index_url("2026-11-11"));
+    drop(run(temp.path(), &stub, RUN)?);
+    let read = checked(temp.path(), "2026-11-12T12:00:00Z")?;
+    let day = per_day(&read, "2026-11-11");
+    assert_eq!(
+        (
+            day["state"].clone(),
+            day["open_filings"].clone(),
+            day["complete"].clone()
+        ),
+        (
+            serde_json::json!("unasked"),
+            serde_json::json!(0),
+            serde_json::json!(false)
+        )
+    );
+    Ok(())
+}
+
+/// A day rewritten since it was read and not read again is not complete, though none of its
+/// filings is open (Q6 of step 12's plan).
+#[test]
+fn a_rewritten_day_is_not_complete() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&FIRST), RUN)??;
+    let named: Vec<&str> = FIRST.iter().copied().chain(["2026-11-12"]).collect();
+    let dated = listing_of(&named).replacing(
+        &index_url("2026-11-12"),
+        Reply::Dated(OK, index_of("2026-11-12"), "Fri, 13 Nov 2026 03:00:00 GMT"),
+    );
+    run(temp.path(), &dated, NEXT_RUN)??;
+    let later = [&LATER[..], &["2026-11-17", "2026-11-18"]].concat();
+    let written: Vec<(&str, String)> = later
+        .iter()
+        .map(|text| match *text {
+            "2026-11-12" => (*text, "11/18/2026 09:00:00 PM".to_owned()),
+            _ => (
+                *text,
+                format!("{}/{}/2026 10:00:00 PM", &text[5..7], &text[8..]),
+            ),
+        })
+        .collect();
+    let failing = listing_of(&later)
+        .replacing(
+            &listing_url(LISTED[0]),
+            Reply::Status(OK, listing_written(&written)),
+        )
+        .replacing(&index_url("2026-11-12"), Reply::Transport);
+    drop(run(temp.path(), &failing, "2026-11-19T06:10:00Z")?);
+    let read = checked(temp.path(), "2026-11-19T12:00:00Z")?;
+    let day = per_day(&read, "2026-11-12");
+    assert_eq!(
+        (
+            day["rewritten"].clone(),
+            day["open_filings"].clone(),
+            day["complete"].clone()
+        ),
+        (
+            serde_json::json!(true),
+            serde_json::json!(0),
+            serde_json::json!(false)
+        )
+    );
+    Ok(())
+}
+
+/// Each open filing's document `last_attempt` is the newest closed by `--at`: a transport error
+/// in one run, then a 503 in the next, reads the 503.
+#[test]
+fn an_open_documents_last_attempt_is_its_newest() -> TestResult {
+    let temp = TempDir::new()?;
+    let one = |reply: Reply| listing_of(&["2026-11-10"]).replacing(&fastly_document(), reply);
+    run(temp.path(), &one(Reply::Transport), RUN)??;
+    run(
+        temp.path(),
+        &one(Reply::Status(503, b"Service Unavailable".to_vec())),
+        NEXT_RUN,
+    )??;
+    let read = checked(temp.path(), "2026-11-14T12:00:00Z")?;
+    let attempt = &open_entry(&read.report, FASTLY)["manifest"]["documents"][0]["last_attempt"];
+    assert_eq!(
+        (attempt["status"].clone(), attempt["verdict"].clone()),
+        (
+            serde_json::json!(503),
+            serde_json::json!("transient_failure")
+        )
+    );
+    Ok(())
+}

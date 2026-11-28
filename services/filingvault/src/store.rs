@@ -1433,4 +1433,49 @@ mod tests {
         );
         Ok(())
     }
+    /// A document's close is written once: a second close of a closed row fails and keeps the
+    /// first `seq`, and a filing already closed keeps its `closed_seq` when another row closes.
+    #[test]
+    fn a_documents_close_is_written_once() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        writer.start_run(DateTime::UNIX_EPOCH, 0)?;
+        writer.db().execute_batch(
+            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at,
+                                   rules_version)
+             VALUES ('m', 'filings-test', 'manifest', 'a', 'u', 1, 't', 'r');
+             INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at)
+             VALUES ('d1', 'filings-test', 'document', 'a/f', 'u', 1, 't'),
+                    ('d2', 'filings-test', 'document', 'a/f', 'u', 1, 't'),
+                    ('d3', 'filings-test', 'document', 'a/g', 'u', 1, 't');
+             INSERT INTO filings (accession, form, filed_day, valid_at, valid_day, valid_tz,
+                                  observed_at, provenance, lowest_cik, manifest_seq,
+                                  manifest_version)
+             SELECT 'a', '10-K', '2026-11-10', 't', NULL, NULL, 't', 'vendor_archive', '1', seq,
+                    'v' FROM attempts WHERE attempt_id = 'm';
+             INSERT INTO documents (accession, file, type, sequence) VALUES ('a', 'f', '10-K', 1);",
+        )?;
+        let document = |file: &str| DocumentToAsk {
+            accession: "a".to_owned(),
+            file: file.to_owned(),
+            lowest_cik: "1".to_owned(),
+        };
+        let transaction = writer.db.transaction()?;
+        close_document(&transaction, &AttemptId::recorded("d1"), &document("f"))?;
+        let again = close_document(&transaction, &AttemptId::recorded("d2"), &document("f"));
+        transaction.execute(
+            "INSERT INTO documents (accession, file, type, sequence) VALUES ('a', 'g', 'EX-1', 2)",
+            [],
+        )?;
+        close_document(&transaction, &AttemptId::recorded("d3"), &document("g"))?;
+        let first: (bool, bool) = transaction.query_row(
+            "SELECT (SELECT seq FROM documents WHERE file = 'f') = a.seq,
+                    (SELECT closed_seq FROM filings) = a.seq
+               FROM attempts a WHERE a.attempt_id = 'd1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!((again.is_err(), first), (true, (true, true)));
+        Ok(())
+    }
 }
