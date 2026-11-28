@@ -41,6 +41,8 @@ fn resolved(store: &Path, root: &Path) -> Result<PaceRoot, Box<dyn std::error::E
         &root.display().to_string(),
         "--rules",
         "rules.json",
+        "--lag-policy",
+        "lag.json",
     ])?;
     let Command::Filings {
         action: FilingsAction::Collect(args),
@@ -85,6 +87,7 @@ fn a_filings_request_and_a_roster_request_reserve_in_one_per_host_file() -> Test
         url: ROSTER_URL.to_owned(),
         forms: None,
         body_limit: 1,
+        rules_version: None,
     };
     let second = roster.reserve(
         &request(&roster_ask, Provenance::LiveIngest),

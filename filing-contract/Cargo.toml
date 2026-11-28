@@ -1,0 +1,14 @@
+[package]
+name = "filing-contract"
+version = "0.1.0"
+edition = "2021"
+description = "Pure functions over a filing's stored bytes: the manifest page read into header fields, filers and the typed document list."
+publish = false
+
+# `canon` alone (architecture.md section 12.1): no clock, socket, store or parsing dependency, so a
+# bump in Cargo.lock cannot move what a stored page reads as. Section 8 row FV1 holds the list.
+[dependencies]
+canon = { path = "../canon" }
+
+[lints]
+workspace = true

@@ -15,6 +15,7 @@
 [workspace]
 members = [
     "canon",
+    "filing-contract",
     "news-provider",
     "panel-contract",
     "pit",

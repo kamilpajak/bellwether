@@ -13,7 +13,7 @@ const ATTRIBUTES: &str = ".gitattributes";
 const BUILD_DIRECTORY: &str = "target";
 
 /// Each path and the digest it feeds, for the failure message. A listed path must exist.
-pub const HASHED_INPUTS: [(&str, &str); 5] = [
+pub const HASHED_INPUTS: [(&str, &str); 8] = [
     (
         "providers/open-web-feed/src",
         "open-web-feed `extract_version`, through `include_str!` in `version.rs`",
@@ -33,6 +33,18 @@ pub const HASHED_INPUTS: [(&str, &str); 5] = [
     (
         "news-provider/policy/observation-lag.json",
         "`LagPolicy` version",
+    ),
+    (
+        "filing-contract/src/manifest",
+        "filing-contract `manifest_version`, through `include_str!` in `version.rs`",
+    ),
+    (
+        "services/filingvault/rules/filingvault.rules.json",
+        "filingvault `attempts.rules_version`",
+    ),
+    (
+        "services/filingvault/policy/observation-lag.json",
+        "the filings `LagPolicy` version",
     ),
 ];
 

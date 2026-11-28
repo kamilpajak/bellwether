@@ -340,6 +340,50 @@ pub fn store_free_failure(root_manifest: &Path) -> Option<String> {
     }
 }
 
+/// The contract crate over a filing's stored bytes, and every crate it may declare (section 12.1:
+/// no clock, socket, store or parsing dependency). A name added here is an edit to row FV1.
+pub const FILING_CONTRACT: &str = "filing-contract";
+pub const CONTRACT_DEPENDENCIES: [&str; 1] = ["canon"];
+
+/// Row FV1's `filing-contract` clause: `None` when [`FILING_CONTRACT`] is a member whose declared
+/// dependencies, of every kind, are exactly [`CONTRACT_DEPENDENCIES`], each a member. A crate absent
+/// from the member set, or a listed name that is no member, is a failure, never a pass.
+pub fn filing_contract_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let edges = member_edges(root_manifest)?;
+        let declared = edges
+            .get(FILING_CONTRACT)
+            .ok_or_else(|| format!("no workspace member is named `{FILING_CONTRACT}`"))?;
+        let mut problems = Vec::new();
+        for (name, _) in declared {
+            if !CONTRACT_DEPENDENCIES.contains(&name.as_str()) {
+                problems.push(format!("    * {FILING_CONTRACT} depends on `{name}`"));
+            }
+        }
+        for listed in CONTRACT_DEPENDENCIES {
+            if !edges.contains_key(listed) {
+                problems.push(format!("    * `{listed}` is listed and is no member"));
+            } else if !declared.iter().any(|(name, _)| name == listed) {
+                problems.push(format!(
+                    "    * {FILING_CONTRACT} does not depend on `{listed}`"
+                ));
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_FV1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "The filing contract declares other crates than its list ({ROW_FV1}):\n\n{}\n\nIt \
+             reads stored bytes with no clock, socket, store or parsing dependency, so a bump in \
+             Cargo.lock cannot move what a stored page reads as.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
 /// The seam's feature that refuses every host but the loopback before the socket (row N1).
 pub const LOOPBACK_ONLY: &str = "loopback-only";
 const SEAM_CRATE: &str = "news-provider";
@@ -554,6 +598,47 @@ mod tests {
     #[test]
     fn the_filings_context_and_the_news_context_reach_each_other_through_no_member() {
         assert_eq!(context_isolation_failure(&root_manifest()), None);
+    }
+
+    /// Row FV1's `filing-contract` clause over this workspace. Mutations 2026-11-28, each red
+    /// here: listed in architecture.md section 8 row FV1.
+    #[test]
+    fn the_filing_contract_depends_on_canon_and_on_a_committed_list_of_crates() {
+        assert_eq!(filing_contract_failure(&root_manifest()), None);
+    }
+
+    /// The clause on trees of its own: a parsing crate declared for tests, the listed crate not
+    /// declared, and a contract that is no member are each named.
+    #[test]
+    fn a_contract_dependency_off_the_list_or_a_missing_contract_is_named() {
+        const TWO: &str =
+            "[workspace]\nmembers = [\"filing-contract\", \"canon\"]\nresolver = \"2\"\n";
+        let extra = Tree::new(TWO)
+            .crate_at(
+                "filing-contract",
+                &manifest(
+                    "filing-contract",
+                    "\n[dependencies]\ncanon = { path = \"../canon\" }\n\n[dev-dependencies]\nscraper = \"0.29.0\"\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("canon", &manifest("canon", INHERITS));
+        let bare = Tree::new(TWO)
+            .crate_at("filing-contract", &manifest("filing-contract", INHERITS))
+            .crate_at("canon", &manifest("canon", INHERITS));
+        let absent = Tree::new(TWO_MEMBERS)
+            .crate_at("gate", &manifest("gate", INHERITS))
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
+        let [extra, bare, absent] = [extra, bare, absent]
+            .map(|tree| filing_contract_failure(&tree.root_manifest()).unwrap_or_default());
+        assert_eq!(
+            (
+                extra.contains("filing-contract depends on `scraper`"),
+                bare.contains("filing-contract does not depend on `canon`"),
+                absent.contains("no workspace member is named `filing-contract`"),
+            ),
+            (true, true, true),
+            "{extra}\n{bare}\n{absent}"
+        );
     }
 
     /// The walk's control, on a tree of its own: a sibling reached through a third member is

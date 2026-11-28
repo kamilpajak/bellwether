@@ -1,5 +1,5 @@
-//! `filingvault ledger check --at`: which index days were asked, as of an instant (architecture.md
-//! section 12.2, "What complete means"). Read-only and lease-free. Exit 1 is "the answer is no":
+//! `filingvault ledger check --at`: which index days were asked and which filings are open, as of
+//! an instant (architecture.md section 12.2, "What complete means"). Read-only and lease-free. Exit 1 is "the answer is no":
 //! a forward day is not asked, not yet listed, or rewritten since it was read; no collect run had
 //! started by `--at`; or no usable listing was held by it.
 
@@ -31,6 +31,8 @@ pub struct Asked {
     pub rules: Rules,
     /// The weekdays SEC writes no index on; a forward day outside its years is an error.
     pub holidays: Holidays,
+    /// How many open filings the report lists; `open_filings.count` counts them all.
+    pub limit: usize,
 }
 
 #[derive(Debug)]
@@ -173,6 +175,18 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let last_run = store::last_run(&db, &until)?;
+    let open = store::open_filings_at(&db, &until)?;
+    let mut listed_open = Vec::with_capacity(open.len().min(asked.limit));
+    for filing in open.iter().take(asked.limit) {
+        listed_open.push(json!({
+            "accession": filing.accession,
+            "index_day": filing.index_day,
+            "form": filing.form,
+            "lowest_cik": filing.lowest_cik,
+            "manifest_attempt": store::last_manifest_attempt(&db, &filing.accession, &until)?,
+            "manifest": store::filed_at(&db, &filing.accession, &until)?,
+        }));
+    }
     let exit = if forward_from.is_none()
         || usable_listings == 0
         || forward_unasked > 0
@@ -199,6 +213,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "blob_raw_bytes": raw.unwrap_or(0),
         "blob_stored_bytes": stored.unwrap_or(0),
         "last_run": last_run,
+        "open_filings": {"count": open.len(), "limit": asked.limit, "filings": listed_open},
         "exit": exit,
     });
     Ok(Checked { report, exit })

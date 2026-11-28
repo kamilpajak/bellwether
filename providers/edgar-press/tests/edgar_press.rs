@@ -1343,3 +1343,22 @@ fn the_provider_holds_no_sink() {
         assert!(!source.contains(forbidden), "{forbidden}");
     }
 }
+
+/// The rules file's `acceptance` is `sec-edgar`'s constant, which `filingvault` reads a manifest's
+/// acceptance by (architecture.md section 12.3). The field leaves the file at its next version.
+/// Mutation 2026-11-28, `ACCEPTANCE_FORMAT` changed to `%Y%m%d%H%M`: red here.
+#[test]
+fn the_rules_files_acceptance_format_is_sec_edgars_constant() {
+    let read: serde_json::Value =
+        serde_json::from_str(include_str!("../rules/edgar-press.rules.json")).unwrap_or_default();
+    assert_eq!(
+        (
+            read["acceptance"]["format"].as_str(),
+            read["acceptance"]["tz"].as_str()
+        ),
+        (
+            Some(sec_edgar::ACCEPTANCE_FORMAT),
+            Some(sec_edgar::ACCEPTANCE_ZONE)
+        )
+    );
+}

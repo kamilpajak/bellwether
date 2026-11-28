@@ -14,13 +14,15 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
-use crate::{holidays, rules};
+use crate::{holidays, lag, rules};
 
 pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
 /// The contact every SEC request carries: the feed's, which the roster reads too (section 12.2).
 /// Unguarded: nothing ties these names to `newsvault`'s copies (section 12.6).
 pub const CONTACT_VARIABLE: &str = "BELLWETHER_FEED_CONTACT";
 pub const CONTACT_FILE_VARIABLE: &str = "BELLWETHER_FEED_CONTACT_FILE";
+/// `ledger check --limit`: open filings listed by default (CLAUDE.md, small default limits).
+pub const DEFAULT_LIMIT: usize = 50;
 /// Section 5.1's iff rule: stdout carries the result for these exits only.
 pub const STDOUT_EXITS: [u8; 3] = [0, 1, 8];
 
@@ -55,13 +57,13 @@ pub enum Command {
 
 #[derive(Subcommand, Debug)]
 pub enum FilingsAction {
-    /// One ledgered run: robots.txt, the quarter listings and the daily form indexes.
+    /// One ledgered run: robots.txt, the quarter listings, the daily form indexes and each filing's manifest.
     Collect(CollectArgs),
 }
 
 #[derive(Subcommand, Debug)]
 pub enum LedgerAction {
-    /// Which listed index days were asked, as of --at.
+    /// Which listed index days were asked and which filings are open, as of --at.
     Check(CheckArgs),
 }
 
@@ -75,6 +77,9 @@ pub struct CollectArgs {
     /// The rules file: the form list and the fill window.
     #[arg(long)]
     pub rules: PathBuf,
+    /// The observation-lag policy: its edgar_filings vendor_archive entry dates every filing.
+    #[arg(long)]
+    pub lag_policy: PathBuf,
     /// No request is reserved after this RFC 3339 instant; without it, no deadline.
     #[arg(long, value_parser = instant)]
     pub deadline: Option<DateTime<Utc>>,
@@ -102,6 +107,9 @@ pub struct CheckArgs {
     /// The holiday list: weekdays SEC writes no index on, never counted unlisted.
     #[arg(long)]
     pub holidays: PathBuf,
+    /// The open filings listed, oldest first; the count covers them all.
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
+    pub limit: usize,
     #[arg(long, value_enum, default_value_t = Format::Human)]
     pub format: Format,
 }
@@ -124,10 +132,10 @@ const EXITS: [(&str, &[(u8, &str)]); 3] = [
         "filings collect",
         &[
             (0, "every request of the plan answered usable or empty"),
-            (2, "invalid_argument, input_unparseable, input_schema_mismatch, credential_contact_missing, pace_root_split, io_failed; before any request"),
-            (4, "input_absent: the rules file, the pace root or the contact file"),
+            (2, "invalid_argument, input_unparseable, input_schema_mismatch, credential_contact_missing, pace_root_split, io_failed; before any request, a lag policy naming no edgar_filings vendor_archive lag included; after one, a filing the lag cannot date"),
+            (4, "input_absent: the rules file, the lag policy, the pace root or the contact file"),
             (7, "lease_held, robots_stopped, traffic_stopped, gate_refused: retryable, stdout empty, the run's report in details"),
-            (8, "partial_collect: a request failed, the deadline stopped the run, or the filing budget left a day unasked"),
+            (8, "partial_collect: a request failed, the deadline stopped the run, or the filing budget left a day or a filing unasked"),
         ],
     ),
     (
@@ -225,14 +233,17 @@ pub fn contact(env: impl Fn(&str) -> Option<OsString>) -> Result<String, Filings
     }
 }
 
-/// Every input is read before the store or the network: the contact, the rules, the pace root.
+/// Every input is read before the store or the network: the contact, the rules, the lag, the
+/// pace root.
 fn collect(args: &CollectArgs) -> Result<(Value, u8), FilingsError> {
     let contact = contact(|name| std::env::var_os(name))?;
     let rules = rules::read(&args.rules)?;
+    let lag = lag::read(&args.lag_policy)?;
     let pace_root = args.pace.resolve(&args.store)?;
     let ask = collect::Ask {
         store: args.store.clone(),
         rules,
+        lag,
         deadline: args.deadline,
         dry_run: args.dry_run,
     };
@@ -247,6 +258,7 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
         store: args.store.clone(),
         rules: rules::read(&args.rules)?,
         holidays: holidays::read(&args.holidays)?,
+        limit: args.limit,
     };
     let checked = ledger::check(&asked, SystemClock.now())?;
     Ok((checked.report, checked.exit))

@@ -1,7 +1,10 @@
 //! The filings store: `LOCK`, `filings.sqlite3` and `blobs/` under `--store` (architecture.md
 //! section 12.2). Schema version 1 is created or another version refused; no migration exists
 //! before the deploy step. The writer is the attempt sink: `Opened` is committed before the slot
-//! hands out its permit, and `Finalised` commits the answer's blob row and listings with it.
+//! hands out its permit, and `Finalised` commits the answer's blob row, listings, and a usable
+//! manifest's filing, filers and primary document with it. First sighting wins: `ON CONFLICT DO
+//! NOTHING` for blobs and listings; for a filing, the planner, which never asks a held one again,
+//! and a second insert fails the close on the primary key.
 
 use std::path::{Path, PathBuf};
 
@@ -9,6 +12,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use news_provider::{
     abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
 };
+use pit::datedness::Published;
 use pit::ObservationTime;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use vault_core::blobs::{BlobStore, Stored, WritePolicy};
@@ -36,7 +40,9 @@ CREATE TABLE runs (
     stopped_by  TEXT CHECK (stopped_by IN ('deadline', 'budget', 'robots', 'traffic_403',
                                            'gate_refused', 'error', 'interrupted')),
     budget      INTEGER CHECK (budget >= 0),
-    planned     INTEGER CHECK (planned >= 0)
+    planned     INTEGER CHECK (planned >= 0),
+    closed      INTEGER CHECK (closed >= 0),
+    left_open   INTEGER CHECK (left_open >= 0)
 );
 CREATE TABLE blobs (
     digest       TEXT PRIMARY KEY,
@@ -47,7 +53,7 @@ CREATE TABLE attempts (
     seq              INTEGER PRIMARY KEY AUTOINCREMENT,
     attempt_id       TEXT NOT NULL UNIQUE,
     run_id           TEXT NOT NULL REFERENCES runs (run_id),
-    kind             TEXT NOT NULL CHECK (kind IN ('robots', 'listing', 'index')),
+    kind             TEXT NOT NULL CHECK (kind IN ('robots', 'listing', 'index', 'manifest')),
     target           TEXT NOT NULL,
     url              TEXT NOT NULL,
     forms            TEXT CHECK ((kind = 'index') = (forms IS NOT NULL)),
@@ -62,7 +68,8 @@ CREATE TABLE attempts (
     truncated        INTEGER CHECK (truncated IN (0, 1)),
     raw_blob         TEXT REFERENCES blobs (digest),
     response_headers TEXT,
-    data_day         TEXT CHECK (data_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
+    data_day         TEXT CHECK (data_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    rules_version    TEXT CHECK ((kind = 'manifest') = (rules_version IS NOT NULL))
 );
 CREATE INDEX attempts_by_target ON attempts (kind, target, seq);
 CREATE INDEX attempts_open ON attempts (closed_at) WHERE closed_at IS NULL;
@@ -74,6 +81,40 @@ CREATE TABLE listings (
     filed_day TEXT NOT NULL CHECK (filed_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     first_seq INTEGER NOT NULL REFERENCES attempts (seq),
     PRIMARY KEY (index_day, cik, accession)
+);
+CREATE INDEX listings_by_accession ON listings (accession, index_day);
+CREATE TABLE filings (
+    accession        TEXT PRIMARY KEY,
+    form             TEXT NOT NULL,
+    period           TEXT CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    filed_day        TEXT NOT NULL CHECK (filed_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    acceptance_raw   TEXT,
+    valid_at         TEXT,
+    valid_day        TEXT CHECK (valid_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    valid_tz         TEXT,
+    observed_at      TEXT NOT NULL,
+    provenance       TEXT NOT NULL CHECK (provenance IN ('vendor_archive')),
+    lowest_cik       TEXT NOT NULL,
+    manifest_seq     INTEGER NOT NULL REFERENCES attempts (seq),
+    manifest_version TEXT NOT NULL,
+    CHECK ((valid_at IS NULL) = (valid_day IS NOT NULL)),
+    CHECK ((valid_day IS NULL) = (valid_tz IS NULL))
+);
+CREATE TABLE filers (
+    accession              TEXT NOT NULL REFERENCES filings (accession),
+    cik                    TEXT NOT NULL,
+    name                   TEXT NOT NULL,
+    sic                    TEXT,
+    state_of_incorporation TEXT,
+    former_names           TEXT NOT NULL,
+    PRIMARY KEY (accession, cik)
+);
+CREATE TABLE documents (
+    accession TEXT NOT NULL REFERENCES filings (accession),
+    file      TEXT NOT NULL,
+    type      TEXT NOT NULL,
+    sequence  INTEGER NOT NULL CHECK (sequence >= 0),
+    PRIMARY KEY (accession, file)
 );
 ";
 
@@ -102,6 +143,7 @@ pub enum Kind {
     Robots,
     Listing,
     Index,
+    Manifest,
 }
 
 impl Kind {
@@ -111,6 +153,7 @@ impl Kind {
             Self::Robots => "robots",
             Self::Listing => "listing",
             Self::Index => "index",
+            Self::Manifest => "manifest",
         }
     }
 }
@@ -124,6 +167,8 @@ pub struct Ask {
     /// The form list an index attempt is asked under; `None` for every other kind.
     pub forms: Option<Vec<String>>,
     pub body_limit: u64,
+    /// The rules file's sha256 a manifest attempt is asked under; `None` for every other kind.
+    pub rules_version: Option<String>,
 }
 
 impl Ask {
@@ -154,6 +199,21 @@ pub struct Listed {
     pub filed_day: NaiveDate,
 }
 
+/// A usable manifest's rows: the `filings` row, one `filers` row per filer block and the
+/// primary document's `documents` row. `valid` and `observed` stay apart (row R2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filed {
+    pub manifest: filing_contract::Manifest,
+    pub period: Option<NaiveDate>,
+    /// The manifest's `FILING-DATE` (owner decision 2026-11-28, step 11's plan Q7).
+    pub filed_day: NaiveDate,
+    pub valid: Published,
+    pub observed: ObservationTime,
+    pub lowest_cik: String,
+    pub manifest_version: String,
+    pub primary: filing_contract::Document,
+}
+
 /// What the closing `Finalised` commits beside the attempt's outcome.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commit {
@@ -162,6 +222,7 @@ pub struct Commit {
     pub listed: Vec<Listed>,
     /// The day an index body's `Last Data Received` names, `attempts.data_day`.
     pub data_day: Option<NaiveDate>,
+    pub filed: Option<Filed>,
 }
 
 /// The one writer: the lease, the log and the blob tree.
@@ -248,27 +309,53 @@ impl Writer {
         Ok(())
     }
 
-    /// `planned` is [`open_filings`] at the close; `None` for a run an error ended, which left
-    /// the count unread.
+    /// [`RunCounts`] at the close; `None` for a run an error ended, which left them unread.
     pub fn finish_run(
         &self,
         at: DateTime<Utc>,
         exit: u8,
         stopped_by: Option<&str>,
-        planned: Option<u64>,
+        counts: Option<RunCounts>,
     ) -> Result<(), FilingsError> {
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
         self.db.execute(
-            "UPDATE runs SET finished_at = ?2, exit = ?3, stopped_by = ?4, planned = ?5
+            "UPDATE runs SET finished_at = ?2, exit = ?3, stopped_by = ?4, planned = ?5,
+                             closed = ?6, left_open = ?7
               WHERE run_id = ?1",
             params![
                 self.run.as_str(),
                 stamp(at),
                 exit,
                 stopped_by,
-                planned.map(|count| i64::try_from(count).unwrap_or(i64::MAX)),
+                counts.map(|counts| count(counts.planned)),
+                counts.map(|counts| count(counts.closed)),
+                counts.map(|counts| count(counts.left_open)),
             ],
         )?;
         Ok(())
+    }
+
+    /// This run's counts at its close, read from the store.
+    pub fn run_counts(&self) -> Result<RunCounts, FilingsError> {
+        let read = |sql: &str| -> Result<u64, FilingsError> {
+            let count: i64 = self
+                .db
+                .query_row(sql, [self.run.as_str()], |row| row.get(0))?;
+            counted(count)
+        };
+        Ok(RunCounts {
+            planned: open_filings(&self.db)?,
+            closed: read(
+                "SELECT count(*) FROM attempts
+                  WHERE run_id = ?1 AND kind = 'manifest' AND verdict = 'permanent_failure'",
+            )?,
+            left_open: read(&format!(
+                "SELECT count(DISTINCT l.accession) FROM listings l
+                  WHERE {TO_ASK}
+                    AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
+                                       AND a.target = l.accession AND a.run_id = ?1)"
+            ))?,
+        })
     }
 
     /// Closes every attempt and run a dead writer left open as `interrupted`. Run under the lease
@@ -324,8 +411,8 @@ impl Writer {
         self.db
             .execute(
                 "INSERT INTO attempts (attempt_id, run_id, kind, target, url, forms, body_limit,
-                                       opened_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                       opened_at, rules_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     attempt_id.hex(),
                     run.as_str(),
@@ -335,6 +422,7 @@ impl Writer {
                     forms,
                     i64::try_from(ask.body_limit).unwrap_or(i64::MAX),
                     stamp(opened_at.inner()),
+                    ask.rules_version,
                 ],
             )
             .map_err(|why| write_failed("opened", why))?;
@@ -400,8 +488,79 @@ impl Writer {
                 )?;
             }
         }
+        if let Some(filed) = &staged.filed {
+            insert_filed(&transaction, attempt_id, filed)?;
+        }
         transaction.commit()
     }
+}
+
+/// A usable manifest's rows, in the transaction that closes its attempt. No `ON CONFLICT`: the
+/// planner asks no held filing and the contract refuses a CIK two blocks state, so a conflict is
+/// a fault the close fails on.
+fn insert_filed(
+    transaction: &rusqlite::Transaction<'_>,
+    attempt_id: &AttemptId,
+    filed: &Filed,
+) -> Result<(), rusqlite::Error> {
+    let manifest = &filed.manifest;
+    let (valid_at, valid_day, valid_tz) = match filed.valid {
+        Published::At(valid) => (Some(stamp(valid.inner())), None, None),
+        Published::On { day, tz } => (None, Some(day_text(day)), Some(tz)),
+        Published::AtMinute(_) | Published::Unknown => (None, None, None),
+    };
+    transaction.execute(
+        "INSERT INTO filings (accession, form, period, filed_day, acceptance_raw, valid_at,
+                              valid_day, valid_tz, observed_at, provenance, lowest_cik,
+                              manifest_seq, manifest_version)
+         SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'vendor_archive', ?11, seq, ?12
+           FROM attempts WHERE attempt_id = ?1",
+        params![
+            attempt_id.hex(),
+            manifest.accession,
+            manifest.form,
+            filed.period.map(day_text),
+            day_text(filed.filed_day),
+            manifest.acceptance,
+            valid_at,
+            valid_day,
+            valid_tz,
+            stamp(filed.observed.inner()),
+            filed.lowest_cik,
+            filed.manifest_version,
+        ],
+    )?;
+    for filer in &manifest.filers {
+        let former: Vec<serde_json::Value> = filer
+            .former_names
+            .iter()
+            .map(|former| {
+                serde_json::json!({"name": former.name, "date_changed": former.date_changed})
+            })
+            .collect();
+        transaction.execute(
+            "INSERT INTO filers (accession, cik, name, sic, state_of_incorporation, former_names)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                manifest.accession,
+                filer.cik,
+                filer.name,
+                filer.sic,
+                filer.state_of_incorporation,
+                serde_json::Value::from(former).to_string(),
+            ],
+        )?;
+    }
+    transaction.execute(
+        "INSERT INTO documents (accession, file, type, sequence) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            manifest.accession,
+            filed.primary.file,
+            filed.primary.kind,
+            filed.primary.sequence,
+        ],
+    )?;
+    Ok(())
 }
 
 impl Sink for Writer {
@@ -625,18 +784,88 @@ pub fn collect_starts(db: &Connection, until: Option<&str>) -> Result<Vec<String
     Ok(starts)
 }
 
-/// The filings the budget counts: every accession a `listings` row names. Each is open until the
-/// manifest level closes it (section 12.8, step 11b), so before it every listed filing is open.
+/// A listed filing no manifest attempt closed by a permanent failure (section 12.2, "What
+/// complete means"; a held document closes one from step 12). `l` is a `listings` row.
+const OPEN: &str = "NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
+                     AND a.target = l.accession AND a.verdict = 'permanent_failure')";
+/// An open filing with no usable manifest: what the manifest level still asks.
+const TO_ASK: &str = "NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession)
+                       AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
+                       AND a.target = l.accession AND a.verdict = 'permanent_failure')";
+
+fn counted(count: i64) -> Result<u64, FilingsError> {
+    u64::try_from(count).map_err(|why| FilingsError::Unparseable {
+        what: format!("the count {count}"),
+        why: why.to_string(),
+    })
+}
+
+/// The filings the budget counts: every listed accession still open. A usable manifest leaves
+/// it open, its documents unheld until step 12.
 pub fn open_filings(db: &Connection) -> Result<u64, FilingsError> {
     let count: i64 = db.query_row(
-        "SELECT count(DISTINCT accession) FROM listings",
+        &format!("SELECT count(DISTINCT l.accession) FROM listings l WHERE {OPEN}"),
         [],
         |row| row.get(0),
     )?;
-    u64::try_from(count).map_err(|why| FilingsError::Unparseable {
-        what: format!("the open filings count {count}"),
-        why: why.to_string(),
-    })
+    counted(count)
+}
+
+/// A run's counts at its close: `runs.planned`, `closed` and `left_open`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunCounts {
+    pub planned: u64,
+    pub closed: u64,
+    pub left_open: u64,
+}
+
+/// A filing the manifest level asks: its earliest index day, that day's row's `Date Filed` and
+/// the lowest CIK that listed it (owner decision 2026-11-28, step 11's plan Q7 and Q13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToAsk {
+    pub accession: String,
+    pub index_day: NaiveDate,
+    pub filed_day: NaiveDate,
+    pub lowest_cik: String,
+}
+
+const MANIFESTS_TO_ASK: &str = "SELECT l.accession, l.index_day, l.filed_day,
+       (SELECT c.cik FROM listings c WHERE c.accession = l.accession
+         ORDER BY length(c.cik), c.cik LIMIT 1)
+  FROM listings l
+ WHERE l.index_day = (SELECT min(m.index_day) FROM listings m WHERE m.accession = l.accession)
+   AND NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession)
+   AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
+                     AND a.target = l.accession AND a.verdict = 'permanent_failure')
+ ORDER BY l.index_day DESC, l.accession, length(l.cik), l.cik";
+
+/// Every filing the manifest level still asks, newest index day first, then accession (owner
+/// decision 2026-11-28, step 11's plan Q6).
+pub fn manifests_to_ask(db: &Connection) -> Result<Vec<ToAsk>, FilingsError> {
+    let mut statement = db.prepare(MANIFESTS_TO_ASK)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut asked: Vec<ToAsk> = Vec::with_capacity(rows.len());
+    for (accession, index_day, filed_day, lowest_cik) in rows {
+        if asked.last().is_some_and(|last| last.accession == accession) {
+            continue;
+        }
+        asked.push(ToAsk {
+            accession,
+            index_day: day_of(&index_day)?,
+            filed_day: day_of(&filed_day)?,
+            lowest_cik,
+        });
+    }
+    Ok(asked)
 }
 
 /// The payload a stored listing names, re-hashed on the way out.
@@ -647,11 +876,14 @@ pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> 
     Ok(blobs.read_verified(&digest)?)
 }
 
-/// The last run started by `until`, for `ledger check`; its close only when made by `until`.
+/// The last run started by `until`, for `ledger check`; its close only when made by `until`, and
+/// the distinct rules and manifest versions its attempts closed by `until` were read under.
 pub fn last_run(db: &Connection, until: &str) -> Result<Option<serde_json::Value>, FilingsError> {
-    Ok(db
+    let found = db
         .query_row(
-            "SELECT run_id, started_at, finished_at, exit, stopped_by, budget, planned FROM runs
+            "SELECT run_id, started_at, finished_at, exit, stopped_by, budget, planned, closed,
+                    left_open
+               FROM runs
               WHERE started_at <= ?1 ORDER BY started_at DESC LIMIT 1",
             [until],
             |row| {
@@ -667,10 +899,198 @@ pub fn last_run(db: &Connection, until: &str) -> Result<Option<serde_json::Value
                     "stopped_by": row.get::<_, Option<String>>(4)?.filter(|_| closed),
                     "budget": row.get::<_, Option<i64>>(5)?,
                     "planned": row.get::<_, Option<i64>>(6)?.filter(|_| closed),
+                    "closed": row.get::<_, Option<i64>>(7)?.filter(|_| closed),
+                    "left_open": row.get::<_, Option<i64>>(8)?.filter(|_| closed),
                 }))
             },
         )
-        .optional()?)
+        .optional()?;
+    let Some(mut run) = found else {
+        return Ok(None);
+    };
+    let run_id = run["run_id"].as_str().unwrap_or_default().to_owned();
+    let distinct = |sql: &str| -> Result<Vec<String>, FilingsError> {
+        let mut statement = db.prepare(sql)?;
+        let found = statement
+            .query_map([run_id.as_str(), until], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(found)
+    };
+    run["rules_versions"] = distinct(
+        "SELECT DISTINCT rules_version FROM attempts
+          WHERE run_id = ?1 AND rules_version IS NOT NULL AND closed_at <= ?2 ORDER BY 1",
+    )?
+    .into();
+    run["manifest_versions"] = distinct(
+        "SELECT DISTINCT f.manifest_version FROM filings f JOIN attempts a ON a.seq = f.manifest_seq
+          WHERE a.run_id = ?1 AND a.closed_at <= ?2 ORDER BY 1",
+    )?
+    .into();
+    Ok(Some(run))
+}
+
+/// A listed filing open by `until`: no manifest attempt closed by then refused it for good. Its
+/// earliest index day, that day's form and the lowest CIK of its rows listed by `until`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFiling {
+    pub accession: String,
+    pub index_day: String,
+    pub form: String,
+    pub lowest_cik: String,
+}
+
+const OPEN_FILINGS: &str = "SELECT l.accession, l.index_day, l.form, l.cik
+  FROM listings l JOIN attempts a ON a.seq = l.first_seq
+ WHERE a.closed_at <= ?1
+   AND NOT EXISTS (SELECT 1 FROM attempts m WHERE m.kind = 'manifest' AND m.target = l.accession
+                     AND m.verdict = 'permanent_failure' AND m.closed_at <= ?1)
+ ORDER BY l.index_day, l.accession, length(l.cik), l.cik";
+
+/// Every filing open by `until`, oldest index day first, then accession.
+pub fn open_filings_at(db: &Connection, until: &str) -> Result<Vec<OpenFiling>, FilingsError> {
+    let mut statement = db.prepare(OPEN_FILINGS)?;
+    let rows = statement
+        .query_map([until], |row| {
+            Ok(OpenFiling {
+                accession: row.get(0)?,
+                index_day: row.get(1)?,
+                form: row.get(2)?,
+                lowest_cik: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<OpenFiling>, _>>()?;
+    let mut open: std::collections::BTreeMap<String, OpenFiling> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        match open.get_mut(&row.accession) {
+            None => {
+                open.insert(row.accession.clone(), row);
+            }
+            Some(first) => {
+                let lower = (row.lowest_cik.len(), &row.lowest_cik)
+                    < (first.lowest_cik.len(), &first.lowest_cik);
+                if lower {
+                    first.lowest_cik = row.lowest_cik;
+                }
+            }
+        }
+    }
+    let mut open: Vec<OpenFiling> = open.into_values().collect();
+    open.sort_by(|left, right| {
+        (&left.index_day, &left.accession).cmp(&(&right.index_day, &right.accession))
+    });
+    Ok(open)
+}
+
+/// The outcome, verdict and close of the last manifest attempt on `accession` closed by `until`, or `None`
+/// when none was: "asked and failed" and "never asked" stay apart.
+pub fn last_manifest_attempt(
+    db: &Connection,
+    accession: &str,
+    until: &str,
+) -> Result<Option<serde_json::Value>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT outcome, verdict, closed_at FROM attempts
+              WHERE kind = 'manifest' AND target = ?1 AND closed_at <= ?2
+              ORDER BY closed_at DESC, seq DESC LIMIT 1",
+            [accession, until],
+            |row| {
+                Ok(serde_json::json!({
+                    "outcome": row.get::<_, Option<String>>(0)?,
+                    "verdict": row.get::<_, Option<String>>(1)?,
+                    "closed_at": row.get::<_, String>(2)?,
+                }))
+            },
+        )
+        .optional()?;
+    Ok(found)
+}
+
+/// The rows a usable manifest closed by `until` committed for `accession`, or `None`.
+pub fn filed_at(
+    db: &Connection,
+    accession: &str,
+    until: &str,
+) -> Result<Option<serde_json::Value>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT f.form, f.period, f.filed_day, f.acceptance_raw, f.valid_at, f.valid_day,
+                    f.valid_tz, f.observed_at, f.provenance, f.lowest_cik, f.manifest_seq,
+                    f.manifest_version
+               FROM filings f JOIN attempts a ON a.seq = f.manifest_seq
+              WHERE f.accession = ?1 AND a.closed_at <= ?2",
+            [accession, until],
+            |row| {
+                let valid_at: Option<String> = row.get(4)?;
+                let valid_day: Option<String> = row.get(5)?;
+                let valid_tz: Option<String> = row.get(6)?;
+                Ok(serde_json::json!({
+                    "form": row.get::<_, String>(0)?,
+                    "period": row.get::<_, Option<String>>(1)?,
+                    "filed_day": row.get::<_, String>(2)?,
+                    "acceptance_raw": row.get::<_, Option<String>>(3)?,
+                    "valid": match valid_at {
+                        Some(at) => serde_json::json!({"at": at}),
+                        None => serde_json::json!({"day": valid_day, "tz": valid_tz}),
+                    },
+                    "observed_at": row.get::<_, String>(7)?,
+                    "provenance": row.get::<_, String>(8)?,
+                    "lowest_cik": row.get::<_, String>(9)?,
+                    "manifest_seq": row.get::<_, i64>(10)?,
+                    "manifest_version": row.get::<_, String>(11)?,
+                }))
+            },
+        )
+        .optional()?;
+    let Some(mut filed) = found else {
+        return Ok(None);
+    };
+    let mut filers = db.prepare(
+        "SELECT cik, name, sic, state_of_incorporation, former_names FROM filers
+          WHERE accession = ?1 ORDER BY length(cik), cik",
+    )?;
+    let filers = filers
+        .query_map([accession], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut read = Vec::with_capacity(filers.len());
+    for (cik, name, sic, state, former) in filers {
+        let former: serde_json::Value =
+            serde_json::from_str(&former).map_err(|why| FilingsError::Unparseable {
+                what: format!("the former names of {cik} in {accession}"),
+                why: why.to_string(),
+            })?;
+        read.push(serde_json::json!({
+            "cik": cik,
+            "name": name,
+            "sic": sic,
+            "state_of_incorporation": state,
+            "former_names": former,
+        }));
+    }
+    filed["filers"] = read.into();
+    let mut documents = db.prepare(
+        "SELECT file, type, sequence FROM documents WHERE accession = ?1 ORDER BY sequence, file",
+    )?;
+    let documents = documents
+        .query_map([accession], |row| {
+            Ok(serde_json::json!({
+                "file": row.get::<_, String>(0)?,
+                "type": row.get::<_, String>(1)?,
+                "sequence": row.get::<_, i64>(2)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    filed["documents"] = documents.into();
+    Ok(Some(filed))
 }
 
 #[cfg(test)]
@@ -731,16 +1151,20 @@ mod tests {
         Ok(())
     }
 
-    /// `EXPLAIN QUERY PLAN` of the ledger's attempt reads names the index. Mutation 2026-11-27,
-    /// `attempts_by_target` dropped from the schema: red here.
+    /// `EXPLAIN QUERY PLAN` of the ledger and planner reads names each index. Mutations 2026-11-27,
+    /// `attempts_by_target` dropped from the schema; 2026-11-28, `listings_by_accession`
+    /// dropped: red here.
     #[test]
     fn each_ledger_read_uses_its_index() -> TestResult {
         let temp = TempDir::new()?;
         let writer = Writer::open(temp.path(), &run())?;
         let plan = |sql: &str| -> rusqlite::Result<String> {
             let mut statement = writer.db().prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let unbound = vec![Option::<String>::None; statement.parameter_count()];
             let details = statement
-                .query_map([Option::<String>::None], |row| row.get::<_, String>(3))?
+                .query_map(rusqlite::params_from_iter(unbound), |row| {
+                    row.get::<_, String>(3)
+                })?
                 .collect::<Result<Vec<String>, _>>()?;
             Ok(details.join("; "))
         };
@@ -749,13 +1173,22 @@ mod tests {
             let plan = plan(read)?;
             assert!(plan.contains("attempts_by_target"), "{plan}");
         }
+        let manifests = plan(MANIFESTS_TO_ASK)?;
+        assert!(
+            manifests.contains("listings_by_accession") && manifests.contains("attempts_by_target"),
+            "{manifests}"
+        );
+        let open = plan(OPEN_FILINGS)?;
+        assert!(open.contains("attempts_by_target"), "{open}");
         Ok(())
     }
 
     /// The store refuses a row its keys or CHECKs exclude, and a slot whose described request is
     /// not the one sent. Mutations 2026-11-27, each red here: both pragmas dropped (foreign keys
     /// off); the `forms` CHECK dropped; the slot's window check dropped. Mutations 2026-11-28, each
-    /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped.
+    /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped. Mutations
+    /// 2026-11-28, each red here: the `rules_version`, `valid_at` and `valid_tz` CHECKs, the
+    /// `runs.closed` CHECK and the `filers` foreign key dropped.
     #[test]
     fn the_store_refuses_a_row_its_schema_or_its_slot_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;
@@ -775,6 +1208,40 @@ mod tests {
             "UPDATE runs SET stopped_by = 'bogus'",
             "UPDATE runs SET budget = -1",
             "UPDATE runs SET planned = -1",
+            "UPDATE runs SET closed = -1",
+            "UPDATE runs SET left_open = -1",
+        ]
+        .map(refused);
+        let attempt = |id: &str, kind: &str, rules: &str| {
+            format!(
+                "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit,
+                                       opened_at, rules_version)
+                 VALUES ('{id}', 'filings-test', '{kind}', 'x', 'u', 1, 't', {rules})"
+            )
+        };
+        let rules_versions = [
+            refused(&attempt("m0", "manifest", "NULL")),
+            refused(&attempt("r1", "robots", "'r'")),
+            refused(&attempt("m1", "manifest", "'r'")),
+        ];
+        let filing = |accession: &str, valid: &str| {
+            format!(
+                "INSERT INTO filings (accession, form, filed_day, valid_at, valid_day, valid_tz,
+                                      observed_at, provenance, lowest_cik, manifest_seq,
+                                      manifest_version)
+                 SELECT '{accession}', '10-K', '2026-11-10', {valid}, 't', 'vendor_archive', '1',
+                        seq, 'v' FROM attempts WHERE attempt_id = 'm1'"
+            )
+        };
+        let filings = [
+            refused(&filing("a", "'t', '2026-11-10', 'America/New_York'")),
+            refused(&filing("b", "NULL, NULL, NULL")),
+            refused(&filing("c", "NULL, '2026-11-10', NULL")),
+            refused(&filing("d", "'t', NULL, NULL")),
+        ];
+        let orphans = [
+            "INSERT INTO filers (accession, cik, name, former_names) VALUES ('z', '1', 'n', '[]')",
+            "INSERT INTO documents (accession, file, type, sequence) VALUES ('z', 'f', 'T', 1)",
         ]
         .map(refused);
         let listing = crate::discover::listing_ask(sec_edgar::Quarter::of(NaiveDate::MIN));
@@ -784,8 +1251,24 @@ mod tests {
             .open_slot(crate::discover::robots_ask(), &sent, 0, at)
             .is_err();
         assert_eq!(
-            (orphan, robots_with_forms, runs, other),
-            (true, true, [true; 3], true)
+            (
+                orphan,
+                robots_with_forms,
+                runs,
+                rules_versions,
+                filings,
+                orphans,
+                other
+            ),
+            (
+                true,
+                true,
+                [true; 5],
+                [true, true, false],
+                [true, true, true, false],
+                [true; 2],
+                true
+            )
         );
         Ok(())
     }

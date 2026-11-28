@@ -1,19 +1,26 @@
-//! Discovery by SEC's daily form index (architecture.md section 12.3): the requests, how each
-//! answer reads, and which quarters and days a run asks. Pure: no store and no socket.
+//! Discovery by SEC's daily form index and each filing's manifest (architecture.md section 12.3):
+//! the requests, how each answer reads, how a filing is dated, and which quarters and days a run
+//! asks. Pure: no store and no socket.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use canon::FileDigest;
 use chrono::{DateTime, NaiveDate, Utc};
+use filing_contract::{Document, Manifest};
 use news_provider::robots::Robots;
 use news_provider::{
     Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError, Verdict,
 };
-use sec_edgar::{body_of_200, filing_of, index_lines, index_row, listed_writes, Quarter, HOST};
+use pit::datedness::{archive_observation, Published};
+use pit::{MeasuredLag, ObservationTime, ValidTime};
+use sec_edgar::{
+    acceptance_instant, body_of_200, bytes_of_200, filing_of, index_lines, index_row,
+    listed_writes, Quarter, ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
+};
 
 use crate::error::FilingsError;
-use crate::store::{Ask, IndexAttempt, Kind, Listed};
+use crate::store::{Ask, Filed, IndexAttempt, Kind, Listed, ToAsk};
 
 /// The ledger's source of every filings request; the `Wire`'s per-IP bucket is SEC's shared one.
 pub const SOURCE: &str = "edgar_filings";
@@ -57,6 +64,7 @@ fn ask(kind: Kind, target: String, url: String, forms: Option<Vec<String>>) -> A
         url,
         forms,
         body_limit: BODY_LIMIT,
+        rules_version: None,
     }
 }
 
@@ -88,6 +96,163 @@ pub fn index_ask(day: NaiveDate, forms: &[String]) -> Ask {
         sec_edgar::index_url(day),
         Some(forms.to_vec()),
     )
+}
+
+/// A filing's manifest under the lowest CIK that listed it, asked under the rules file's sha256.
+/// A stored CIK or accession the url cannot be built from is `input_unparseable`.
+pub fn manifest_ask(filing: &ToAsk, rules_version: &str) -> Result<Ask, FilingsError> {
+    let url = sec_edgar::manifest_url(&filing.lowest_cik, &filing.accession).ok_or_else(|| {
+        FilingsError::Unparseable {
+            what: format!("the stored filing {}", filing.accession),
+            why: format!("no manifest url under CIK {:?}", filing.lowest_cik),
+        }
+    })?;
+    Ok(Ask {
+        rules_version: Some(rules_version.to_owned()),
+        ..ask(Kind::Manifest, filing.accession.clone(), url, None)
+    })
+}
+
+/// The page's accession is not the listed one.
+pub const ACCESSION_MISMATCH: &str = "manifest_accession_mismatch";
+/// No entry's type is the form, or more than one is.
+pub const NO_PRIMARY_DOCUMENT: &str = "no_primary_document";
+pub const PRIMARY_DOCUMENT_AMBIGUOUS: &str = "primary_document_ambiguous";
+/// A `FILING-DATE`, `PERIOD` or `DATE-CHANGED` of 8 digits that is no calendar day, `20261399`.
+pub const MANIFEST_DAY_UNREADABLE: &str = "manifest_day_unreadable";
+
+/// A usable manifest's days, read once by [`manifest_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManifestDays {
+    pub filed: NaiveDate,
+    pub period: Option<NaiveDate>,
+}
+
+/// A manifest read: the page and its primary document, or the refusal a usable 200 became.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestRead {
+    Read {
+        manifest: Box<Manifest>,
+        primary: Document,
+        days: ManifestDays,
+    },
+    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the four above.
+    Refused(&'static str),
+    /// Any other answer; its verdict says what it was.
+    NotRead,
+}
+
+/// A manifest's verdict: a 200 that reads, names the listed accession, states calendar days and
+/// one entry whose type is its form is usable; a 200 that does not is a permanent failure with
+/// its body kept, so the filing is not asked again.
+#[must_use]
+pub fn manifest_read(
+    answer: &Result<RawResponse, TransportError>,
+    accession: &str,
+) -> (Verdict, ManifestRead) {
+    let body = match bytes_of_200(answer) {
+        Ok(body) => body,
+        Err(verdict) => return (verdict, ManifestRead::NotRead),
+    };
+    let refused = |name| (Verdict::PermanentFailure, ManifestRead::Refused(name));
+    let manifest = match filing_contract::manifest(body) {
+        Ok(manifest) => manifest,
+        Err(why) => return refused(why.name()),
+    };
+    if manifest.accession != accession {
+        return refused(ACCESSION_MISMATCH);
+    }
+    let Some(days) = manifest_days(&manifest) else {
+        return refused(MANIFEST_DAY_UNREADABLE);
+    };
+    let typed: Vec<&Document> = manifest
+        .documents
+        .iter()
+        .filter(|entry| entry.kind == manifest.form)
+        .collect();
+    let primary = match typed.as_slice() {
+        [primary] => (*primary).clone(),
+        [] => return refused(NO_PRIMARY_DOCUMENT),
+        _ => return refused(PRIMARY_DOCUMENT_AMBIGUOUS),
+    };
+    (
+        Verdict::Usable,
+        ManifestRead::Read {
+            manifest: Box::new(manifest),
+            primary,
+            days,
+        },
+    )
+}
+
+/// Every `YYYYMMDD` the page states as a calendar day, or `None` when one is not.
+fn manifest_days(manifest: &Manifest) -> Option<ManifestDays> {
+    let day = |text: &str| NaiveDate::parse_from_str(text, sec_edgar::INDEX_DATE).ok();
+    let changed = manifest
+        .filers
+        .iter()
+        .flat_map(|filer| &filer.former_names)
+        .all(|former| day(&former.date_changed).is_some());
+    let period = match manifest.period.as_deref() {
+        Some(text) => Some(day(text)?),
+        None => None,
+    };
+    changed.then_some(ManifestDays {
+        filed: day(&manifest.filed)?,
+        period,
+    })
+}
+
+/// The rows a usable manifest commits, dated (section 12.3, "Time"): `ValidTime` is the
+/// acceptance read in New York, or the manifest's filed day when it has none that parses, never
+/// a midnight; `ObservationTime` is `pit`'s archive bound from the filing's earliest index day and
+/// that row's `Date Filed`, plus the lag. A bound `pit` cannot place is `input_unparseable`.
+pub fn filed(
+    manifest: Manifest,
+    primary: Document,
+    days: ManifestDays,
+    filing: &ToAsk,
+    lag: &MeasuredLag,
+    manifest_version: &str,
+) -> Result<Filed, FilingsError> {
+    let ManifestDays {
+        filed: filed_day,
+        period,
+    } = days;
+    let valid = manifest
+        .acceptance
+        .as_deref()
+        .and_then(|raw| acceptance_instant(raw, ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE))
+        .map_or(
+            Published::On {
+                day: filed_day,
+                tz: ACCEPTANCE_ZONE,
+            },
+            |at| Published::At(ValidTime::new(at)),
+        );
+    let unplaced = |why: String| FilingsError::Unparseable {
+        what: format!("the observation of {}", manifest.accession),
+        why,
+    };
+    let observed: ObservationTime = archive_observation(
+        valid,
+        Some(filing.filed_day),
+        filing.index_day,
+        ACCEPTANCE_ZONE,
+        lag,
+    )
+    .map_err(|why| unplaced(why.to_string()))?
+    .ok_or_else(|| unplaced("no instant bounds it".to_owned()))?;
+    Ok(Filed {
+        period,
+        filed_day,
+        valid,
+        observed,
+        lowest_cik: filing.lowest_cik.clone(),
+        manifest_version: manifest_version.to_owned(),
+        primary,
+        manifest,
+    })
 }
 
 /// Why robots.txt stops a run; `details.reason` of `robots_stopped`.
@@ -367,6 +532,9 @@ pub struct DaysToAsk {
     /// The same of the fill window before `forward_from`: asked while the open filings are
     /// under the budget (section 12.2).
     pub older: Vec<NaiveDate>,
+    /// The oldest trailing day, or `forward_from` when it is older: a filing whose earliest index
+    /// day is on or after it is asked past the budget, as its day is (owner decision 2026-11-28).
+    pub exempt_from: NaiveDate,
 }
 
 #[must_use]
@@ -385,6 +553,9 @@ pub fn days_to_ask(
         .filter(|day| *day < run_date && *day >= fill_start)
         .collect();
     let (trailing, rest) = window.split_at(window.len().min(TRAILING_DAYS));
+    let exempt_from = trailing
+        .last()
+        .map_or(forward_from, |oldest| (*oldest).min(forward_from));
     let state = |day: &NaiveDate| states.get(day).copied().unwrap_or(DayState::Unasked);
     let (forward, older) = rest
         .iter()
@@ -403,6 +574,7 @@ pub fn days_to_ask(
             .collect(),
         forward,
         older,
+        exempt_from,
     }
 }
 

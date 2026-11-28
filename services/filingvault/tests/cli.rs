@@ -15,6 +15,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const CONTACT: &str = "bellwether collector contact@example.test";
 const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/filingvault.rules.json");
+const LAG_POLICY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/policy/observation-lag.json");
 
 fn filingvault(args: &[&str]) -> Result<Output, std::io::Error> {
     Command::new(env!("CARGO_BIN_EXE_filingvault"))
@@ -136,6 +137,8 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         text(root.path()),
         "--rules",
         text(&absent),
+        "--lag-policy",
+        LAG_POLICY,
         "--format",
         "json",
     ])?;
@@ -149,6 +152,8 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         text(root.path()),
         "--rules",
         RULES,
+        "--lag-policy",
+        LAG_POLICY,
         "--format",
         "json",
     ])?;
@@ -171,8 +176,10 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 }
 
 /// Everything but the mutation: the plan comes back, says the store is absent, and no store,
-/// lease or log is made. Mutations 2026-11-27, each red here: the dry run opening the writer;
-/// `store` left out of the report (review EF4).
+/// lease or log is made; the lag the run would date filings by is the committed file's 86,741 s.
+/// Mutations 2026-11-27, each red here: the dry run opening the writer; `store` left out of the
+/// report (review EF4). Mutation 2026-11-28, `filings collect` handing the run a lag of 0 s
+/// after reading the file: red here.
 #[test]
 fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -187,6 +194,8 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
         text(root.path()),
         "--rules",
         RULES,
+        "--lag-policy",
+        LAG_POLICY,
         "--dry-run",
         "--format",
         "json",
@@ -204,6 +213,7 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
                 > 4,
             store.exists(),
             std::fs::read_dir(root.path())?.count(),
+            report["lag"]["seconds"].clone(),
         ),
         (
             Some(0),
@@ -211,7 +221,8 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
             serde_json::json!("absent"),
             true,
             false,
-            0
+            0,
+            serde_json::json!(86_741)
         )
     );
     Ok(())
@@ -242,6 +253,8 @@ fn a_dry_run_refuses_a_spaced_form_and_a_fill_window_past_the_calendar() -> Test
             text(root.path()),
             "--rules",
             text(&rules),
+            "--lag-policy",
+            LAG_POLICY,
             "--dry-run",
             "--format",
             "json",
@@ -342,6 +355,61 @@ fn ledger_check_refuses_a_missing_holiday_list_before_the_store() -> TestResult 
                 .is_some_and(|message| message.contains("no-holidays.json")),
         ),
         (Some(4), serde_json::json!("input_absent"), true)
+    );
+    Ok(())
+}
+
+/// Row R6: an absent lag policy is `input_absent`, exit 4, and one naming no `edgar_filings`
+/// `vendor_archive` lag is `input_unparseable`, exit 2; each before the store, so before any
+/// request. Mutation 2026-11-28, the missing entry read as a lag of 0 s: red here.
+#[test]
+fn an_absent_lag_policy_or_one_without_the_filings_entry_stops_the_run_before_any_request(
+) -> TestResult {
+    let mut found = Vec::new();
+    for policy in [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/policy/absent.json"),
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../news-provider/policy/observation-lag.json"
+        ),
+    ] {
+        let temp = TempDir::new()?;
+        let root = TempDir::new()?;
+        let store = temp.path().join("store");
+        let out = filingvault(&[
+            "filings",
+            "collect",
+            "--store",
+            text(&store),
+            "--pace-root",
+            text(root.path()),
+            "--rules",
+            RULES,
+            "--lag-policy",
+            policy,
+            "--format",
+            "json",
+        ])?;
+        let code =
+            serde_json::from_slice::<Value>(&out.stderr).map(|object| object["code"].clone());
+        found.push((
+            out.status.code(),
+            out.stdout.len(),
+            code.ok(),
+            store.exists(),
+        ));
+    }
+    assert_eq!(
+        found,
+        vec![
+            (Some(4), 0, Some(serde_json::json!("input_absent")), false),
+            (
+                Some(2),
+                0,
+                Some(serde_json::json!("input_unparseable")),
+                false
+            ),
+        ]
     );
     Ok(())
 }
