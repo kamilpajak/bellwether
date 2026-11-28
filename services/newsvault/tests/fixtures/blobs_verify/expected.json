@@ -1,0 +1,186 @@
+[
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "sound",
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\n  \"active_dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n  \"blobs\": 4,\n  \"both_copies\": 0,\n  \"by_dictionary\": [\n    {\n      \"blobs\": 2,\n      \"dictionary\": null,\n      \"logical_bytes\": 1178,\n      \"recorded\": null,\n      \"stored_bytes\": 682\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n      \"logical_bytes\": 598,\n      \"recorded\": {\n        \"bytes\": 1024,\n        \"digest\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n        \"last_activated_at\": \"2026-11-29T00:00:00.000000Z\",\n        \"run_id\": \"verify-golden\",\n        \"sample_bytes\": 409600,\n        \"samples\": 400,\n        \"trained_at\": \"2026-11-29T00:00:00.000000Z\"\n      },\n      \"stored_bytes\": 107\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"272b178fde499b5109c1b982db6e86558385ca8177292cb5e3b51ed75fe00078\",\n      \"logical_bytes\": 601,\n      \"recorded\": null,\n      \"stored_bytes\": 107\n    }\n  ],\n  \"by_encoding\": {\n    \"raw\": {\n      \"blobs\": 1,\n      \"logical_bytes\": 588,\n      \"stored_bytes\": 588\n    },\n    \"zstd\": {\n      \"blobs\": 3,\n      \"logical_bytes\": 1789,\n      \"stored_bytes\": 308\n    }\n  },\n  \"changed\": false,\n  \"failed\": 0,\n  \"failures\": [],\n  \"indexed\": {\n    \"absent\": 0,\n    \"length_differs\": 0,\n    \"rows\": 4\n  },\n  \"listing_failed\": 0,\n  \"schema\": \"newsvault.blobs.verify/1\",\n  \"staging_leftovers\": 0,\n  \"store\": \"<store>\",\n  \"verified\": 4\n}\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "human"
+    ],
+    "case": "sound",
+    "exit": 0,
+    "stderr": "",
+    "stdout": "<store> blobs 4 verified 4 failed 0 listing failed 0 both copies 0 staging leftovers 0 indexed rows 4 absent 0 length differs 0\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "damaged",
+    "exit": 1,
+    "stderr": "",
+    "stdout": "{\n  \"active_dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n  \"blobs\": 9,\n  \"both_copies\": 1,\n  \"by_dictionary\": [\n    {\n      \"blobs\": 3,\n      \"dictionary\": null,\n      \"logical_bytes\": 1767,\n      \"recorded\": null,\n      \"stored_bytes\": 1271\n    },\n    {\n      \"blobs\": 2,\n      \"dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n      \"logical_bytes\": 1187,\n      \"recorded\": {\n        \"bytes\": 1024,\n        \"digest\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n        \"last_activated_at\": \"2026-11-29T00:00:00.000000Z\",\n        \"run_id\": \"verify-golden\",\n        \"sample_bytes\": 409600,\n        \"samples\": 400,\n        \"trained_at\": \"2026-11-29T00:00:00.000000Z\"\n      },\n      \"stored_bytes\": 206\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"272b178fde499b5109c1b982db6e86558385ca8177292cb5e3b51ed75fe00078\",\n      \"logical_bytes\": 601,\n      \"recorded\": null,\n      \"stored_bytes\": 107\n    }\n  ],\n  \"by_encoding\": {\n    \"raw\": {\n      \"blobs\": 2,\n      \"logical_bytes\": 1177,\n      \"stored_bytes\": 1177\n    },\n    \"zstd\": {\n      \"blobs\": 4,\n      \"logical_bytes\": 2378,\n      \"stored_bytes\": 407\n    }\n  },\n  \"changed\": false,\n  \"failed\": 4,\n  \"failures\": [\n    {\n      \"blob\": \"<store>/blobs/sha256/00/00/stray\",\n      \"code\": \"blob_stray\",\n      \"message\": \"<store>/blobs/sha256/00/00/stray is in the blob tree and names no digest\"\n    },\n    {\n      \"blob\": \"363694978a203a2ca3dd0cde1a3bd4d0f5c1f01f14f44adff1426ed90f2d7cca\",\n      \"code\": \"blob_altered\",\n      \"message\": \"the blob stored under 363694978a203a2ca3dd0cde1a3bd4d0f5c1f01f14f44adff1426ed90f2d7cca now hashes to 0fc536d5617ae05e3b67dba05165692c434613c9acc3ec2d849ed8e031fd8a63\"\n    },\n    {\n      \"blob\": \"93eaa47d50aacd43a1ce4a9a5a5724f97e34c377a388a39922c31aa7f3a518dd\",\n      \"code\": \"dictionary_altered\",\n      \"message\": \"the zstd dictionary stored under b1949d16f65556e87746c8830d79a457ed495867d5c313f4fd12b8ffbd1e5f2f now hashes to a3ead5eedad5df82318c51685dbc1c147a36d1ff8584fc82de6b08d0bf63a795\"\n    },\n    {\n      \"blob\": \"af1b9ee424bc4ea1a5301cd7c556852a68f6d225f2f3103608204e8c4f8e1dba\",\n      \"code\": \"dictionary_absent\",\n      \"message\": \"the zstd dictionary b0ae2ddbe832ab5f07395b39d4e353bc0f3c4e10dccfef734258ff417d75c7ee is not in the store\"\n    },\n    {\n      \"blob\": \"f66044909df14e8c906caa437c132f6d385364fee7cf0b026286c9baccce0e2e\",\n      \"code\": \"blob_undecodable\",\n      \"message\": \"the compressed blob f66044909df14e8c906caa437c132f6d385364fee7cf0b026286c9baccce0e2e cannot be decoded: the file does not open with the dictionary header\"\n    },\n    {\n      \"blob\": \"<store>\",\n      \"code\": \"io_failed\",\n      \"message\": \"Permission denied (os error 13)\"\n    }\n  ],\n  \"indexed\": {\n    \"absent\": 1,\n    \"length_differs\": 2,\n    \"rows\": 10\n  },\n  \"listing_failed\": 2,\n  \"schema\": \"newsvault.blobs.verify/1\",\n  \"staging_leftovers\": 1,\n  \"store\": \"<store>\",\n  \"verified\": 5\n}\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "human"
+    ],
+    "case": "damaged",
+    "exit": 1,
+    "stderr": "",
+    "stdout": "<store> blobs 9 verified 5 failed 4 listing failed 2 both copies 1 staging leftovers 1 indexed rows 10 absent 1 length differs 2\nfailure blob_stray <store>/blobs/sha256/00/00/stray\nfailure blob_altered 363694978a203a2ca3dd0cde1a3bd4d0f5c1f01f14f44adff1426ed90f2d7cca\nfailure dictionary_altered 93eaa47d50aacd43a1ce4a9a5a5724f97e34c377a388a39922c31aa7f3a518dd\nfailure dictionary_absent af1b9ee424bc4ea1a5301cd7c556852a68f6d225f2f3103608204e8c4f8e1dba\nfailure blob_undecodable f66044909df14e8c906caa437c132f6d385364fee7cf0b026286c9baccce0e2e\nfailure io_failed <store>\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--limit",
+      "2",
+      "--format",
+      "json"
+    ],
+    "case": "damaged_limit_2",
+    "exit": 1,
+    "stderr": "",
+    "stdout": "{\n  \"active_dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n  \"blobs\": 9,\n  \"both_copies\": 1,\n  \"by_dictionary\": [\n    {\n      \"blobs\": 3,\n      \"dictionary\": null,\n      \"logical_bytes\": 1767,\n      \"recorded\": null,\n      \"stored_bytes\": 1271\n    },\n    {\n      \"blobs\": 2,\n      \"dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n      \"logical_bytes\": 1187,\n      \"recorded\": {\n        \"bytes\": 1024,\n        \"digest\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n        \"last_activated_at\": \"2026-11-29T00:00:00.000000Z\",\n        \"run_id\": \"verify-golden\",\n        \"sample_bytes\": 409600,\n        \"samples\": 400,\n        \"trained_at\": \"2026-11-29T00:00:00.000000Z\"\n      },\n      \"stored_bytes\": 206\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"272b178fde499b5109c1b982db6e86558385ca8177292cb5e3b51ed75fe00078\",\n      \"logical_bytes\": 601,\n      \"recorded\": null,\n      \"stored_bytes\": 107\n    }\n  ],\n  \"by_encoding\": {\n    \"raw\": {\n      \"blobs\": 2,\n      \"logical_bytes\": 1177,\n      \"stored_bytes\": 1177\n    },\n    \"zstd\": {\n      \"blobs\": 4,\n      \"logical_bytes\": 2378,\n      \"stored_bytes\": 407\n    }\n  },\n  \"changed\": false,\n  \"failed\": 4,\n  \"failures\": [\n    {\n      \"blob\": \"<store>/blobs/sha256/00/00/stray\",\n      \"code\": \"blob_stray\",\n      \"message\": \"<store>/blobs/sha256/00/00/stray is in the blob tree and names no digest\"\n    },\n    {\n      \"blob\": \"363694978a203a2ca3dd0cde1a3bd4d0f5c1f01f14f44adff1426ed90f2d7cca\",\n      \"code\": \"blob_altered\",\n      \"message\": \"the blob stored under 363694978a203a2ca3dd0cde1a3bd4d0f5c1f01f14f44adff1426ed90f2d7cca now hashes to 0fc536d5617ae05e3b67dba05165692c434613c9acc3ec2d849ed8e031fd8a63\"\n    }\n  ],\n  \"indexed\": {\n    \"absent\": 1,\n    \"length_differs\": 2,\n    \"rows\": 10\n  },\n  \"listing_failed\": 2,\n  \"schema\": \"newsvault.blobs.verify/1\",\n  \"staging_leftovers\": 1,\n  \"store\": \"<store>\",\n  \"verified\": 5\n}\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "empty",
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\n  \"active_dictionary\": null,\n  \"blobs\": 0,\n  \"both_copies\": 0,\n  \"by_dictionary\": [],\n  \"by_encoding\": {},\n  \"changed\": false,\n  \"failed\": 0,\n  \"failures\": [],\n  \"indexed\": null,\n  \"listing_failed\": 0,\n  \"schema\": \"newsvault.blobs.verify/1\",\n  \"staging_leftovers\": 0,\n  \"store\": \"<store>\",\n  \"verified\": 0\n}\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "human"
+    ],
+    "case": "empty",
+    "exit": 0,
+    "stderr": "",
+    "stdout": "<store> blobs 0 verified 0 failed 0 listing failed 0 both copies 0 staging leftovers 0 indexed -\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "no_log",
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\n  \"active_dictionary\": null,\n  \"blobs\": 4,\n  \"both_copies\": 0,\n  \"by_dictionary\": [\n    {\n      \"blobs\": 2,\n      \"dictionary\": null,\n      \"logical_bytes\": 1178,\n      \"recorded\": null,\n      \"stored_bytes\": 682\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"1ba00a46e360961c0e1ee71fe4b1c303e0775a5fa96d9e3ac7321647ed8fb916\",\n      \"logical_bytes\": 598,\n      \"recorded\": null,\n      \"stored_bytes\": 107\n    },\n    {\n      \"blobs\": 1,\n      \"dictionary\": \"272b178fde499b5109c1b982db6e86558385ca8177292cb5e3b51ed75fe00078\",\n      \"logical_bytes\": 601,\n      \"recorded\": null,\n      \"stored_bytes\": 107\n    }\n  ],\n  \"by_encoding\": {\n    \"raw\": {\n      \"blobs\": 1,\n      \"logical_bytes\": 588,\n      \"stored_bytes\": 588\n    },\n    \"zstd\": {\n      \"blobs\": 3,\n      \"logical_bytes\": 1789,\n      \"stored_bytes\": 308\n    }\n  },\n  \"changed\": false,\n  \"failed\": 0,\n  \"failures\": [],\n  \"indexed\": null,\n  \"listing_failed\": 0,\n  \"schema\": \"newsvault.blobs.verify/1\",\n  \"staging_leftovers\": 0,\n  \"store\": \"<store>\",\n  \"verified\": 4\n}\n"
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>/absent",
+      "--format",
+      "json"
+    ],
+    "case": "absent",
+    "exit": 4,
+    "stderr": "{\"code\":\"input_absent\",\"details\":{},\"message\":\"no store at <store>/absent\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>/absent",
+      "--format",
+      "human"
+    ],
+    "case": "absent",
+    "exit": 4,
+    "stderr": "error: no store at <store>/absent (input_absent)\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "version_99",
+    "exit": 2,
+    "stderr": "{\"code\":\"input_schema_mismatch\",\"details\":{},\"message\":\"the commit log is at schema user_version 99; this build reads 18\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "no_database",
+    "exit": 2,
+    "stderr": "{\"code\":\"io_failed\",\"details\":{},\"message\":\"file is not a database\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "blobs",
+      "verify",
+      "--store",
+      "<store>",
+      "--format",
+      "json"
+    ],
+    "case": "no_blobs_table",
+    "exit": 2,
+    "stderr": "{\"code\":\"io_failed\",\"details\":{},\"message\":\"no such table: blobs\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
+    "stdout": ""
+  }
+]
