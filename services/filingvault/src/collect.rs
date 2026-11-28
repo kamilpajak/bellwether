@@ -343,21 +343,32 @@ impl Driver<'_> {
                 held = true;
                 continue;
             }
-            self.filings_asked = self.filings_asked.saturating_add(1);
+            let mut counted = false;
             if !filing.held {
                 if let Err(stop) =
                     self.ask_manifest(filing, rules, robots.as_ref(), lag, &version)?
                 {
                     return Ok(Some(stop));
                 }
+                self.count_asked(&mut counted);
             }
             for document in store::open_documents(self.writer.db(), &filing.accession)? {
                 if let Err(stop) = self.ask_document(&document, robots.as_ref())? {
                     return Ok(Some(stop));
                 }
+                self.count_asked(&mut counted);
             }
         }
         Ok(held.then_some(Stop::Budget))
+    }
+
+    /// A filing counts once in `filings.asked`, at its first finished turn: a stop before any
+    /// turn of it leaves it uncounted.
+    fn count_asked(&mut self, counted: &mut bool) {
+        if !*counted {
+            self.filings_asked = self.filings_asked.saturating_add(1);
+            *counted = true;
+        }
     }
 
     /// One `documents` row: its path checked against robots.txt, then its turn. A `usable` or

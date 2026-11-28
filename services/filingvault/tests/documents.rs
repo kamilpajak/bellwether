@@ -577,3 +577,28 @@ fn a_dry_run_counts_held_filings_against_the_budget() -> TestResult {
     );
     Ok(())
 }
+
+/// `filings.asked` counts a filing at its first finished turn: a deadline before a manifest's
+/// turn, or before a held filing's document turn, leaves that filing uncounted (review of PR
+/// #103: it counted one filing more than `manifests[]` held).
+#[test]
+fn a_filing_the_run_stopped_before_is_not_counted_asked() -> TestResult {
+    let unasked = TempDir::new()?;
+    let manifest = one_day().past_deadline(&manifest_url(FASTLY_CIK, FASTLY));
+    let first = run(unasked.path(), &manifest, RUN)??.value;
+    let held = TempDir::new()?;
+    run(held.path(), &one_day().documents_failing(), RUN)??;
+    let document = one_day().past_deadline(&fastly_document());
+    let next = run(held.path(), &document, NEXT_RUN)??.value;
+    let length = |report: &serde_json::Value, rows: &str| {
+        serde_json::json!(report[rows].as_array().map_or(0, Vec::len))
+    };
+    assert_eq!(
+        (
+            first["filings"]["asked"].clone(),
+            next["filings"]["asked"].clone()
+        ),
+        (length(&first, "manifests"), length(&next, "documents"))
+    );
+    Ok(())
+}
