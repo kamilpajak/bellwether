@@ -5629,7 +5629,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   |---|---|---|
   | 1 | `form.<day>.idx` | one `listings` row per row of a listed form |
   | 2 | `/Archives/edgar/data/<lowest CIK that listed it, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`: 7 of 7 answered so, and a combined filing's page was the same bytes under its other CIK (§12.10, the manifest probe, 2026-11-28; 1 combined accession, whose filer prefix is its lowest CIK) | the `filings` row, its `filers` rows, one `documents` row per selected file |
-  | 3 | each selected file | the blob on its `documents` row |
+  | 3 | each selected file, at its manifest's folder with the entry's `FILENAME` in place of the page's name: the document probe's question (§12.10) | the blob on its `documents` row |
 
 - `filingvault` drives its own fetches. Rejected: `news_provider::collect`. Its `Archive` trait asks for the held set, relisting, deferral and released cuts, which a filing has not.
 - The manifest parser is `filing-contract::manifest`: header fields and the typed document list, or a named refusal. A page with no document list is refused, never read as an empty filing.
@@ -6853,16 +6853,16 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | Q13, the url | `/Archives/edgar/data/<lowest listed CIK, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`, 7 of 7 answered so | — |
       | the header copy | the raw SGML in the HTML comment; the document list from `<PRE>` | the `<PRE>` labels: escaped values, a SIC as `NAME [code]` |
 
-    - Decided in the build, open to the owner:
+    - Decided in the build; each row names who decided it:
 
       | choice | as built | the alternative and its cost |
       |---|---|---|
       | what the manifest budget counts | this run's manifest attempts; a filing whose earliest index day is on or after `DaysToAsk::exempt_from` is asked whatever the count. The older-day check still counts open filings store-wide (step 11a). Kept by owner decision 2026-11-28 | one counter for both: the older days are planned before their filings exist, so their count is known only from their answers |
-      | a usable manifest | leaves its filing open, since its documents are unheld (§12.2, "What complete means"); so the older-day check counts it and a fill stops at 1,800 open filings until step 12 | closing it at the manifest: a filing would read closed with no document held |
-      | two entries typed as the form | refused `primary_document_ambiguous` | the first taken: a guess; 0 of 8 probe pages hold two |
-      | a filing `pit` cannot date | its attempt closes `transient_failure` and the run ends `input_unparseable`, exit 2; a negative lag never reaches it from the binary (`lag::read`) | a default instant (row R6) |
+      | a usable manifest | leaves its filing open until its documents are held (§12.2, "What complete means"); owner decision 2026-11-28. So the older-day check counts it and a fill stops at 1,800 open filings until step 12 | closing it at the manifest: a filing would read closed with no document held |
+      | two entries typed as the form | refused `primary_document_ambiguous`; owner decision 2026-11-28 | the first taken: a guess; 0 of 8 probe pages hold two |
+      | a filing `pit` cannot date | its attempt closes `transient_failure` and the run ends `input_unparseable`, exit 2; owner decision 2026-11-28. A negative lag never reaches it from the binary (`lag::read`) | a default instant (row R6) |
       | a manifest day that is no calendar day | refused `manifest_day_unreadable`, permanent, body kept (review of 2026-11-28) | `transient_failure` and exit 2, as built first: every run stopped at that filing |
-      | `documents` rows | the primary document alone | every listed file: about 1.42 million rows for the fill (§12.2) |
+      | `documents` rows | the primary document alone; owner decision 2026-11-28 | every listed file: about 1.42 million rows for the fill (§12.2) |
 
     - Mutations, each alone, the file restored from a byte copy after each (the manifest and the lock too for a manifest edit), every run inside the offline sandbox with a 900 s limit (2026-11-28); 55 mutations, each red in its named test; no run was killed and no connect was refused. A first form of G1's move kept the top-level `[lints]` beside `lints.workspace = true` in `[package]`; the floor is still inherited, it stayed green (86 passed), and the move itself replaced it. One mutation survived at first, the open filings listed newest first: every filing of that test shared its earliest day; the test now also reads a store of distinct days, red under it.
 
@@ -7163,6 +7163,45 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     | Q7, the manifest's filed date against the index row's | open | still open: equal on 7 of 7 accessions (`FILING-DATE` 20261110, every row's `Date Filed` 20261110), so no difference was seen. Owner decision 2026-11-28: `filings.filed_day` stores the manifest's; a difference is counted (`filed_day_differs`), not refused |
 
   - Not shown by the run, beyond the registered list: a page with no document list, which §12.3 refuses; a size per document, which no page carries.
+
+- The document probe: whether a primary document answers at its manifest's folder, so `sec_edgar::document_url` (step 12) is written from an answer and not from a page's relative link. Standing owner permission for registered probes, 2026-11-28. Registered 2026-11-28, before any request:
+
+  | registered 2026-11-28, before the run | value |
+  |---|---|
+  | sample source | committed data only: the primary document (the one entry whose type is the form, `SEQUENCE` 1) of each of the 7 accessions of `filing-contract/tests/fixtures/` (the manifest probe's Q2 table, above), under the folder its manifest answered at |
+  | requests | 9: robots.txt of `www.sec.gov` once, then the 8 GETs of the next table in its order; strictly one at a time, each sent at least 1 s after the previous answer ended; at most 10 in all, the tenth only as the one retry below |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), in that order, no other header, as `news_provider::wire` sends it for `filingvault`. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | redirects | none followed, as `wire`; a 3xx is recorded as the answer |
+  | body limit | 64 MiB of decoded bytes, `discover::BODY_LIMIT`; a longer body is cut there and recorded `truncated` |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it; every stop and rule below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing for `*` any of the 8 paths; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded`, whatever its status; any answer to requests 2 to 9 with a status other than 200, 403, 404 or 3xx (a challenge page). Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; raw and decoded body length; decoded sha256; `truncated`. Raw bodies kept outside the tree, as the manifest probe's; none is committed |
+
+  | # | path | accession, form | why |
+  |---|---|---|---|
+  | 1 | `/robots.txt` | none | the robots check, as the manifest probe's |
+  | 2 | `/Archives/edgar/data/1889106/000149315226050839/form10-k.htm` | 0001493152-26-050839, 10-K | the primary of page 2 |
+  | 3 | `/Archives/edgar/data/1829311/000162828026072846/bmnr-20260831.htm` | 0001628280-26-072846, 10-K | page 3 |
+  | 4 | `/Archives/edgar/data/1734713/000119312526455474/bv-20260930.htm` | 0001193125-26-455474, 10-K | page 4 |
+  | 5 | `/Archives/edgar/data/1995920/000199592026000017/esmart_10k2026.htm` | 0001995920-26-000017, 10-K | page 5 |
+  | 6 | `/Archives/edgar/data/1517413/000151741326000357/fsly-20251231.htm` | 0001517413-26-000357, 10-K/A | page 6 |
+  | 7 | `/Archives/edgar/data/883107/000199937126025091/solesence-10ka_123124.htm` | 0001999371-26-025091, 10-K/A | page 7 |
+  | 8 | `/Archives/edgar/data/2030772/000203077226000037/bxinfra-20260930.htm` | 0002030772-26-000037, 10-Q, combined, lowest CIK | page 8 |
+  | 9 | `/Archives/edgar/data/1517413/000151741326000357/fsly-not-listed.htm` | the Fastly folder, a name its manifest does not list | what a missing file in a filing folder answers |
+
+  - Decision rule, read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | (C) | a stop before request 8 answered | recorded; nothing decided |
+    | (A) | any of requests 2 to 8 answers other than 200, or a 200 whose decoded body is empty, holds no `<html` (any case) or is cut | the folder form is not shown for documents: `document_url` is not written from it, and step 12 waits for the owner |
+    | (B) | requests 2 to 8 each answer 200 with a decoded body that is not empty, not cut and holds `<html` (any case) | `document_url` is `manifest_url`'s folder with the file name; step 12 is built on it |
+
+  - Request 9 decides nothing: its status and whether its decoded body holds `<Code>AccessDenied</Code>` are recorded beside §12.3's "a selected file answers 404" row. A 403 there without `AccessDenied` is a stop.
+  - Recorded, deciding nothing: `Content-Encoding`, `Content-Type`, `Content-Length`, `Last-Modified` and whether it parses as an IMF-fixdate, `ETag`, `Age`, `x-cache`, `Via`, `Server`; decoded size; `Last-Modified` less the page's `ACCEPTANCE-DATETIME` read in New York; transfer time.
+  - Known before registering: the 8 committed pages link each file by its bare name, relative to the page (`<a href="fsly-20251231.htm">`, `filing-contract/tests/fixtures/10-ka_fastly.html`); probe 2 (2026-11-24) fetched 43 primary documents and found `Last-Modified` on 43, but its urls and bodies are not in the tree.
+  - Not shown by it: a 20-F or 40-F; a document over 64 MiB; one moment and one source address (the machine it runs from, not the VPS); a file of a filing whose folder differs from its manifest's.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
