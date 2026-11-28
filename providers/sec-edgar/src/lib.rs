@@ -69,6 +69,12 @@ const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
 const OK: u16 = 200;
 /// The status of both SEC 403s, the traffic 403 and S3's `AccessDenied`.
 pub const FORBIDDEN: u16 = 403;
+/// The phrases of SEC's traffic pages; architecture.md section 12.10's probe stop rules name them,
+/// and `edgar-press/tests/fixtures/error_403_traffic.html` holds both.
+pub const TRAFFIC_PAGE_PHRASES: [&str; 2] = [
+    "Undeclared Automated Tool",
+    "Request Rate Threshold Exceeded",
+];
 
 /// Every timeout, as one value. An ASSUMPTION taken by default and not a measurement: nothing in
 /// this tree has timed an EDGAR response, so there is no quantile to quote. `transport()` below is
@@ -515,6 +521,16 @@ pub fn is_traffic_403(answer: &Result<RawResponse, TransportError>) -> bool {
     })
 }
 
+/// A decoded body holding a phrase of SEC's traffic pages, whatever its status: such a 200 is not
+/// the file asked for (owner decision 2026-11-28, architecture.md section 12.3).
+#[must_use]
+pub fn is_traffic_page(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    TRAFFIC_PAGE_PHRASES
+        .iter()
+        .any(|phrase| text.contains(phrase))
+}
+
 /// The body of SEC's 200, for the caller to read, or the verdict every other answer closes with.
 /// The shared-IP traffic 403 is TRANSIENT: it cleared by waiting (predecessor issues #379, #382,
 /// #383). Permanent: the S3 403 `AccessDenied`, and a body over the limit whatever its status.
@@ -688,6 +704,20 @@ mod tests {
         ]
         .map(|answer| is_traffic_403(&answer));
         assert_eq!(read, [true, false, false, false, false]);
+    }
+
+    /// Either phrase alone marks a traffic page; a document without them is none. Mutations
+    /// 2026-11-28, each red here: the first phrase dropped; the second dropped.
+    #[test]
+    fn a_body_holding_either_traffic_phrase_is_a_traffic_page() {
+        let read = [
+            b"<h1>Your Request Originates from an Undeclared Automated Tool</h1>".as_slice(),
+            b"<title>SEC.gov | Request Rate Threshold Exceeded</title>",
+            b"<html><body>a primary document</body></html>",
+            b"",
+        ]
+        .map(is_traffic_page);
+        assert_eq!(read, [true, true, false, false]);
     }
 
     /// Section 12.2's split of SEC's ceiling: the filings row is 500 ms per IP and per host, the

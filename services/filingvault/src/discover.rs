@@ -137,16 +137,22 @@ pub fn document_ask(document: &DocumentToAsk) -> Result<Ask, FilingsError> {
 
 /// A 200 whose decoded body is empty: nothing of the file is held (row R6).
 pub const DOCUMENT_EMPTY: &str = "document_empty";
+/// A 200 that is SEC's traffic page, not the file: transient, so the filing stays open (owner
+/// decision 2026-11-28).
+pub const DOCUMENT_TRAFFIC_PAGE: &str = "document_traffic_page";
 
 /// A document's verdict: a 200 with a body is usable, an empty one a permanent failure named
-/// [`DOCUMENT_EMPTY`]; every other answer as SEC's statuses read, a body over the limit a
-/// permanent failure stored cut.
+/// [`DOCUMENT_EMPTY`], a traffic page a transient failure named [`DOCUMENT_TRAFFIC_PAGE`]; every
+/// other answer as SEC's statuses read, a body over the limit a permanent failure stored cut.
 #[must_use]
 pub fn document_read(
     answer: &Result<RawResponse, TransportError>,
 ) -> (Verdict, Option<&'static str>) {
     match bytes_of_200(answer) {
         Ok([]) => (Verdict::PermanentFailure, Some(DOCUMENT_EMPTY)),
+        Ok(body) if sec_edgar::is_traffic_page(body) => {
+            (Verdict::TransientFailure, Some(DOCUMENT_TRAFFIC_PAGE))
+        }
         Ok(_) => (Verdict::Usable, None),
         Err(verdict) => (verdict, None),
     }

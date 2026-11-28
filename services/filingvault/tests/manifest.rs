@@ -412,13 +412,13 @@ fn older_days_filings_are_asked_up_to_the_budget_and_one_past_it_opens_no_attemp
                 8,
                 30,
                 vec!["10|0|30|0|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 30, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0}),
+                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 30, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0, "traffic_pages": 0}),
             ),
             (
                 8,
                 31,
                 vec!["31|9|31|9|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 31, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0}),
+                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 31, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0, "traffic_pages": 0}),
             ),
         ]
     );

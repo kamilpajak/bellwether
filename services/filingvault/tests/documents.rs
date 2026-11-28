@@ -602,3 +602,63 @@ fn a_filing_the_run_stopped_before_is_not_counted_asked() -> TestResult {
     );
     Ok(())
 }
+
+/// A 200 holding either phrase of SEC's traffic pages is not the file: a transient failure named
+/// `document_traffic_page`, counted, never held, and the next run asks the document again and
+/// closes it (owner decision 2026-11-28). Mutations 2026-11-28, each red here: the page read
+/// `permanent_failure`; the page not counted.
+#[test]
+fn a_200_traffic_page_document_is_transient_counted_and_asked_next_run() -> TestResult {
+    let mut found = Vec::new();
+    for phrase in sec_edgar::TRAFFIC_PAGE_PHRASES {
+        let temp = TempDir::new()?;
+        let page = format!("<html><head><title>SEC.gov | {phrase}</title></head></html>");
+        let stub = one_day().replacing(&fastly_document(), Reply::Status(OK, page.into_bytes()));
+        let report = run(temp.path(), &stub, RUN)??;
+        let open = fastly_close(temp.path())?;
+        let next = one_day();
+        run(temp.path(), &next, NEXT_RUN)??;
+        let row = fastly_row(&report.value);
+        found.push((
+            report.exit,
+            row["verdict"].clone(),
+            row["refusal"].clone(),
+            report.value["filings"]["traffic_pages"].clone(),
+            open,
+            asked_documents(&next),
+            fastly_close(temp.path())?,
+        ));
+    }
+    let transient = (
+        8,
+        serde_json::json!("transient_failure"),
+        serde_json::json!("document_traffic_page"),
+        serde_json::json!(1),
+        vec!["0|0|null|transient_failure".to_owned()],
+        vec![fastly_document()],
+        vec!["1|1|1|transient_failure,usable".to_owned()],
+    );
+    assert_eq!(found, vec![transient.clone(), transient]);
+    Ok(())
+}
+
+/// A document that only reads like a traffic page, holding neither whole phrase, is the file: it
+/// closes its filing and counts no traffic page. Mutation 2026-11-28, every non-empty 200 read
+/// as a traffic page: red here.
+#[test]
+fn a_200_document_without_a_traffic_phrase_closes_its_filing() -> TestResult {
+    let temp = TempDir::new()?;
+    let body = b"<html><body><p>Our edge platform rate-limits automated tools whose request \
+        rate exceeds a threshold.</p></body></html>";
+    let stub = one_day().replacing(&fastly_document(), Reply::Status(OK, body.to_vec()));
+    let report = run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        (
+            report.exit,
+            report.value["filings"]["traffic_pages"].clone(),
+            fastly_close(temp.path())?,
+        ),
+        (0, serde_json::json!(0), vec!["1|1|1|usable".to_owned()])
+    );
+    Ok(())
+}

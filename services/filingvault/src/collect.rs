@@ -24,7 +24,7 @@ use crate::discover::{
     allowed, day_states, days_to_ask, document_ask, document_read, filed, index_ask,
     index_data_day, index_read, listing_ask, listing_read, manifest_ask, manifest_read,
     quarters_to_ask, request, rewritten_days, robots_ask, robots_rules, robots_verdict, DaysToAsk,
-    ManifestRead, RobotsStop, Written, BODY_LIMIT, QUARTER_SETTLE_DAYS,
+    ManifestRead, RobotsStop, Written, BODY_LIMIT, DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
 };
 use crate::error::{ErrorCode, FilingsError};
 use crate::rules::Rules;
@@ -137,6 +137,8 @@ struct Driver<'a> {
     filings_asked: u32,
     filed_day_differs: u32,
     acceptance_unread: u32,
+    /// Document answers that were SEC's traffic page served 200 (`DOCUMENT_TRAFFIC_PAGE`).
+    traffic_pages: u32,
 }
 
 impl Driver<'_> {
@@ -394,6 +396,7 @@ impl Driver<'_> {
             Ok(turn) => turn,
             Err(stop) => return Ok(Err(stop)),
         };
+        self.traffic_pages += u32::from(turn.got == Some(DOCUMENT_TRAFFIC_PAGE));
         let mut row = turn.row;
         row["accession"] = json!(document.accession);
         row["file"] = json!(document.file);
@@ -680,6 +683,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         filings_asked: 0,
         filed_day_differs: 0,
         acceptance_unread: 0,
+        traffic_pages: 0,
     };
     let stop = match driver.collect(&ask.rules, &ask.lag, started.date_naive()) {
         Ok(_) if driver.traffic_403s >= TRAFFIC_403_STOP => Some(Stop::Traffic403),
@@ -726,6 +730,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             "left_open": counts.left_open,
             "filed_day_differs": driver.filed_day_differs,
             "acceptance_unread": driver.acceptance_unread,
+            "traffic_pages": driver.traffic_pages,
         },
         "lag": lag_of(&ask.lag),
         "stopped_by": stop.as_ref().map(Stop::name),
