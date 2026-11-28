@@ -81,4 +81,16 @@ mod tests {
         assert!(versions.iter().all(Option::is_some));
         assert_ne!(versions[0], versions[1]);
     }
+
+    /// The committed vector (CLAUDE.md: new digests ship one), so the rules slot and the
+    /// construction cannot change unseen. Mutation 2026-11-28, the rules slot the digest of
+    /// `b"rules"`: red here.
+    #[test]
+    fn the_manifest_version_of_one_source_is_its_committed_vector() {
+        let version = version_of(&[("mod.rs", "fn a() {}")]).map(|digest| digest.hex().to_owned());
+        assert_eq!(
+            version.as_deref(),
+            Ok("e9dfb7fc99947af27e570a4bec75cbb01992a239d4b2f71e574338a632f9469f")
+        );
+    }
 }

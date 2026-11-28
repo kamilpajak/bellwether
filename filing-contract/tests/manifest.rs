@@ -338,7 +338,10 @@ fn a_page_that_is_no_manifest_is_refused_by_name() {
 
 /// Each way a header or an entry is not whole is a named refusal. Mutations 2026-11-28, each red
 /// here: the accession's shape not checked; a header with no filer block read as a filing of
-/// none; a list with no end read whole.
+/// none; a list with no end read whole; a field twice in one filer block allowed; the shape of
+/// `PERIOD`, of `DATE-CHANGED` and of a CIK's width unchecked; an entry field twice allowed; a
+/// sequence's digits unchecked; the header read outside the HTML comment; an empty entry type
+/// allowed.
 #[test]
 fn each_unreadable_header_or_entry_is_refused_by_name() {
     let cases = [
@@ -409,6 +412,39 @@ fn each_unreadable_header_or_entry_is_refused_by_name() {
             FASTLY.replace("&lt;/SEC-DOCUMENT&gt;", ""),
             "document_unreadable",
         ),
+        (
+            FASTLY.replacen("<CIK>0001517413\n", "<CIK>0001517413\n<CIK>0000883107\n", 1),
+            "header_unreadable",
+        ),
+        (
+            FASTLY.replacen("<PERIOD>20251231", "<PERIOD>2025123", 1),
+            "header_field_unreadable",
+        ),
+        (
+            FASTLY.replacen("<CIK>0001517413", "<CIK>00015174130", 1),
+            "header_field_unreadable",
+        ),
+        (
+            FASTLY.replacen("<DATE-CHANGED>20110405", "<DATE-CHANGED>2011045", 1),
+            "header_field_unreadable",
+        ),
+        (
+            FASTLY.replacen(
+                "&lt;FILENAME&gt;fsly-20251231.htm\n",
+                "&lt;FILENAME&gt;fsly-20251231.htm\n&lt;FILENAME&gt;other.htm\n",
+                1,
+            ),
+            "document_unreadable",
+        ),
+        (
+            FASTLY.replacen("&lt;SEQUENCE&gt;1\n", "&lt;SEQUENCE&gt;+1\n", 1),
+            "document_unreadable",
+        ),
+        (FASTLY.replacen("<!--", "<x>", 1), "not_a_manifest"),
+        (
+            FASTLY.replacen("&lt;TYPE&gt;EX-31.1\n", "&lt;TYPE&gt;\n", 1),
+            "document_unreadable",
+        ),
     ];
     let read: Vec<(usize, Option<&str>)> = cases
         .iter()
@@ -450,5 +486,127 @@ fn an_absent_acceptance_reads_none_and_list_values_are_unescaped() {
             Some("Fastly & Co.".to_owned()),
             Some("fsly&20251231.htm".to_owned())
         ))
+    );
+}
+
+/// `&amp;` is unescaped last, so `&amp;lt;` reads `&lt;` and not `<`. Mutation 2026-11-28,
+/// `&amp;` replaced first: red here.
+#[test]
+fn an_escaped_entity_in_a_file_name_is_unescaped_once() {
+    let page = FASTLY.replacen("fsly-20251231.htm\n", "a&amp;lt;b.htm\n", 1);
+    let file = read(&page).map(|page| page.documents.first().map(|entry| entry.file.clone()));
+    assert_eq!(file, Ok(Some("a&lt;b.htm".to_owned())));
+}
+
+/// A byte that is not UTF-8 refuses the page, never a name read with U+FFFD in it. Before
+/// 2026-11-28 `0xE9` in a company name read `Fastly S\u{FFFD}A`.
+#[test]
+fn a_page_holding_a_byte_that_is_not_utf8_is_refused() {
+    let mut page = FASTLY
+        .replacen("Fastly, Inc.", "Fastly S\u{1}A", 1)
+        .into_bytes();
+    if let Some(at) = page.iter().position(|byte| *byte == 1) {
+        page[at] = 0xE9;
+    }
+    assert_eq!(
+        manifest(&page).err().map(|why| why.name()),
+        Some("page_not_utf8")
+    );
+}
+
+/// Row R6: a required value that is empty is refused, never stored as a name or a form; an
+/// optional one that is empty reads `None`, never `Some("")`. Before 2026-11-28 each read as
+/// the empty string.
+#[test]
+fn an_empty_required_value_is_refused_and_an_empty_optional_one_reads_none() {
+    let refused = [
+        FASTLY.replacen("<TYPE>10-K/A", "<TYPE>", 1),
+        FASTLY.replacen("<CONFORMED-NAME>Fastly, Inc.", "<CONFORMED-NAME>", 1),
+        FASTLY.replacen(
+            "<FORMER-CONFORMED-NAME>Skycache, Inc.(DE)",
+            "<FORMER-CONFORMED-NAME>",
+            1,
+        ),
+    ]
+    .map(|page| read(&page).err().map(|why| why.name()));
+    let empty = FASTLY
+        .replacen("<PERIOD>20251231", "<PERIOD>", 1)
+        .replacen(
+            "<ACCEPTANCE-DATETIME>20261110172801",
+            "<ACCEPTANCE-DATETIME>",
+            1,
+        )
+        .replacen("<ASSIGNED-SIC>7372", "<ASSIGNED-SIC>", 1)
+        .replacen("<STATE-OF-INCORPORATION>DE", "<STATE-OF-INCORPORATION>", 1);
+    let absent = read(&empty).map(|page| {
+        let filer = page.filers.first().cloned();
+        (
+            page.period,
+            page.acceptance,
+            filer.as_ref().and_then(|filer| filer.sic.clone()),
+            filer.and_then(|filer| filer.state_of_incorporation),
+        )
+    });
+    assert_eq!(
+        (refused, absent),
+        (
+            [Some("header_field_unreadable"); 3],
+            Ok((None, None, None, None))
+        )
+    );
+}
+
+/// An entry's file name is one path segment, as the archive url it names ends in one: a
+/// separator, `..`, markup or whitespace is refused. Before 2026-11-28 `../../../x.htm` read as
+/// a primary document.
+#[test]
+fn a_file_name_that_is_not_one_path_segment_is_refused() {
+    let named = |file: &str| {
+        FASTLY.replacen(
+            "&lt;FILENAME&gt;fsly-20251231.htm",
+            &format!("&lt;FILENAME&gt;{file}"),
+            1,
+        )
+    };
+    let refused = [
+        named("../../../x.htm"),
+        named("a/b.htm"),
+        named(".."),
+        named("<a href=\"x\">fsly-20251231.htm</a>"),
+        named("fsly 20251231.htm"),
+    ]
+    .map(|page| read(&page).err().map(|why| why.name()));
+    assert_eq!(refused, [Some("document_unreadable"); 5]);
+}
+
+/// One CIK in two `FILER` blocks, and one sequence or one file in two entries, are refused, never
+/// two rows of one filer or one document. Before 2026-11-28 each read whole.
+#[test]
+fn a_filer_or_an_entry_stated_twice_is_refused() {
+    let (start, end) = (
+        COMBINED.find("<FILER>").unwrap_or_default(),
+        COMBINED
+            .find("</FILER>")
+            .map_or(0, |at| at + "</FILER>\n".len()),
+    );
+    let block = COMBINED.get(start..end).unwrap_or_default();
+    let twice = COMBINED.replacen(block, &format!("{block}{block}"), 1);
+    let entry = "&lt;DOCUMENT&gt;\n&lt;TYPE&gt;EX-99\n&lt;SEQUENCE&gt;99\n&lt;FILENAME&gt;fsly-20251231.htm\n&lt;/DOCUMENT&gt;\n&lt;/SEC-DOCUMENT&gt;";
+    let pages = [
+        twice,
+        FASTLY.replacen("&lt;SEQUENCE&gt;2\n", "&lt;SEQUENCE&gt;1\n", 1),
+        FASTLY.replacen("&lt;/SEC-DOCUMENT&gt;", entry, 1),
+    ];
+    let refused = pages.map(|page| read(&page).err().map(|why| why.name()));
+    assert_eq!(
+        (block.is_empty(), refused),
+        (
+            false,
+            [
+                Some("header_unreadable"),
+                Some("document_unreadable"),
+                Some("document_unreadable")
+            ]
+        )
     );
 }

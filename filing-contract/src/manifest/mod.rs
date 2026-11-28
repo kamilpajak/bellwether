@@ -6,6 +6,8 @@
 //! the document list exists only inside `<PRE>`, as escaped SGML. Every loop walks the page's
 //! finite lines once.
 
+use std::collections::BTreeSet;
+
 mod version;
 
 pub use version::manifest_version;
@@ -41,7 +43,10 @@ const DATE_CHANGED: &str = "DATE-CHANGED";
 
 /// `##########-##-######`.
 const ACCESSION_GROUPS: [usize; 3] = [10, 2, 6];
-/// `YYYYMMDD`, as `FILING-DATE`, `PERIOD` and `DATE-CHANGED` spell a day.
+/// Characters no entry's file name holds: path separators and markup.
+const UNSAFE_IN_FILE: [char; 5] = ['/', '\\', '<', '>', '"'];
+/// `YYYYMMDD`, as `FILING-DATE`, `PERIOD` and `DATE-CHANGED` spell a day; whether it is a
+/// calendar day is the caller's to read (no parsing dependency).
 const DAY_DIGITS: usize = 8;
 /// A CIK is at most 10 digits; the header pads it with zeros to 10.
 const CIK_DIGITS: usize = 10;
@@ -55,7 +60,8 @@ pub struct Manifest {
     pub form: String,
     pub period: Option<String>,
     pub filed: String,
-    /// `None` when the header carries no `ACCEPTANCE-DATETIME`; its shape is not checked here.
+    /// `None` when the header carries no `ACCEPTANCE-DATETIME` or an empty one; its shape is not
+    /// checked here.
     pub acceptance: Option<String>,
     pub filers: Vec<Filer>,
     pub documents: Vec<Document>,
@@ -92,17 +98,22 @@ pub struct Document {
 /// Why a page is not read as a manifest. Never an empty filing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
+    /// A byte that is not UTF-8: never read with a replacement character.
+    NotUtf8,
     /// No `<SEC-HEADER>` inside an HTML comment: an error page, S3's `AccessDenied`, another file.
     NotAManifest,
-    /// A header line that is no tag, or a block closed out of order or never closed.
+    /// A header line that is no tag, a block closed out of order or never closed, or one CIK in
+    /// two `FILER` blocks.
     HeaderUnreadable(String),
     FieldMissing(&'static str),
-    /// A field of another shape than its own, or stated twice where one is read.
+    /// A field of another shape than its own, a required one empty, or one stated twice where one
+    /// is read.
     FieldUnreadable(&'static str),
     NoFiler,
     /// No `<PRE>` block holding at least one entry after the header.
     NoDocumentList,
-    /// An entry without its type, sequence or file, nested, or a list with no end.
+    /// An entry without its type, sequence or file, nested, a file name that is not one path
+    /// segment, a sequence or file two entries state, or a list with no end.
     DocumentUnreadable(String),
 }
 
@@ -110,6 +121,7 @@ impl Refusal {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::NotUtf8 => "page_not_utf8",
             Self::NotAManifest => "not_a_manifest",
             Self::HeaderUnreadable(_) => "header_unreadable",
             Self::FieldMissing(_) => "header_field_missing",
@@ -137,9 +149,9 @@ impl std::fmt::Display for Refusal {
 
 /// The page read whole, or the first reason it cannot be.
 pub fn manifest(bytes: &[u8]) -> Result<Manifest, Refusal> {
-    let page = String::from_utf8_lossy(bytes);
-    let header = read_header(header_text(&page)?)?;
-    let documents = read_documents(&page)?;
+    let page = std::str::from_utf8(bytes).map_err(|_| Refusal::NotUtf8)?;
+    let header = read_header(header_text(page)?)?;
+    let documents = read_documents(page)?;
     Ok(Manifest {
         accession: header.accession,
         form: header.form,
@@ -193,7 +205,7 @@ fn read_header(text: &str) -> Result<Header, Refusal> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    let closed: Vec<&str> = lines
+    let closed: BTreeSet<&str> = lines
         .iter()
         .filter_map(|line| line.trim().strip_prefix("</")?.strip_suffix('>'))
         .collect();
@@ -213,11 +225,21 @@ fn read_header(text: &str) -> Result<Header, Refusal> {
                 )));
             }
             match (tag, open.as_slice()) {
-                (FILER, []) => filers.push(close_filer(filer.take().unwrap_or_default())?),
+                (FILER, []) => {
+                    let read = close_filer(filer.take().unwrap_or_default())?;
+                    if filers.iter().any(|held: &Filer| held.cik == read.cik) {
+                        return Err(Refusal::HeaderUnreadable(format!(
+                            "CIK {} in two {FILER} blocks",
+                            read.cik
+                        )));
+                    }
+                    filers.push(read);
+                }
                 (FORMER_COMPANY, [FILER]) => {
                     if let Some(reading) = filer.as_mut() {
                         let (name, date) = std::mem::take(&mut reading.former);
                         let name = name.ok_or(Refusal::FieldMissing(FORMER_NAME))?;
+                        let name = filled(name, FORMER_NAME)?;
                         let date = date.ok_or(Refusal::FieldMissing(DATE_CHANGED))?;
                         let date = day(&date).ok_or(Refusal::FieldUnreadable(DATE_CHANGED))?;
                         reading.former_names.push(FormerName {
@@ -282,9 +304,9 @@ fn read_header(text: &str) -> Result<Header, Refusal> {
     if !accession_shaped(&accession) {
         return Err(Refusal::FieldUnreadable(ACCESSION));
     }
-    let form = required(FORM)?;
+    let form = filled(required(FORM)?, FORM)?;
     let filed = day(&required(FILED)?).ok_or(Refusal::FieldUnreadable(FILED))?;
-    let period = match one(PERIOD)? {
+    let period = match one(PERIOD)?.and_then(present) {
         Some(text) => Some(day(&text).ok_or(Refusal::FieldUnreadable(PERIOD))?),
         None => None,
     };
@@ -296,7 +318,7 @@ fn read_header(text: &str) -> Result<Header, Refusal> {
         form,
         period,
         filed,
-        acceptance: one(ACCEPTANCE)?,
+        acceptance: one(ACCEPTANCE)?.and_then(present),
         filers,
     })
 }
@@ -311,6 +333,19 @@ fn set_once(slot: &mut Option<String>, tag: &str, value: &str) -> Result<(), Ref
     Ok(())
 }
 
+/// A required value: an empty one is unreadable, never stored as a name or a form.
+fn filled(value: String, field: &'static str) -> Result<String, Refusal> {
+    if value.is_empty() {
+        return Err(Refusal::FieldUnreadable(field));
+    }
+    Ok(value)
+}
+
+/// An optional value: an empty one is absent (row R6), never `Some("")`.
+fn present(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
 fn close_filer(read: OpenFiler) -> Result<Filer, Refusal> {
     let cik = read.cik.ok_or(Refusal::FieldMissing(CIK))?;
     let shaped =
@@ -321,9 +356,9 @@ fn close_filer(read: OpenFiler) -> Result<Filer, Refusal> {
     }
     Ok(Filer {
         cik: cik.to_owned(),
-        name: read.name.ok_or(Refusal::FieldMissing(NAME))?,
-        sic: read.sic,
-        state_of_incorporation: read.state_of_incorporation,
+        name: filled(read.name.ok_or(Refusal::FieldMissing(NAME))?, NAME)?,
+        sic: read.sic.and_then(present),
+        state_of_incorporation: read.state_of_incorporation.and_then(present),
         former_names: read.former_names,
     })
 }
@@ -378,7 +413,17 @@ fn read_documents(page: &str) -> Result<Vec<Document>, Refusal> {
             let read = entry
                 .take()
                 .ok_or_else(|| Refusal::DocumentUnreadable("an entry closed twice".to_owned()))?;
-            documents.push(close_document(read, documents.len())?);
+            let document = close_document(read, documents.len())?;
+            let repeated = documents.iter().any(|held: &Document| {
+                held.sequence == document.sequence || held.file == document.file
+            });
+            if repeated {
+                return Err(Refusal::DocumentUnreadable(format!(
+                    "entry {} repeats a sequence or a file",
+                    documents.len() + 1
+                )));
+            }
+            documents.push(document);
         } else if let Some(reading) = entry.as_mut() {
             let (slot, value) = if let Some(value) = line.strip_prefix(ENTRY_TYPE) {
                 (&mut reading.kind, value)
@@ -422,9 +467,20 @@ fn close_document(read: OpenDocument, before: usize) -> Result<Document, Refusal
         sequence,
         file: read
             .file
-            .filter(|file| !file.is_empty())
-            .ok_or_else(|| unreadable("no file name"))?,
+            .filter(|file| one_segment(file))
+            .ok_or_else(|| unreadable("no file name of one path segment"))?,
     })
+}
+
+/// A name a folder url can end in: not empty, not `.` or `..`, and holding no separator,
+/// whitespace, control character or markup.
+fn one_segment(file: &str) -> bool {
+    !file.is_empty()
+        && file != "."
+        && file != ".."
+        && !file.chars().any(|letter| {
+            letter.is_whitespace() || letter.is_control() || UNSAFE_IN_FILE.contains(&letter)
+        })
 }
 
 /// The five entities HTML escapes text with; `&amp;` last, so `&amp;lt;` reads `&lt;`.
