@@ -85,6 +85,7 @@ impl Listed {
         known: Known,
         forms: &[String],
         admits: impl Fn(NaiveDate) -> bool,
+        counts: impl Fn(&str, Option<DateTime<Utc>>) -> bool,
     ) -> Result<Self, FilingsError> {
         let mut listed: BTreeMap<NaiveDate, String> = BTreeMap::new();
         let mut newest_named: BTreeMap<String, NaiveDate> = BTreeMap::new();
@@ -112,7 +113,7 @@ impl Listed {
         Ok(Self {
             states: day_states(&attempts, forms, BODY_LIMIT),
             rewritten: rewritten_days(&writes, &attempts)?,
-            rows: rows_by_day(db, known, &attempts)?,
+            rows: rows_by_day(db, known, &attempts, counts)?,
             closed: store::closed_filings_at(db, known)?,
             listed,
             newest_named,
@@ -148,15 +149,18 @@ impl Listed {
     }
 }
 
-/// `[complete_from, complete_through]` over the listed days `admits` keeps, under `known`.
+/// `[complete_from, complete_through]` over the listed days `admits` keeps and the rows
+/// `counts` keeps, under `known`. `counts` gets a row's accession and, for a `listed_later`
+/// row, the `received_at` of the attempt that first listed it.
 pub fn window(
     db: &Connection,
     blobs: &BlobStore,
     known: Known,
     forms: &[String],
     admits: impl Fn(NaiveDate) -> bool,
+    counts: impl Fn(&str, Option<DateTime<Utc>>) -> bool,
 ) -> Result<Option<(NaiveDate, NaiveDate)>, FilingsError> {
-    Ok(Listed::read(db, blobs, known, forms, admits)?.window())
+    Ok(Listed::read(db, blobs, known, forms, admits, counts)?.window())
 }
 
 pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError> {
@@ -181,6 +185,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         Known::ClosedBy(&until),
         &asked.rules.forms,
         |day| day < at_date,
+        |_, _| true,
     )?;
     let Listed {
         listed,
@@ -348,15 +353,16 @@ pub fn first_usable(attempts: &[store::IndexAttempt]) -> BTreeMap<NaiveDate, i64
     first
 }
 
-/// The listings rows first listed by an attempt `known` holds, counted per day.
+/// The listings rows first listed by an attempt `known` holds and `counts` keeps, per day.
 fn rows_by_day(
     db: &Connection,
     known: Known,
     attempts: &[store::IndexAttempt],
+    counts: impl Fn(&str, Option<DateTime<Utc>>) -> bool,
 ) -> Result<BTreeMap<NaiveDate, Rows>, FilingsError> {
     let first_usable = first_usable(attempts);
     let mut statement = db.prepare(
-        "SELECT l.index_day, l.form, l.filed_day, l.first_seq, l.accession
+        "SELECT l.index_day, l.form, l.filed_day, l.first_seq, l.accession, a.received_at
            FROM listings l JOIN attempts a ON a.seq = l.first_seq
           WHERE (?1 IS NULL OR a.closed_at <= ?1) AND (?2 IS NULL OR a.seq <= ?2)",
     )?;
@@ -368,12 +374,23 @@ fn rows_by_day(
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut by_day: BTreeMap<NaiveDate, Rows> = BTreeMap::new();
-    for (day, form, filed, first_seq, accession) in found {
+    for (day, form, filed, first_seq, accession, received) in found {
         let day = store::day_of(&day)?;
+        let later = first_usable
+            .get(&day)
+            .is_some_and(|first| first_seq > *first);
+        let read = match received.as_deref() {
+            Some(received) if later => Some(instant(received)?),
+            _ => None,
+        };
+        if !counts(&accession, read) {
+            continue;
+        }
         let held = by_day.entry(day).or_default();
         held.listed += 1;
         held.accessions.insert(accession);
@@ -381,12 +398,7 @@ fn rows_by_day(
         if store::day_of(&filed)? != day {
             held.late += 1;
         }
-        if first_usable
-            .get(&day)
-            .is_some_and(|first| first_seq > *first)
-        {
-            held.listed_later += 1;
-        }
+        held.listed_later += u32::from(later);
     }
     Ok(by_day)
 }

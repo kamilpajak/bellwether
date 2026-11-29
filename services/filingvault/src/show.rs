@@ -239,15 +239,6 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
     };
     let cutoff = Cutoff::new(asked.at);
     let lag = &asked.lag;
-    let window = ledger::window(
-        &db,
-        &blobs,
-        Known::ThroughSeq(through),
-        &asked.rules.forms,
-        |day| matches!(listing_dated(day, day, None, lag), Ok(dated) if dated.visible_at(cutoff)),
-    )?;
-    let first_usable =
-        ledger::first_usable(&store::index_attempts(&db, Known::ThroughSeq(through))?);
     let mut filings: BTreeMap<String, (FilingRow, Datedness)> = BTreeMap::new();
     for row in store::filings_through(&db, through)? {
         let dated = filing_dated(&row)?;
@@ -255,6 +246,18 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
             filings.insert(row.accession.clone(), (row, dated));
         }
     }
+    let window = ledger::window(
+        &db,
+        &blobs,
+        Known::ThroughSeq(through),
+        &asked.rules.forms,
+        |day| matches!(listing_dated(day, day, None, lag), Ok(dated) if dated.visible_at(cutoff)),
+        |accession, later| {
+            filings.contains_key(accession) || later.is_none_or(|read| read <= asked.at)
+        },
+    )?;
+    let first_usable =
+        ledger::first_usable(&store::index_attempts(&db, Known::ThroughSeq(through))?);
     let mut listed: BTreeMap<String, Vec<ListingRow>> = BTreeMap::new();
     for row in store::listings_through(&db, through)? {
         if !forms.contains(&row.form) {

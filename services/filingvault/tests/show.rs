@@ -647,13 +647,11 @@ fn a_store_with_nothing_visible_says_whether_the_window_was_asked() -> TestResul
     Ok(())
 }
 
-/// A row SEC added to 11-12 after we first read it is not visible before the attempt that first
-/// listed it. Mutation: the `listed_later` floor dropped.
-#[test]
-fn a_listed_later_row_is_not_visible_before_the_attempt_that_listed_it() -> TestResult {
-    let temp = TempDir::new()?;
+/// A run at 11-13 over 11-05 to 11-12, then one at 11-19 that finds a row SEC added to 11-12
+/// (CIK 1112223), its manifest answered by `added_manifest`.
+fn listed_later_store(store: &Path, added_manifest: Reply) -> TestResult {
     let first: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
-    run(temp.path(), &listing_of(&first), NEXT_RUN)??;
+    run(store, &listing_of(&first), NEXT_RUN)??;
     let later = [
         &first[..],
         &["2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"],
@@ -680,9 +678,18 @@ fn a_listed_later_row_is_not_visible_before_the_attempt_that_listed_it() -> Test
         .replacing(&index_url("2026-11-12"), Reply::Status(OK, rewritten))
         .replacing(
             &manifest_url("1112223", "0001112223-26-000001"),
-            Reply::Transport,
+            added_manifest,
         );
-    run(temp.path(), &stub, "2026-11-19T06:10:00Z")??;
+    run(store, &stub, "2026-11-19T06:10:00Z")??;
+    Ok(())
+}
+
+/// A row SEC added to 11-12 after we first read it is not visible before the attempt that first
+/// listed it. Mutation: the `listed_later` floor dropped.
+#[test]
+fn a_listed_later_row_is_not_visible_before_the_attempt_that_listed_it() -> TestResult {
+    let temp = TempDir::new()?;
+    listed_later_store(temp.path(), Reply::Transport)?;
     let state = |at: &str| -> Result<Value, Box<dyn std::error::Error>> {
         Ok(record(&shown(temp.path(), at, &["1112223"])?, "1112223")["state"].clone())
     };
@@ -692,6 +699,23 @@ fn a_listed_later_row_is_not_visible_before_the_attempt_that_listed_it() -> Test
             state("2026-11-19T12:00:00Z")?
         ),
         (false, json!("listed_not_held"))
+    );
+    Ok(())
+}
+
+/// At 11-14 the row added to 11-12 is not visible and its open manifest does not break the
+/// window: 11-05 to 11-12, as `ledger check --at` reads it. Mutation: every row counted.
+#[test]
+fn a_row_not_visible_at_at_does_not_open_its_day() -> TestResult {
+    let temp = TempDir::new()?;
+    listed_later_store(temp.path(), Reply::Transport)?;
+    let read = shown(temp.path(), "2026-11-14T12:00:00Z", &[ABSENT])?;
+    assert_eq!(
+        (read.report["window"].clone(), read.exit),
+        (
+            json!({"complete_from": "2026-11-05", "complete_through": "2026-11-12"}),
+            1
+        )
     );
     Ok(())
 }
