@@ -1,8 +1,9 @@
 //! `filingvault filings collect`: one ledgered conversation with SEC (architecture.md section
 //! 12.2). Order: the sweep, robots.txt, the quarter listings, the trailing and forward index days,
 //! the older listed days of the fill window newest first while the open filings are under the
-//! budget, then each filing's manifest, newest index day first, up to the budget. No in-run
-//! retry; three consecutive traffic 403 answers stop it.
+//! budget, then each open filing, newest index day first, up to the budget: its manifest unless
+//! one is held, then its open documents. No in-run retry; three consecutive traffic 403 answers
+//! stop it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -20,14 +21,14 @@ use sec_edgar::{listed_writes, Caller, Quarter};
 use serde_json::{json, Value};
 
 use crate::discover::{
-    allowed, day_states, days_to_ask, filed, index_ask, index_data_day, index_read, listing_ask,
-    listing_read, manifest_ask, manifest_read, quarters_to_ask, request, rewritten_days,
-    robots_ask, robots_rules, robots_verdict, DaysToAsk, ManifestRead, RobotsStop, Written,
-    BODY_LIMIT, QUARTER_SETTLE_DAYS,
+    allowed, day_states, days_to_ask, document_ask, document_read, filed, index_ask,
+    index_data_day, index_read, listing_ask, listing_read, manifest_ask, manifest_read,
+    quarters_to_ask, request, rewritten_days, robots_ask, robots_rules, robots_verdict, DaysToAsk,
+    ManifestRead, RobotsStop, Written, BODY_LIMIT, DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
 };
 use crate::error::{ErrorCode, FilingsError};
 use crate::rules::Rules;
-use crate::store::{self, Ask as Described, Body, Commit, ToAsk, Writer};
+use crate::store::{self, Ask as Described, Body, Commit, DocumentToAsk, ToAsk, Writer};
 
 pub const COLLECT_SCHEMA: &str = "filingvault.collect/1";
 const RUN_PREFIX: &str = "filings";
@@ -128,11 +129,16 @@ struct Driver<'a> {
     listings: Vec<Value>,
     days: Vec<Value>,
     manifests: Vec<Value>,
-    /// Manifests the run planned, those whose `FILING-DATE` is not their index row's, and those
-    /// whose stated `ACCEPTANCE-DATETIME` did not parse, so the filed day dates them (row FV2).
-    manifests_planned: usize,
+    documents: Vec<Value>,
+    /// Open filings the run planned and asked, manifests whose `FILING-DATE` is not their index
+    /// row's, and those whose stated `ACCEPTANCE-DATETIME` did not parse, so the filed day dates
+    /// them (row FV2).
+    filings_planned: usize,
+    filings_asked: u32,
     filed_day_differs: u32,
     acceptance_unread: u32,
+    /// Document answers that were SEC's traffic page served 200 (`DOCUMENT_TRAFFIC_PAGE`).
+    traffic_pages: u32,
 }
 
 impl Driver<'_> {
@@ -332,20 +338,71 @@ impl Driver<'_> {
             }
         }
         let version = manifest_version()?;
-        let to_ask = store::manifests_to_ask(self.writer.db())?;
-        self.manifests_planned = to_ask.len();
-        let mut asked: u32 = 0;
+        let to_ask = store::filings_to_ask(self.writer.db())?;
+        self.filings_planned = to_ask.len();
         for filing in &to_ask {
-            if filing.index_day < planned.exempt_from && asked >= rules.filing_budget {
+            if filing.index_day < planned.exempt_from && self.filings_asked >= rules.filing_budget {
                 held = true;
                 continue;
             }
-            match self.ask_manifest(filing, rules, robots.as_ref(), lag, &version)? {
-                Ok(()) => asked = asked.saturating_add(1),
-                Err(stop) => return Ok(Some(stop)),
+            let mut counted = false;
+            if !filing.held {
+                if let Err(stop) =
+                    self.ask_manifest(filing, rules, robots.as_ref(), lag, &version)?
+                {
+                    return Ok(Some(stop));
+                }
+                self.count_asked(&mut counted);
+            }
+            for document in store::open_documents(self.writer.db(), &filing.accession)? {
+                if let Err(stop) = self.ask_document(&document, robots.as_ref())? {
+                    return Ok(Some(stop));
+                }
+                self.count_asked(&mut counted);
             }
         }
         Ok(held.then_some(Stop::Budget))
+    }
+
+    /// A filing counts once in `filings.asked`, at its first finished turn: a stop before any
+    /// turn of it leaves it uncounted.
+    fn count_asked(&mut self, counted: &mut bool) {
+        if !*counted {
+            self.filings_asked = self.filings_asked.saturating_add(1);
+            *counted = true;
+        }
+    }
+
+    /// One `documents` row: its path checked against robots.txt, then its turn. A `usable` or
+    /// `permanent_failure` close sets its `seq` and, with the filing's last open row, `closed_seq`.
+    fn ask_document(
+        &mut self,
+        document: &DocumentToAsk,
+        robots: Option<&Robots>,
+    ) -> Result<Result<(), Stop>, FilingsError> {
+        let described = document_ask(document)?;
+        if !allowed(robots, &described.url) {
+            return Ok(Err(Stop::Robots(RobotsStop::Disallowed)));
+        }
+        let held = document.clone();
+        let turn = match self.turn(described, Provenance::VendorArchive, |answer| {
+            let (verdict, refusal) = document_read(answer);
+            let commit = Commit {
+                held: Some(held),
+                ..Commit::default()
+            };
+            (verdict, commit, refusal)
+        })? {
+            Ok(turn) => turn,
+            Err(stop) => return Ok(Err(stop)),
+        };
+        self.traffic_pages += u32::from(turn.got == Some(DOCUMENT_TRAFFIC_PAGE));
+        let mut row = turn.row;
+        row["accession"] = json!(document.accession);
+        row["file"] = json!(document.file);
+        row["refusal"] = json!(turn.got);
+        self.documents.push(row);
+        Ok(Ok(()))
     }
 
     /// One filing's manifest: its path checked against robots.txt, then its turn. A usable page
@@ -428,6 +485,7 @@ impl Driver<'_> {
                 listed,
                 data_day: index_data_day(answer),
                 filed: None,
+                held: None,
             };
             (verdict, commit, ())
         })? {
@@ -559,19 +617,29 @@ fn manifest_version() -> Result<String, FilingsError> {
         })
 }
 
-/// The manifests a run would ask from the store as it holds them: every filing of an exempt day,
-/// and older days' filings while under the budget, in the run's order.
-fn manifest_plan(to_ask: &[ToAsk], exempt_from: NaiveDate, budget: u32) -> Vec<String> {
+/// The manifests and the held manifests' documents (`<accession>/<file>`) a run would ask from the
+/// store as it holds them: every filing of an exempt day, and older days' filings while under the
+/// budget, in the run's order; a filing counts once.
+fn filing_plan(
+    db: &rusqlite::Connection,
+    exempt_from: NaiveDate,
+    budget: u32,
+) -> Result<(Vec<String>, Vec<String>), FilingsError> {
     let mut asked: u32 = 0;
-    let mut planned = Vec::new();
-    for filing in to_ask {
+    let (mut manifests, mut documents) = (Vec::new(), Vec::new());
+    for filing in store::filings_to_ask(db)? {
         if filing.index_day < exempt_from && asked >= budget {
             continue;
         }
         asked = asked.saturating_add(1);
-        planned.push(filing.accession.clone());
+        if !filing.held {
+            manifests.push(filing.accession.clone());
+        }
+        for document in store::open_documents(db, &filing.accession)? {
+            documents.push(format!("{}/{}", document.accession, document.file));
+        }
     }
-    planned
+    Ok((manifests, documents))
 }
 
 /// A stored instant, or `input_unparseable` naming it.
@@ -610,9 +678,12 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         listings: Vec::new(),
         days: Vec::new(),
         manifests: Vec::new(),
-        manifests_planned: 0,
+        documents: Vec::new(),
+        filings_planned: 0,
+        filings_asked: 0,
         filed_day_differs: 0,
         acceptance_unread: 0,
+        traffic_pages: 0,
     };
     let stop = match driver.collect(&ask.rules, &ask.lag, started.date_naive()) {
         Ok(_) if driver.traffic_403s >= TRAFFIC_403_STOP => Some(Stop::Traffic403),
@@ -650,14 +721,16 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         "listings": driver.listings,
         "days": driver.days,
         "manifests": driver.manifests,
+        "documents": driver.documents,
         "budget": {"budget": ask.rules.filing_budget, "planned": counts.planned},
         "filings": {
-            "to_ask": driver.manifests_planned,
-            "asked": driver.manifests.len(),
+            "to_ask": driver.filings_planned,
+            "asked": driver.filings_asked,
             "closed": counts.closed,
             "left_open": counts.left_open,
             "filed_day_differs": driver.filed_day_differs,
             "acceptance_unread": driver.acceptance_unread,
+            "traffic_pages": driver.traffic_pages,
         },
         "lag": lag_of(&ask.lag),
         "stopped_by": stop.as_ref().map(Stop::name),
@@ -686,7 +759,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     }
 }
 
-/// `--dry-run`: the quarters, days and manifests a run would ask from what the store holds, read
+/// `--dry-run`: the quarters, days, manifests and held manifests' documents a run would ask from what the store holds, read
 /// only; no store is created, no lease taken and nothing sent. `store` says whether `--store` held
 /// one. Older days are planned only while the open filings are under the budget; how many a run
 /// then asks before it reaches the budget is known only from the days' answers. The manifests are
@@ -694,14 +767,14 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
 fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, FilingsError> {
     let run_date = started.date_naive();
     let current = Quarter::of(run_date.pred_opt().unwrap_or(run_date));
-    let (store, quarters, days, manifests, open) = match store::open_read(&ask.store) {
+    let (store, quarters, days, filings, open) = match store::open_read(&ask.store) {
         Err(FilingsError::Absent(_)) => {
             let fill_start = fill_start(run_date, ask.rules.fill_days)?;
             (
                 STORE_ABSENT,
                 quarters_to_ask(fill_start, current, &BTreeSet::new())?,
                 Vec::new(),
-                Vec::new(),
+                (Vec::new(), Vec::new()),
                 0,
             )
         }
@@ -719,20 +792,17 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
             } else {
                 Vec::new()
             };
-            let manifests = manifest_plan(
-                &store::manifests_to_ask(&db)?,
-                planned.exempt_from,
-                ask.rules.filing_budget,
-            );
+            let filings = filing_plan(&db, planned.exempt_from, ask.rules.filing_budget)?;
             (
                 STORE_HELD,
                 quarters_to_ask(window.fill_start, window.current, &window.complete)?,
                 [planned.trailing, planned.forward, older].concat(),
-                manifests,
+                filings,
                 open,
             )
         }
     };
+    let (manifests, documents) = filings;
     let value = json!({
         "schema": COLLECT_SCHEMA,
         "run_id": run_id,
@@ -743,6 +813,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
             "listings": quarters.iter().map(|quarter| quarter.label()).collect::<Vec<String>>(),
             "days": days.into_iter().map(store::day_text).collect::<Vec<String>>(),
             "manifests": manifests,
+            "documents": documents,
         },
         "budget": {"budget": ask.rules.filing_budget, "planned": open},
         "lag": lag_of(&ask.lag),

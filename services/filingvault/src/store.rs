@@ -1,10 +1,11 @@
 //! The filings store: `LOCK`, `filings.sqlite3` and `blobs/` under `--store` (architecture.md
 //! section 12.2). Schema version 1 is created or another version refused; no migration exists
 //! before the deploy step. The writer is the attempt sink: `Opened` is committed before the slot
-//! hands out its permit, and `Finalised` commits the answer's blob row, listings, and a usable
-//! manifest's filing, filers and primary document with it. First sighting wins: `ON CONFLICT DO
-//! NOTHING` for blobs and listings; for a filing, the planner, which never asks a held one again,
-//! and a second insert fails the close on the primary key.
+//! hands out its permit, and `Finalised` commits the answer's blob row, listings, a usable
+//! manifest's filing, filers and primary document, and a document's close with it. First sighting
+//! wins: `ON CONFLICT DO NOTHING` for blobs and listings; for a filing, the planner, which never
+//! asks a held one again, and a second insert fails the close on the primary key; for a document,
+//! a close that does not find its row still open fails.
 
 use std::path::{Path, PathBuf};
 
@@ -53,7 +54,8 @@ CREATE TABLE attempts (
     seq              INTEGER PRIMARY KEY AUTOINCREMENT,
     attempt_id       TEXT NOT NULL UNIQUE,
     run_id           TEXT NOT NULL REFERENCES runs (run_id),
-    kind             TEXT NOT NULL CHECK (kind IN ('robots', 'listing', 'index', 'manifest')),
+    kind             TEXT NOT NULL CHECK (kind IN ('robots', 'listing', 'index', 'manifest',
+                                                   'document')),
     target           TEXT NOT NULL,
     url              TEXT NOT NULL,
     forms            TEXT CHECK ((kind = 'index') = (forms IS NOT NULL)),
@@ -97,6 +99,7 @@ CREATE TABLE filings (
     lowest_cik       TEXT NOT NULL,
     manifest_seq     INTEGER NOT NULL REFERENCES attempts (seq),
     manifest_version TEXT NOT NULL,
+    closed_seq       INTEGER REFERENCES attempts (seq),
     CHECK ((valid_at IS NULL) = (valid_day IS NOT NULL)),
     CHECK ((valid_day IS NULL) = (valid_tz IS NULL))
 );
@@ -114,6 +117,7 @@ CREATE TABLE documents (
     file      TEXT NOT NULL,
     type      TEXT NOT NULL,
     sequence  INTEGER NOT NULL CHECK (sequence >= 0),
+    seq       INTEGER REFERENCES attempts (seq),
     PRIMARY KEY (accession, file)
 );
 ";
@@ -144,6 +148,7 @@ pub enum Kind {
     Listing,
     Index,
     Manifest,
+    Document,
 }
 
 impl Kind {
@@ -154,6 +159,7 @@ impl Kind {
             Self::Listing => "listing",
             Self::Index => "index",
             Self::Manifest => "manifest",
+            Self::Document => "document",
         }
     }
 }
@@ -223,6 +229,9 @@ pub struct Commit {
     /// The day an index body's `Last Data Received` names, `attempts.data_day`.
     pub data_day: Option<NaiveDate>,
     pub filed: Option<Filed>,
+    /// The `documents` row a document attempt asked: a `usable` or `permanent_failure` close
+    /// sets its `seq`, and its filing's `closed_seq` once no row of the filing is left open.
+    pub held: Option<DocumentToAsk>,
 }
 
 /// The one writer: the lease, the log and the blob tree.
@@ -346,14 +355,18 @@ impl Writer {
         Ok(RunCounts {
             planned: open_filings(&self.db)?,
             closed: read(
-                "SELECT count(*) FROM attempts
-                  WHERE run_id = ?1 AND kind = 'manifest' AND verdict = 'permanent_failure'",
+                "SELECT (SELECT count(*) FROM attempts
+                          WHERE run_id = ?1 AND kind = 'manifest' AND verdict = 'permanent_failure')
+                      + (SELECT count(*) FROM filings f JOIN attempts a ON a.seq = f.closed_seq
+                          WHERE a.run_id = ?1)",
             )?,
             left_open: read(&format!(
                 "SELECT count(DISTINCT l.accession) FROM listings l
-                  WHERE {TO_ASK}
-                    AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
-                                       AND a.target = l.accession AND a.run_id = ?1)"
+                  WHERE {OPEN}
+                    AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.run_id = ?1
+                                       AND ((a.kind = 'manifest' AND a.target = l.accession)
+                                         OR (a.kind = 'document' AND a.target > l.accession || '/'
+                                             AND a.target < l.accession || '0')))"
             ))?,
         })
     }
@@ -491,6 +504,13 @@ impl Writer {
         if let Some(filed) = &staged.filed {
             insert_filed(&transaction, attempt_id, filed)?;
         }
+        let closes = matches!(
+            outcome.verdict(),
+            Some(news_provider::Verdict::Usable | news_provider::Verdict::PermanentFailure)
+        );
+        if let (Some(document), true) = (&staged.held, closes) {
+            close_document(&transaction, attempt_id, document)?;
+        }
         transaction.commit()
     }
 }
@@ -559,6 +579,30 @@ fn insert_filed(
             filed.primary.kind,
             filed.primary.sequence,
         ],
+    )?;
+    Ok(())
+}
+
+/// A document's close: its row's `seq`, then its filing's `closed_seq` once no row of the filing
+/// is left open, both written once. A row already closed, or none, fails the close.
+fn close_document(
+    transaction: &rusqlite::Transaction<'_>,
+    attempt_id: &AttemptId,
+    document: &DocumentToAsk,
+) -> Result<(), rusqlite::Error> {
+    let closed = transaction.execute(
+        "UPDATE documents SET seq = (SELECT seq FROM attempts WHERE attempt_id = ?1)
+          WHERE accession = ?2 AND file = ?3 AND seq IS NULL",
+        params![attempt_id.hex(), document.accession, document.file],
+    )?;
+    if closed != 1 {
+        return Err(rusqlite::Error::StatementChangedRows(closed));
+    }
+    transaction.execute(
+        "UPDATE filings SET closed_seq = (SELECT seq FROM attempts WHERE attempt_id = ?1)
+          WHERE accession = ?2 AND closed_seq IS NULL
+            AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.accession = ?2 AND d.seq IS NULL)",
+        params![attempt_id.hex(), document.accession],
     )?;
     Ok(())
 }
@@ -784,14 +828,12 @@ pub fn collect_starts(db: &Connection, until: Option<&str>) -> Result<Vec<String
     Ok(starts)
 }
 
-/// A listed filing no manifest attempt closed by a permanent failure (section 12.2, "What
-/// complete means"; a held document closes one from step 12). `l` is a `listings` row.
+/// A listed filing no manifest attempt closed by a permanent failure and no document attempt
+/// closed (section 12.2, "What complete means"). `l` is a `listings` row.
 const OPEN: &str = "NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
-                     AND a.target = l.accession AND a.verdict = 'permanent_failure')";
-/// An open filing with no usable manifest: what the manifest level still asks.
-const TO_ASK: &str = "NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession)
-                       AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
-                       AND a.target = l.accession AND a.verdict = 'permanent_failure')";
+                     AND a.target = l.accession AND a.verdict = 'permanent_failure')
+                    AND NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession
+                     AND f.closed_seq IS NOT NULL)";
 
 fn counted(count: i64) -> Result<u64, FilingsError> {
     u64::try_from(count).map_err(|why| FilingsError::Unparseable {
@@ -801,7 +843,7 @@ fn counted(count: i64) -> Result<u64, FilingsError> {
 }
 
 /// The filings the budget counts: every listed accession still open. A usable manifest leaves
-/// it open, its documents unheld until step 12.
+/// it open until its documents are held (owner decision 2026-11-28).
 pub fn open_filings(db: &Connection) -> Result<u64, FilingsError> {
     let count: i64 = db.query_row(
         &format!("SELECT count(DISTINCT l.accession) FROM listings l WHERE {OPEN}"),
@@ -819,30 +861,34 @@ pub struct RunCounts {
     pub left_open: u64,
 }
 
-/// A filing the manifest level asks: its earliest index day, that day's row's `Date Filed` and
-/// the lowest CIK that listed it (owner decision 2026-11-28, step 11's plan Q7 and Q13).
+/// An open filing a run asks: its earliest index day, that day's row's `Date Filed`, the lowest
+/// CIK that listed it (owner decision 2026-11-28, step 11's plan Q7 and Q13), and whether a usable
+/// manifest already committed it, so only its open documents are asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToAsk {
     pub accession: String,
     pub index_day: NaiveDate,
     pub filed_day: NaiveDate,
     pub lowest_cik: String,
+    pub held: bool,
 }
 
-const MANIFESTS_TO_ASK: &str = "SELECT l.accession, l.index_day, l.filed_day,
+const FILINGS_TO_ASK: &str = "SELECT l.accession, l.index_day, l.filed_day,
        (SELECT c.cik FROM listings c WHERE c.accession = l.accession
-         ORDER BY length(c.cik), c.cik LIMIT 1)
+         ORDER BY length(c.cik), c.cik LIMIT 1),
+       EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession)
   FROM listings l
  WHERE l.index_day = (SELECT min(m.index_day) FROM listings m WHERE m.accession = l.accession)
-   AND NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession)
+   AND NOT EXISTS (SELECT 1 FROM filings f WHERE f.accession = l.accession
+                     AND f.closed_seq IS NOT NULL)
    AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.kind = 'manifest'
                      AND a.target = l.accession AND a.verdict = 'permanent_failure')
  ORDER BY l.index_day DESC, l.accession, length(l.cik), l.cik";
 
-/// Every filing the manifest level still asks, newest index day first, then accession (owner
-/// decision 2026-11-28, step 11's plan Q6).
-pub fn manifests_to_ask(db: &Connection) -> Result<Vec<ToAsk>, FilingsError> {
-    let mut statement = db.prepare(MANIFESTS_TO_ASK)?;
+/// Every open filing, newest index day first, then accession (owner decision 2026-11-28, step
+/// 11's plan Q6).
+pub fn filings_to_ask(db: &Connection) -> Result<Vec<ToAsk>, FilingsError> {
+    let mut statement = db.prepare(FILINGS_TO_ASK)?;
     let rows = statement
         .query_map([], |row| {
             Ok((
@@ -850,11 +896,12 @@ pub fn manifests_to_ask(db: &Connection) -> Result<Vec<ToAsk>, FilingsError> {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut asked: Vec<ToAsk> = Vec::with_capacity(rows.len());
-    for (accession, index_day, filed_day, lowest_cik) in rows {
+    for (accession, index_day, filed_day, lowest_cik, held) in rows {
         if asked.last().is_some_and(|last| last.accession == accession) {
             continue;
         }
@@ -863,10 +910,60 @@ pub fn manifests_to_ask(db: &Connection) -> Result<Vec<ToAsk>, FilingsError> {
             index_day: day_of(&index_day)?,
             filed_day: day_of(&filed_day)?,
             lowest_cik,
+            held,
         });
     }
     Ok(asked)
 }
+
+/// A `documents` row the document level asks, under the CIK its manifest was read under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentToAsk {
+    pub accession: String,
+    pub file: String,
+    pub lowest_cik: String,
+}
+
+const OPEN_DOCUMENTS: &str = "SELECT d.file, f.lowest_cik
+  FROM documents d JOIN filings f ON f.accession = d.accession
+ WHERE d.accession = ?1 AND d.seq IS NULL
+ ORDER BY d.sequence, d.file";
+
+/// The documents of `accession` no attempt has held or closed for good: first sighting wins.
+pub fn open_documents(
+    db: &Connection,
+    accession: &str,
+) -> Result<Vec<DocumentToAsk>, FilingsError> {
+    let mut statement = db.prepare(OPEN_DOCUMENTS)?;
+    let rows = statement
+        .query_map([accession], |row| {
+            Ok(DocumentToAsk {
+                accession: accession.to_owned(),
+                file: row.get(0)?,
+                lowest_cik: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<DocumentToAsk>, _>>()?;
+    Ok(rows)
+}
+
+/// The accessions closed by `until`: by a manifest's permanent failure, or by the document
+/// close that set `closed_seq`. A close after `until` reads open.
+pub fn closed_filings_at(
+    db: &Connection,
+    until: &str,
+) -> Result<std::collections::BTreeSet<String>, FilingsError> {
+    let mut statement = db.prepare(CLOSED_FILINGS)?;
+    let closed = statement
+        .query_map([until], |row| row.get(0))?
+        .collect::<Result<std::collections::BTreeSet<String>, _>>()?;
+    Ok(closed)
+}
+
+const CLOSED_FILINGS: &str = "SELECT target FROM attempts
+ WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at <= ?1
+UNION
+SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq WHERE a.closed_at <= ?1";
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {
@@ -929,8 +1026,8 @@ pub fn last_run(db: &Connection, until: &str) -> Result<Option<serde_json::Value
     Ok(Some(run))
 }
 
-/// A listed filing open by `until`: no manifest attempt closed by then refused it for good. Its
-/// earliest index day, that day's form and the lowest CIK of its rows listed by `until`.
+/// A filing listed by `until` and not in [`closed_filings_at`]'s set for it. Its earliest index
+/// day, that day's form and the lowest CIK of its rows listed by `until`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenFiling {
     pub accession: String,
@@ -942,12 +1039,15 @@ pub struct OpenFiling {
 const OPEN_FILINGS: &str = "SELECT l.accession, l.index_day, l.form, l.cik
   FROM listings l JOIN attempts a ON a.seq = l.first_seq
  WHERE a.closed_at <= ?1
-   AND NOT EXISTS (SELECT 1 FROM attempts m WHERE m.kind = 'manifest' AND m.target = l.accession
-                     AND m.verdict = 'permanent_failure' AND m.closed_at <= ?1)
  ORDER BY l.index_day, l.accession, length(l.cik), l.cik";
 
-/// Every filing open by `until`, oldest index day first, then accession.
-pub fn open_filings_at(db: &Connection, until: &str) -> Result<Vec<OpenFiling>, FilingsError> {
+/// Every filing listed by `until` that `closed` does not hold, oldest index day first, then
+/// accession.
+pub fn open_filings_at(
+    db: &Connection,
+    until: &str,
+    closed: &std::collections::BTreeSet<String>,
+) -> Result<Vec<OpenFiling>, FilingsError> {
     let mut statement = db.prepare(OPEN_FILINGS)?;
     let rows = statement
         .query_map([until], |row| {
@@ -958,6 +1058,10 @@ pub fn open_filings_at(db: &Connection, until: &str) -> Result<Vec<OpenFiling>, 
                 lowest_cik: row.get(3)?,
             })
         })?
+        .filter(|row| {
+            row.as_ref()
+                .map_or(true, |row| !closed.contains(&row.accession))
+        })
         .collect::<Result<Vec<OpenFiling>, _>>()?;
     let mut open: std::collections::BTreeMap<String, OpenFiling> =
         std::collections::BTreeMap::new();
@@ -1082,15 +1186,52 @@ pub fn filed_at(
     )?;
     let documents = documents
         .query_map([accession], |row| {
-            Ok(serde_json::json!({
-                "file": row.get::<_, String>(0)?,
-                "type": row.get::<_, String>(1)?,
-                "sequence": row.get::<_, i64>(2)?,
-            }))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    filed["documents"] = documents.into();
+    let mut read = Vec::with_capacity(documents.len());
+    for (file, kind, sequence) in documents {
+        let last = last_document_attempt(db, &format!("{accession}/{file}"), until)?;
+        read.push(serde_json::json!({
+            "file": file,
+            "type": kind,
+            "sequence": sequence,
+            "last_attempt": last,
+        }));
+    }
+    filed["documents"] = read.into();
     Ok(Some(filed))
+}
+
+/// The last document attempt on `target` closed by `until`, or `None`: "asked and failed" and
+/// "never asked" stay apart, as for a manifest.
+fn last_document_attempt(
+    db: &Connection,
+    target: &str,
+    until: &str,
+) -> Result<Option<serde_json::Value>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT outcome, verdict, status, truncated, closed_at FROM attempts
+              WHERE kind = 'document' AND target = ?1 AND closed_at <= ?2
+              ORDER BY closed_at DESC, seq DESC LIMIT 1",
+            [target, until],
+            |row| {
+                Ok(serde_json::json!({
+                    "outcome": row.get::<_, Option<String>>(0)?,
+                    "verdict": row.get::<_, Option<String>>(1)?,
+                    "status": row.get::<_, Option<i64>>(2)?,
+                    "truncated": row.get::<_, Option<bool>>(3)?,
+                    "closed_at": row.get::<_, String>(4)?,
+                }))
+            },
+        )
+        .optional()?;
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -1173,13 +1314,18 @@ mod tests {
             let plan = plan(read)?;
             assert!(plan.contains("attempts_by_target"), "{plan}");
         }
-        let manifests = plan(MANIFESTS_TO_ASK)?;
+        let manifests = plan(FILINGS_TO_ASK)?;
         assert!(
             manifests.contains("listings_by_accession") && manifests.contains("attempts_by_target"),
             "{manifests}"
         );
-        let open = plan(OPEN_FILINGS)?;
-        assert!(open.contains("attempts_by_target"), "{open}");
+        let documents = plan(OPEN_DOCUMENTS)?;
+        assert!(
+            documents.contains("sqlite_autoindex_documents_1"),
+            "{documents}"
+        );
+        let closed = plan(CLOSED_FILINGS)?;
+        assert!(closed.contains("attempts_by_target"), "{closed}");
         Ok(())
     }
 
@@ -1188,7 +1334,8 @@ mod tests {
     /// off); the `forms` CHECK dropped; the slot's window check dropped. Mutations 2026-11-28, each
     /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped. Mutations
     /// 2026-11-28, each red here: the `rules_version`, `valid_at` and `valid_tz` CHECKs, the
-    /// `runs.closed` CHECK and the `filers` foreign key dropped.
+    /// `runs.closed` CHECK and the `filers` foreign key dropped; `document` left out of the kind
+    /// CHECK; the `documents.seq` and `filings.closed_seq` foreign keys dropped.
     #[test]
     fn the_store_refuses_a_row_its_schema_or_its_slot_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;
@@ -1244,6 +1391,18 @@ mod tests {
             "INSERT INTO documents (accession, file, type, sequence) VALUES ('z', 'f', 'T', 1)",
         ]
         .map(refused);
+        let (document, bogus) = (
+            attempt("d1", "document", "NULL"),
+            attempt("b1", "bogus", "NULL"),
+        );
+        let closes = [
+            document.as_str(),
+            bogus.as_str(),
+            "INSERT INTO documents (accession, file, type, sequence) VALUES ('d', 'f', 'T', 1)",
+            "UPDATE documents SET seq = 999 WHERE accession = 'd'",
+            "UPDATE filings SET closed_seq = 999 WHERE accession = 'd'",
+        ]
+        .map(refused);
         let listing = crate::discover::listing_ask(sec_edgar::Quarter::of(NaiveDate::MIN));
         let sent = crate::discover::request(&listing, news_provider::Provenance::LiveIngest);
         let at = ObservationTime::new(DateTime::UNIX_EPOCH);
@@ -1258,6 +1417,7 @@ mod tests {
                 rules_versions,
                 filings,
                 orphans,
+                closes,
                 other
             ),
             (
@@ -1267,9 +1427,55 @@ mod tests {
                 [true, true, false],
                 [true, true, true, false],
                 [true; 2],
+                [false, true, false, true, true],
                 true
             )
         );
+        Ok(())
+    }
+    /// A document's close is written once: a second close of a closed row fails and keeps the
+    /// first `seq`, and a filing already closed keeps its `closed_seq` when another row closes.
+    #[test]
+    fn a_documents_close_is_written_once() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        writer.start_run(DateTime::UNIX_EPOCH, 0)?;
+        writer.db().execute_batch(
+            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at,
+                                   rules_version)
+             VALUES ('m', 'filings-test', 'manifest', 'a', 'u', 1, 't', 'r');
+             INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at)
+             VALUES ('d1', 'filings-test', 'document', 'a/f', 'u', 1, 't'),
+                    ('d2', 'filings-test', 'document', 'a/f', 'u', 1, 't'),
+                    ('d3', 'filings-test', 'document', 'a/g', 'u', 1, 't');
+             INSERT INTO filings (accession, form, filed_day, valid_at, valid_day, valid_tz,
+                                  observed_at, provenance, lowest_cik, manifest_seq,
+                                  manifest_version)
+             SELECT 'a', '10-K', '2026-11-10', 't', NULL, NULL, 't', 'vendor_archive', '1', seq,
+                    'v' FROM attempts WHERE attempt_id = 'm';
+             INSERT INTO documents (accession, file, type, sequence) VALUES ('a', 'f', '10-K', 1);",
+        )?;
+        let document = |file: &str| DocumentToAsk {
+            accession: "a".to_owned(),
+            file: file.to_owned(),
+            lowest_cik: "1".to_owned(),
+        };
+        let transaction = writer.db.transaction()?;
+        close_document(&transaction, &AttemptId::recorded("d1"), &document("f"))?;
+        let again = close_document(&transaction, &AttemptId::recorded("d2"), &document("f"));
+        transaction.execute(
+            "INSERT INTO documents (accession, file, type, sequence) VALUES ('a', 'g', 'EX-1', 2)",
+            [],
+        )?;
+        close_document(&transaction, &AttemptId::recorded("d3"), &document("g"))?;
+        let first: (bool, bool) = transaction.query_row(
+            "SELECT (SELECT seq FROM documents WHERE file = 'f') = a.seq,
+                    (SELECT closed_seq FROM filings) = a.seq
+               FROM attempts a WHERE a.attempt_id = 'd1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!((again.is_err(), first), (true, (true, true)));
         Ok(())
     }
 }

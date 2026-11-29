@@ -144,12 +144,39 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
         (
             (8, serde_json::json!("permanent_failure"), refusal),
             vec!["0".to_owned()],
-            vec!["1".to_owned(), "0".to_owned()],
+            vec!["10".to_owned(), "0".to_owned()],
             Vec::<String>::new(),
         )
     })
     .collect();
     assert_eq!(found, expected);
+    Ok(())
+}
+
+/// SEC's traffic page served 200 to a manifest is no manifest: refused `not_a_manifest`, it closes
+/// its filing for good, since owner decision 2026-11-28 covers the document only (section 12.6).
+/// Mutation 2026-11-29, the traffic check added to `discover::manifest_read`: red here.
+#[test]
+fn a_200_traffic_page_manifest_is_refused_not_a_manifest() -> TestResult {
+    let temp = TempDir::new()?;
+    let page = format!(
+        "<html><head><title>SEC.gov | {}</title></head></html>",
+        sec_edgar::TRAFFIC_PAGE_PHRASES[1]
+    );
+    let stub = one_day().replacing(&fastly_url(), Reply::Status(OK, page.into_bytes()));
+    let report = run(temp.path(), &stub, RUN)??;
+    let row = report.value["manifests"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["accession"] == FASTLY))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        (row["verdict"].clone(), row["refusal"].clone()),
+        (
+            serde_json::json!("permanent_failure"),
+            serde_json::json!("not_a_manifest")
+        )
+    );
     Ok(())
 }
 
@@ -411,14 +438,14 @@ fn older_days_filings_are_asked_up_to_the_budget_and_one_past_it_opens_no_attemp
             (
                 8,
                 30,
-                vec!["10|30|0|0|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 0, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0}),
+                vec!["10|0|30|0|budget|8".to_owned()],
+                serde_json::json!({"to_ask": 30, "asked": 30, "closed": 30, "left_open": 0, "filed_day_differs": 20, "acceptance_unread": 0, "traffic_pages": 0}),
             ),
             (
                 8,
                 31,
-                vec!["31|40|0|9|budget|8".to_owned()],
-                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 0, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0}),
+                vec!["31|9|31|9|budget|8".to_owned()],
+                serde_json::json!({"to_ask": 40, "asked": 31, "closed": 31, "left_open": 9, "filed_day_differs": 21, "acceptance_unread": 0, "traffic_pages": 0}),
             ),
         ]
     );
@@ -639,7 +666,9 @@ fn robots_disallowing_the_filing_folders_opens_no_manifest_attempt() -> TestResu
 #[test]
 fn a_filing_whose_manifest_failed_for_good_leaves_the_budget_count() -> TestResult {
     let temp = TempDir::new()?;
-    let stub = one_day().replacing(&fastly_url(), Reply::Status(404, b"Not Found".to_vec()));
+    let stub = one_day()
+        .documents_failing()
+        .replacing(&fastly_url(), Reply::Status(404, b"Not Found".to_vec()));
     run(temp.path(), &stub, RUN)??;
     assert_eq!(
         rows(temp.path(), "SELECT planned FROM runs")?,

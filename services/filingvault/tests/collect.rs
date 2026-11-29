@@ -476,8 +476,8 @@ fn a_robots_crawl_delay_over_500_ms_or_a_body_that_does_not_parse_asks_nothing()
     assert_eq!(
         reasons,
         vec![
-            (None, 17),
-            (None, 17),
+            (None, 27),
+            (None, 27),
             (Some(serde_json::json!("crawl_delay_over_interval")), 1),
             (Some(serde_json::json!("unparseable")), 1),
             (Some(serde_json::json!("not_answered")), 1),
@@ -953,6 +953,35 @@ fn a_rewrite_after_a_failed_reask_is_asked() -> TestResult {
     Ok(())
 }
 
+/// SEC's traffic page served 200 to the listing or to an index is read as no listing or no index:
+/// `permanent_failure`, since owner decision 2026-11-28 covers the document only (section 12.6).
+/// Mutations 2026-11-29, each red here: the traffic check added to `discover::listing_read`;
+/// added to `discover::index_read`.
+#[test]
+fn a_200_traffic_page_to_the_listing_or_an_index_is_a_permanent_failure() -> TestResult {
+    let page = format!(
+        "<html><head><title>SEC.gov | {}</title></head></html>",
+        sec_edgar::TRAFFIC_PAGE_PHRASES[1]
+    );
+    let mut found = Vec::new();
+    for (kind, url) in [
+        ("listing", listing_url(LISTED[0])),
+        ("index", index_url(LISTED[0])),
+    ] {
+        let temp = TempDir::new()?;
+        let stub =
+            listing_of(&LISTED).replacing(&url, Reply::Status(OK, page.clone().into_bytes()));
+        drop(run(temp.path(), &stub, RUN)?);
+        found.push(rows(
+            temp.path(),
+            &format!("SELECT DISTINCT verdict FROM attempts WHERE kind = '{kind}' AND verdict <> 'usable'"),
+        )?);
+    }
+    let refused = vec!["permanent_failure".to_owned()];
+    assert_eq!(found, vec![refused.clone(), refused]);
+    Ok(())
+}
+
 /// A listing naming a `form.*.idx` of a day outside its own quarter is refused, not read
 /// (review 2026-11-27, N2: `form.20271231.idx` in 2026 Q4's listing hid its two missing last
 /// days, exit 0). Mutation 2026-11-27, the quarter check dropped: red here.
@@ -1123,7 +1152,7 @@ fn an_attempts_instants_follow_one_another_from_the_runs_start() -> TestResult {
     let all = rows(temp.path(), "SELECT count(*) FROM attempts")?;
     assert_eq!(
         (out_of_order, all),
-        (Vec::<String>::new(), vec!["17".to_owned()])
+        (Vec::<String>::new(), vec!["27".to_owned()])
     );
     Ok(())
 }
@@ -1196,6 +1225,7 @@ fn a_dry_run_over_a_store_plans_the_trailing_three_days() -> TestResult {
                 "listings": ["2026/QTR4"],
                 "days": ["2026-11-11", "2026-11-10", "2026-11-09"],
                 "manifests": [],
+                "documents": [],
             }),
             0
         )
@@ -1386,7 +1416,7 @@ fn unasked_days_stop_at_the_filing_budget() -> TestResult {
     let mut found = Vec::new();
     for budget in [30, 31] {
         let temp = TempDir::new()?;
-        let stub = distinct_filings();
+        let stub = distinct_filings().documents_failing();
         let report = run_ask(&budgeted(temp.path(), budget), &stub, RUN)??;
         found.push((
             report.exit,
@@ -1444,7 +1474,11 @@ fn the_trailing_three_days_are_asked_past_the_filing_budget() -> TestResult {
 #[test]
 fn forward_days_are_asked_past_the_filing_budget() -> TestResult {
     let temp = TempDir::new()?;
-    run_ask(&budgeted(temp.path(), 10), &listing_of(&LISTED), RUN)??;
+    run_ask(
+        &budgeted(temp.path(), 10),
+        &listing_of(&LISTED).documents_failing(),
+        RUN,
+    )??;
     let mut days: Vec<&str> = LISTED.to_vec();
     days.extend(FORWARD);
     let mut runs = Vec::new();
@@ -1453,7 +1487,7 @@ fn forward_days_are_asked_past_the_filing_budget() -> TestResult {
         ("2026-11-20T06:10:00Z", "2026-11-20"),
         ("2026-11-23T06:10:00Z", "2026-11-23"),
     ] {
-        let stub = listing_of(&days);
+        let stub = listing_of(&days).documents_failing();
         let report = run_ask(&budgeted(temp.path(), 10), &stub, at)??;
         runs.push((report.exit, asked_days(&stub)));
         days.push(next);
@@ -1488,7 +1522,11 @@ fn a_dry_run_plans_forward_days_past_the_filing_budget() -> TestResult {
     let temp = TempDir::new()?;
     let mut days: Vec<&str> = LISTED.to_vec();
     days.extend(FORWARD);
-    run_ask(&budgeted(temp.path(), 10), &listing_of(&days), RUN)??;
+    run_ask(
+        &budgeted(temp.path(), 10),
+        &listing_of(&days).documents_failing(),
+        RUN,
+    )??;
     let mut dry = budgeted(temp.path(), 10);
     dry.dry_run = true;
     let report = run_ask(&dry, &Stub::default(), "2026-11-19T06:10:00Z")??.value;
@@ -1594,7 +1632,9 @@ fn a_dry_run_under_the_budget_plans_each_forward_day_once() -> TestResult {
 #[test]
 fn a_dry_run_plans_no_older_day_once_the_open_filings_reach_the_budget() -> TestResult {
     let temp = TempDir::new()?;
-    let first = Stub::sec().replacing(&index_url("2026-11-06"), Reply::Transport);
+    let first = Stub::sec()
+        .documents_failing()
+        .replacing(&index_url("2026-11-06"), Reply::Transport);
     run(temp.path(), &first, RUN)??;
     let mut planned = Vec::new();
     for budget in [10, 11] {
