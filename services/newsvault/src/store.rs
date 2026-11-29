@@ -121,7 +121,8 @@ PRAGMA synchronous = FULL;
 /// SQLite's name for a database that is no file.
 const IN_MEMORY: &str = ":memory:";
 
-/// The `PRAGMA user_version` this build writes, and the only one a read-only reader accepts.
+/// The `PRAGMA user_version` this build writes. [`require_current_version`] accepts it alone;
+/// [`refuse_an_unreadable_version`] accepts 0 to it, each version below it of that version's shape.
 pub const SCHEMA_VERSION: i32 = 18;
 
 /// Version `i + 1` is reached from version `i` by `MIGRATIONS[i]`, run by [`migrate`] with
