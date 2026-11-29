@@ -540,33 +540,73 @@ pub fn rewritten_days(
     listed: &BTreeMap<NaiveDate, DateTime<Utc>>,
     attempts: &[IndexAttempt],
 ) -> Result<BTreeSet<NaiveDate>, FilingsError> {
-    let mut read: BTreeMap<NaiveDate, (DateTime<Utc>, Option<DateTime<Utc>>)> = BTreeMap::new();
-    for attempt in attempts
-        .iter()
-        .filter(|attempt| matches!(attempt.verdict.as_deref(), Some("usable" | "empty")))
-    {
-        let received = attempt
-            .received
-            .as_deref()
-            .ok_or_else(|| FilingsError::Unparseable {
-                what: format!("the answer of attempt {}", attempt.seq),
-                why: "no received_at".to_owned(),
-            })
-            .and_then(crate::collect::instant)?;
-        let header = crate::store::stored_last_modified(attempt.headers.as_deref())?;
-        read.insert(
-            attempt.day,
-            (received, header.as_deref().and_then(sec_edgar::http_date)),
-        );
+    let mut read: BTreeMap<NaiveDate, Answered> = BTreeMap::new();
+    for attempt in attempts.iter().filter(|attempt| answered(attempt)) {
+        read.insert(attempt.day, answer_times(attempt)?);
     }
     Ok(read
         .into_iter()
-        .filter(|(day, (received, stored))| {
-            listed.get(day).is_some_and(|written| {
-                written > received && stored.is_none_or(|stored| *written > stored)
-            })
-        })
+        .filter(|(day, answer)| !read_after(listed.get(day), *answer))
         .map(|(day, _)| day)
+        .collect())
+}
+
+/// An answer's `received_at` and the `Last-Modified` it stored, where one parses.
+type Answered = (DateTime<Utc>, Option<DateTime<Utc>>);
+
+fn answered(attempt: &IndexAttempt) -> bool {
+    matches!(attempt.verdict.as_deref(), Some("usable" | "empty"))
+}
+
+fn answer_times(attempt: &IndexAttempt) -> Result<Answered, FilingsError> {
+    let received = attempt
+        .received
+        .as_deref()
+        .ok_or_else(|| FilingsError::Unparseable {
+            what: format!("the answer of attempt {}", attempt.seq),
+            why: "no received_at".to_owned(),
+        })
+        .and_then(crate::collect::instant)?;
+    let header = crate::store::stored_last_modified(attempt.headers.as_deref())?;
+    Ok((received, header.as_deref().and_then(sec_edgar::http_date)))
+}
+
+/// Whether an answer was read after the day's listed write: received after it, or carrying a
+/// `Last-Modified` at or after it. A day no listing dates is read after by any answer.
+fn read_after(written: Option<&DateTime<Utc>>, (received, stored): Answered) -> bool {
+    written.is_none_or(|written| *written <= received || stored.is_some_and(|at| *written <= at))
+}
+
+/// Per day, the `closed_at` from which its reads first made it asked and not rewritten: the
+/// later of its first answer under every form in `forms` ([`day_states`]) and its first answer
+/// read after the day's newest listed write ([`rewritten_days`]). A later read of a day nobody
+/// wrote again does not move it: first sighting (review of PR #108, 2026-11-29).
+pub fn first_complete_reads(
+    listed: &BTreeMap<NaiveDate, DateTime<Utc>>,
+    attempts: &[IndexAttempt],
+    forms: &[String],
+) -> Result<BTreeMap<NaiveDate, String>, FilingsError> {
+    fn earliest<'a>(kept: &mut BTreeMap<NaiveDate, &'a str>, day: NaiveDate, at: &'a str) {
+        let first = kept.entry(day).or_insert(at);
+        *first = (*first).min(at);
+    }
+    let mut asked: BTreeMap<NaiveDate, &str> = BTreeMap::new();
+    let mut after: BTreeMap<NaiveDate, &str> = BTreeMap::new();
+    for attempt in attempts.iter().filter(|attempt| answered(attempt)) {
+        if forms.iter().all(|form| attempt.forms.contains(form)) {
+            earliest(&mut asked, attempt.day, &attempt.closed);
+        }
+        if read_after(listed.get(&attempt.day), answer_times(attempt)?) {
+            earliest(&mut after, attempt.day, &attempt.closed);
+        }
+    }
+    Ok(asked
+        .into_iter()
+        .filter_map(|(day, asked)| {
+            after
+                .get(&day)
+                .map(|after| (day, asked.max(after).to_owned()))
+        })
         .collect())
 }
 
@@ -813,6 +853,7 @@ mod tests {
                 headers: None,
                 data_day: None,
                 received: None,
+                closed: String::new(),
             };
         let cut = |on: &str, limit: u64| IndexAttempt {
             truncated: true,

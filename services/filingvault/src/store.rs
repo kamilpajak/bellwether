@@ -727,7 +727,7 @@ impl<'a> Known<'a> {
 /// The two attempt reads of the planner and `ledger check`, each served by `attempts_by_target`.
 const INDEX_ATTEMPTS: &str =
     "SELECT seq, target, forms, body_limit, outcome, verdict, status, truncated,
-       response_headers, data_day, received_at
+       response_headers, data_day, received_at, closed_at
   FROM attempts
  WHERE kind = 'index' AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1)
    AND (?2 IS NULL OR seq <= ?2)
@@ -754,6 +754,8 @@ pub struct IndexAttempt {
     pub data_day: Option<NaiveDate>,
     /// `received_at`: a listed write after it is a rewrite we have not read (review N4).
     pub received: Option<String>,
+    /// `closed_at`, which `known_at` takes the first read of a complete day from.
+    pub closed: String,
 }
 
 /// Every index attempt `known` holds, ordered by day, then `seq`.
@@ -774,6 +776,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<String>>(10)?,
+                    row.get::<_, String>(11)?,
                 ),
             ))
         })?
@@ -785,7 +788,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
         forms,
         body_limit,
         outcome,
-        (verdict, status, truncated, headers, data, received),
+        (verdict, status, truncated, headers, data, received, closed),
     ) in rows
     {
         let forms: Vec<String> = serde_json::from_str(forms.as_deref().unwrap_or_default())
@@ -805,6 +808,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
             headers,
             data_day: data.as_deref().map(day_of).transpose()?,
             received,
+            closed,
         });
     }
     Ok(attempts)
@@ -852,16 +856,22 @@ pub fn stored_last_modified(headers: Option<&str>) -> Result<Option<String>, Fil
     Ok(headers.first("last-modified").map(str::to_owned))
 }
 
-/// The distinct (`probe_id`, `seconds`) of the runs that wrote an attempt at or below `through`.
-pub fn run_lags_through(db: &Connection, through: i64) -> Result<Vec<(String, i64)>, FilingsError> {
+/// A run's `lag_probe_id` and `lag_seconds`, both `None` when its row is gone.
+pub type RunLag = (Option<String>, Option<i64>);
+
+/// The distinct lags of the runs that wrote an attempt at or below `through`. An attempt whose
+/// run row is gone, which only a hand edit makes (foreign keys are on in the writer), reads as
+/// `(None, None)`, so it is refused and never read under the reader's file (R6).
+pub fn run_lags_through(db: &Connection, through: i64) -> Result<Vec<RunLag>, FilingsError> {
     let mut statement = db.prepare(
-        "SELECT DISTINCT lag_probe_id, lag_seconds FROM runs
-          WHERE run_id IN (SELECT run_id FROM attempts WHERE seq <= ?1)
+        "SELECT DISTINCT r.lag_probe_id, r.lag_seconds
+           FROM (SELECT DISTINCT run_id FROM attempts WHERE seq <= ?1) a
+           LEFT JOIN runs r ON r.run_id = a.run_id
           ORDER BY 1, 2",
     )?;
     let lags = statement
         .query_map([through], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<Vec<(String, i64)>, _>>()?;
+        .collect::<Result<Vec<RunLag>, _>>()?;
     Ok(lags)
 }
 
@@ -1025,36 +1035,6 @@ SELECT f.accession, a.closed_at FROM filings f JOIN attempts a ON a.seq = f.clos
  WHERE a.closed_at IS NOT NULL AND (?1 IS NULL OR a.closed_at <= ?1)
    AND (?2 IS NULL OR a.seq <= ?2)
  ORDER BY 2";
-
-const LISTED_KNOWN_AT: &str = "SELECT max(at) FROM (
-SELECT max(closed_at) AS at FROM attempts
- WHERE kind = 'listing' AND verdict IN ('usable', 'empty') AND raw_blob IS NOT NULL
-   AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
-UNION ALL
-SELECT max(closed_at) FROM attempts
- WHERE kind = 'index' AND target BETWEEN ?3 AND ?4
-   AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2))";
-
-/// The greatest `closed_at` under `known` of the listing reads the days were taken from and of
-/// the index reads of the days `from` to `through`.
-pub fn listed_known_at(
-    db: &Connection,
-    known: Known,
-    from: NaiveDate,
-    through: NaiveDate,
-) -> Result<Option<String>, FilingsError> {
-    let at = db.query_row(
-        LISTED_KNOWN_AT,
-        params![
-            known.until(),
-            known.through(),
-            day_text(from),
-            day_text(through)
-        ],
-        |row| row.get(0),
-    )?;
-    Ok(at)
-}
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {
@@ -1636,7 +1616,7 @@ mod tests {
                 .collect::<Result<Vec<String>, _>>()?;
             Ok(details.join("; "))
         };
-        let reads = [INDEX_ATTEMPTS, HELD_LISTINGS, LISTED_KNOWN_AT];
+        let reads = [INDEX_ATTEMPTS, HELD_LISTINGS];
         for read in reads {
             let plan = plan(read)?;
             assert!(plan.contains("attempts_by_target"), "{plan}");

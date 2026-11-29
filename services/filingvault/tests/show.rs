@@ -1178,7 +1178,7 @@ fn known_at_names_the_last_close_the_window_rests_on_even_after_at() -> TestResu
 }
 
 /// Row FV5: `known_at` is read under `--through-seq`, as the window is, so a later run's
-/// listing read does not move it. Mutation: the bound dropped from the listing reads.
+/// listing read does not move it. Mutation: the filing closes left out of `known_at`.
 #[test]
 fn known_at_is_read_under_the_through_seq_bound() -> TestResult {
     let temp = TempDir::new()?;
@@ -1194,6 +1194,26 @@ fn known_at_is_read_under_the_through_seq_bound() -> TestResult {
         read.report["window"]["known_at"].clone(),
         json!(first.first())
     );
+    Ok(())
+}
+
+/// `known_at` is first sighting: a second run that reads the same listing and index days again
+/// leaves it at the first run's, so a default read between the runs is not flagged as resting
+/// on later knowledge. Review of PR #108, 2026-11-29: before, 11-13T06:10:20Z for a read at
+/// 11-12T12:00Z, the window and every answer the same.
+#[test]
+fn a_re_read_that_changes_nothing_does_not_move_known_at() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let bound = high_water(temp.path())?;
+    run(temp.path(), &Stub::sec(), NEXT_RUN)??;
+    let at = "2026-11-12T12:00:00Z";
+    let mut asked = asked(temp.path(), at)?;
+    asked.through_seq = Some(bound);
+    let first = show(&asked, now()?)?.report["window"].clone();
+    let default = shown(temp.path(), at, &[])?.report["window"].clone();
+    let known_at = default["known_at"].as_str().unwrap_or_default().to_owned();
+    assert_eq!((default, known_at.as_str() < at), (first, true));
     Ok(())
 }
 
@@ -1218,15 +1238,46 @@ fn a_lag_policy_other_than_the_writers_is_input_schema_mismatch() -> TestResult 
             rows(temp.path(), "SELECT lag_probe_id, lag_seconds FROM runs")?,
             refused(LAG_PROBE, LAG_SECONDS)?,
             seconds["code"].clone(),
-            seconds["details"]["written"].clone(),
+            seconds["details"].clone(),
             refused("another probe", LAG_SECONDS)?["code"].clone(),
         ),
         (
             vec![format!("{LAG_PROBE}|{LAG_SECONDS}")],
             Value::Null,
             json!("input_schema_mismatch"),
-            json!([{"probe_id": LAG_PROBE, "seconds": LAG_SECONDS}]),
+            json!({
+                "through_seq": high_water(temp.path())?,
+                "read": {"probe_id": LAG_PROBE, "seconds": 3_600},
+                "written": [{"probe_id": LAG_PROBE, "seconds": LAG_SECONDS}],
+            }),
             json!("input_schema_mismatch"),
+        )
+    );
+    Ok(())
+}
+
+/// R6: an attempt whose run row is gone names no lag, and the read is refused, not read under
+/// the reader's file. Only a store edited by hand gets here: `Writer::open` turns foreign keys
+/// on. Review of PR #108, 2026-11-29: before, exit 1 over 11-05 to 11-11.
+#[test]
+fn an_attempt_whose_run_row_is_gone_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let deleted = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?
+        .execute("DELETE FROM runs", [])?;
+    let refused = show(&asked(temp.path(), LATE)?, now()?)
+        .err()
+        .map_or(Value::Null, |why| why.object(&[]));
+    assert_eq!(
+        (
+            deleted,
+            refused["code"].clone(),
+            refused["details"]["written"].clone()
+        ),
+        (
+            1,
+            json!("input_schema_mismatch"),
+            json!([{"probe_id": null, "seconds": null}])
         )
     );
     Ok(())

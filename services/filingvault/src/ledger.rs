@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use vault_core::blobs::BlobStore;
 
 use crate::collect::{instant, merge, Writes};
-use crate::discover::{day_states, rewritten_days, DayState, BODY_LIMIT};
+use crate::discover::{day_states, first_complete_reads, rewritten_days, DayState, BODY_LIMIT};
 use crate::error::FilingsError;
 use crate::holidays::Holidays;
 use crate::rules::Rules;
@@ -74,14 +74,16 @@ struct Listed {
     attempts: Vec<store::IndexAttempt>,
     states: BTreeMap<NaiveDate, DayState>,
     rewritten: BTreeSet<NaiveDate>,
+    /// Per day, the `closed_at` from which its reads first made it asked and not rewritten.
+    first_complete: BTreeMap<NaiveDate, String>,
     rows: BTreeMap<NaiveDate, Rows>,
     /// Each closed accession with the `closed_at` of its close.
     closed: BTreeMap<String, String>,
 }
 
-/// `[complete_from, complete_through]` and `known_at`, the greatest `closed_at` among the
-/// attempts the window rests on: the listing reads, the window days' index reads and the close
-/// of each filing counted on a window day.
+/// `[complete_from, complete_through]` and `known_at`, the instant every window day was first
+/// complete: per day, the first read that made it asked and not rewritten, and the first close
+/// of each filing counted on it (section 12.2's window row).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
     pub from: NaiveDate,
@@ -124,6 +126,7 @@ impl Listed {
         Ok(Self {
             states: day_states(&attempts, forms, BODY_LIMIT),
             rewritten: rewritten_days(&writes, &attempts)?,
+            first_complete: first_complete_reads(&writes, &attempts, forms)?,
             rows: rows_by_day(db, known, &attempts, counts)?,
             closed: store::closed_filings_at(db, known)?,
             listed,
@@ -159,24 +162,20 @@ impl Listed {
         complete_run(&days)
     }
 
-    fn known(&self, db: &Connection, known: Known) -> Result<Option<Window>, FilingsError> {
-        let Some((from, through)) = self.window() else {
-            return Ok(None);
-        };
+    fn known(&self) -> Option<Window> {
+        let (from, through) = self.window()?;
+        let reads = self.first_complete.range(from..=through).map(|(_, at)| at);
         let closes = self
             .rows
             .range(from..=through)
             .flat_map(|(_, held)| held.accessions.iter())
-            .filter_map(|accession| self.closed.get(accession).cloned());
-        let known_at = store::listed_known_at(db, known, from, through)?
-            .into_iter()
-            .chain(closes)
-            .max();
-        Ok(Some(Window {
+            .filter_map(|accession| self.closed.get(accession));
+        let known_at = reads.chain(closes).max().cloned();
+        Some(Window {
             from,
             through,
             known_at,
-        }))
+        })
     }
 }
 
@@ -191,7 +190,7 @@ pub fn window(
     admits: impl Fn(NaiveDate) -> bool,
     counts: impl Fn(&str, Option<DateTime<Utc>>) -> bool,
 ) -> Result<Option<Window>, FilingsError> {
-    Listed::read(db, blobs, known, forms, admits, counts)?.known(db, known)
+    Ok(Listed::read(db, blobs, known, forms, admits, counts)?.known())
 }
 
 pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError> {
@@ -210,11 +209,10 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         Some(started) => Some(instant(started)?.date_naive()),
         None => None,
     };
-    let known = Known::ClosedBy(&until);
     let days = Listed::read(
         &db,
         &blobs,
-        known,
+        Known::ClosedBy(&until),
         &asked.rules.forms,
         |day| day < at_date,
         |_, _| true,
@@ -344,7 +342,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     } else {
         0
     };
-    let window = days.known(&db, known)?;
+    let window = days.known();
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,

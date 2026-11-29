@@ -233,18 +233,14 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
     };
     let lag = &asked.lag;
     let written = store::run_lags_through(&db, through)?;
-    if written
-        .iter()
-        .any(|(probe_id, seconds)| *probe_id != lag.probe_id || *seconds != lag.seconds)
-    {
-        let pair = |probe_id: &str, seconds: i64| json!({"probe_id": probe_id, "seconds": seconds});
+    let read = (Some(lag.probe_id.clone()), Some(lag.seconds));
+    if written.iter().any(|written| *written != read) {
+        let pair =
+            |(probe_id, seconds): &store::RunLag| json!({"probe_id": probe_id, "seconds": seconds});
         return Err(FilingsError::LagMismatch {
             through,
-            read: pair(&lag.probe_id, lag.seconds),
-            written: written
-                .iter()
-                .map(|(probe_id, seconds)| pair(probe_id, *seconds))
-                .collect(),
+            read: pair(&read),
+            written: written.iter().map(pair).collect(),
         });
     }
     let cutoff = Cutoff::new(asked.at);
