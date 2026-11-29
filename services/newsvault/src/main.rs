@@ -443,19 +443,88 @@ impl Story {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let store_refusal_as_object = cli.command.writes_a_store_refusal_as_an_object();
     match run(cli) {
         Ok(Verdict::Ok) => ExitCode::SUCCESS,
         Ok(Verdict::No(code)) => ExitCode::from(code),
         Err(e) => {
             let code = exit_code(&e);
+            let refused = store_refusal(&e).filter(|_| store_refusal_as_object);
             #[allow(
                 clippy::let_underscore_must_use,
                 reason = "reporting an error must not fail on a closed stderr; the exit code is the verdict"
             )]
-            let _ = writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e));
+            let _ = match refused {
+                Some(store) => writeln!(std::io::stderr(), "{}", store_refusal_object(store, &e)),
+                None => writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e)),
+            };
             ExitCode::from(code)
         }
     }
+}
+
+impl Command {
+    /// Owner decision 2026-11-29: these four write a store refusal as section 5.1's object under
+    /// `--format json`; their human text is the fallback's `error:` line, unchanged.
+    const fn writes_a_store_refusal_as_an_object(&self) -> bool {
+        matches!(
+            self,
+            Self::Collect {
+                format: Format::Json,
+                ..
+            } | Self::Publish {
+                format: Format::Json,
+                ..
+            } | Self::Robots {
+                action: RobotsAction::Refresh {
+                    format: Format::Json,
+                    ..
+                },
+            } | Self::Roster {
+                action: RosterAction::Fetch {
+                    format: Format::Json,
+                    ..
+                },
+            }
+        )
+    }
+}
+
+/// The store refusal a run of `collect`, `robots refresh`, `roster fetch` or `publish` ended with.
+fn store_refusal(failure: &anyhow::Error) -> Option<&StoreError> {
+    let store = if let Some(store) = failure.downcast_ref::<StoreError>() {
+        store
+    } else if let Some(CollectRunError::Store(store)) = failure.downcast_ref::<CollectRunError>() {
+        store
+    } else if let Some(RobotsError::Store(store)) = failure.downcast_ref::<RobotsError>() {
+        store
+    } else if let Some(RosterError::Store(store) | RosterError::Robots(RobotsError::Store(store))) =
+        failure.downcast_ref::<RosterError>()
+    {
+        store
+    } else if let Some(PublishError::Store(store)) = failure.downcast_ref::<PublishError>() {
+        store
+    } else {
+        return None;
+    };
+    store.refusal_code().map(|_| store)
+}
+
+/// The object on stderr with stdout empty; its exit is `exit_code`'s, so the text and the object
+/// cannot disagree on it. A retryable one suggests the same argv again.
+fn store_refusal_object(refused: &StoreError, failure: &anyhow::Error) -> serde_json::Value {
+    serde_json::json!({
+        "schema": "newsvault.error/1",
+        "code": refused.refusal_code(),
+        "message": format!("{failure:#}"),
+        "retryable": refused.retryable(),
+        "details": refused.refusal_details(),
+        "suggestions": if refused.retryable() {
+            vec![std::env::args().collect::<Vec<String>>()]
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// `usage error` for the caller's own mistake, as `usage_exit` writes it; `error` otherwise.
@@ -1794,7 +1863,7 @@ fn print_schema(format: Format) {
                     "2": "invalid_argument (a source with no hosts file; a pace root that is relative, \
                           no directory or itself named pace), pace_root_split, an unparseable hosts \
                           or rules file, credential_contact_missing, a store of another version or \
-                          shape, io",
+                          shape (input_schema_mismatch), io",
                     "4": "an absent hosts or rules file or pace root (input_absent), or a hosts \
                           file admitting no host",
                     "7": "every row failed transiently (vendor_unreachable), another run holds \
@@ -1831,7 +1900,7 @@ fn print_schema(format: Format) {
                 ],
                 "exits": {
                     "0": "every file answered usable",
-                    "2": "credential_contact_missing, a store of another version, io, a pace root that is relative, no directory or itself named pace (invalid_argument), pace_root_split",
+                    "2": "credential_contact_missing, a store of another version or shape (input_schema_mismatch), io, a pace root that is relative, no directory or itself named pace (invalid_argument), pace_root_split",
                     "4": "input_absent: the pace root named does not exist",
                     "7": "every fetch failed transiently (vendor_unreachable), another run holds the lease (lease_held), or the send gate refused a send, which ends the run with that attempt closed not_sent (gate_refused)",
                     "8": "a file failed, was empty, was another shape, or was not asked"

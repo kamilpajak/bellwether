@@ -2496,6 +2496,162 @@ fn a_run_against_a_current_log_without_a_dictionary_table_leaves_the_store_uncha
     Ok(())
 }
 
+/// Owner decision 2026-11-29: each writer that refuses a store at another user_version or of
+/// another shape writes section 5.1's object under `--format json`, stdout empty. Before it,
+/// `error: <text>` with no `code` (§8 row R6). `collect` is a real run; the refusal precedes
+/// its envelope, lease and every request (the tests above).
+#[test]
+fn each_writer_refusing_its_store_writes_the_error_object_under_json() -> TestResult {
+    let (newer, without_table) = (TempDir::new()?, TempDir::new()?);
+    Connection::open(newer.path().join(COMMIT_LOG))?.pragma_update(
+        None,
+        "user_version",
+        A_NEWER_USER_VERSION,
+    )?;
+    drop(Committer::open(
+        without_table.path(),
+        &RunId::new("the-creator"),
+    )?);
+    std::fs::remove_file(without_table.path().join("LOCK"))?;
+    Connection::open(without_table.path().join(COMMIT_LOG))?
+        .execute_batch("DROP TABLE dictionary_activations;")?;
+    let (hosts, rules) = (path(&open_web_hosts()), path(&open_web_rules()));
+    let mut refusals = Vec::new();
+    for store in [newer.path(), without_table.path()] {
+        let store_arg = path(store);
+        let commands: [Vec<String>; 4] = [
+            collect_args(store, A_LISTED_SESSION, &[]),
+            [
+                "robots", "refresh", "--source", OPEN_WEB, "--hosts", &hosts, "--rules", &rules,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            ["roster", "fetch"].map(str::to_owned).to_vec(),
+            ["publish", "--at", AT].map(str::to_owned).to_vec(),
+        ];
+        for (index, mut args) in commands.into_iter().enumerate() {
+            if index > 0 {
+                args.extend(["--store".to_owned(), store_arg.clone()]);
+                args.extend(["--format", "json"].map(str::to_owned));
+            }
+            if (1..=2).contains(&index) {
+                args.push("--dry-run".to_owned());
+            }
+            let answered = offline(&args.iter().map(String::as_str).collect::<Vec<&str>>())?;
+            let error: Value = serde_json::from_slice(&answered.stderr).unwrap_or(Value::Null);
+            refusals.push((
+                answered.code,
+                answered.stdout.is_empty(),
+                error["code"].clone(),
+                error["retryable"].clone(),
+                error["suggestions"].clone(),
+                error["details"]["user_version"].clone(),
+                error["details"]["columns"]
+                    .as_array()
+                    .is_some_and(|columns| {
+                        columns.contains(&json!("dictionary_activations.digest"))
+                    }),
+            ));
+        }
+    }
+    let refused = |version: i32, names_the_table: bool| {
+        (
+            EXIT_USAGE,
+            true,
+            json!("input_schema_mismatch"),
+            json!(false),
+            json!([]),
+            json!(version),
+            names_the_table,
+        )
+    };
+    let current = newsvault::store::SCHEMA_VERSION;
+    let schema: Value = serde_json::from_slice(&binary(&["schema", "--format", "json"])?.stdout)?;
+    let listed = json!({"code": "input_schema_mismatch", "exit": EXIT_USAGE, "retryable": false});
+    assert_eq!(
+        (
+            schema["error_codes"]
+                .as_array()
+                .is_some_and(|codes| codes.contains(&listed)),
+            refusals
+        ),
+        (
+            true,
+            [
+                vec![refused(A_NEWER_USER_VERSION, false); 4],
+                vec![refused(current, true); 4]
+            ]
+            .concat()
+        )
+    );
+    Ok(())
+}
+
+/// The same object for `lease_held`: exit 7, retryable, the same argv as its one suggestion; and
+/// without `--format json` the `error:` line it always was.
+#[test]
+fn a_publish_kept_out_by_the_lease_writes_a_retryable_object_under_json_only() -> TestResult {
+    let root = TempDir::new()?;
+    let holder = Committer::open(root.path(), &RunId::new("a-run-already-going"))?;
+    let args = ["publish", "--at", AT, "--store", &path(root.path())];
+    let as_json = offline(&[&args[..], &["--format", "json"]].concat())?;
+    let as_text = offline(&args)?;
+    drop(holder);
+    let error: Value = serde_json::from_slice(&as_json.stderr).unwrap_or(Value::Null);
+    let suggested: Vec<String> = error["suggestions"][0]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .skip(1)
+        .filter_map(|arg| arg.as_str().map(str::to_owned))
+        .collect();
+    let said = String::from_utf8_lossy(&as_text.stderr).into_owned();
+    assert_eq!(
+        (
+            as_json.code,
+            as_json.stdout.is_empty(),
+            error["code"].clone(),
+            error["retryable"].clone(),
+            suggested,
+            error["details"]["lock"].is_string(),
+        ),
+        (
+            EXIT_LEASE_HELD,
+            true,
+            json!("lease_held"),
+            json!(true),
+            [&args[..], &["--format", "json"]]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<String>>(),
+            true,
+        )
+    );
+    assert_eq!(
+        (
+            as_text.code,
+            said.starts_with("error: another run holds the lease")
+        ),
+        (EXIT_LEASE_HELD, true),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// `binary` with no route to any host: a proxy on a closed port, should a refusal ever not come.
+fn offline(args: &[&str]) -> Result<Answered, Box<dyn Error>> {
+    binary_env(
+        args,
+        &[
+            ("BELLWETHER_SEC_CONTACT", CONTACT),
+            ("BELLWETHER_FEED_CONTACT", CONTACT),
+            ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ("HTTP_PROXY", "http://127.0.0.1:9"),
+        ],
+    )
+}
+
 fn tree_digests(root: &Path) -> Vec<(String, String)> {
     tree(root)
         .into_iter()
