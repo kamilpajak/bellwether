@@ -410,12 +410,13 @@ fn dictionary_files(store: &Path) -> Result<usize, Box<dyn Error>> {
 
 /// A writer refuses a log at this build's version without either dictionary table, by the name
 /// the readers use, after its migration and before any write: owner decision 2026-11-29 (section
-/// 8 row R6). The trained cases keep the activation row whose file `Committer::open` loads.
+/// 8 row R6). The trained cases keep the activation row whose file `Committer::open` loads; with
+/// that file removed, a check after the load named `DictionaryAbsent` (review 2026-11-29).
 #[test]
 fn a_writer_refuses_a_current_log_without_either_dictionary_table() -> TestResult {
     let found = usize::try_from(store::SCHEMA_VERSION)?;
     let mut seen = Vec::new();
-    for trained in [false, true] {
+    for (trained, file_kept) in [(false, true), (true, true), (true, false)] {
         for (dropped, column) in [
             ("DROP TABLE dictionaries;", "dictionaries.digest"),
             (
@@ -434,6 +435,9 @@ fn a_writer_refuses_a_current_log_without_either_dictionary_table() -> TestResul
                 };
             }
             Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(dropped)?;
+            if !file_kept {
+                std::fs::remove_dir_all(root.path().join("blobs/dictionaries"))?;
+            }
             let files = dictionary_files(root.path())?;
             let opened = Committer::open(root.path(), &RunId::new("a-collect"));
             let named = matches!(
@@ -460,7 +464,7 @@ fn a_writer_refuses_a_current_log_without_either_dictionary_table() -> TestResul
         true,
         i64::from(store::SCHEMA_VERSION),
     );
-    assert_eq!(seen, vec![refused; 6]);
+    assert_eq!(seen, vec![refused; 9]);
     Ok(())
 }
 
