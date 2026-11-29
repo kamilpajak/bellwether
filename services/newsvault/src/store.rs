@@ -1064,7 +1064,7 @@ fn refuse_a_log_without_its_dictionary_tables(db: &Connection) -> Result<(), Sto
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
 /// row. Empty with no log or a log from before user_version 16; a log a writer would refuse is
-/// refused here too, and so is a log from 16 on without `dictionaries` (`ShapeDiffers`).
+/// refused here too, and so is a log from 16 on without either dictionary table (`ShapeDiffers`).
 pub fn recorded_dictionaries(
     root: &Path,
 ) -> Result<(Option<String>, Vec<DictionaryRow>), StoreError> {
@@ -1074,15 +1074,10 @@ pub fn recorded_dictionaries(
         return Ok((None, Vec::new()));
     }
     let db = read_only(&log)?;
+    // `refuse_an_unreadable_version` compares no shape at `SCHEMA_VERSION`.
+    refuse_a_log_without_its_dictionary_tables(&db)?;
     if !holds_table(&db, "dictionaries")? {
-        // `refuse_an_unreadable_version` compares no shape at `SCHEMA_VERSION`.
-        return match usize::try_from(user_version(&db)?) {
-            Ok(found) if found >= DICTIONARY_VERSION => Err(StoreError::ShapeDiffers {
-                found,
-                columns: columns_that_differ(&db, found)?,
-            }),
-            _ => Ok((active_dictionary(&db)?, Vec::new())),
-        };
+        return Ok((active_dictionary(&db)?, Vec::new()));
     }
     let active = active_dictionary(&db)?;
     let rows = db

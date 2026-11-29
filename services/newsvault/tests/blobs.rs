@@ -687,21 +687,26 @@ fn verify_and_both_dry_runs_read_a_v15_store_under_a_held_lease_without_migratin
     Ok(())
 }
 
-/// A log at this build's version without its `dictionaries` table is refused by name, not read as
+/// A log at this build's version without either dictionary table is refused by name, not read as
 /// no dictionary, by every command that asks what it records: owner decision 2026-11-29 (section 8
-/// row R6). The log is left at its version and every raw file in place. The trained case keeps an
+/// row R6). The log is left at its version and every raw file in place. The trained cases keep an
 /// activation row; on `af425bd` plain `compress` exited 0 there and rewrote every raw file.
 #[test]
-fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table() -> TestResult {
+fn every_dictionary_reader_refuses_a_current_log_without_a_dictionary_table() -> TestResult {
+    const DICTIONARIES: &str = "dictionaries.digest";
+    const ACTIVATIONS: &str = "dictionary_activations.digest";
     let at_this_version = format!("user_version {}", store::SCHEMA_VERSION);
     let mut seen = Vec::new();
-    for (trained, dropped) in [
-        (false, "DROP TABLE dictionaries;"),
+    for (trained, dropped, column) in [
+        (false, "DROP TABLE dictionaries;", DICTIONARIES),
         (
             false,
             "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+            DICTIONARIES,
         ),
-        (true, "DROP TABLE dictionaries;"),
+        (true, "DROP TABLE dictionaries;", DICTIONARIES),
+        (false, "DROP TABLE dictionary_activations;", ACTIVATIONS),
+        (true, "DROP TABLE dictionary_activations;", ACTIVATIONS),
     ] {
         let (root, pages) = legacy_store()?;
         if trained {
@@ -727,7 +732,7 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
                 run.status.code(),
                 run.stdout.is_empty(),
                 error["code"].clone(),
-                message.contains(&at_this_version) && message.contains("dictionaries.digest"),
+                message.contains(&at_this_version) && message.contains(column),
             ));
         }
         let raw_kept = pages
@@ -744,7 +749,7 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
     let left = (Some(store::SCHEMA_VERSION), true, Value::Null, true);
     let mut each = vec![refused; 6];
     each.push(left);
-    assert_eq!(seen, [each.clone(), each.clone(), each].concat());
+    assert_eq!(seen, vec![each; 5].concat());
     Ok(())
 }
 
