@@ -158,6 +158,13 @@ pub fn document_read(
     }
 }
 
+/// SEC's traffic page served 200 (`sec_edgar::is_traffic_page`): no answer to any kind, so each
+/// reader reads `transient_failure` and the run counts it (owner decision 2026-11-29).
+#[must_use]
+pub fn traffic_page(answer: &Result<RawResponse, TransportError>) -> bool {
+    bytes_of_200(answer).is_ok_and(sec_edgar::is_traffic_page)
+}
+
 /// The page's accession is not the listed one.
 pub const ACCESSION_MISMATCH: &str = "manifest_accession_mismatch";
 /// No entry's type is the form, or more than one is.
@@ -191,13 +198,14 @@ pub enum ManifestRead {
 
 /// A manifest's verdict: a 200 that reads, names the listed accession, states calendar days and
 /// one entry whose type is its form is usable; a 200 that does not is a permanent failure with
-/// its body kept, so the filing is not asked again.
+/// its body kept, so the filing is not asked again; a [`traffic_page`] is transient.
 #[must_use]
 pub fn manifest_read(
     answer: &Result<RawResponse, TransportError>,
     accession: &str,
 ) -> (Verdict, ManifestRead) {
     let body = match bytes_of_200(answer) {
+        Ok(_) if traffic_page(answer) => return (Verdict::TransientFailure, ManifestRead::NotRead),
         Ok(body) => body,
         Err(verdict) => return (verdict, ManifestRead::NotRead),
     };
@@ -326,24 +334,27 @@ impl RobotsStop {
     }
 }
 
-/// 200 is usable and 404 empty (no rules); every other answer as SEC's statuses read.
+/// 200 is usable and 404 empty (no rules); a [`traffic_page`] transient; every other answer as
+/// SEC's statuses read.
 #[must_use]
 pub fn robots_verdict(answer: &Result<RawResponse, TransportError>) -> Verdict {
     match answer {
         Ok(response) if response.status() == NOT_FOUND => Verdict::Empty,
+        _ if traffic_page(answer) => Verdict::TransientFailure,
         _ => body_of_200(answer).map_or_else(|failed| failed, |_| Verdict::Usable),
     }
 }
 
 /// The rules the run is held to, `None` for a 404, or why the run asks nothing more: a body that
-/// does not parse, a Crawl-delay over our interval, or any other answer (section 12.3).
+/// does not parse, a Crawl-delay over our interval, or any other answer, a [`traffic_page`]
+/// included (section 12.3).
 pub fn robots_rules(
     answer: &Result<RawResponse, TransportError>,
     interval: Duration,
 ) -> Result<Option<Robots>, RobotsStop> {
     let response = match answer {
         Ok(response) if response.status() == NOT_FOUND => return Ok(None),
-        Ok(response) if response.status() == OK => response,
+        Ok(response) if response.status() == OK && !traffic_page(answer) => response,
         _ => return Err(RobotsStop::NotAnswered),
     };
     let rules = Robots::parse(response.body()).map_err(|_| RobotsStop::Unparseable)?;
@@ -364,7 +375,8 @@ pub fn allowed(rules: Option<&Robots>, url: &str) -> bool {
 pub type Written = (NaiveDate, DateTime<Utc>);
 
 /// A listing's verdict and the days it names: a listing naming no day is `empty`; one that is no
-/// directory listing, or names a day outside `quarter`, a permanent failure with its body kept.
+/// directory listing, or names a day outside `quarter`, a permanent failure with its body kept;
+/// a [`traffic_page`] transient.
 #[must_use]
 pub fn listing_read(
     answer: &Result<RawResponse, TransportError>,
@@ -372,6 +384,7 @@ pub fn listing_read(
 ) -> (Verdict, Vec<Written>) {
     match body_of_200(answer) {
         Err(verdict) => (verdict, Vec::new()),
+        Ok(_) if traffic_page(answer) => (Verdict::TransientFailure, Vec::new()),
         Ok(body) => match listed_writes(body.as_bytes()) {
             Ok(days) if days.iter().any(|(day, _)| Quarter::of(*day) != quarter) => {
                 (Verdict::PermanentFailure, Vec::new())
@@ -385,13 +398,14 @@ pub fn listing_read(
 
 /// An index's verdict and its rows of a listed form. A body that is no index or holds no line,
 /// and a line of a listed form that is no whole filing (`sec_edgar::filing_of`), are permanent
-/// failures, never a quiet day or a dropped row.
+/// failures, never a quiet day or a dropped row; a [`traffic_page`] is transient.
 #[must_use]
 pub fn index_read(
     answer: &Result<RawResponse, TransportError>,
     forms: &[String],
 ) -> (Verdict, Vec<Listed>) {
     let body = match body_of_200(answer) {
+        Ok(_) if traffic_page(answer) => return (Verdict::TransientFailure, Vec::new()),
         Ok(body) => body,
         Err(verdict) => return (verdict, Vec::new()),
     };

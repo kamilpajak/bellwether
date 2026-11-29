@@ -953,32 +953,92 @@ fn a_rewrite_after_a_failed_reask_is_asked() -> TestResult {
     Ok(())
 }
 
-/// SEC's traffic page served 200 to the listing or to an index is read as no listing or no index:
-/// `permanent_failure`, since owner decision 2026-11-28 covers the document only (section 12.6).
-/// Mutations 2026-11-29, each red here: the traffic check added to `discover::listing_read`;
-/// added to `discover::index_read`.
-#[test]
-fn a_200_traffic_page_to_the_listing_or_an_index_is_a_permanent_failure() -> TestResult {
-    let page = format!(
+/// SEC's traffic page served 200, its phrase in a `<title>`.
+fn traffic_page() -> Vec<u8> {
+    format!(
         "<html><head><title>SEC.gov | {}</title></head></html>",
         sec_edgar::TRAFFIC_PAGE_PHRASES[1]
-    );
+    )
+    .into_bytes()
+}
+
+/// SEC's traffic page served 200 to the listing or to an index is no answer: `transient_failure`,
+/// its row marked, the run's `traffic_pages` counted, and the next run asks it again (owner
+/// decision 2026-11-29). Mutations 2026-11-29, each red here: the check dropped from
+/// `discover::listing_read`; from `discover::index_read`; the page not counted.
+#[test]
+fn a_200_traffic_page_to_the_listing_or_an_index_is_transient_counted_and_asked_again() -> TestResult
+{
     let mut found = Vec::new();
-    for (kind, url) in [
-        ("listing", listing_url(LISTED[0])),
-        ("index", index_url(LISTED[0])),
+    for (kind, url, rows_of) in [
+        ("listing", listing_url(LISTED[0]), "listings"),
+        ("index", index_url(LISTED[0]), "days"),
     ] {
         let temp = TempDir::new()?;
-        let stub =
-            listing_of(&LISTED).replacing(&url, Reply::Status(OK, page.clone().into_bytes()));
-        drop(run(temp.path(), &stub, RUN)?);
-        found.push(rows(
-            temp.path(),
-            &format!("SELECT DISTINCT verdict FROM attempts WHERE kind = '{kind}' AND verdict <> 'usable'"),
-        )?);
+        let stub = listing_of(&LISTED).replacing(&url, Reply::Status(OK, traffic_page()));
+        let report = run(temp.path(), &stub, RUN)??;
+        let marked: Vec<serde_json::Value> = report.value[rows_of]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter(|row| row["traffic_page"] == true)
+                    .map(|row| row["verdict"].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let next = listing_of(&LISTED);
+        drop(run(temp.path(), &next, NEXT_RUN)?);
+        found.push((
+            report.exit,
+            rows(
+                temp.path(),
+                &format!("SELECT DISTINCT verdict FROM attempts WHERE kind = '{kind}' AND verdict <> 'usable'"),
+            )?,
+            marked,
+            report.value["traffic_pages"].clone(),
+            next.asked().contains(&url),
+        ));
     }
-    let refused = vec!["permanent_failure".to_owned()];
-    assert_eq!(found, vec![refused.clone(), refused]);
+    let transient = (
+        8,
+        vec!["transient_failure".to_owned()],
+        vec![serde_json::json!("transient_failure")],
+        serde_json::json!(1),
+        true,
+    );
+    assert_eq!(found, vec![transient.clone(), transient]);
+    Ok(())
+}
+
+/// SEC's traffic page served 200 to robots.txt holds no rule: `transient_failure`, counted, and
+/// the run asks nothing more, `not_answered` (owner decision 2026-11-29). Mutation 2026-11-29,
+/// the check dropped from `discover::robots_verdict` and `discover::robots_rules`: red here.
+#[test]
+fn a_200_traffic_page_to_robots_is_transient_counted_and_asks_nothing() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(ROBOTS_URL, Reply::Status(OK, traffic_page()));
+    let stopped = run(temp.path(), &stub, RUN)?;
+    let Err(why @ FilingsError::RobotsStopped { .. }) = stopped else {
+        return Err(format!("not stopped by robots: {stopped:?}").into());
+    };
+    let object = why.object(&[]);
+    let report = &object["details"]["report"];
+    assert_eq!(
+        (
+            object["details"]["reason"].clone(),
+            report["robots"]["verdict"].clone(),
+            report["robots"]["traffic_page"].clone(),
+            report["traffic_pages"].clone(),
+            stub.asked().len(),
+        ),
+        (
+            serde_json::json!("not_answered"),
+            serde_json::json!("transient_failure"),
+            serde_json::json!(true),
+            serde_json::json!(1),
+            1,
+        )
+    );
     Ok(())
 }
 
