@@ -231,6 +231,61 @@ fn a_dry_run_plans_from_the_store_and_creates_nothing() -> TestResult {
     Ok(())
 }
 
+/// Owner decision 2026-11-29: a `--lag-policy` other than the store's previous run's is exit 2,
+/// `input_schema_mismatch`, stdout empty, and `schema` names it under the exit.
+#[test]
+fn a_dry_run_under_a_lag_policy_other_than_the_previous_runs_exits_2() -> TestResult {
+    let temp = TempDir::new()?;
+    let root = TempDir::new()?;
+    let store = temp.path().join("store");
+    support::run(&store, &support::Stub::sec(), support::RUN)??;
+    let policy = temp.path().join("lag.json");
+    std::fs::write(
+        &policy,
+        std::fs::read_to_string(LAG_POLICY)?.replace("86741", "3600"),
+    )?;
+    let out = filingvault(&[
+        "filings",
+        "collect",
+        "--store",
+        text(&store),
+        "--pace-root",
+        text(root.path()),
+        "--rules",
+        RULES,
+        "--lag-policy",
+        text(&policy),
+        "--dry-run",
+        "--format",
+        "json",
+    ])?;
+    let schema: Value = serde_json::from_slice(&filingvault(&["schema"])?.stdout)?;
+    let exit_2 = schema["commands"]
+        .as_array()
+        .and_then(|commands| {
+            commands
+                .iter()
+                .find(|command| command["path"] == serde_json::json!(["filings", "collect"]))
+        })
+        .map(|collect| {
+            collect["exits"]["2"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        (
+            out.status.code(),
+            out.stdout.len(),
+            serde_json::from_slice::<Value>(&out.stderr)?["details"]["read"]["seconds"].clone(),
+            exit_2.contains("a --lag-policy other than the store's previous run's"),
+        ),
+        (Some(2), 0, serde_json::json!(3_600), true)
+    );
+    Ok(())
+}
+
 /// A rules file the plan cannot use is refused before any store or request: a form holding a
 /// space (the index's form is its first word, so it never matches) and a `fill_days` past the
 /// calendar's start. Before 2026-11-27 the first planned no row and the second panicked, exit 101.

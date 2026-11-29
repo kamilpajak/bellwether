@@ -185,7 +185,7 @@ const EXITS: [(&str, &[(u8, &str)]); 4] = [
         "filings collect",
         &[
             (0, "every request of the plan answered usable or empty"),
-            (2, "invalid_argument, input_unparseable, input_schema_mismatch, credential_contact_missing, pace_root_split, io_failed; before any request, a lag policy naming no edgar_filings vendor_archive lag included; after one, a filing the lag cannot date"),
+            (2, "invalid_argument, input_unparseable, input_schema_mismatch (another user_version, or a --lag-policy other than the store's previous run's, --dry-run included), credential_contact_missing, pace_root_split, io_failed; before any request, a lag policy naming no edgar_filings vendor_archive lag included; after one, a filing the lag cannot date"),
             (4, "input_absent: the rules file, the lag policy, the pace root or the contact file"),
             (7, "lease_held, robots_stopped, traffic_stopped, gate_refused: retryable, stdout empty, the run's report in details"),
             (8, "partial_collect: a request failed, the deadline stopped the run, or the filing budget left a day or a filing unasked"),
