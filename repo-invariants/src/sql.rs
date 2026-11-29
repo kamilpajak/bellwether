@@ -22,6 +22,9 @@ pub const KEYWORDS: [&str; 7] = [
 /// SQLite's table-valued pragma functions, which name no table of a schema. `log_copy`'s size
 /// query reads two, and a scan that sees none read nothing it should have.
 pub const PRAGMA_PREFIX: &str = "pragma_";
+/// The statement word whose call's arguments name a table: `PRAGMA table_info(blobs)`.
+pub const PRAGMA: &str = "PRAGMA";
+const QUOTES: [char; 6] = ['\\', '"', '\'', '`', '[', ']'];
 const ROW: &str = "docs/design/architecture.md section 8 row FV1";
 const TEST_MODULE: &str = "#[cfg(test)]";
 
@@ -54,9 +57,34 @@ fn code_of(line: &str) -> &str {
     line
 }
 
-/// The names after one keyword: a comma list, each name's quotes and call parentheses dropped.
+fn is_name(name: &str) -> bool {
+    name.starts_with(|letter: char| letter.is_alphabetic() || letter == '_')
+}
+
+/// Each name a call's comma list holds, its quotes dropped: `'blobs', main` is two.
+fn arguments(inside: &str) -> Vec<String> {
+    inside
+        .split(',')
+        .map(|argument| {
+            let bare = argument.trim().trim_matches(QUOTES);
+            bare.chars().take_while(|letter| is_word(*letter)).collect()
+        })
+        .filter(|name: &String| is_name(name))
+        .collect()
+}
+
+/// The text after each whole-word `word` in `code` that a space follows.
+fn after_each<'a>(code: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    code.match_indices(word).filter_map(move |(at, _)| {
+        let rest = &code[at + word.len()..];
+        let whole = !code[..at].chars().next_back().is_some_and(is_word);
+        (whole && rest.starts_with(char::is_whitespace)).then_some(rest)
+    })
+}
+
+/// The names after one keyword: a comma list, each name's quotes and call parentheses dropped,
+/// and the arguments of a `pragma_` call read as names too.
 fn names_after(mut rest: &str) -> Vec<String> {
-    const QUOTES: [char; 6] = ['\\', '"', '\'', '`', '[', ']'];
     let mut found = Vec::new();
     loop {
         let quoted = rest.trim_start().trim_start_matches(QUOTES);
@@ -64,16 +92,18 @@ fn names_after(mut rest: &str) -> Vec<String> {
             .chars()
             .take_while(|letter| is_word(*letter))
             .collect();
-        if !name.starts_with(|letter: char| letter.is_alphabetic() || letter == '_') {
+        if !is_name(&name) {
             return found;
         }
         let mut after = quoted[name.len()..].trim_start_matches(QUOTES).trim_start();
+        let pragma = name.starts_with(PRAGMA_PREFIX);
         found.push(name);
         if let Some(call) = after.strip_prefix('(') {
-            after = call
-                .split_once(')')
-                .map_or("", |(_, tail)| tail)
-                .trim_start();
+            let (inside, tail) = call.split_once(')').unwrap_or((call, ""));
+            if pragma {
+                found.extend(arguments(inside));
+            }
+            after = tail.trim_start();
         }
         match after.strip_prefix(',') {
             Some(next) => rest = next,
@@ -82,8 +112,8 @@ fn names_after(mut rest: &str) -> Vec<String> {
     }
 }
 
-/// The names after a keyword on `line`, a `//` comment cut and the escapes `\n`, `\t` and `\r`
-/// read as spaces, so a statement broken inside one string literal is read whole.
+/// The names after a keyword and in a `PRAGMA` call on `line`, a `//` comment cut and the escapes
+/// `\n`, `\t` and `\r` read as spaces, so a statement broken inside one string literal is whole.
 fn tables_named(line: &str) -> Vec<String> {
     let code = code_of(line)
         .replace("\\n", "  ")
@@ -91,14 +121,16 @@ fn tables_named(line: &str) -> Vec<String> {
         .replace("\\r", "  ");
     let mut found = Vec::new();
     for keyword in KEYWORDS {
-        for (at, _) in code.match_indices(keyword) {
-            let rest = &code[at + keyword.len()..];
-            if code[..at].chars().next_back().is_some_and(is_word)
-                || !rest.starts_with(char::is_whitespace)
-            {
-                continue;
-            }
-            found.extend(names_after(rest));
+        found.extend(after_each(&code, keyword).flat_map(names_after));
+    }
+    for rest in after_each(&code, PRAGMA) {
+        let named = rest
+            .trim_start()
+            .trim_start_matches(|letter| is_word(letter) || letter == '.');
+        if let Some(call) = named.trim_start().strip_prefix('(') {
+            found.extend(arguments(
+                call.split_once(')').map_or(call, |(inside, _)| inside),
+            ));
         }
     }
     found
@@ -158,7 +190,7 @@ pub fn sql_failure(root_manifest: &Path) -> Option<String> {
     }
     Some(format!(
         concat!(
-            "`{}/src` names a table after `{}` on {} line(s):\n\n{}\n\n",
+            "`{}/src` names a table after `{}` or in a pragma's call on {} line(s):\n\n{}\n\n",
             "Why this matters: each context reads and writes its own tables, and the two `blobs` ",
             "tables differ;\na statement naming one belongs in that context, behind a trait the ",
             "store core takes\n(`vault_core::verify::BlobRows`). The invariant is {}.\n",
@@ -184,9 +216,9 @@ mod tests {
 
     const CORE: &str = "[workspace]\nmembers = [\"vault-core\"]\nresolver = \"2\"\n";
     const PRAGMA: &str = "const S: &str = \"SELECT 1 FROM pragma_page_size()\";\n";
-    /// Written out, never built from [`KEYWORDS`]. Lines 1 to 5 and 7 to 10 hold findings; 6 is a
-    /// comment, 7 also a longer word and a keyword before `(`, and 12 is below the test module.
-    /// Line 11's `#` is `\x23`: CI's size step fails a file holding a second `#[cfg(test)]` line.
+    /// Written out, never built from [`KEYWORDS`]. Lines 1 to 5 and 7 to 12 hold findings; 6 is a
+    /// comment, 7 also a longer word and a keyword before `(`, 13 a pragma with no call, and 15 is
+    /// below the test module. Line 14's `#` is `\x23`: CI's size step fails a second such line.
     const LINES: &str = "const A: &str = \"SELECT digest FROM blobs\";\n\
         const B: &str = \"INSERT INTO \\\"items\\\" (x)\";\n\
         const C: &str = \"UPDATE runs SET x = 1\";\n\
@@ -197,6 +229,9 @@ mod tests {
         const H: &str = \"SELECT digest\\nFROM\\tsplit\";\n\
         const I: &str = \"SELECT 'https://x' FROM 'quoted'\";\n\
         const J: &str = \"CREATE INDEX i ON indexed (x) REFERENCES parent\";\n\
+        const K: &str = \"SELECT name FROM pragma_table_info('shaped', main)\";\n\
+        const L: &str = \"PRAGMA main.foreign_key_list(\\\"listed\\\")\";\n\
+        const M: &str = \"PRAGMA user_version\";\n\
         \x23[cfg(test)]\n\
         const G: &str = \"SELECT x FROM below\";\n";
 
@@ -238,6 +273,10 @@ mod tests {
                 (9, "quoted"),
                 (10, "indexed"),
                 (10, "parent"),
+                (11, "pragma_table_info"),
+                (11, "shaped"),
+                (11, "main"),
+                (12, "listed"),
             ]
         );
     }
