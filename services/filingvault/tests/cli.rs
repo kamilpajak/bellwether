@@ -642,3 +642,20 @@ fn filings_show_writes_one_ndjson_line_per_record_and_a_summary_last() -> TestRe
     );
     Ok(())
 }
+
+/// A parser refusal under `--format ndjson` is one
+/// error object on stderr, as under `--format json`.
+#[test]
+fn a_refused_argument_under_ndjson_is_an_error_object() -> TestResult {
+    let root = TempDir::new()?;
+    let out = filingvault(&show_args(
+        root.path(),
+        &["--limit", "many", "--format", "ndjson"],
+    ))?;
+    let object: Value = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(
+        (out.status.code(), out.stdout.len(), object["code"].clone()),
+        (Some(2), 0, serde_json::json!("invalid_argument"))
+    );
+    Ok(())
+}
