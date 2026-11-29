@@ -440,6 +440,25 @@ fn files(root: &Path) -> Result<Vec<(PathBuf, String)>, std::io::Error> {
     Ok(found)
 }
 
+/// The lease the run released, retried for at most 2 s. Taken once, it was `LeaseHeld` in 5 of
+/// 33 runs of this target (2026-11-29); the suspected holder, not shown, is a sibling test's
+/// child between its fork and its exec.
+fn lease_after_the_run(lock: &Path) -> Result<Lease, vault_core::LeaseError> {
+    let mut tries = 0;
+    loop {
+        match Lease::take(lock) {
+            Err(vault_core::LeaseError::LeaseHeld(_)) if tries < LEASE_TRIES => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(LEASE_WAIT_MS));
+            }
+            taken => return taken,
+        }
+    }
+}
+
+const LEASE_TRIES: u32 = 40;
+const LEASE_WAIT_MS: u64 = 50;
+
 /// `filings show` over `store`, with `extra` after the required options.
 fn show_args<'a>(store: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec![
@@ -465,7 +484,7 @@ fn show_args<'a>(store: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
 fn filings_show_needs_no_contact_or_pace_root_and_changes_no_byte_of_the_store() -> TestResult {
     let store = TempDir::new()?;
     support::run(store.path(), &support::Stub::sec(), support::RUN)??;
-    let held = Lease::take(&store.path().join(LOCK))?;
+    let held = lease_after_the_run(&store.path().join(LOCK))?;
     let before = files(store.path())?;
     let out = Command::new(env!("CARGO_BIN_EXE_filingvault"))
         .args(show_args(store.path(), &["--format", "json"]))
