@@ -14,6 +14,7 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
+use crate::show::{self, FILINGS_SCHEMA};
 use crate::{holidays, lag, rules};
 
 pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
@@ -21,7 +22,7 @@ pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
 /// Unguarded: nothing ties these names to `newsvault`'s copies (section 12.6).
 pub const CONTACT_VARIABLE: &str = "BELLWETHER_FEED_CONTACT";
 pub const CONTACT_FILE_VARIABLE: &str = "BELLWETHER_FEED_CONTACT_FILE";
-/// `ledger check --limit`: open filings listed by default (CLAUDE.md, small default limits).
+/// `ledger check --limit` and `filings show --limit` by default (CLAUDE.md, small default limits).
 pub const DEFAULT_LIMIT: usize = 50;
 /// Section 5.1's iff rule: stdout carries the result for these exits only.
 pub const STDOUT_EXITS: [u8; 3] = [0, 1, 8];
@@ -38,7 +39,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Ask SEC.
+    /// Ask SEC, or read what the store holds.
     Filings {
         #[command(subcommand)]
         action: FilingsAction,
@@ -59,6 +60,8 @@ pub enum Command {
 pub enum FilingsAction {
     /// One ledgered run: robots.txt, the quarter listings, the daily form indexes and each filing's manifest.
     Collect(CollectArgs),
+    /// Who filed what, as of --at: one record per filer, read from the store alone.
+    Show(ShowArgs),
 }
 
 #[derive(Subcommand, Debug)]
@@ -114,10 +117,60 @@ pub struct CheckArgs {
     pub format: Format,
 }
 
+#[derive(Args, Debug)]
+pub struct ShowArgs {
+    /// The RFC 3339 instant the register answers as of; not after now.
+    #[arg(long, value_parser = instant)]
+    pub at: DateTime<Utc>,
+    /// The store directory.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The rules file: the form list the window is complete under; --form must be in it.
+    #[arg(long)]
+    pub rules: PathBuf,
+    /// The observation-lag policy: it dates a listing no manifest dated.
+    #[arg(long)]
+    pub lag_policy: PathBuf,
+    /// Read only rows written by attempts at or below this seq; without it, seq_high_water.
+    #[arg(long)]
+    pub through_seq: Option<i64>,
+    /// A filer, 1 to 10 digits; repeatable. Without it, every filer with a visible listing.
+    #[arg(long)]
+    pub cik: Vec<String>,
+    /// A form of the rules' list; repeatable. Without it, the whole list.
+    #[arg(long)]
+    pub form: Vec<String>,
+    /// The records printed, by CIK; filers.count counts them all.
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
+    pub limit: usize,
+    /// A comma list of record fields kept beside cik and state; without it, every field.
+    #[arg(long, value_delimiter = ',')]
+    pub fields: Option<Vec<String>>,
+    #[arg(long, value_enum, default_value_t = ShowFormat::Human)]
+    pub format: ShowFormat,
+}
+
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Human,
     Json,
+}
+
+/// `filings show` alone streams: one line per record, then a summary.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowFormat {
+    Human,
+    Json,
+    Ndjson,
+}
+
+impl From<Format> for ShowFormat {
+    fn from(format: Format) -> Self {
+        match format {
+            Format::Human => Self::Human,
+            Format::Json => Self::Json,
+        }
+    }
 }
 
 fn instant(text: &str) -> Result<DateTime<Utc>, String> {
@@ -127,7 +180,7 @@ fn instant(text: &str) -> Result<DateTime<Utc>, String> {
 }
 
 /// Each command's exits, the one table `schema` prints.
-const EXITS: [(&str, &[(u8, &str)]); 3] = [
+const EXITS: [(&str, &[(u8, &str)]); 4] = [
     (
         "filings collect",
         &[
@@ -139,19 +192,32 @@ const EXITS: [(&str, &[(u8, &str)]); 3] = [
         ],
     ),
     (
+        "filings show",
+        &[
+            (0, "at least one filer is annual_report"),
+            (1, "the answer is no: every filer asked is none_in_window, or none is asked and the window is set"),
+            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch, io_failed"),
+            (4, "input_absent: no store, rules file or lag policy"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
+            (8, "otherwise: a filer listed_not_held or window_incomplete and none annual_report, or none asked and the window null"),
+        ],
+    ),
+    (
         "ledger check",
         &[
             (0, "no forward index day is unasked, unlisted, rewritten since it was read, or open"),
             (1, "the answer is no: a forward day is unasked, or rewritten since it was read and not read again, or open with a filing not closed, or no listing held by --at could name it yet, or no collect run had started by --at, or --at holds no usable listing"),
             (2, "invalid_argument, input_unparseable, input_schema_mismatch, holidays_uncovered, io_failed"),
             (4, "input_absent: no store, rules file or holiday list"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
     ("schema", &[(0, "the schema")]),
 ];
 
-const OUTPUTS: [(&str, &str); 3] = [
+const OUTPUTS: [(&str, &str); 4] = [
     ("filings collect", COLLECT_SCHEMA),
+    ("filings show", FILINGS_SCHEMA),
     ("ledger check", LEDGER_SCHEMA),
     ("schema", SCHEMA_SCHEMA),
 ];
@@ -264,28 +330,52 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
     Ok((checked.report, checked.exit))
 }
 
+/// Reads the inputs, then the store; builds no `Wire` and reads no contact.
+fn show(args: &ShowArgs) -> Result<(Value, u8), FilingsError> {
+    let (lag, lag_version) = lag::read_versioned(&args.lag_policy)?;
+    let asked = show::Asked {
+        at: args.at,
+        store: args.store.clone(),
+        rules: rules::read(&args.rules)?,
+        lag,
+        lag_version,
+        through_seq: args.through_seq,
+        ciks: args.cik.clone(),
+        forms: args.form.clone(),
+        limit: args.limit,
+        fields: args.fields.clone(),
+    };
+    let shown = show::show(&asked, SystemClock.now())?;
+    Ok((shown.report, shown.exit))
+}
+
 /// Runs one command and writes its streams: the result on stdout for 0, 1 and 8, else one
 /// error object on stderr and nothing on stdout. Returns the exit.
 pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (answered, format) = match &cli.command {
         Command::Filings {
             action: FilingsAction::Collect(args),
-        } => (collect(args), args.format),
+        } => (collect(args), args.format.into()),
+        Command::Filings {
+            action: FilingsAction::Show(args),
+        } => (show(args), args.format),
         Command::Ledger {
             action: LedgerAction::Check(args),
-        } => (check(args), args.format),
-        Command::Schema { format } => (Ok((schema(), 0)), *format),
+        } => (check(args), args.format.into()),
+        Command::Schema { format } => (Ok((schema(), 0)), (*format).into()),
     };
     let written = match &answered {
         Ok((value, _)) => match format {
-            Format::Json => writeln!(out, "{value}"),
-            Format::Human => render_human(value, out),
+            ShowFormat::Json => writeln!(out, "{value}"),
+            ShowFormat::Ndjson => render_ndjson(value, out),
+            ShowFormat::Human if value["schema"] == FILINGS_SCHEMA => render_records(value, out),
+            ShowFormat::Human => render_human(value, out),
         },
         Err(why) => {
             let object = why.object(argv);
             match format {
-                Format::Json => writeln!(err, "{object}"),
-                Format::Human => writeln!(
+                ShowFormat::Json | ShowFormat::Ndjson => writeln!(err, "{object}"),
+                ShowFormat::Human => writeln!(
                     err,
                     "error: {} (retryable {}): {}",
                     why.code().name(),
@@ -309,10 +399,13 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
 /// is `invalid_argument`, an object on stderr when argv asks for `--format json`, else clap's text.
 pub fn refused(why: &clap::Error, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     use clap::error::ErrorKind;
+    let machine = |format: &str| format == "json" || format == "ndjson";
     let json = argv
         .windows(2)
-        .any(|pair| pair[0] == "--format" && pair[1] == "json")
-        || argv.iter().any(|arg| arg == "--format=json");
+        .any(|pair| pair[0] == "--format" && machine(&pair[1]))
+        || argv
+            .iter()
+            .any(|arg| arg.strip_prefix("--format=").is_some_and(machine));
     let written = match why.kind() {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
             return match write!(out, "{}", why.render()) {
@@ -334,6 +427,52 @@ fn first_line(why: &clap::Error) -> String {
     let text = why.to_string();
     let line = text.lines().next().unwrap_or_default();
     line.strip_prefix("error: ").unwrap_or(line).to_owned()
+}
+
+/// `filings show`'s records, one compact line each with `type` and `sequence`, then the
+/// envelope without them as the `summary` line.
+fn render_ndjson(value: &Value, out: &mut dyn Write) -> std::io::Result<()> {
+    let mut summary = value.clone();
+    let records = summary["filers"]
+        .as_object_mut()
+        .and_then(|filers| filers.remove("records"))
+        .and_then(|records| records.as_array().cloned())
+        .unwrap_or_default();
+    let mut sequence = 0_usize;
+    for record in records {
+        let mut line = json!({"type": "filer", "sequence": sequence});
+        if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), record) {
+            line.extend(fields);
+        }
+        writeln!(out, "{line}")?;
+        sequence += 1;
+    }
+    let mut line = json!({"type": "summary", "sequence": sequence});
+    if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), summary) {
+        line.extend(fields);
+    }
+    writeln!(out, "{line}")
+}
+
+/// `filings show` for a person, the JSON's facts: per record its CIK and state, then each other
+/// field it holds as compact JSON (`-` for null); then the envelope as `render_human` writes it.
+fn render_records(value: &Value, out: &mut dyn Write) -> std::io::Result<()> {
+    let text = |field: &Value| field.as_str().map_or_else(|| "-".to_owned(), str::to_owned);
+    for record in value["filers"]["records"].as_array().into_iter().flatten() {
+        writeln!(out, "{} {}", text(&record["cik"]), text(&record["state"]))?;
+        let fields = record.as_object().into_iter().flatten();
+        for (name, field) in fields.filter(|(name, _)| !show::KEPT.contains(&name.as_str())) {
+            match field {
+                Value::Null => writeln!(out, "  {name:<24} -")?,
+                other => writeln!(out, "  {name:<24} {other}")?,
+            }
+        }
+    }
+    let mut envelope = value.clone();
+    if let Some(filers) = envelope["filers"].as_object_mut() {
+        filers.remove("records");
+    }
+    render_human(&envelope, out)
 }
 
 /// The human rendering of a result: its scalar fields one per line, then each list's length.

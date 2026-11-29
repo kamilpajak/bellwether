@@ -12,4 +12,5 @@ pub mod lag;
 pub mod ledger;
 pub mod pace_option;
 pub mod rules;
+pub mod show;
 pub mod store;

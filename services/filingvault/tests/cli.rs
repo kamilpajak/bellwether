@@ -1,8 +1,10 @@
 //! The binary: one JSON value on stdout for 0, 1 and 8, one error object on stderr otherwise, and
 //! a `schema` generated from the parser. Nothing here reaches the network: each command below
-//! stops before the first request.
+//! stops before the first request, and `filings show` makes none.
 
-use std::path::Path;
+mod support;
+
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use filingvault::error::ErrorCode;
@@ -105,6 +107,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             Some(0),
             vec![
                 serde_json::json!(["filings", "collect"]),
+                serde_json::json!(["filings", "show"]),
                 serde_json::json!(["ledger", "check"]),
                 serde_json::json!(["schema"]),
             ],
@@ -410,6 +413,282 @@ fn an_absent_lag_policy_or_one_without_the_filings_entry_stops_the_run_before_an
                 false
             ),
         ]
+    );
+    Ok(())
+}
+
+const SHOW_AT: &str = "2026-11-20T00:00:00Z";
+
+/// Every file under `root` with the sha256 of its bytes, by path.
+fn files(root: &Path) -> Result<Vec<(PathBuf, String)>, std::io::Error> {
+    let mut found = Vec::new();
+    let mut open = vec![root.to_path_buf()];
+    while let Some(directory) = open.pop() {
+        for entry in std::fs::read_dir(&directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                let digest = canon::FileDigest::of(&std::fs::read(&path)?)
+                    .hex()
+                    .to_owned();
+                found.push((path, digest));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The lease the run released, retried for at most 2 s. Taken once, it was `LeaseHeld` in 5 of
+/// 33 runs of this target (2026-11-29); the suspected holder, not shown, is a sibling test's
+/// child between its fork and its exec.
+fn lease_after_the_run(lock: &Path) -> Result<Lease, vault_core::LeaseError> {
+    let mut tries = 0;
+    loop {
+        match Lease::take(lock) {
+            Err(vault_core::LeaseError::LeaseHeld(_)) if tries < LEASE_TRIES => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(LEASE_WAIT_MS));
+            }
+            taken => return taken,
+        }
+    }
+}
+
+const LEASE_TRIES: u32 = 40;
+const LEASE_WAIT_MS: u64 = 50;
+
+/// `filings show` over `store`, with `extra` after the required options.
+fn show_args<'a>(store: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "filings",
+        "show",
+        "--at",
+        SHOW_AT,
+        "--store",
+        text(store),
+        "--rules",
+        RULES,
+        "--lag-policy",
+        LAG_POLICY,
+    ];
+    args.extend_from_slice(extra);
+    args
+}
+
+/// The reader needs no contact, no pace root and no lease, sends nothing (it builds no `Wire`:
+/// `repo_invariants::pace_roots`) and leaves every byte of the store as it was. Mutation: the
+/// command reading the contact before the store.
+#[test]
+fn filings_show_needs_no_contact_or_pace_root_and_changes_no_byte_of_the_store() -> TestResult {
+    let store = TempDir::new()?;
+    support::run(store.path(), &support::Stub::sec(), support::RUN)??;
+    let held = lease_after_the_run(&store.path().join(LOCK))?;
+    let before = files(store.path())?;
+    let out = Command::new(env!("CARGO_BIN_EXE_filingvault"))
+        .args(show_args(store.path(), &["--format", "json"]))
+        .env_remove("BELLWETHER_FEED_CONTACT")
+        .env_remove("BELLWETHER_FEED_CONTACT_FILE")
+        .output()?;
+    let after = files(store.path())?;
+    drop(held);
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(
+        (
+            out.status.code(),
+            report["schema"].clone(),
+            report["filers"]["count"].clone(),
+            before.len(),
+            after == before,
+        ),
+        (
+            Some(0),
+            serde_json::json!("filingvault.filings/1"),
+            serde_json::json!(9),
+            after.len(),
+            true
+        )
+    );
+    Ok(())
+}
+
+/// The manifest names the command's options, exits and output, read from the parser and the
+/// tables. Mutation: `filings show` left out of `EXITS`.
+#[test]
+fn the_schema_lists_filings_show_with_its_exits_output_and_options() -> TestResult {
+    let out = filingvault(&["schema"])?;
+    let schema: Value = serde_json::from_slice(&out.stdout)?;
+    let show = schema["commands"]
+        .as_array()
+        .and_then(|commands| {
+            commands
+                .iter()
+                .find(|command| command["path"] == serde_json::json!(["filings", "show"]))
+        })
+        .cloned()
+        .unwrap_or_default();
+    let options: Vec<(String, Value, Value)> = show["options"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|option| {
+            (
+                option["name"].as_str().unwrap_or_default().to_owned(),
+                option["required"].clone(),
+                option["default"].clone(),
+            )
+        })
+        .collect();
+    let exits = show["exits"]
+        .as_object()
+        .map(|exits| exits.keys().cloned().collect::<Vec<String>>());
+    let formats = show["options"]
+        .as_array()
+        .and_then(|options| options.iter().find(|option| option["name"] == "format"))
+        .map(|option| option["values"].clone());
+    let named = |name: &str, required: bool, default: Value| {
+        (name.to_owned(), Value::from(required), default)
+    };
+    assert_eq!(
+        (show["output"].clone(), exits, formats, options),
+        (
+            serde_json::json!("filingvault.filings/1"),
+            Some(["0", "1", "2", "4", "7", "8"].map(str::to_owned).to_vec()),
+            Some(serde_json::json!(["human", "json", "ndjson"])),
+            vec![
+                named("at", true, Value::Null),
+                named("store", true, Value::Null),
+                named("rules", true, Value::Null),
+                named("lag-policy", true, Value::Null),
+                named("through-seq", false, Value::Null),
+                named("cik", false, Value::Null),
+                named("form", false, Value::Null),
+                named("limit", false, serde_json::json!("50")),
+                named("fields", false, Value::Null),
+                named("format", false, serde_json::json!("human")),
+            ]
+        )
+    );
+    Ok(())
+}
+
+/// R6: no store is `input_absent`, exit 4, and the reader creates nothing. Mutation: the store
+/// opened by the writer's opener.
+#[test]
+fn filings_show_without_a_store_exits_4_and_creates_nothing() -> TestResult {
+    let root = TempDir::new()?;
+    let store = root.path().join("absent");
+    let out = filingvault(&show_args(&store, &["--format", "json"]))?;
+    let object: Value = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(
+        (
+            out.status.code(),
+            out.stdout.len(),
+            object["code"].clone(),
+            store.exists()
+        ),
+        (Some(4), 0, serde_json::json!("input_absent"), false)
+    );
+    Ok(())
+}
+
+/// The human rendering carries a record's facts: under `listed_not_held` the listing and its
+/// last attempt, and under `--fields` the fields named and no other. Mutation: the state column
+/// written as the CIK.
+#[test]
+fn filings_show_for_a_person_prints_the_state_the_last_attempt_and_only_the_fields_named(
+) -> TestResult {
+    let store = TempDir::new()?;
+    let stub = support::Stub::sec().replacing(
+        &support::manifest_url("4127", "0000004127-26-000055"),
+        support::Reply::Status(404, b"Not Found".to_vec()),
+    );
+    support::run(store.path(), &stub, support::RUN)??;
+    let out = filingvault(&show_args(
+        store.path(),
+        &["--cik", "4127", "--fields", "listed"],
+    ))?;
+    let text = String::from_utf8(out.stdout)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let listed = lines.get(1).is_some_and(|line| {
+        line.starts_with("  listed") && line.contains(r#""verdict":"permanent_failure""#)
+    });
+    assert_eq!(
+        (
+            out.status.code(),
+            lines.first().copied(),
+            listed,
+            text.contains("latest")
+        ),
+        (Some(8), Some("4127 listed_not_held"), true, false)
+    );
+    Ok(())
+}
+
+/// The streaming shape: one compact object per record with `type` and `sequence`, and the
+/// envelope without the records last. Mutation: the summary written first.
+#[test]
+fn filings_show_writes_one_ndjson_line_per_record_and_a_summary_last() -> TestResult {
+    let store = TempDir::new()?;
+    support::run(store.path(), &support::Stub::sec(), support::RUN)??;
+    let out = filingvault(&show_args(
+        store.path(),
+        &["--limit", "2", "--format", "ndjson"],
+    ))?;
+    let lines: Vec<Value> = String::from_utf8(out.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let shape: Vec<(Value, Value, Value)> = lines
+        .iter()
+        .map(|line| {
+            (
+                line["type"].clone(),
+                line["sequence"].clone(),
+                line["cik"].clone(),
+            )
+        })
+        .collect();
+    let summary = lines.last().cloned().unwrap_or_default();
+    let line = |kind: &str, sequence: u8, cik: Value| {
+        (serde_json::json!(kind), serde_json::json!(sequence), cik)
+    };
+    assert_eq!(
+        (
+            out.status.code(),
+            shape,
+            summary["filers"].get("records").is_none(),
+            summary["filers"]["count"].clone(),
+        ),
+        (
+            Some(0),
+            vec![
+                line("filer", 0, serde_json::json!("4127")),
+                line("filer", 1, serde_json::json!("883107")),
+                line("summary", 2, Value::Null),
+            ],
+            true,
+            serde_json::json!(9)
+        )
+    );
+    Ok(())
+}
+
+/// A parser refusal under `--format ndjson` is one
+/// error object on stderr, as under `--format json`.
+#[test]
+fn a_refused_argument_under_ndjson_is_an_error_object() -> TestResult {
+    let root = TempDir::new()?;
+    let out = filingvault(&show_args(
+        root.path(),
+        &["--limit", "many", "--format", "ndjson"],
+    ))?;
+    let object: Value = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(
+        (out.status.code(), out.stdout.len(), object["code"].clone()),
+        (Some(2), 0, serde_json::json!("invalid_argument"))
     );
     Ok(())
 }

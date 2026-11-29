@@ -11,6 +11,8 @@ use crate::Member;
 /// Where a context's crate lives; a second one is scanned by existing on disk.
 const SERVICE_DIR: &str = "services/";
 const WIRE_BUILT: &str = "Wire::new(";
+/// The name each context gives its one builder of a `Wire`; a file naming it can send.
+const WIRE_HANDED: &str = "wire_for(";
 const ROOT_RESOLVED: &str = "PaceRoot::resolve(";
 /// The option's own field: what a resolve call in a service must start with.
 const FROM_THE_OPTION: &str = "self.pace_root";
@@ -74,6 +76,14 @@ fn found(root: &Path, members: &[Member], needle: &str) -> Result<Vec<Found>, St
 /// `file:line` of every `Wire::new(` a service writes.
 pub fn wire_sites(root: &Path, members: &[Member]) -> Result<Vec<String>, String> {
     Ok(found(root, members, WIRE_BUILT)?
+        .iter()
+        .map(|site| site.file.clone())
+        .collect())
+}
+
+/// `file` of every `wire_for(` a service writes, its definition included.
+pub fn wire_for_sites(root: &Path, members: &[Member]) -> Result<Vec<String>, String> {
+    Ok(found(root, members, WIRE_HANDED)?
         .iter()
         .map(|site| site.file.clone())
         .collect())
@@ -236,6 +246,27 @@ mod tests {
                 "services/newsvault/src/cmd_collect.rs",
                 "services/newsvault/src/cmd_robots.rs",
                 "services/newsvault/src/cmd_roster.rs"
+            ]
+        );
+    }
+
+    /// A `Wire` is handed out through `wire_for`, so a file calling it is a sender. In
+    /// `filingvault` only `filings collect`'s dispatch may, and `filings show` never does.
+    /// Mutation 2026-11-29, `collect::wire_for(` written in `show.rs`: red.
+    #[test]
+    fn only_the_sending_commands_hand_out_a_wire() {
+        let (root, members) = here();
+        assert_eq!(
+            wire_for_sites(&root, &members).unwrap(),
+            vec![
+                "services/filingvault/src/cli.rs",
+                "services/filingvault/src/collect.rs",
+                "services/newsvault/src/cmd_collect.rs",
+                "services/newsvault/src/cmd_robots.rs",
+                "services/newsvault/src/cmd_roster.rs",
+                "services/newsvault/src/main.rs",
+                "services/newsvault/src/main.rs",
+                "services/newsvault/src/main.rs"
             ]
         );
     }

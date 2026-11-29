@@ -682,17 +682,46 @@ pub fn open_read(store: &Path) -> Result<Connection, FilingsError> {
     }
 }
 
+/// What a reader knows of the attempts: every closed one, those closed by an instant
+/// (`ledger check --at`), or the closed ones of a `seq` prefix (`filings show --through-seq`).
+/// Bound as `?1` and `?2` of each read that takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known<'a> {
+    Closed,
+    ClosedBy(&'a str),
+    ThroughSeq(i64),
+}
+
+impl<'a> Known<'a> {
+    #[must_use]
+    pub const fn until(self) -> Option<&'a str> {
+        match self {
+            Self::ClosedBy(until) => Some(until),
+            Self::Closed | Self::ThroughSeq(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn through(self) -> Option<i64> {
+        match self {
+            Self::ThroughSeq(seq) => Some(seq),
+            Self::Closed | Self::ClosedBy(_) => None,
+        }
+    }
+}
+
 /// The two attempt reads of the planner and `ledger check`, each served by `attempts_by_target`.
 const INDEX_ATTEMPTS: &str =
     "SELECT seq, target, forms, body_limit, outcome, verdict, status, truncated,
        response_headers, data_day, received_at
   FROM attempts
  WHERE kind = 'index' AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1)
+   AND (?2 IS NULL OR seq <= ?2)
  ORDER BY target, seq";
 const HELD_LISTINGS: &str = "SELECT target, raw_blob, max(received_at), max(verdict = 'usable')
   FROM attempts
  WHERE kind = 'listing' AND verdict IN ('usable', 'empty') AND closed_at IS NOT NULL
-   AND (?1 IS NULL OR closed_at <= ?1) AND raw_blob IS NOT NULL
+   AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2) AND raw_blob IS NOT NULL
  GROUP BY target, raw_blob
  ORDER BY target, min(seq)";
 
@@ -713,14 +742,11 @@ pub struct IndexAttempt {
     pub received: Option<String>,
 }
 
-/// Every index attempt closed by `until`, or every closed one; ordered by day, then `seq`.
-pub fn index_attempts(
-    db: &Connection,
-    until: Option<&str>,
-) -> Result<Vec<IndexAttempt>, FilingsError> {
+/// Every index attempt `known` holds, ordered by day, then `seq`.
+pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>, FilingsError> {
     let mut statement = db.prepare(INDEX_ATTEMPTS)?;
     let rows = statement
-        .query_map([until], |row| {
+        .query_map(params![known.until(), known.through()], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
@@ -782,15 +808,12 @@ pub struct HeldListing {
     pub usable: bool,
 }
 
-/// Every distinct usable or empty listing body of each quarter closed by `until`, oldest first:
+/// Every distinct usable or empty listing body of each quarter `known` holds, oldest first:
 /// the ledger and the planner take the union of the days they name (review LBD-1, LBD-2).
-pub fn held_listings(
-    db: &Connection,
-    until: Option<&str>,
-) -> Result<Vec<HeldListing>, FilingsError> {
+pub fn held_listings(db: &Connection, known: Known) -> Result<Vec<HeldListing>, FilingsError> {
     let mut statement = db.prepare(HELD_LISTINGS)?;
     let rows = statement
-        .query_map([until], |row| {
+        .query_map(params![known.until(), known.through()], |row| {
             Ok(HeldListing {
                 quarter: row.get(0)?,
                 blob: row.get(1)?,
@@ -947,23 +970,26 @@ pub fn open_documents(
     Ok(rows)
 }
 
-/// The accessions closed by `until`: by a manifest's permanent failure, or by the document
-/// close that set `closed_seq`. A close after `until` reads open.
+/// The accessions closed under `known`: by a manifest's permanent failure, or by the document
+/// close that set `closed_seq`. A close `known` does not hold reads open.
 pub fn closed_filings_at(
     db: &Connection,
-    until: &str,
+    known: Known,
 ) -> Result<std::collections::BTreeSet<String>, FilingsError> {
     let mut statement = db.prepare(CLOSED_FILINGS)?;
     let closed = statement
-        .query_map([until], |row| row.get(0))?
+        .query_map(params![known.until(), known.through()], |row| row.get(0))?
         .collect::<Result<std::collections::BTreeSet<String>, _>>()?;
     Ok(closed)
 }
 
 const CLOSED_FILINGS: &str = "SELECT target FROM attempts
- WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at <= ?1
+ WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at IS NOT NULL
+   AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
 UNION
-SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq WHERE a.closed_at <= ?1";
+SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq
+ WHERE a.closed_at IS NOT NULL AND (?1 IS NULL OR a.closed_at <= ?1)
+   AND (?2 IS NULL OR a.seq <= ?2)";
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {
@@ -1205,6 +1231,236 @@ pub fn filed_at(
     }
     filed["documents"] = read.into();
     Ok(Some(filed))
+}
+
+/// The greatest `seq` at or below which every attempt is closed, 0 for an empty log: the prefix
+/// `filings show --through-seq` may name, which no later commit changes.
+pub fn seq_high_water(db: &Connection) -> Result<i64, FilingsError> {
+    Ok(db.query_row(
+        "SELECT coalesce((SELECT min(seq) - 1 FROM attempts WHERE closed_at IS NULL),
+                         (SELECT max(seq) FROM attempts), 0)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// A `listings` row with its first attempt's `received_at`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListingRow {
+    pub index_day: NaiveDate,
+    pub cik: String,
+    pub accession: String,
+    pub form: String,
+    pub filed_day: NaiveDate,
+    pub first_seq: i64,
+    pub received: Option<String>,
+}
+
+/// Every `listings` row first listed at or below `through`.
+pub fn listings_through(db: &Connection, through: i64) -> Result<Vec<ListingRow>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT l.index_day, l.cik, l.accession, l.form, l.filed_day, l.first_seq, a.received_at
+           FROM listings l JOIN attempts a ON a.seq = l.first_seq
+          WHERE l.first_seq <= ?1
+          ORDER BY l.index_day, l.accession, length(l.cik), l.cik",
+    )?;
+    let rows = statement
+        .query_map([through], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut listed = Vec::with_capacity(rows.len());
+    for (index_day, cik, accession, form, filed_day, first_seq, received) in rows {
+        listed.push(ListingRow {
+            index_day: day_of(&index_day)?,
+            cik,
+            accession,
+            form,
+            filed_day: day_of(&filed_day)?,
+            first_seq,
+            received,
+        });
+    }
+    Ok(listed)
+}
+
+/// A `filings` row with its manifest attempt's `received_at`, the fetch the header fields date by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilingRow {
+    pub accession: String,
+    pub form: String,
+    pub period: Option<String>,
+    pub valid_at: Option<String>,
+    pub valid_day: Option<String>,
+    pub valid_tz: Option<String>,
+    pub observed_at: String,
+    pub provenance: String,
+    pub fetched: Option<String>,
+}
+
+/// Every `filings` row whose manifest attempt is at or below `through`.
+pub fn filings_through(db: &Connection, through: i64) -> Result<Vec<FilingRow>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT f.accession, f.form, f.period, f.valid_at, f.valid_day, f.valid_tz, f.observed_at,
+                f.provenance, a.received_at
+           FROM filings f JOIN attempts a ON a.seq = f.manifest_seq
+          WHERE f.manifest_seq <= ?1 ORDER BY f.accession",
+    )?;
+    let rows = statement
+        .query_map([through], |row| {
+            Ok(FilingRow {
+                accession: row.get(0)?,
+                form: row.get(1)?,
+                period: row.get(2)?,
+                valid_at: row.get(3)?,
+                valid_day: row.get(4)?,
+                valid_tz: row.get(5)?,
+                observed_at: row.get(6)?,
+                provenance: row.get(7)?,
+                fetched: row.get(8)?,
+            })
+        })?
+        .collect::<Result<Vec<FilingRow>, _>>()?;
+    Ok(rows)
+}
+
+/// A `filers` row, `former_names` parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilerRow {
+    pub name: String,
+    pub sic: Option<String>,
+    pub state_of_incorporation: Option<String>,
+    pub former_names: serde_json::Value,
+}
+
+pub fn filer(
+    db: &Connection,
+    accession: &str,
+    cik: &str,
+) -> Result<Option<FilerRow>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT name, sic, state_of_incorporation, former_names FROM filers
+              WHERE accession = ?1 AND cik = ?2",
+            [accession, cik],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((name, sic, state_of_incorporation, former)) = found else {
+        return Ok(None);
+    };
+    let former_names = serde_json::from_str(&former).map_err(|why| FilingsError::Unparseable {
+        what: format!("the former names of {cik} in {accession}"),
+        why: why.to_string(),
+    })?;
+    Ok(Some(FilerRow {
+        name,
+        sic,
+        state_of_incorporation,
+        former_names,
+    }))
+}
+
+/// A `documents` row and, when its `seq` is at or below the bound, the attempt that closed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentRow {
+    pub file: String,
+    pub kind: String,
+    pub sequence: i64,
+    pub closed: Option<ClosedDocument>,
+}
+
+/// The closing attempt of a document: its verdict, cut, blob and headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedDocument {
+    pub verdict: Option<String>,
+    pub truncated: Option<bool>,
+    pub raw_blob: Option<String>,
+    pub bytes: Option<i64>,
+    pub stored_bytes: Option<i64>,
+    pub headers: Option<String>,
+}
+
+/// The `documents` rows of `accession`, each closed only by an attempt at or below `through`.
+pub fn documents_through(
+    db: &Connection,
+    accession: &str,
+    through: i64,
+) -> Result<Vec<DocumentRow>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT d.file, d.type, d.sequence, a.seq, a.verdict, a.truncated, a.raw_blob, b.bytes,
+                b.stored_bytes, a.response_headers
+           FROM documents d
+           LEFT JOIN attempts a ON a.seq = d.seq AND d.seq <= ?2
+           LEFT JOIN blobs b ON b.digest = a.raw_blob
+          WHERE d.accession = ?1 ORDER BY d.sequence, d.file",
+    )?;
+    let rows = statement
+        .query_map(params![accession, through], |row| {
+            let closed = row.get::<_, Option<i64>>(3)?.is_some();
+            Ok(DocumentRow {
+                file: row.get(0)?,
+                kind: row.get(1)?,
+                sequence: row.get(2)?,
+                closed: closed
+                    .then(|| -> rusqlite::Result<ClosedDocument> {
+                        Ok(ClosedDocument {
+                            verdict: row.get(4)?,
+                            truncated: row.get(5)?,
+                            raw_blob: row.get(6)?,
+                            bytes: row.get(7)?,
+                            stored_bytes: row.get(8)?,
+                            headers: row.get(9)?,
+                        })
+                    })
+                    .transpose()?,
+            })
+        })?
+        .collect::<Result<Vec<DocumentRow>, _>>()?;
+    Ok(rows)
+}
+
+/// The last attempt of `kind` on `target` closed at or below `through`, or `None`: "asked and
+/// failed" and "never asked" stay apart.
+pub fn last_attempt_through(
+    db: &Connection,
+    kind: Kind,
+    target: &str,
+    through: i64,
+) -> Result<Option<serde_json::Value>, FilingsError> {
+    let found = db
+        .query_row(
+            "SELECT outcome, verdict, status, closed_at FROM attempts
+              WHERE kind = ?1 AND target = ?2 AND closed_at IS NOT NULL AND seq <= ?3
+              ORDER BY seq DESC LIMIT 1",
+            params![kind.name(), target, through],
+            |row| {
+                Ok(serde_json::json!({
+                    "kind": kind.name(),
+                    "outcome": row.get::<_, Option<String>>(0)?,
+                    "verdict": row.get::<_, Option<String>>(1)?,
+                    "status": row.get::<_, Option<i64>>(2)?,
+                    "closed_at": row.get::<_, String>(3)?,
+                }))
+            },
+        )
+        .optional()?;
+    Ok(found)
 }
 
 /// The last document attempt on `target` closed by `until`, or `None`: "asked and failed" and

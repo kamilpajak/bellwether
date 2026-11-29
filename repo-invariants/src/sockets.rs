@@ -1,8 +1,7 @@
-//! The no-socket scan: `docs/design/architecture.md` section 8 row FV1. The store core and the
-//! filing contract name the standard library's socket module nowhere. A text scan over CODE lines
-//! of every `.rs` file below `vault-core` and `filing-contract`, build scripts and `tests/`
-//! included, because the module is reached with no manifest line: rows FV1 and R4 read manifests
-//! only.
+//! The no-socket scan: `docs/design/architecture.md` section 8 row FV1. The store core, the
+//! filing contract and the filings context name the standard library's socket module nowhere. A
+//! text scan over CODE lines of every `.rs` file below each, build scripts and `tests/` included,
+//! because the module is reached with no manifest line: rows FV1 and R4 read manifests only.
 
 use std::path::Path;
 
@@ -13,8 +12,12 @@ use crate::resolve_members;
 /// The path segment of `std::net` and of `std::os::unix::net`, matched as a whole word.
 pub const SOCKET_MODULE: &str = "net";
 const ROW: &str = "docs/design/architecture.md section 8 row FV1";
-/// The members that open no socket: store mechanics, and pure functions over stored bytes.
-pub const SOCKET_FREE: [&str; 2] = [STORE_CORE, FILING_CONTRACT];
+/// The filings context: it sends through `news-provider`'s `Wire` alone, and `filings show`
+/// sends nothing (section 12.5).
+pub const FILINGS_CONTEXT: &str = "services/filingvault";
+/// The members that open no socket: store mechanics, pure functions over stored bytes, and a
+/// context whose transport is the seam's.
+pub const SOCKET_FREE: [&str; 3] = [STORE_CORE, FILING_CONTRACT, FILINGS_CONTEXT];
 
 /// One code line naming [`SOCKET_MODULE`], as the scan found it.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,8 +85,9 @@ pub fn socket_failure(root_manifest: &Path) -> Option<String> {
         Ok(found) => Some(format!(
             concat!(
                 "`{}` name the word `{}` on {} code line(s):\n\n{}\n\n",
-                "Why this matters: the store core holds store mechanics and the filing contract ",
-                "pure functions,\nso no socket is opened from either; transport is ",
+                "Why this matters: the store core holds store mechanics, the filing contract ",
+                "pure functions\nand the filings context sends through the seam, so no socket is ",
+                "opened from any of them; transport is ",
                 "`news-provider`'s. A TEXT scan of whole words: a ",
                 "local so named is a finding too,\nand a socket reached through a dependency is ",
                 "not seen. The invariant is {}.\n",
@@ -109,7 +113,7 @@ mod tests {
     use crate::tests::{manifest, root_manifest, Tree, INHERITS};
 
     const CORE_AND_SEAM: &str = "[workspace]\nmembers = [\"vault-core\", \"filing-contract\", \
-         \"news-provider\"]\nresolver = \"2\"\n";
+         \"services/filingvault\", \"news-provider\"]\nresolver = \"2\"\n";
     /// Written out, never built from [`SOCKET_MODULE`]: a changed constant must not change the
     /// fixture. Lines 1 to 3 are findings; 4 is a comment and 5 holds longer words only.
     const FIVE_LINES: &str = "use std::net::TcpStream;\n\
@@ -122,6 +126,7 @@ mod tests {
         Tree::new(CORE_AND_SEAM)
             .crate_at("vault-core", &manifest("vault-core", INHERITS))
             .crate_at("filing-contract", &manifest("filing-contract", INHERITS))
+            .crate_at("services/filingvault", &manifest("filingvault", INHERITS))
             .crate_at("news-provider", &manifest("news-provider", INHERITS))
     }
 
@@ -143,17 +148,23 @@ mod tests {
         tree.write("vault-core/build.rs", FIVE_LINES);
         tree.write("vault-core/tests/wire.rs", FIVE_LINES);
         tree.write("filing-contract/src/manifest/mod.rs", FIVE_LINES);
+        tree.write("services/filingvault/src/show.rs", FIVE_LINES);
         let failure = socket_failure(&tree.root_manifest()).expect("expected a failure");
         let named = [1, 2, 3, 4, 5].map(|line| failure.contains(&format!("src/wire.rs:{line}")));
         let outside_src = [
             "vault-core/build.rs:1",
             "vault-core/tests/wire.rs:1",
             "filing-contract/src/manifest/mod.rs:3",
+            "services/filingvault/src/show.rs:2",
         ]
         .map(|place| failure.contains(place));
         assert_eq!(
             (named, outside_src, failure.contains("news-provider/src")),
-            ([true, true, true, false, false], [true, true, true], false),
+            (
+                [true, true, true, false, false],
+                [true, true, true, true],
+                false
+            ),
             "{failure}"
         );
     }

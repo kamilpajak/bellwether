@@ -90,6 +90,15 @@ impl ErrorCode {
 pub enum FilingsError {
     #[error("{0}")]
     Usage(String),
+    /// A value of an option refused: `details` says what was asked and what is allowed, and the
+    /// suggestion is argv with the token `refused` replaced by `instead`, when argv holds it.
+    #[error("{why}")]
+    Refused {
+        why: String,
+        details: Value,
+        refused: String,
+        instead: Option<String>,
+    },
     #[error("{} does not exist", .0.display())]
     Absent(PathBuf),
     #[error("{what} could not be read: {why}")]
@@ -145,11 +154,20 @@ pub enum FilingsError {
     Io(#[from] std::io::Error),
 }
 
+/// Another connection held the database past the busy wait: 5.33 s measured on 2026-11-29 for
+/// `filings show` against a `BEGIN EXCLUSIVE` held by `sqlite3`.
+fn is_locked(why: &rusqlite::Error) -> bool {
+    matches!(
+        why.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 impl FilingsError {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Usage(_) => ErrorCode::InvalidArgument,
+            Self::Usage(_) | Self::Refused { .. } => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
             Self::SchemaMismatch { .. } => ErrorCode::InputSchemaMismatch,
@@ -158,6 +176,7 @@ impl FilingsError {
             Self::ContactUnaddressed | Self::Credential(_) => ErrorCode::CredentialContactMissing,
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::TrafficStopped { .. } => ErrorCode::TrafficStopped,
             Self::GateRefused { .. } => ErrorCode::GateRefused,
@@ -184,12 +203,21 @@ impl FilingsError {
             ) => {
                 json!({"files": files})
             }
+            Self::Refused { details, .. } => details.clone(),
             _ => json!({}),
         };
-        let suggestions: Vec<&[String]> = if code.retryable() {
-            vec![argv]
-        } else {
-            Vec::new()
+        let suggestions: Vec<Vec<String>> = match self {
+            _ if code.retryable() => vec![argv.to_vec()],
+            Self::Refused {
+                refused,
+                instead: Some(instead),
+                ..
+            } if argv.contains(refused) => vec![argv
+                .iter()
+                .map(|arg| if arg == refused { instead } else { arg })
+                .cloned()
+                .collect()],
+            _ => Vec::new(),
         };
         json!({
             "schema": ERROR_SCHEMA,
