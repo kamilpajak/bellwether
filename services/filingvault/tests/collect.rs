@@ -1781,8 +1781,8 @@ fn collected_under(
 }
 
 /// Owner decision 2026-11-29 (§8 row FV5): a run under a lag other than the store's previous
-/// run's is `input_schema_mismatch` before the sweep, any attempt and any request; other seconds
-/// or another `probe_id` each. The previous run here is a dead one, left open.
+/// run's is `input_schema_mismatch` before the sweep, any attempt and any request; fewer seconds,
+/// more seconds or another `probe_id` each. The previous run here is a dead one, left open.
 #[test]
 fn a_run_under_a_lag_other_than_the_previous_runs_is_refused_and_writes_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -1798,10 +1798,13 @@ fn a_run_under_a_lag_other_than_the_previous_runs_is_refused_and_writes_nothing(
     }
     let before = written(temp.path())?;
     let seconds = collected_under(temp.path(), (LAG_PROBE, 3_600), false)?;
+    let longer = collected_under(temp.path(), (LAG_PROBE, 400_000), false)?;
     let probe = collected_under(temp.path(), ("another probe", LAG_SECONDS), false)?;
     assert_eq!(
         (
             seconds,
+            longer.0["code"].clone(),
+            longer.1,
             probe.0["code"].clone(),
             probe.1,
             written(temp.path())?
@@ -1826,6 +1829,8 @@ fn a_run_under_a_lag_other_than_the_previous_runs_is_refused_and_writes_nothing(
                 }),
                 0
             ),
+            serde_json::json!("input_schema_mismatch"),
+            0,
             serde_json::json!("input_schema_mismatch"),
             0,
             before
