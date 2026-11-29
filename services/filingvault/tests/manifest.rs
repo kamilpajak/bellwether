@@ -153,11 +153,12 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
     Ok(())
 }
 
-/// SEC's traffic page served 200 to a manifest is no manifest: refused `not_a_manifest`, it closes
-/// its filing for good, since owner decision 2026-11-28 covers the document only (section 12.6).
-/// Mutation 2026-11-29, the traffic check added to `discover::manifest_read`: red here.
+/// SEC's traffic page served 200 to a manifest is no answer: `transient_failure` with no refusal,
+/// its row marked, the run's `traffic_pages` counted, the filing left open and asked the next
+/// night (owner decision 2026-11-29). Before it, refused `not_a_manifest`, closing the filing for
+/// good. Mutation 2026-11-29, the check dropped from `discover::manifest_read`: red here.
 #[test]
-fn a_200_traffic_page_manifest_is_refused_not_a_manifest() -> TestResult {
+fn a_200_traffic_page_manifest_is_transient_counted_and_asked_next_run() -> TestResult {
     let temp = TempDir::new()?;
     let page = format!(
         "<html><head><title>SEC.gov | {}</title></head></html>",
@@ -170,11 +171,24 @@ fn a_200_traffic_page_manifest_is_refused_not_a_manifest() -> TestResult {
         .and_then(|rows| rows.iter().find(|row| row["accession"] == FASTLY))
         .cloned()
         .unwrap_or_default();
+    let next = one_day();
+    drop(run(temp.path(), &next, NEXT_RUN)?);
     assert_eq!(
-        (row["verdict"].clone(), row["refusal"].clone()),
         (
-            serde_json::json!("permanent_failure"),
-            serde_json::json!("not_a_manifest")
+            report.exit,
+            row["verdict"].clone(),
+            row["refusal"].clone(),
+            row["traffic_page"].clone(),
+            report.value["traffic_pages"].clone(),
+            asked_manifests(&next).contains(&fastly_url()),
+        ),
+        (
+            8,
+            serde_json::json!("transient_failure"),
+            serde_json::Value::Null,
+            serde_json::json!(true),
+            serde_json::json!(1),
+            true,
         )
     );
     Ok(())
