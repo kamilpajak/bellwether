@@ -2,7 +2,7 @@
 name = "vault-core"
 version = "0.1.0"
 edition = "2021"
-description = "What a store on disk needs whatever it stores: the blob store, the lease, the one SQLite opener and the log copy."
+description = "What a store on disk needs whatever it stores: the blob store and its verify walk, the lease, the one SQLite opener and the log copy."
 publish = false
 
 # No workspace member and no HTTP client may be named here: docs/design/architecture.md section 8
@@ -12,6 +12,8 @@ publish = false
 const-hex = "1.19.3"
 # As `newsvault` declares it: no `bundled` feature, so the system library is linked.
 rusqlite = { version = "0.42.0", features = ["backup"] }
+# As `newsvault` declares it: `verify`'s tallies and failures are the JSON its report prints.
+serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11.1"
 thiserror = "2.0.21"
 zstd = { version = "0.14.3", default-features = false }

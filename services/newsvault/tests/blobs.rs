@@ -515,6 +515,49 @@ fn verify_answers_no_for_a_frame_of_other_bytes_in_either_place() -> TestResult 
     Ok(())
 }
 
+/// Rows verify cannot read stop it at exit 2 for either question it asks of them: a length (the
+/// `bytes` column gone) and the digests rows name (the table gone, over a tree with no blob, so
+/// no length is asked first). Section 8 row R6; its mutations of 2026-11-29 are in that row.
+#[test]
+fn verify_stops_on_rows_it_cannot_read_whichever_question_it_asks() -> TestResult {
+    let (filled, _) = legacy_store()?;
+    let log = Connection::open(filled.path().join(COMMIT_LOG))?;
+    log.execute("ALTER TABLE blobs DROP COLUMN bytes", [])?;
+    let empty = TempDir::new()?;
+    drop(Committer::open(empty.path(), &RunId::new("the-store"))?);
+    Connection::open(empty.path().join(COMMIT_LOG))?.execute("DROP TABLE blobs", [])?;
+    let mut seen = Vec::new();
+    for store in [filled.path(), empty.path()] {
+        let output = newsvault(store, &["blobs", "verify"])?;
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        // The macOS SQLite of 2026-11-29 (3.54.0) appends ` in <statement> at offset <n>` to a
+        // missing column's text, so the text before it is compared.
+        let message = error["message"].as_str().unwrap_or_default();
+        let message = message.split(" in ").next().unwrap_or_default();
+        seen.push((
+            output.status.code(),
+            output.stdout.is_empty(),
+            format!("{} {message}", error["code"]),
+        ));
+    }
+    assert_eq!(
+        seen,
+        [
+            (
+                Some(2),
+                true,
+                r#""io_failed" no such column: bytes"#.to_owned()
+            ),
+            (
+                Some(2),
+                true,
+                r#""io_failed" no such table: blobs"#.to_owned()
+            ),
+        ]
+    );
+    Ok(())
+}
+
 /// A retrain activates the new dictionary: the newest activation is the one a writer uses.
 /// Mutation 2026-11-21, `active_dictionary` ordering by `activation ASC`: red.
 #[test]

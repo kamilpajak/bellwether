@@ -1,16 +1,17 @@
 //! `newsvault blobs verify | compress | dictionary train`: the payload store's own commands
 //! (architecture.md section 3.9, row "compression"). `verify` is the real-path reader of
-//! [`BlobStore::stream`], the bulk read a re-extraction pass makes.
+//! [`vault_core::verify`], whose walk is the bulk read a re-extraction pass makes.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use news_provider::RunId;
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
-use vault_core::blobs::{BlobStore, Encoding, Listed, ReadBack, LEVEL};
+use vault_core::blobs::{BlobStore, Listed, LEVEL};
+use vault_core::verify::{BlobRows, Failure, Failures, Indexed, Tally};
 use vault_core::BlobError;
 
 use crate::store::{self, Committer, DictionaryRow, StoreError, Trained, COMMIT_LOG};
@@ -95,62 +96,6 @@ impl BlobsError {
     }
 }
 
-/// One blob, or one file, that did not read back.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Failure {
-    /// The digest, or the path of a file that names none.
-    pub blob: String,
-    pub code: &'static str,
-    pub message: String,
-}
-
-fn failure_code(failure: &StoreError) -> &'static str {
-    match failure {
-        StoreError::BlobAltered { .. } => "blob_altered",
-        StoreError::BlobUndecodable { .. } => "blob_undecodable",
-        StoreError::BlobStray { .. } => "blob_stray",
-        StoreError::DictionaryAbsent { .. } => "dictionary_absent",
-        StoreError::DictionaryAltered { .. } => "dictionary_altered",
-        _ => "io_failed",
-    }
-}
-
-/// Failures as a report carries them: every one counted, the first `limit` shown.
-#[derive(Debug, Default)]
-struct Failures {
-    limit: usize,
-    count: u64,
-    shown: Vec<Failure>,
-}
-
-impl Failures {
-    fn add(&mut self, blob: String, failure: &StoreError) {
-        self.count += 1;
-        if self.shown.len() < self.limit {
-            self.shown.push(Failure {
-                blob,
-                code: failure_code(failure),
-                message: failure.to_string(),
-            });
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Tally {
-    pub blobs: u64,
-    pub logical_bytes: u64,
-    pub stored_bytes: u64,
-}
-
-impl Tally {
-    fn add(&mut self, read: &ReadBack) {
-        self.blobs += 1;
-        self.logical_bytes += u64::try_from(read.payload.len()).unwrap_or(u64::MAX);
-        self.stored_bytes += read.stored_bytes;
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DictionaryTally {
     /// `null` for the raw copies and the dictionary-less frames.
@@ -161,16 +106,7 @@ pub struct DictionaryTally {
     pub recorded: Option<DictionaryRow>,
 }
 
-/// The commit log's `blobs` rows against the tree.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Indexed {
-    pub rows: u64,
-    /// Rows naming a digest with no file in either form.
-    pub absent: u64,
-    /// Rows whose `bytes` is not the payload's length read back: §11.1's held read compares it.
-    pub length_differs: u64,
-}
-
+/// [`vault_core::verify::Verified`], whose fields it carries, with the news log's dictionaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifyReport {
     pub schema: &'static str,
@@ -178,13 +114,9 @@ pub struct VerifyReport {
     pub blobs: u64,
     pub verified: u64,
     pub failed: u64,
-    /// Walk failures: a directory that could not be listed, or a file in the tree that names no
-    /// digest. Either is a part of the store no blob count covers.
     pub listing_failed: u64,
-    /// Every copy read, by the file it was read from: `raw` and `zstd`.
     pub by_encoding: BTreeMap<&'static str, Tally>,
     pub by_dictionary: Vec<DictionaryTally>,
-    /// Digests held as both files: `blobs compress` stopped between rename and removal.
     pub both_copies: u64,
     pub staging_leftovers: usize,
     pub active_dictionary: Option<String>,
@@ -206,8 +138,34 @@ impl VerifyReport {
     }
 }
 
-/// Reads every blob back through [`BlobStore::stream`]; mutates nothing and takes no lease. A
-/// copy that `blobs compress` removes mid-walk is read again from the copy left.
+/// The commit log's `blobs` rows, as [`vault_core::verify::verify`] compares them with the tree.
+struct LogRows<'a>(&'a Connection);
+
+impl BlobRows for LogRows<'_> {
+    type Error = BlobsError;
+
+    fn recorded_length(&self, hex: &str) -> Result<Option<i64>, BlobsError> {
+        Ok(self
+            .0
+            .query_row("SELECT bytes FROM blobs WHERE digest = ?1", [hex], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    fn each_digest(&self, visit: &mut dyn FnMut(&str)) -> Result<(), BlobsError> {
+        let mut rows = self.0.prepare("SELECT digest FROM blobs ORDER BY digest")?;
+        let mut rows = rows.query([])?;
+        while let Some(row) = rows.next()? {
+            let hex: String = row.get(0)?;
+            visit(&hex);
+        }
+        Ok(())
+    }
+}
+
+/// Reads every blob back through [`vault_core::verify::verify`]; mutates nothing and takes no
+/// lease. A copy that `blobs compress` removes mid-walk is read again from the copy left.
 pub fn verify(root: &std::path::Path, limit: usize) -> Result<VerifyReport, BlobsError> {
     if !root.is_dir() {
         return Err(BlobsError::StoreAbsent(root.to_path_buf()));
@@ -218,83 +176,10 @@ pub fn verify(root: &std::path::Path, limit: usize) -> Result<VerifyReport, Blob
         .exists()
         .then(|| vault_core::sqlite::read_only(&log))
         .transpose()?;
-    let mut indexed = db.as_ref().map(|_| Indexed::default());
-    let blobs = store::blob_store(root);
-    let mut failures = Failures {
-        limit,
-        ..Failures::default()
-    };
-    let mut by_encoding: BTreeMap<&'static str, Tally> = BTreeMap::new();
-    let mut by_dictionary: BTreeMap<Option<String>, Tally> = BTreeMap::new();
-    let (mut digests, mut verified, mut both_copies, mut listing_failed) = (0, 0, 0, 0);
-    for streamed in blobs.stream() {
-        let streamed = match streamed {
-            Ok(streamed) => streamed,
-            Err(failure) => {
-                let failure = StoreError::from(failure);
-                let blob = match &failure {
-                    StoreError::BlobStray { path } => path.display().to_string(),
-                    _ => root.display().to_string(),
-                };
-                listing_failed += 1;
-                failures.add(blob, &failure);
-                continue;
-            }
-        };
-        digests += 1;
-        let hex = streamed.listed.digest.hex().to_owned();
-        let mut copies = vec![streamed.read];
-        if streamed.listed.raw && streamed.listed.zstd {
-            both_copies += 1;
-            copies.push(blobs.read_copy(&streamed.listed.digest, Encoding::Zstd));
-        }
-        let mut sound = true;
-        for copy in copies {
-            match copy {
-                Ok(read) => {
-                    by_encoding
-                        .entry(read.encoding.name())
-                        .or_default()
-                        .add(&read);
-                    by_dictionary
-                        .entry(read.dictionary.clone())
-                        .or_default()
-                        .add(&read);
-                    if let (Some(db), Some(indexed)) = (db.as_ref(), indexed.as_mut()) {
-                        let bytes: Option<i64> = db
-                            .query_row("SELECT bytes FROM blobs WHERE digest = ?1", [&hex], |row| {
-                                row.get(0)
-                            })
-                            .optional()?;
-                        if bytes.is_some_and(|bytes| {
-                            u64::try_from(bytes).ok() != u64::try_from(read.payload.len()).ok()
-                        }) {
-                            indexed.length_differs += 1;
-                        }
-                    }
-                }
-                Err(failure) => {
-                    sound = false;
-                    failures.add(hex.clone(), &failure.into());
-                }
-            }
-        }
-        if sound {
-            verified += 1;
-        }
-    }
-    if let (Some(db), Some(indexed)) = (db.as_ref(), indexed.as_mut()) {
-        let mut rows = db.prepare("SELECT digest FROM blobs ORDER BY digest")?;
-        let mut rows = rows.query([])?;
-        while let Some(row) = rows.next()? {
-            let hex: String = row.get(0)?;
-            indexed.rows += 1;
-            if blobs.named(&hex).is_none() {
-                indexed.absent += 1;
-            }
-        }
-    }
-    let by_dictionary = by_dictionary
+    let rows = db.as_ref().map(LogRows);
+    let walked = vault_core::verify::verify(&store::blob_store(root), rows.as_ref(), root, limit)?;
+    let by_dictionary = walked
+        .by_dictionary
         .into_iter()
         .map(|(dictionary, tally)| DictionaryTally {
             recorded: dictionary
@@ -307,17 +192,17 @@ pub fn verify(root: &std::path::Path, limit: usize) -> Result<VerifyReport, Blob
     Ok(VerifyReport {
         schema: VERIFY_SCHEMA,
         store: root.display().to_string(),
-        blobs: digests,
-        verified,
-        failed: digests - verified,
-        listing_failed,
-        by_encoding,
+        blobs: walked.blobs,
+        verified: walked.verified,
+        failed: walked.failed,
+        listing_failed: walked.listing_failed,
+        by_encoding: walked.by_encoding,
         by_dictionary,
-        both_copies,
-        staging_leftovers: blobs.staging_leftovers()?,
+        both_copies: walked.both_copies,
+        staging_leftovers: walked.staging_leftovers,
         active_dictionary: active,
-        indexed,
-        failures: failures.shown,
+        indexed: walked.indexed,
+        failures: walked.failures,
         changed: false,
     })
 }
@@ -373,10 +258,7 @@ pub fn compress(ask: &CompressAsk) -> Result<CompressReport, BlobsError> {
     if active.is_none() && !ask.allow_no_dictionary {
         return Err(BlobsError::NoActiveDictionary);
     }
-    let mut failures = Failures {
-        limit: ask.limit,
-        ..Failures::default()
-    };
+    let mut failures = Failures::new(ask.limit);
     let mut report = CompressReport {
         schema: COMPRESS_SCHEMA,
         store: ask.store.display().to_string(),
@@ -413,11 +295,11 @@ pub fn compress(ask: &CompressAsk) -> Result<CompressReport, BlobsError> {
                     .unwrap_or_default();
             }
             Ok(_) | Err(BlobError::BlobStray { .. }) => {}
-            Err(failure) => failures.add(ask.store.display().to_string(), &failure.into()),
+            Err(failure) => failures.add(ask.store.display().to_string(), &failure),
         }
     }
-    report.failed = failures.count;
-    report.failures = failures.shown;
+    report.failed = failures.count();
+    report.failures = failures.into_shown();
     Ok(report)
 }
 
@@ -432,7 +314,7 @@ fn rewrite(
             Ok(listed) => listed,
             Err(BlobError::BlobStray { .. }) => continue,
             Err(failure) => {
-                failures.add(report.store.clone(), &failure.into());
+                failures.add(report.store.clone(), &failure);
                 continue;
             }
         };
@@ -449,11 +331,11 @@ fn rewrite(
                 report.compressed_stored_bytes += rewritten.stored_bytes;
                 report.changed = true;
             }
-            Err(failure) => failures.add(listed.digest.hex().to_owned(), &failure.into()),
+            Err(failure) => failures.add(listed.digest.hex().to_owned(), &failure),
         }
     }
-    report.failed = failures.count;
-    report.failures = failures.shown;
+    report.failed = failures.count();
+    report.failures = failures.into_shown();
     Ok(report)
 }
 
