@@ -1426,6 +1426,36 @@ fn a_failure_after_a_head_resets_the_count_unless_the_head_was_a_403() -> TestRe
     Ok(())
 }
 
+/// SEC's traffic page served 200 counts as a traffic 403 in the stop: three pages stop the run,
+/// and a page between traffic 403s does not start the count again (owner decision 2026-11-29).
+/// Mutation 2026-11-29, the page not counted in `collect::Driver::turn`: red here.
+#[test]
+fn a_200_traffic_page_counts_as_a_traffic_403_in_the_stop() -> TestResult {
+    let three = ["2026-11-11", "2026-11-10", "2026-11-09"];
+    let mut found = Vec::new();
+    for pages in [&three[..], &["2026-11-10"][..]] {
+        let temp = TempDir::new()?;
+        let stub = pages
+            .iter()
+            .fold(traffic_on(Stub::sec(), &three), |stub, text| {
+                stub.replacing(&index_url(text), Reply::Status(OK, traffic_page()))
+            });
+        let stopped = run(temp.path(), &stub, RUN)?.map_err(|why| why.code().name());
+        found.push((
+            stopped.err(),
+            asked_days(&stub),
+            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
+        ));
+    }
+    let stop = (
+        Some("traffic_stopped"),
+        three.map(str::to_owned).to_vec(),
+        vec!["7|traffic_403".to_owned()],
+    );
+    assert_eq!(found, vec![stop.clone(), stop]);
+    Ok(())
+}
+
 /// A budget or robots stop met after the third traffic 403 ends the run `traffic_403`, exit 7,
 /// retryable (review 2026-11-28, boundaries F1). Mutation 2026-11-28, the end-of-run check read
 /// only when no other stop came: red.

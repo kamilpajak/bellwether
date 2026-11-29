@@ -2,8 +2,8 @@
 //! 12.2). Order: the sweep, robots.txt, the quarter listings, the trailing and forward index days,
 //! the older listed days of the fill window newest first while the open filings are under the
 //! budget, then each open filing, newest index day first, up to the budget: its manifest unless
-//! one is held, then its open documents. No in-run retry; three consecutive traffic 403 answers
-//! stop it.
+//! one is held, then its open documents. No in-run retry; three consecutive traffic answers, a
+//! traffic 403 or a 200 traffic page, stop it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -40,7 +40,7 @@ const STORE_HELD: &str = "held";
 /// `runs.stopped_by` of a run an error ended: its `exit` is the error code's.
 const STOPPED_BY_ERROR: &str = "error";
 /// Consecutive traffic 403 answers that stop a run: no further attempt is opened (owner decision
-/// 2026-11-24, section 12.2).
+/// 2026-11-24, section 12.2). A 200 traffic page counts as one (owner decision 2026-11-29).
 pub const TRAFFIC_403_STOP: u32 = 3;
 
 #[derive(Debug, Clone)]
@@ -123,8 +123,8 @@ struct Driver<'a> {
     run: RunId,
     ordinal: u32,
     failed: u32,
-    /// Traffic 403 answers since the last other answer; a transport error with no status is
-    /// no answer and leaves it as it is.
+    /// Traffic 403 answers and 200 traffic pages since the last other answer; a transport error
+    /// with no status is no answer and leaves it as it is.
     traffic_403s: u32,
     robots: Value,
     listings: Vec<Value>,
@@ -209,8 +209,9 @@ impl Driver<'_> {
                 return Err(FilingsError::Credential(name));
             }
         };
+        let traffic_page = traffic_page(&answer);
         match &answer {
-            Ok(_) if sec_edgar::is_traffic_403(&answer) => self.traffic_403s += 1,
+            Ok(_) if traffic_page || sec_edgar::is_traffic_403(&answer) => self.traffic_403s += 1,
             Ok(_) => self.traffic_403s = 0,
             // A 403 head whose body was lost: `AccessDenied` cannot be read from it (§12.2).
             Err(failed) if failed.status() == Some(sec_edgar::FORBIDDEN) => {}
@@ -242,7 +243,6 @@ impl Driver<'_> {
                 }
             },
         };
-        let traffic_page = traffic_page(&answer);
         self.traffic_pages += u32::from(traffic_page);
         let (verdict, mut commit, got) = read(&answer);
         let truncated = body.as_ref().is_some_and(|body| body.truncated);
