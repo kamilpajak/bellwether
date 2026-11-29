@@ -1038,3 +1038,57 @@ fn a_manifest_404_after_the_bound_does_not_close_its_filing() -> TestResult {
     );
     Ok(())
 }
+
+/// The lag dates every listing no manifest dated, so a read under another lag than the one the
+/// rows were written under answers for a store nobody wrote. Mutations, each red here: the
+/// refusal dropped; the run row written with a lag of 0 s.
+#[test]
+fn a_lag_policy_other_than_the_writers_is_input_schema_mismatch() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let refused = |probe_id: &str, seconds: i64| -> Result<Value, Box<dyn std::error::Error>> {
+        let mut asked = asked(temp.path(), LATE)?;
+        asked.lag.probe_id = probe_id.to_owned();
+        asked.lag.seconds = seconds;
+        Ok(show(&asked, now()?)
+            .err()
+            .map_or(Value::Null, |why| why.object(&[])))
+    };
+    let seconds = refused(LAG_PROBE, 3_600)?;
+    assert_eq!(
+        (
+            rows(temp.path(), "SELECT lag_probe_id, lag_seconds FROM runs")?,
+            refused(LAG_PROBE, LAG_SECONDS)?,
+            seconds["code"].clone(),
+            seconds["details"]["written"].clone(),
+            refused("another probe", LAG_SECONDS)?["code"].clone(),
+        ),
+        (
+            vec![format!("{LAG_PROBE}|{LAG_SECONDS}")],
+            Value::Null,
+            json!("input_schema_mismatch"),
+            json!([{"probe_id": LAG_PROBE, "seconds": LAG_SECONDS}]),
+            json!("input_schema_mismatch"),
+        )
+    );
+    Ok(())
+}
+
+/// Only the runs that wrote an attempt under `--through-seq` name the lag a read must match.
+/// Mutation: the bound dropped from the runs read.
+#[test]
+fn a_later_run_under_another_lag_refuses_only_the_reads_that_include_it() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let bound = high_water(temp.path())?;
+    let mut later = ask(temp.path());
+    later.lag.seconds = 3_600;
+    run_ask(&later, &Stub::sec(), NEXT_RUN)??;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.through_seq = Some(bound);
+    let under = show(&asked, now()?).is_ok();
+    asked.through_seq = None;
+    let over = show(&asked, now()?).err().map(|why| why.code().name());
+    assert_eq!((under, over), (true, Some("input_schema_mismatch")));
+    Ok(())
+}

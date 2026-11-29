@@ -119,6 +119,13 @@ pub enum FilingsError {
         found: i64,
         expected: i64,
     },
+    /// `filings show` given a lag other than one a run under `--through-seq` dated its rows by.
+    #[error("the rows through seq {through} were written under the lag {written}; --lag-policy names {read}")]
+    LagMismatch {
+        through: i64,
+        read: Value,
+        written: Value,
+    },
     #[error(transparent)]
     Contact(#[from] ContactError),
     /// SEC answers a User-Agent with no contact address with 403 (`sec_edgar::CONTACT_CREDENTIAL`).
@@ -170,7 +177,9 @@ impl FilingsError {
             Self::Usage(_) | Self::Refused { .. } => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
-            Self::SchemaMismatch { .. } => ErrorCode::InputSchemaMismatch,
+            Self::SchemaMismatch { .. } | Self::LagMismatch { .. } => {
+                ErrorCode::InputSchemaMismatch
+            }
             Self::HolidaysUncovered { .. } => ErrorCode::HolidaysUncovered,
             Self::Contact(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::ContactUnaddressed | Self::Credential(_) => ErrorCode::CredentialContactMissing,
@@ -204,6 +213,11 @@ impl FilingsError {
                 json!({"files": files})
             }
             Self::Refused { details, .. } => details.clone(),
+            Self::LagMismatch {
+                through,
+                read,
+                written,
+            } => json!({"through_seq": through, "read": read, "written": written}),
             _ => json!({}),
         };
         let suggestions: Vec<Vec<String>> = match self {

@@ -231,8 +231,23 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         Some(seq) => seq,
         None => high_water,
     };
-    let cutoff = Cutoff::new(asked.at);
     let lag = &asked.lag;
+    let written = store::run_lags_through(&db, through)?;
+    if written
+        .iter()
+        .any(|(probe_id, seconds)| *probe_id != lag.probe_id || *seconds != lag.seconds)
+    {
+        let pair = |probe_id: &str, seconds: i64| json!({"probe_id": probe_id, "seconds": seconds});
+        return Err(FilingsError::LagMismatch {
+            through,
+            read: pair(&lag.probe_id, lag.seconds),
+            written: written
+                .iter()
+                .map(|(probe_id, seconds)| pair(probe_id, *seconds))
+                .collect(),
+        });
+    }
+    let cutoff = Cutoff::new(asked.at);
     let mut filings: BTreeMap<String, (FilingRow, Datedness)> = BTreeMap::new();
     for row in store::filings_through(&db, through)? {
         let dated = filing_dated(&row)?;
