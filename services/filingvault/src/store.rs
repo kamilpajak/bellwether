@@ -997,26 +997,64 @@ pub fn open_documents(
     Ok(rows)
 }
 
-/// The accessions closed under `known`: by a manifest's permanent failure, or by the document
-/// close that set `closed_seq`. A close `known` does not hold reads open.
+/// The accessions closed under `known`, each with the `closed_at` of its earliest close: a
+/// manifest's permanent failure, or the document close that set `closed_seq`. A close `known`
+/// does not hold reads open.
 pub fn closed_filings_at(
     db: &Connection,
     known: Known,
-) -> Result<std::collections::BTreeSet<String>, FilingsError> {
+) -> Result<std::collections::BTreeMap<String, String>, FilingsError> {
     let mut statement = db.prepare(CLOSED_FILINGS)?;
-    let closed = statement
-        .query_map(params![known.until(), known.through()], |row| row.get(0))?
-        .collect::<Result<std::collections::BTreeSet<String>, _>>()?;
+    let rows = statement
+        .query_map(params![known.until(), known.through()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut closed = std::collections::BTreeMap::new();
+    for (accession, at) in rows {
+        closed.entry(accession).or_insert(at);
+    }
     Ok(closed)
 }
 
-const CLOSED_FILINGS: &str = "SELECT target FROM attempts
+const CLOSED_FILINGS: &str = "SELECT target, closed_at FROM attempts
  WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at IS NOT NULL
    AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
-UNION
-SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq
+UNION ALL
+SELECT f.accession, a.closed_at FROM filings f JOIN attempts a ON a.seq = f.closed_seq
  WHERE a.closed_at IS NOT NULL AND (?1 IS NULL OR a.closed_at <= ?1)
-   AND (?2 IS NULL OR a.seq <= ?2)";
+   AND (?2 IS NULL OR a.seq <= ?2)
+ ORDER BY 2";
+
+const LISTED_KNOWN_AT: &str = "SELECT max(at) FROM (
+SELECT max(closed_at) AS at FROM attempts
+ WHERE kind = 'listing' AND verdict IN ('usable', 'empty') AND raw_blob IS NOT NULL
+   AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
+UNION ALL
+SELECT max(closed_at) FROM attempts
+ WHERE kind = 'index' AND target BETWEEN ?3 AND ?4
+   AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2))";
+
+/// The greatest `closed_at` under `known` of the listing reads the days were taken from and of
+/// the index reads of the days `from` to `through`.
+pub fn listed_known_at(
+    db: &Connection,
+    known: Known,
+    from: NaiveDate,
+    through: NaiveDate,
+) -> Result<Option<String>, FilingsError> {
+    let at = db.query_row(
+        LISTED_KNOWN_AT,
+        params![
+            known.until(),
+            known.through(),
+            day_text(from),
+            day_text(through)
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(at)
+}
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {
@@ -1099,7 +1137,7 @@ const OPEN_FILINGS: &str = "SELECT l.accession, l.index_day, l.form, l.cik
 pub fn open_filings_at(
     db: &Connection,
     until: &str,
-    closed: &std::collections::BTreeSet<String>,
+    closed: &std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<OpenFiling>, FilingsError> {
     let mut statement = db.prepare(OPEN_FILINGS)?;
     let rows = statement
@@ -1113,7 +1151,7 @@ pub fn open_filings_at(
         })?
         .filter(|row| {
             row.as_ref()
-                .map_or(true, |row| !closed.contains(&row.accession))
+                .map_or(true, |row| !closed.contains_key(&row.accession))
         })
         .collect::<Result<Vec<OpenFiling>, _>>()?;
     let mut open: std::collections::BTreeMap<String, OpenFiling> =
@@ -1598,7 +1636,7 @@ mod tests {
                 .collect::<Result<Vec<String>, _>>()?;
             Ok(details.join("; "))
         };
-        let reads = [INDEX_ATTEMPTS, HELD_LISTINGS];
+        let reads = [INDEX_ATTEMPTS, HELD_LISTINGS, LISTED_KNOWN_AT];
         for read in reads {
             let plan = plan(read)?;
             assert!(plan.contains("attempts_by_target"), "{plan}");

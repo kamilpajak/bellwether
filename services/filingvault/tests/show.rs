@@ -67,6 +67,14 @@ fn high_water(store: &Path) -> Result<i64, Box<dyn std::error::Error>> {
     Ok(log(store)?.query_row("SELECT max(seq) FROM attempts", [], |row| row.get(0))?)
 }
 
+/// The window's two days, without `known_at`.
+fn days(window: &Value) -> Value {
+    json!({
+        "complete_from": window["complete_from"],
+        "complete_through": window["complete_through"],
+    })
+}
+
 /// [`manifest_of`] with every `10-K/A` written `10-K`: an original of the same period.
 fn original(accession: &str, cik: &str) -> Vec<u8> {
     String::from_utf8_lossy(&manifest_of(accession, cik))
@@ -158,7 +166,7 @@ fn a_listed_filing_whose_manifest_was_404_is_listed_not_held_and_not_none_in_win
             filer["listed"]["last_attempt"]["kind"].clone(),
             filer["listed"]["last_attempt"]["verdict"].clone(),
             filer["latest"].clone(),
-            read.report["window"].clone(),
+            days(&read.report["window"]),
             read.exit,
         ),
         (
@@ -185,10 +193,10 @@ fn a_filer_with_no_listing_reads_none_in_window_only_inside_complete_from() -> T
     assert_eq!(
         (
             record(&inside, ABSENT)["state"].clone(),
-            inside.report["window"].clone(),
+            days(&inside.report["window"]),
             inside.exit,
             record(&before, ABSENT)["state"].clone(),
-            before.report["window"].clone(),
+            days(&before.report["window"]),
             before.exit,
         ),
         (
@@ -211,7 +219,7 @@ fn a_day_not_yet_observable_at_at_is_outside_the_window() -> TestResult {
     run(temp.path(), &Stub::sec(), RUN)??;
     let read = shown(temp.path(), "2026-11-12T06:00:00Z", &[ABSENT])?;
     assert_eq!(
-        read.report["window"].clone(),
+        days(&read.report["window"]),
         json!({"complete_from": "2026-11-05", "complete_through": "2026-11-10"})
     );
     Ok(())
@@ -760,7 +768,7 @@ fn a_row_not_visible_at_at_does_not_open_its_day() -> TestResult {
     listed_later_store(temp.path(), Reply::Transport)?;
     let read = shown(temp.path(), "2026-11-14T12:00:00Z", &[ABSENT])?;
     assert_eq!(
-        (read.report["window"].clone(), read.exit),
+        (days(&read.report["window"]), read.exit),
         (
             json!({"complete_from": "2026-11-05", "complete_through": "2026-11-12"}),
             1
@@ -830,7 +838,7 @@ fn a_later_listing_does_not_move_the_window_under_the_bound() -> TestResult {
     asked.ciks = vec![ABSENT.to_owned()];
     let read = show(&asked, now()?)?;
     assert_eq!(
-        read.report["window"].clone(),
+        days(&read.report["window"]),
         json!({"complete_from": "2026-11-05", "complete_through": "2026-11-11"})
     );
     Ok(())
@@ -1035,6 +1043,32 @@ fn a_manifest_404_after_the_bound_does_not_close_its_filing() -> TestResult {
     assert_eq!(
         (read.report["window"]["complete_through"].clone(), read.exit),
         (Value::Null, 8)
+    );
+    Ok(())
+}
+
+/// A default read at T rests on attempts closed after T (section 12.6), and `window.known_at`
+/// says so: run 1 at 11-12 with every document failing, run 2 at 11-13 holding them, read at
+/// 11-12T12:00Z. Mutation: the filing closes left out of `known_at`.
+#[test]
+fn known_at_names_the_last_close_the_window_rests_on_even_after_at() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec().documents_failing(), RUN)??;
+    run(temp.path(), &Stub::sec(), NEXT_RUN)??;
+    let at = "2026-11-12T12:00:00Z";
+    let read = shown(temp.path(), at, &[ABSENT])?;
+    let closes = rows(
+        temp.path(),
+        "SELECT max(a.closed_at) FROM filings f JOIN attempts a ON a.seq = f.closed_seq",
+    )?;
+    let last_close = closes.first().cloned().unwrap_or_default();
+    assert_eq!(
+        (
+            read.report["window"]["known_at"].clone(),
+            read.exit,
+            last_close.as_str() > at,
+        ),
+        (json!(last_close), 1, true)
     );
     Ok(())
 }

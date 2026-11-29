@@ -329,8 +329,9 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         "forms": forms,
         "rules_version": asked.rules.version,
         "window": {
-            "complete_from": window.map(|(from, _)| store::day_text(from)),
-            "complete_through": window.map(|(_, through)| store::day_text(through)),
+            "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
+            "complete_through": window.as_ref().map(|window| store::day_text(window.through)),
+            "known_at": window.and_then(|window| window.known_at),
         },
         "filers": {"count": ciks.len(), "limit": asked.limit, "records": records},
         "exit": exit,

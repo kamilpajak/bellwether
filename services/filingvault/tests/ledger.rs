@@ -1287,6 +1287,36 @@ fn complete_from_is_null_when_the_newest_listed_day_is_not_complete() -> TestRes
     Ok(())
 }
 
+/// `known_at` is the greatest `closed_at` among the attempts the window rests on, not among
+/// every attempt: a later run robots.txt stopped moves it nowhere. Mutations, each red here:
+/// every attempt counted; the filing closes left out.
+#[test]
+fn known_at_is_the_last_close_the_window_rests_on() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let stopped = Stub::sec().replacing(
+        ROBOTS_URL,
+        Reply::Status(OK, b"User-agent: *\nDisallow: /Archives/edgar/\n".to_vec()),
+    );
+    let robots = run(temp.path(), &stopped, NEXT_RUN)?.is_err();
+    let read = checked(temp.path(), "2026-11-16T12:00:00Z")?;
+    let max = |sql: &str| -> Result<String, Box<dyn std::error::Error>> {
+        Ok(rows(temp.path(), sql)?.first().cloned().unwrap_or_default())
+    };
+    let last_close =
+        max("SELECT max(a.closed_at) FROM filings f JOIN attempts a ON a.seq = f.closed_seq")?;
+    let last_attempt = max("SELECT max(closed_at) FROM attempts")?;
+    assert_eq!(
+        (
+            robots,
+            read.report["known_at"].clone(),
+            last_attempt > last_close
+        ),
+        (true, serde_json::json!(last_close), true)
+    );
+    Ok(())
+}
+
 /// As of an instant before the document closed its filing, the filing and its day are open.
 /// Mutation 2026-11-28, the `closed_at <= --at` bound of `closed_seq` dropped: red here.
 #[test]
