@@ -625,6 +625,21 @@ fn a_fields_list_naming_no_field_suggests_nothing() -> TestResult {
     Ok(())
 }
 
+/// A writer holding the database lock past SQLite's busy wait is `lease_held`, exit 7 and
+/// retryable, never a permanent `io_failed`. Mutation: every SQLite error `io_failed`.
+#[test]
+fn a_store_a_writer_holds_locked_is_lease_held() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let writer = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?;
+    writer.execute_batch("BEGIN EXCLUSIVE")?;
+    let code = show(&asked(temp.path(), LATE)?, now()?)
+        .err()
+        .map(|why| why.code().name());
+    assert_eq!(code, Some("lease_held"));
+    Ok(())
+}
+
 /// Mutations, each red here: exit 0 for a store with no `annual_report`; exit 1 for a record
 /// `listed_not_held`.
 #[test]

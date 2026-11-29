@@ -154,6 +154,15 @@ pub enum FilingsError {
     Io(#[from] std::io::Error),
 }
 
+/// Another connection held the database past the busy wait: 5.33 s measured on 2026-11-29 for
+/// `filings show` against a `BEGIN EXCLUSIVE` held by `sqlite3`.
+fn is_locked(why: &rusqlite::Error) -> bool {
+    matches!(
+        why.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 impl FilingsError {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
@@ -167,6 +176,7 @@ impl FilingsError {
             Self::ContactUnaddressed | Self::Credential(_) => ErrorCode::CredentialContactMissing,
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::TrafficStopped { .. } => ErrorCode::TrafficStopped,
             Self::GateRefused { .. } => ErrorCode::GateRefused,

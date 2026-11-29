@@ -555,7 +555,7 @@ fn the_schema_lists_filings_show_with_its_exits_output_and_options() -> TestResu
         (show["output"].clone(), exits, formats, options),
         (
             serde_json::json!("filingvault.filings/1"),
-            Some(["0", "1", "2", "4", "8"].map(str::to_owned).to_vec()),
+            Some(["0", "1", "2", "4", "7", "8"].map(str::to_owned).to_vec()),
             Some(serde_json::json!(["human", "json", "ndjson"])),
             vec![
                 named("at", true, Value::Null),
