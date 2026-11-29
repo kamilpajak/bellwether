@@ -10,7 +10,15 @@ use crate::clocks::rust_files;
 use crate::resolve_members;
 
 /// The words SQL names a table after, matched case-sensitively as whole words.
-pub const KEYWORDS: [&str; 5] = ["FROM", "INTO", "UPDATE", "TABLE", "JOIN"];
+pub const KEYWORDS: [&str; 7] = [
+    "FROM",
+    "INTO",
+    "UPDATE",
+    "TABLE",
+    "JOIN",
+    "ON",
+    "REFERENCES",
+];
 /// SQLite's table-valued pragma functions, which name no table of a schema. `log_copy`'s size
 /// query reads two, and a scan that sees none read nothing it should have.
 pub const PRAGMA_PREFIX: &str = "pragma_";
@@ -31,9 +39,56 @@ fn is_word(letter: char) -> bool {
     letter.is_alphanumeric() || letter == '_'
 }
 
-/// The names after a keyword on `line`, a `//` comment cut and an opening quote dropped.
+/// The line up to a `//` that opens a comment; one inside a string literal opens none.
+fn code_of(line: &str) -> &str {
+    let (mut quoted, mut escaped) = (false, false);
+    for (at, letter) in line.char_indices() {
+        match letter {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '/' if !quoted && line[at + 1..].starts_with('/') => return &line[..at],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// The names after one keyword: a comma list, each name's quotes and call parentheses dropped.
+fn names_after(mut rest: &str) -> Vec<String> {
+    const QUOTES: [char; 6] = ['\\', '"', '\'', '`', '[', ']'];
+    let mut found = Vec::new();
+    loop {
+        let quoted = rest.trim_start().trim_start_matches(QUOTES);
+        let name: String = quoted
+            .chars()
+            .take_while(|letter| is_word(*letter))
+            .collect();
+        if !name.starts_with(|letter: char| letter.is_alphabetic() || letter == '_') {
+            return found;
+        }
+        let mut after = quoted[name.len()..].trim_start_matches(QUOTES).trim_start();
+        found.push(name);
+        if let Some(call) = after.strip_prefix('(') {
+            after = call
+                .split_once(')')
+                .map_or("", |(_, tail)| tail)
+                .trim_start();
+        }
+        match after.strip_prefix(',') {
+            Some(next) => rest = next,
+            None => return found,
+        }
+    }
+}
+
+/// The names after a keyword on `line`, a `//` comment cut and the escapes `\n`, `\t` and `\r`
+/// read as spaces, so a statement broken inside one string literal is read whole.
 fn tables_named(line: &str) -> Vec<String> {
-    let code = line.split("//").next().unwrap_or("");
+    let code = code_of(line)
+        .replace("\\n", "  ")
+        .replace("\\t", "  ")
+        .replace("\\r", "  ");
     let mut found = Vec::new();
     for keyword in KEYWORDS {
         for (at, _) in code.match_indices(keyword) {
@@ -43,12 +98,7 @@ fn tables_named(line: &str) -> Vec<String> {
             {
                 continue;
             }
-            let rest = rest.trim_start();
-            let rest = rest.trim_start_matches(['\\', '"', '`', '[']);
-            let name: String = rest.chars().take_while(|letter| is_word(*letter)).collect();
-            if name.starts_with(|letter: char| letter.is_alphabetic() || letter == '_') {
-                found.push(name);
-            }
+            found.extend(names_after(rest));
         }
     }
     found
@@ -134,16 +184,19 @@ mod tests {
 
     const CORE: &str = "[workspace]\nmembers = [\"vault-core\"]\nresolver = \"2\"\n";
     const PRAGMA: &str = "const S: &str = \"SELECT 1 FROM pragma_page_size()\";\n";
-    /// Written out, never built from [`KEYWORDS`]. Lines 1 to 5 are findings; 6 is a comment, 7
-    /// holds a longer word, a keyword before `(` and the pragma, and 9 is below the test module.
-    /// Line 8's `#` is `\x23`: CI's size step fails a file holding a second `#[cfg(test)]` line.
-    const NINE_LINES: &str = "const A: &str = \"SELECT digest FROM blobs\";\n\
+    /// Written out, never built from [`KEYWORDS`]. Lines 1 to 5 and 7 to 10 hold findings; 6 is a
+    /// comment, 7 also a longer word and a keyword before `(`, and 12 is below the test module.
+    /// Line 11's `#` is `\x23`: CI's size step fails a file holding a second `#[cfg(test)]` line.
+    const LINES: &str = "const A: &str = \"SELECT digest FROM blobs\";\n\
         const B: &str = \"INSERT INTO \\\"items\\\" (x)\";\n\
         const C: &str = \"UPDATE runs SET x = 1\";\n\
         const D: &str = \"CREATE TABLE kept (x)\";\n\
         const E: &str = \"SELECT * FROM a JOIN b\";\n\
         // SELECT digest FROM blobs\n\
-        const F: &str = \"FROMAGE FROM(x) FROM pragma_page_count()\";\n\
+        const F: &str = \"FROMAGE FROM(x) FROM pragma_page_count(), pragma_page_size(), held\";\n\
+        const H: &str = \"SELECT digest\\nFROM\\tsplit\";\n\
+        const I: &str = \"SELECT 'https://x' FROM 'quoted'\";\n\
+        const J: &str = \"CREATE INDEX i ON indexed (x) REFERENCES parent\";\n\
         \x23[cfg(test)]\n\
         const G: &str = \"SELECT x FROM below\";\n";
 
@@ -161,7 +214,7 @@ mod tests {
     #[test]
     fn each_keyword_before_a_name_is_seen_and_a_comment_a_longer_word_or_a_test_is_not() {
         let tree = core();
-        tree.write("vault-core/src/sql.rs", NINE_LINES);
+        tree.write("vault-core/src/sql.rs", LINES);
         let root = tree.root_manifest();
         let members = resolve_members(&root).unwrap();
         let found = tables_in_sql(root.parent().unwrap(), &members).unwrap();
@@ -179,6 +232,12 @@ mod tests {
                 (5, "a"),
                 (5, "b"),
                 (7, "pragma_page_count"),
+                (7, "pragma_page_size"),
+                (7, "held"),
+                (8, "split"),
+                (9, "quoted"),
+                (10, "indexed"),
+                (10, "parent"),
             ]
         );
     }

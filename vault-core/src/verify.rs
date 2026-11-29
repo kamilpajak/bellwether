@@ -103,7 +103,8 @@ pub struct Indexed {
     pub rows: u64,
     /// Rows naming a digest with no file in either form.
     pub absent: u64,
-    /// Rows whose length is not the payload's length read back: §11.1's held read compares it.
+    /// Copies read whose row records another length than the payload's, so a digest held in both
+    /// forms counts twice: §11.1's held read compares it.
     pub length_differs: u64,
 }
 

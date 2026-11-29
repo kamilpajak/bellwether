@@ -515,8 +515,6 @@ fn verify_answers_no_for_a_frame_of_other_bytes_in_either_place() -> TestResult 
     Ok(())
 }
 
-/// A retrain activates the new dictionary: the newest activation is the one a writer uses.
-/// Mutation 2026-11-21, `active_dictionary` ordering by `activation ASC`: red.
 /// Rows verify cannot read stop it at exit 2 for either question it asks of them: a length (the
 /// `bytes` column gone) and the digests rows name (the table gone, over a tree with no blob, so
 /// no length is asked first). Section 8 row R6; its mutations of 2026-11-29 are in that row.
@@ -560,6 +558,8 @@ fn verify_stops_on_rows_it_cannot_read_whichever_question_it_asks() -> TestResul
     Ok(())
 }
 
+/// A retrain activates the new dictionary: the newest activation is the one a writer uses.
+/// Mutation 2026-11-21, `active_dictionary` ordering by `activation ASC`: red.
 #[test]
 fn a_second_dictionary_trained_is_the_one_every_later_write_names() -> TestResult {
     let (root, _) = legacy_store()?;
