@@ -146,7 +146,9 @@ impl PackError {
             Self::InputAbsent { .. } => "input_absent",
             Self::OutputExists(_) => "invalid_argument",
             Self::Unreadable { .. } => "input_unparseable",
-            Self::Store(StoreError::ShapeDiffers { .. }) => "input_schema_mismatch",
+            Self::Store(StoreError::SchemaVersion { .. } | StoreError::ShapeDiffers { .. }) => {
+                "input_schema_mismatch"
+            }
             Self::Store(_) | Self::Sqlite(_) | Self::Io(_) => "io_failed",
         }
     }

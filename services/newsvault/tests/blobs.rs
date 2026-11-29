@@ -1549,6 +1549,63 @@ fn pack_reads_a_v15_log_as_no_dictionaries_and_refuses_a_later_one_without_eithe
     Ok(())
 }
 
+/// A log `blobs pack` cannot read is refused, exit 2 `input_schema_mismatch` with stdout empty: a
+/// version outside 0..=SCHEMA_VERSION by its own number, and one below 16 holding a dictionary
+/// table, whose rows it would skip (section 8 row R6). On `402a797` the v19 log with both tables
+/// packed, the one without `dictionaries` was named user_version 18, and the rest packed.
+#[test]
+fn pack_refuses_a_version_it_cannot_read_and_a_dictionary_table_below_16() -> TestResult {
+    let out = TempDir::new()?;
+    let facts = folder_facts(out.path(), out.path())?;
+    let above = store::SCHEMA_VERSION + 1;
+    let v15 =
+        "DROP TRIGGER attempts_provenance_set_once; ALTER TABLE attempts DROP COLUMN provenance;";
+    let cases = [
+        (above, String::new(), format!("user_version {above};")),
+        (
+            above,
+            "DROP TABLE dictionaries;".to_owned(),
+            format!("user_version {above};"),
+        ),
+        (-1, String::new(), "user_version -1;".to_owned()),
+        (
+            15,
+            format!("{v15} DROP TABLE dictionary_activations;"),
+            "in dictionaries.bytes".to_owned(),
+        ),
+        (
+            15,
+            format!("{v15} DROP TABLE dictionaries;"),
+            "in dictionary_activations.activated_at".to_owned(),
+        ),
+    ];
+    let mut refused = Vec::new();
+    for (version, change, named) in cases {
+        let (root, _) = legacy_store()?;
+        let log = root.path().join(COMMIT_LOG);
+        Connection::open(&log)?
+            .execute_batch(&format!("{change} PRAGMA user_version = {version};"))?;
+        let run = pack(root.path(), &log, &facts, &["--dry-run"])?;
+        let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+        let message = error["message"].as_str().unwrap_or_default();
+        refused.push((
+            version,
+            run.status.code(),
+            run.stdout.is_empty(),
+            error["code"].clone(),
+            message.contains(&named),
+        ));
+    }
+    let code = Value::from("input_schema_mismatch");
+    assert_eq!(
+        refused,
+        [above, above, -1, 15, 15]
+            .map(|version| (version, Some(2), true, code.clone(), true))
+            .to_vec()
+    );
+    Ok(())
+}
+
 /// Each refusal exits by its code with stdout empty: no `--out` outside a dry run, an input that
 /// is absent, a listing line that is not three words, and an `--out` or its manifest that
 /// exists, which is left as it was.

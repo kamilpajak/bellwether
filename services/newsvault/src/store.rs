@@ -1068,17 +1068,38 @@ fn refuse_a_log_without_its_dictionary_tables(
 /// `MIGRATIONS[15]`.
 const DICTIONARY_VERSION: i32 = 16;
 
-/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16, where
-/// neither table can exist; from 16 on both tables, else `ShapeDiffers` (owner decision
-/// 2026-11-29). `blobs pack` asks it of any log, with no other version check.
+/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16; from
+/// 16 on both tables, else `ShapeDiffers` (owner decision 2026-11-29). A version outside
+/// 0..=SCHEMA_VERSION is `SchemaVersion`, and either table below 16 `ShapeDiffers`, whose rows
+/// `blobs pack` would otherwise skip. Its only version check.
 pub fn holds_dictionary_tables(db: &Connection) -> Result<bool, StoreError> {
     let found = user_version(db)?;
-    if found < DICTIONARY_VERSION {
-        return Ok(false);
+    let Some(at) = usize::try_from(found)
+        .ok()
+        .filter(|at| *at <= MIGRATIONS.len())
+    else {
+        return Err(StoreError::SchemaVersion {
+            found,
+            expected: SCHEMA_VERSION,
+        });
+    };
+    if found >= DICTIONARY_VERSION {
+        refuse_a_log_without_its_dictionary_tables(db, at)?;
+        return Ok(true);
     }
-    let found = usize::try_from(found).map_or(MIGRATIONS.len(), |at| at.min(MIGRATIONS.len()));
-    refuse_a_log_without_its_dictionary_tables(db, found)?;
-    Ok(true)
+    let mut columns = Vec::new();
+    for table in ["dictionaries", "dictionary_activations"] {
+        columns.extend(
+            columns_of(db, table)?
+                .into_keys()
+                .map(|c| format!("{table}.{c}")),
+        );
+    }
+    if columns.is_empty() {
+        Ok(false)
+    } else {
+        Err(StoreError::ShapeDiffers { found: at, columns })
+    }
 }
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
