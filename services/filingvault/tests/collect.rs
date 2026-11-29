@@ -1752,3 +1752,135 @@ fn a_dry_run_plans_no_older_day_once_the_open_filings_reach_the_budget() -> Test
     );
     Ok(())
 }
+
+/// The store's runs with how each stopped, every attempt's close and the attempt count.
+fn written(store: &std::path::Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    rows(
+        store,
+        "SELECT (SELECT group_concat(run_id || ':' || ifnull(stopped_by, 'open'), ',') FROM runs),
+                (SELECT group_concat(ifnull(closed_at, 'open'), ',') FROM attempts),
+                (SELECT count(*) FROM attempts)",
+    )
+}
+
+/// `filings collect` under `lag` over `store`: the error object or null, and the requests sent.
+fn collected_under(
+    store: &std::path::Path,
+    lag: (&str, i64),
+    dry_run: bool,
+) -> Result<(serde_json::Value, usize), Box<dyn std::error::Error>> {
+    let mut asked = support::ask(store);
+    asked.lag.probe_id = lag.0.to_owned();
+    asked.lag.seconds = lag.1;
+    asked.dry_run = dry_run;
+    let stub = Stub::sec();
+    let refused = run_ask(&asked, &stub, NEXT_RUN)?
+        .err()
+        .map_or(serde_json::Value::Null, |why| why.object(&[]));
+    Ok((refused, stub.asked().len()))
+}
+
+/// Owner decision 2026-11-29 (§8 row FV5): a run under a lag other than the store's previous
+/// run's is `input_schema_mismatch` before the sweep, any attempt and any request; fewer seconds,
+/// more seconds or another `probe_id` each. The previous run here is a dead one, left open.
+#[test]
+fn a_run_under_a_lag_other_than_the_previous_runs_is_refused_and_writes_nothing() -> TestResult {
+    let temp = TempDir::new()?;
+    {
+        let writer = Writer::open(temp.path(), &RunId::new("filings-dead"))?;
+        writer.start_run("2026-11-11T06:10:00Z".parse()?, FILING_BUDGET, &lag())?;
+        writer.db().execute(
+            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at)
+             VALUES ('dead', 'filings-dead', 'robots', 'www.sec.gov', 'u', 1,
+                     '2026-11-11T06:10:01.000000Z')",
+            [],
+        )?;
+    }
+    let before = written(temp.path())?;
+    let seconds = collected_under(temp.path(), (LAG_PROBE, 3_600), false)?;
+    let longer = collected_under(temp.path(), (LAG_PROBE, 400_000), false)?;
+    let probe = collected_under(temp.path(), ("another probe", LAG_SECONDS), false)?;
+    assert_eq!(
+        (
+            seconds,
+            longer.0["code"].clone(),
+            longer.1,
+            probe.0["code"].clone(),
+            probe.1,
+            written(temp.path())?
+        ),
+        (
+            (
+                serde_json::json!({
+                    "schema": "filingvault.error/1",
+                    "code": "input_schema_mismatch",
+                    "message": format!(
+                        "the store's previous collect run filings-dead wrote under the lag \
+                         {{\"probe_id\":\"{LAG_PROBE}\",\"seconds\":{LAG_SECONDS}}}; \
+                         --lag-policy names {{\"probe_id\":\"{LAG_PROBE}\",\"seconds\":3600}}"
+                    ),
+                    "retryable": false,
+                    "details": {
+                        "previous_run": "filings-dead",
+                        "read": {"probe_id": LAG_PROBE, "seconds": 3_600},
+                        "written": {"probe_id": LAG_PROBE, "seconds": LAG_SECONDS},
+                    },
+                    "suggestions": [],
+                }),
+                0
+            ),
+            serde_json::json!("input_schema_mismatch"),
+            0,
+            serde_json::json!("input_schema_mismatch"),
+            0,
+            before
+        )
+    );
+    Ok(())
+}
+
+/// The lag compared is the previous run's, not an earlier one's: a store whose first run a hand
+/// edit dated by another lag still plans under its second run's.
+#[test]
+fn the_lag_compared_is_the_previous_runs_and_not_an_earlier_ones() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    run(temp.path(), &Stub::sec(), NEXT_RUN)??;
+    let edited = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?.execute(
+        "UPDATE runs SET lag_seconds = 3600
+          WHERE started_at = (SELECT min(started_at) FROM runs)",
+        [],
+    )?;
+    let previous = collected_under(temp.path(), (LAG_PROBE, LAG_SECONDS), true)?;
+    let earlier = collected_under(temp.path(), (LAG_PROBE, 3_600), true)?;
+    assert_eq!(
+        (edited, previous, earlier.0["details"]["written"].clone()),
+        (
+            1,
+            (serde_json::Value::Null, 0),
+            serde_json::json!({"probe_id": LAG_PROBE, "seconds": LAG_SECONDS})
+        )
+    );
+    Ok(())
+}
+
+/// `--dry-run` reports the same refusal a run would and sends nothing; over no store it plans.
+#[test]
+fn a_dry_run_under_a_lag_other_than_the_previous_runs_is_refused_the_same_way() -> TestResult {
+    let absent = TempDir::new()?;
+    let planned = collected_under(&absent.path().join("store"), (LAG_PROBE, 3_600), true)?;
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let dry = collected_under(temp.path(), (LAG_PROBE, 3_600), true)?;
+    let wet = collected_under(temp.path(), (LAG_PROBE, 3_600), false)?;
+    assert_eq!(
+        (planned, dry.0["code"].clone(), dry.1, dry.0 == wet.0),
+        (
+            (serde_json::Value::Null, 0),
+            serde_json::json!("input_schema_mismatch"),
+            0,
+            true
+        )
+    );
+    Ok(())
+}
