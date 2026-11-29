@@ -1045,6 +1045,23 @@ pub struct DictionaryRow {
 /// The first `PRAGMA user_version` whose log holds `dictionaries`: `MIGRATIONS[15]`.
 const DICTIONARY_VERSION: usize = 16;
 
+/// A log from user_version 16 on lacking either dictionary table is `ShapeDiffers`: read as no
+/// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29).
+fn refuse_a_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    let Ok(found) = usize::try_from(user_version(db)?) else {
+        return Ok(());
+    };
+    if found < DICTIONARY_VERSION
+        || (holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")?)
+    {
+        return Ok(());
+    }
+    Err(StoreError::ShapeDiffers {
+        found,
+        columns: columns_that_differ(db, found)?,
+    })
+}
+
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
 /// row. Empty with no log or a log from before user_version 16; a log a writer would refuse is
 /// refused here too, and so is a log from 16 on without `dictionaries` (`ShapeDiffers`).
@@ -1544,6 +1561,7 @@ impl Committer {
         let mut db = connect(&root.join(COMMIT_LOG), OpenFlags::default())?;
         db.execute_batch(CONNECTION)?;
         migrate(&mut db)?;
+        refuse_a_log_without_its_dictionary_tables(&db)?;
         let blobs = BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY);
         if let Some(hex) = active_dictionary(&db)? {
             blobs.activate(&blobs.load_dictionary(&hex)?)?;

@@ -400,6 +400,70 @@ fn a_writer_whose_active_dictionary_file_is_gone_is_refused_by_name() -> TestRes
     Ok(())
 }
 
+fn dictionary_files(store: &Path) -> Result<usize, Box<dyn Error>> {
+    let directory = store.join("blobs/dictionaries");
+    if !directory.is_dir() {
+        return Ok(0);
+    }
+    Ok(std::fs::read_dir(directory)?.count())
+}
+
+/// A writer refuses a log at this build's version without either dictionary table, by the name
+/// the readers use, after its migration and before any write: owner decision 2026-11-29 (section
+/// 8 row R6). The trained cases keep the activation row whose file `Committer::open` loads.
+#[test]
+fn a_writer_refuses_a_current_log_without_either_dictionary_table() -> TestResult {
+    let found = usize::try_from(store::SCHEMA_VERSION)?;
+    let mut seen = Vec::new();
+    for trained in [false, true] {
+        for (dropped, column) in [
+            ("DROP TABLE dictionaries;", "dictionaries.digest"),
+            (
+                "DROP TABLE dictionary_activations;",
+                "dictionary_activations.digest",
+            ),
+            (
+                "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+                "dictionaries.digest",
+            ),
+        ] {
+            let (root, _) = legacy_store()?;
+            if trained {
+                let Some(0) = train(root.path(), &[])?.status.code() else {
+                    return Err("training the store failed".into());
+                };
+            }
+            Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(dropped)?;
+            let files = dictionary_files(root.path())?;
+            let opened = Committer::open(root.path(), &RunId::new("a-collect"));
+            let named = matches!(
+                &opened,
+                Err(StoreError::ShapeDiffers { found: at, columns })
+                    if *at == found && columns.iter().any(|named| named == column)
+            );
+            drop(opened);
+            let run = train(root.path(), &[])?;
+            let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+            seen.push((
+                named,
+                run.status.code(),
+                error["code"].clone(),
+                dictionary_files(root.path())? == files,
+                user_version(root.path())?,
+            ));
+        }
+    }
+    let refused = (
+        true,
+        Some(2),
+        Value::from("input_schema_mismatch"),
+        true,
+        i64::from(store::SCHEMA_VERSION),
+    );
+    assert_eq!(seen, vec![refused; 6]);
+    Ok(())
+}
+
 /// A reader of the payload a digest names gets the same bytes before and after the rewrite.
 #[test]
 fn the_bytes_a_reader_gets_are_the_same_before_and_after_the_rewrite() -> TestResult {
