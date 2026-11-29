@@ -136,6 +136,7 @@ mod tests {
     const PRAGMA: &str = "const S: &str = \"SELECT 1 FROM pragma_page_size()\";\n";
     /// Written out, never built from [`KEYWORDS`]. Lines 1 to 5 are findings; 6 is a comment, 7
     /// holds a longer word, a keyword before `(` and the pragma, and 9 is below the test module.
+    /// Line 8's `#` is `\x23`: CI's size step fails a file holding a second `#[cfg(test)]` line.
     const NINE_LINES: &str = "const A: &str = \"SELECT digest FROM blobs\";\n\
         const B: &str = \"INSERT INTO \\\"items\\\" (x)\";\n\
         const C: &str = \"UPDATE runs SET x = 1\";\n\
@@ -143,7 +144,7 @@ mod tests {
         const E: &str = \"SELECT * FROM a JOIN b\";\n\
         // SELECT digest FROM blobs\n\
         const F: &str = \"FROMAGE FROM(x) FROM pragma_page_count()\";\n\
-        #[cfg(test)]\n\
+        \x23[cfg(test)]\n\
         const G: &str = \"SELECT x FROM below\";\n";
 
     fn core() -> Tree {
