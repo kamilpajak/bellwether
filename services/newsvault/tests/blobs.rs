@@ -623,6 +623,60 @@ fn verify_and_both_dry_runs_read_a_v15_store_under_a_held_lease_without_migratin
     Ok(())
 }
 
+/// A log at this build's version without its `dictionaries` table is refused by name, not read as
+/// no dictionary, by every command that asks what it records: owner decision 2026-11-29 (section 8
+/// row R6). The log is left at its version and every raw file in place.
+#[test]
+fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table() -> TestResult {
+    let at_this_version = format!("user_version {}", store::SCHEMA_VERSION);
+    let mut seen = Vec::new();
+    for dropped in [
+        "DROP TABLE dictionaries;",
+        "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+    ] {
+        let (root, pages) = legacy_store()?;
+        Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(dropped)?;
+        for run in [
+            newsvault(root.path(), &["blobs", "verify"])?,
+            train(root.path(), &["--dry-run"])?,
+            newsvault(
+                root.path(),
+                &["blobs", "compress", "--dry-run", "--allow-no-dictionary"],
+            )?,
+            newsvault(root.path(), &["blobs", "compress", "--allow-no-dictionary"])?,
+        ] {
+            let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+            let message = error["message"].as_str().unwrap_or_default();
+            seen.push((
+                run.status.code(),
+                run.stdout.is_empty(),
+                error["code"].clone(),
+                message.contains(&at_this_version) && message.contains("dictionaries.digest"),
+            ));
+        }
+        let raw_kept = pages
+            .iter()
+            .all(|page| raw_path(root.path(), &sha256(page)).is_file());
+        seen.push((
+            Some(i32::try_from(user_version(root.path())?)?),
+            raw_kept,
+            Value::Null,
+            true,
+        ));
+    }
+    let refused = (Some(2), true, Value::from("input_schema_mismatch"), true);
+    let left = (Some(store::SCHEMA_VERSION), true, Value::Null, true);
+    let each = [
+        refused.clone(),
+        refused.clone(),
+        refused.clone(),
+        refused.clone(),
+        left,
+    ];
+    assert_eq!(seen, [each.clone(), each].concat());
+    Ok(())
+}
+
 /// A blob that fails its rewrite keeps its raw file and the run says so with exit 8. Here the
 /// raw file no longer hashes to its name. Mutation 2026-11-21, `is_complete` always true: red.
 #[test]
