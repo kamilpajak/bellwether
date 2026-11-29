@@ -126,6 +126,13 @@ pub enum FilingsError {
         read: Value,
         written: Value,
     },
+    /// `filings collect` given a lag other than the one the store's previous run was written under.
+    #[error("the store's previous collect run {previous_run} wrote under the lag {written}; --lag-policy names {read}")]
+    LagChanged {
+        previous_run: String,
+        read: Value,
+        written: Value,
+    },
     #[error(transparent)]
     Contact(#[from] ContactError),
     /// SEC answers a User-Agent with no contact address with 403 (`sec_edgar::CONTACT_CREDENTIAL`).
@@ -178,7 +185,7 @@ impl FilingsError {
             Self::Usage(_) | Self::Refused { .. } => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
-            Self::SchemaMismatch { .. } | Self::LagMismatch { .. } => {
+            Self::SchemaMismatch { .. } | Self::LagMismatch { .. } | Self::LagChanged { .. } => {
                 ErrorCode::InputSchemaMismatch
             }
             Self::HolidaysUncovered { .. } => ErrorCode::HolidaysUncovered,
@@ -219,6 +226,11 @@ impl FilingsError {
                 read,
                 written,
             } => json!({"through_seq": through, "read": read, "written": written}),
+            Self::LagChanged {
+                previous_run,
+                read,
+                written,
+            } => json!({"previous_run": previous_run, "read": read, "written": written}),
             _ => json!({}),
         };
         let suggestions: Vec<Vec<String>> = match self {
