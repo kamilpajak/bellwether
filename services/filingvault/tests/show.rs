@@ -591,6 +591,40 @@ fn limit_and_fields_cut_the_records_and_keep_cik_and_state() -> TestResult {
     Ok(())
 }
 
+/// `--fields` may name `cik` and `state`, which every record keeps. Mutation: only the six
+/// record fields accepted.
+#[test]
+fn fields_may_name_cik_and_state() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.ciks = vec![SKYWORKS.to_owned()];
+    asked.fields = Some(vec!["cik".to_owned(), "state".to_owned()]);
+    let read = show(&asked, now()?)?;
+    assert_eq!(
+        read.report["filers"]["records"][0]
+            .as_object()
+            .map(serde_json::Map::len),
+        Some(2)
+    );
+    Ok(())
+}
+
+/// A `--fields` list naming no field gets no suggestion: any field put in its place would be
+/// another request. Mutation: the first field suggested.
+#[test]
+fn a_fields_list_naming_no_field_suggests_nothing() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.fields = Some(vec!["bogus".to_owned()]);
+    let instead = match show(&asked, now()?) {
+        Err(filingvault::error::FilingsError::Refused { instead, .. }) => Some(instead),
+        _ => None,
+    };
+    assert_eq!(instead, Some(None));
+    Ok(())
+}
+
 /// Mutations, each red here: exit 0 for a store with no `annual_report`; exit 1 for a record
 /// `listed_not_held`.
 #[test]

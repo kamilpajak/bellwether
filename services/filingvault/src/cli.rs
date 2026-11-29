@@ -196,7 +196,7 @@ const EXITS: [(&str, &[(u8, &str)]); 4] = [
         &[
             (0, "at least one filer is annual_report"),
             (1, "the answer is no: every filer asked is none_in_window, or none is asked and the window is set"),
-            (2, "invalid_argument (--at after now, --through-seq above the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch, io_failed"),
+            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch, io_failed"),
             (4, "input_absent: no store, rules file or lag policy"),
             (8, "otherwise: a filer listed_not_held or window_incomplete and none annual_report, or none asked and the window null"),
         ],
@@ -452,37 +452,25 @@ fn render_ndjson(value: &Value, out: &mut dyn Write) -> std::io::Result<()> {
     writeln!(out, "{line}")
 }
 
-/// `filings show` for a person: a line per record, then the window and the count.
+/// `filings show` for a person, the JSON's facts: per record its CIK and state, then each other
+/// field it holds as compact JSON (`-` for null); then the envelope as `render_human` writes it.
 fn render_records(value: &Value, out: &mut dyn Write) -> std::io::Result<()> {
     let text = |field: &Value| field.as_str().map_or_else(|| "-".to_owned(), str::to_owned);
     for record in value["filers"]["records"].as_array().into_iter().flatten() {
-        let latest = &record["latest"];
-        let valid = if latest["valid_at"].is_null() {
-            &latest["valid_day"]
-        } else {
-            &latest["valid_at"]
-        };
-        writeln!(
-            out,
-            "{:<10} {:<18} {:<20} {:<8} {:<10} {}",
-            text(&record["cik"]),
-            text(&record["state"]),
-            text(&latest["accession"]),
-            text(&latest["form"]),
-            text(&latest["period"]),
-            text(valid),
-        )?;
+        writeln!(out, "{} {}", text(&record["cik"]), text(&record["state"]))?;
+        let fields = record.as_object().into_iter().flatten();
+        for (name, field) in fields.filter(|(name, _)| !show::KEPT.contains(&name.as_str())) {
+            match field {
+                Value::Null => writeln!(out, "  {name:<24} -")?,
+                other => writeln!(out, "  {name:<24} {other}")?,
+            }
+        }
     }
-    let window = &value["window"];
-    writeln!(
-        out,
-        "window {} to {}; {} of {} filers shown; through seq {}",
-        text(&window["complete_from"]),
-        text(&window["complete_through"]),
-        value["filers"]["records"].as_array().map_or(0, Vec::len),
-        value["filers"]["count"],
-        value["through_seq"],
-    )
+    let mut envelope = value.clone();
+    if let Some(filers) = envelope["filers"].as_object_mut() {
+        filers.remove("records");
+    }
+    render_human(&envelope, out)
 }
 
 /// The human rendering of a result: its scalar fields one per line, then each list's length.

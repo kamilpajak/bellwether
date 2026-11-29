@@ -21,7 +21,7 @@ use crate::rules::Rules;
 use crate::store::{self, FilingRow, Kind, Known, ListingRow};
 
 pub const FILINGS_SCHEMA: &str = "filingvault.filings/1";
-/// The record fields `--fields` may name; `cik` and `state` are always kept.
+/// The record fields `--fields` may name beside [`KEPT`], which every record keeps.
 pub const FIELDS: [&str; 6] = [
     "listed",
     "name",
@@ -30,7 +30,7 @@ pub const FIELDS: [&str; 6] = [
     "former_names",
     "latest",
 ];
-const KEPT: [&str; 2] = ["cik", "state"];
+pub const KEPT: [&str; 2] = ["cik", "state"];
 /// SEC prints a CIK zero-padded to this many digits.
 const CIK_DIGITS: usize = 10;
 const AMENDMENT: &str = "/A";
@@ -175,25 +175,19 @@ fn validated(asked: &Asked) -> Result<(Vec<String>, Vec<String>), FilingsError> 
         ));
     }
     if let Some(fields) = &asked.fields {
-        if let Some(field) = fields
-            .iter()
-            .find(|field| !FIELDS.contains(&field.as_str()))
-        {
+        let known = |named: &str| FIELDS.contains(&named) || KEPT.contains(&named);
+        if let Some(field) = fields.iter().find(|field| !known(field)) {
             let kept: Vec<&str> = fields
                 .iter()
                 .map(String::as_str)
-                .filter(|named| FIELDS.contains(named))
+                .filter(|named| known(named))
                 .collect();
-            let instead = if kept.is_empty() {
-                FIELDS[0].to_owned()
-            } else {
-                kept.join(",")
-            };
+            let instead = kept.join(",");
             return Err(refused(
                 format!("--fields names {field:?}, not a record field"),
-                json!({"field": field, "known": FIELDS}),
+                json!({"field": field, "known": FIELDS, "kept": KEPT}),
                 &fields.join(","),
-                Some(&instead),
+                (!kept.is_empty()).then_some(instead.as_str()),
             ));
         }
     }

@@ -594,6 +594,39 @@ fn filings_show_without_a_store_exits_4_and_creates_nothing() -> TestResult {
     Ok(())
 }
 
+/// The human rendering carries a record's facts: under `listed_not_held` the listing and its
+/// last attempt, and under `--fields` the fields named and no other. Mutation: the state column
+/// written as the CIK.
+#[test]
+fn filings_show_for_a_person_prints_the_state_the_last_attempt_and_only_the_fields_named(
+) -> TestResult {
+    let store = TempDir::new()?;
+    let stub = support::Stub::sec().replacing(
+        &support::manifest_url("4127", "0000004127-26-000055"),
+        support::Reply::Status(404, b"Not Found".to_vec()),
+    );
+    support::run(store.path(), &stub, support::RUN)??;
+    let out = filingvault(&show_args(
+        store.path(),
+        &["--cik", "4127", "--fields", "listed"],
+    ))?;
+    let text = String::from_utf8(out.stdout)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let listed = lines.get(1).is_some_and(|line| {
+        line.starts_with("  listed") && line.contains(r#""verdict":"permanent_failure""#)
+    });
+    assert_eq!(
+        (
+            out.status.code(),
+            lines.first().copied(),
+            listed,
+            text.contains("latest")
+        ),
+        (Some(8), Some("4127 listed_not_held"), true, false)
+    );
+    Ok(())
+}
+
 /// The streaming shape: one compact object per record with `type` and `sequence`, and the
 /// envelope without the records last. Mutation: the summary written first.
 #[test]
