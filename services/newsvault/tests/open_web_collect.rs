@@ -2186,6 +2186,21 @@ fn a_dry_run_refuses_an_unverified_host_too() -> TestResult {
     Ok(())
 }
 
+/// Section 5.1: `robots_unverified` comes before the store check in the run and in the dry run,
+/// here over a log at this build's version without `dictionaries`.
+#[test]
+fn the_robots_check_comes_before_the_store_check_in_both_runs() -> TestResult {
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let said = [true, false].map(|dry_run| {
+        collected(root.path(), hosts(), dry_run).unwrap_or_else(|error| error.to_string())
+    });
+    assert_eq!(said, ["unverified none", "unverified none"]);
+    Ok(())
+}
+
 /// Section 5.1: `robots_unverified` exits 4 and `robots_refused` 2, each a `newsvault.error/1`
 /// object on stderr; stdout stays empty. The unverified one suggests the refresh as an argv array;
 /// a changed pin suggests nothing, because a refresh records the same change again. Mutations
