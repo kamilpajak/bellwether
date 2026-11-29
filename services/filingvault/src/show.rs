@@ -231,8 +231,19 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         Some(seq) => seq,
         None => high_water,
     };
-    let cutoff = Cutoff::new(asked.at);
     let lag = &asked.lag;
+    let written = store::run_lags_through(&db, through)?;
+    let read = (Some(lag.probe_id.clone()), Some(lag.seconds));
+    if written.iter().any(|written| *written != read) {
+        let pair =
+            |(probe_id, seconds): &store::RunLag| json!({"probe_id": probe_id, "seconds": seconds});
+        return Err(FilingsError::LagMismatch {
+            through,
+            read: pair(&read),
+            written: written.iter().map(pair).collect(),
+        });
+    }
+    let cutoff = Cutoff::new(asked.at);
     let mut filings: BTreeMap<String, (FilingRow, Datedness)> = BTreeMap::new();
     for row in store::filings_through(&db, through)? {
         let dated = filing_dated(&row)?;
@@ -314,8 +325,9 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         "forms": forms,
         "rules_version": asked.rules.version,
         "window": {
-            "complete_from": window.map(|(from, _)| store::day_text(from)),
-            "complete_through": window.map(|(_, through)| store::day_text(through)),
+            "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
+            "complete_through": window.as_ref().map(|window| store::day_text(window.through)),
+            "known_at": window.and_then(|window| window.known_at),
         },
         "filers": {"count": ciks.len(), "limit": asked.limit, "records": records},
         "exit": exit,

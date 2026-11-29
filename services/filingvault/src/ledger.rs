@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use vault_core::blobs::BlobStore;
 
 use crate::collect::{instant, merge, Writes};
-use crate::discover::{day_states, rewritten_days, DayState, BODY_LIMIT};
+use crate::discover::{day_states, first_complete_reads, rewritten_days, DayState, BODY_LIMIT};
 use crate::error::FilingsError;
 use crate::holidays::Holidays;
 use crate::rules::Rules;
@@ -74,8 +74,21 @@ struct Listed {
     attempts: Vec<store::IndexAttempt>,
     states: BTreeMap<NaiveDate, DayState>,
     rewritten: BTreeSet<NaiveDate>,
+    /// Per day, the `closed_at` from which its reads first made it asked and not rewritten.
+    first_complete: BTreeMap<NaiveDate, String>,
     rows: BTreeMap<NaiveDate, Rows>,
-    closed: BTreeSet<String>,
+    /// Each closed accession with the `closed_at` of its close.
+    closed: BTreeMap<String, String>,
+}
+
+/// `[complete_from, complete_through]` and `known_at`, the instant every window day was first
+/// complete: per day, the first read that made it asked and not rewritten, and the first close
+/// of each filing counted on it (section 12.2's window row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    pub from: NaiveDate,
+    pub through: NaiveDate,
+    pub known_at: Option<String>,
 }
 
 impl Listed {
@@ -113,6 +126,7 @@ impl Listed {
         Ok(Self {
             states: day_states(&attempts, forms, BODY_LIMIT),
             rewritten: rewritten_days(&writes, &attempts)?,
+            first_complete: first_complete_reads(&writes, &attempts, forms)?,
             rows: rows_by_day(db, known, &attempts, counts)?,
             closed: store::closed_filings_at(db, known)?,
             listed,
@@ -130,7 +144,7 @@ impl Listed {
         self.rows.get(&day).map_or(0, |held| {
             held.accessions
                 .iter()
-                .filter(|accession| !self.closed.contains(*accession))
+                .filter(|accession| !self.closed.contains_key(*accession))
                 .count()
         })
     }
@@ -147,11 +161,27 @@ impl Listed {
             .collect();
         complete_run(&days)
     }
+
+    fn known(&self) -> Option<Window> {
+        let (from, through) = self.window()?;
+        let reads = self.first_complete.range(from..=through).map(|(_, at)| at);
+        let closes = self
+            .rows
+            .range(from..=through)
+            .flat_map(|(_, held)| held.accessions.iter())
+            .filter_map(|accession| self.closed.get(accession));
+        let known_at = reads.chain(closes).max().cloned();
+        Some(Window {
+            from,
+            through,
+            known_at,
+        })
+    }
 }
 
-/// `[complete_from, complete_through]` over the listed days `admits` keeps and the rows
-/// `counts` keeps, under `known`. `counts` gets a row's accession and, for a `listed_later`
-/// row, the `received_at` of the attempt that first listed it.
+/// The [`Window`] over the listed days `admits` keeps and the rows `counts` keeps, under
+/// `known`. `counts` gets a row's accession and, for a `listed_later` row, the `received_at` of
+/// the attempt that first listed it.
 pub fn window(
     db: &Connection,
     blobs: &BlobStore,
@@ -159,8 +189,8 @@ pub fn window(
     forms: &[String],
     admits: impl Fn(NaiveDate) -> bool,
     counts: impl Fn(&str, Option<DateTime<Utc>>) -> bool,
-) -> Result<Option<(NaiveDate, NaiveDate)>, FilingsError> {
-    Ok(Listed::read(db, blobs, known, forms, admits, counts)?.window())
+) -> Result<Option<Window>, FilingsError> {
+    Ok(Listed::read(db, blobs, known, forms, admits, counts)?.known())
 }
 
 pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError> {
@@ -312,7 +342,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     } else {
         0
     };
-    let window = days.window();
+    let window = days.known();
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,
@@ -325,8 +355,9 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "forward_open": forward_open,
         "complete_days": complete_days,
         "open_days": open_days,
-        "complete_from": window.map(|(from, _)| store::day_text(from)),
-        "complete_through": window.map(|(_, through)| store::day_text(through)),
+        "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
+        "complete_through": window.as_ref().map(|window| store::day_text(window.through)),
+        "known_at": window.and_then(|window| window.known_at),
         "usable_listings": usable_listings,
         "last_data_received_mismatch": data_day_mismatch,
         "listed_rows": rows.values().map(|held| held.listed).sum::<u32>(),

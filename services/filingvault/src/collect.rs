@@ -671,7 +671,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
     let (swept_attempts, swept_runs) = writer.sweep(started)?;
-    writer.start_run(started, ask.rules.filing_budget)?;
+    writer.start_run(started, ask.rules.filing_budget, &ask.lag)?;
     let mut driver = Driver {
         writer,
         exchange,

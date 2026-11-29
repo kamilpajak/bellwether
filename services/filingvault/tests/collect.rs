@@ -86,7 +86,7 @@ fn a_dead_runs_open_attempt_and_run_are_closed_interrupted_by_the_next_writer() 
     let temp = TempDir::new()?;
     {
         let writer = Writer::open(temp.path(), &RunId::new("filings-dead"))?;
-        writer.start_run("2026-11-11T06:10:00Z".parse()?, FILING_BUDGET)?;
+        writer.start_run("2026-11-11T06:10:00Z".parse()?, FILING_BUDGET, &lag())?;
         writer.db().execute(
             "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at)
              VALUES ('dead', 'filings-dead', 'robots', 'www.sec.gov', 'u', 1,

@@ -196,7 +196,7 @@ const EXITS: [(&str, &[(u8, &str)]); 4] = [
         &[
             (0, "at least one filer is annual_report"),
             (1, "the answer is no: every filer asked is none_in_window, or none is asked and the window is set"),
-            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch, io_failed"),
+            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch (another user_version, or a --lag-policy other than a lag the runs under the bound wrote with), io_failed"),
             (4, "input_absent: no store, rules file or lag policy"),
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
             (8, "otherwise: a filer listed_not_held or window_incomplete and none annual_report, or none asked and the window null"),

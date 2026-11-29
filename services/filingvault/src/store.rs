@@ -1,5 +1,5 @@
 //! The filings store: `LOCK`, `filings.sqlite3` and `blobs/` under `--store` (architecture.md
-//! section 12.2). Schema version 1 is created or another version refused; no migration exists
+//! section 12.2). Schema version 2 is created or another version refused; no migration exists
 //! before the deploy step. The writer is the attempt sink: `Opened` is committed before the slot
 //! hands out its permit, and `Finalised` commits the answer's blob row, listings, a usable
 //! manifest's filing, filers and primary document, and a document's close with it. First sighting
@@ -14,7 +14,7 @@ use news_provider::{
     abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
 };
 use pit::datedness::Published;
-use pit::ObservationTime;
+use pit::{MeasuredLag, ObservationTime};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use vault_core::blobs::{BlobStore, Stored, WritePolicy};
 use vault_core::lease::Lease;
@@ -28,7 +28,7 @@ pub const LOG: &str = "filings.sqlite3";
 pub const BLOBS: &str = "blobs";
 /// One form for every payload: a plain zstd frame (architecture.md section 12.3).
 pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 const DAY: &str = "%Y-%m-%d";
 
 const SCHEMA: &str = "
@@ -43,7 +43,9 @@ CREATE TABLE runs (
     budget      INTEGER CHECK (budget >= 0),
     planned     INTEGER CHECK (planned >= 0),
     closed      INTEGER CHECK (closed >= 0),
-    left_open   INTEGER CHECK (left_open >= 0)
+    left_open   INTEGER CHECK (left_open >= 0),
+    lag_probe_id TEXT NOT NULL,
+    lag_seconds  INTEGER NOT NULL
 );
 CREATE TABLE blobs (
     digest       TEXT PRIMARY KEY,
@@ -252,7 +254,7 @@ fn write_failed(event: &'static str, detail: impl ToString) -> LedgerError {
 }
 
 impl Writer {
-    /// Takes the lease without waiting, then creates schema version 1 or refuses another.
+    /// Takes the lease without waiting, then creates schema version 2 or refuses another.
     pub fn open(store: &Path, run: &RunId) -> Result<Self, FilingsError> {
         std::fs::create_dir_all(store)?;
         let lease = Lease::take(&store.join(LOCK)).map_err(|why| match why {
@@ -309,11 +311,23 @@ impl Writer {
         self.staged = Some(commit);
     }
 
-    /// `budget` is the rules file's `filing_budget` the run plans under.
-    pub fn start_run(&self, started: DateTime<Utc>, budget: u32) -> Result<(), FilingsError> {
+    /// `budget` is the rules file's `filing_budget` the run plans under; `lag` dates its filings.
+    pub fn start_run(
+        &self,
+        started: DateTime<Utc>,
+        budget: u32,
+        lag: &MeasuredLag,
+    ) -> Result<(), FilingsError> {
         self.db.execute(
-            "INSERT INTO runs (run_id, kind, started_at, budget) VALUES (?1, 'collect', ?2, ?3)",
-            params![self.run.as_str(), stamp(started), budget],
+            "INSERT INTO runs (run_id, kind, started_at, budget, lag_probe_id, lag_seconds)
+             VALUES (?1, 'collect', ?2, ?3, ?4, ?5)",
+            params![
+                self.run.as_str(),
+                stamp(started),
+                budget,
+                lag.probe_id,
+                lag.seconds
+            ],
         )?;
         Ok(())
     }
@@ -713,7 +727,7 @@ impl<'a> Known<'a> {
 /// The two attempt reads of the planner and `ledger check`, each served by `attempts_by_target`.
 const INDEX_ATTEMPTS: &str =
     "SELECT seq, target, forms, body_limit, outcome, verdict, status, truncated,
-       response_headers, data_day, received_at
+       response_headers, data_day, received_at, closed_at
   FROM attempts
  WHERE kind = 'index' AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1)
    AND (?2 IS NULL OR seq <= ?2)
@@ -740,6 +754,8 @@ pub struct IndexAttempt {
     pub data_day: Option<NaiveDate>,
     /// `received_at`: a listed write after it is a rewrite we have not read (review N4).
     pub received: Option<String>,
+    /// `closed_at`, which `known_at` takes the first read of a complete day from.
+    pub closed: String,
 }
 
 /// Every index attempt `known` holds, ordered by day, then `seq`.
@@ -760,6 +776,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<String>>(10)?,
+                    row.get::<_, String>(11)?,
                 ),
             ))
         })?
@@ -771,7 +788,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
         forms,
         body_limit,
         outcome,
-        (verdict, status, truncated, headers, data, received),
+        (verdict, status, truncated, headers, data, received, closed),
     ) in rows
     {
         let forms: Vec<String> = serde_json::from_str(forms.as_deref().unwrap_or_default())
@@ -791,6 +808,7 @@ pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>
             headers,
             data_day: data.as_deref().map(day_of).transpose()?,
             received,
+            closed,
         });
     }
     Ok(attempts)
@@ -836,6 +854,25 @@ pub fn stored_last_modified(headers: Option<&str>) -> Result<Option<String>, Fil
             why: why.to_string(),
         })?;
     Ok(headers.first("last-modified").map(str::to_owned))
+}
+
+/// A run's `lag_probe_id` and `lag_seconds`, both `None` when its row is gone.
+pub type RunLag = (Option<String>, Option<i64>);
+
+/// The distinct lags of the runs that wrote an attempt at or below `through`. An attempt whose
+/// run row is gone, which only a hand edit makes (foreign keys are on in the writer), reads as
+/// `(None, None)`, so it is refused and never read under the reader's file (R6).
+pub fn run_lags_through(db: &Connection, through: i64) -> Result<Vec<RunLag>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT r.lag_probe_id, r.lag_seconds
+           FROM (SELECT DISTINCT run_id FROM attempts WHERE seq <= ?1) a
+           LEFT JOIN runs r ON r.run_id = a.run_id
+          ORDER BY 1, 2",
+    )?;
+    let lags = statement
+        .query_map([through], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<RunLag>, _>>()?;
+    Ok(lags)
 }
 
 /// The UTC dates of the collect runs started by `until`, oldest first.
@@ -970,26 +1007,34 @@ pub fn open_documents(
     Ok(rows)
 }
 
-/// The accessions closed under `known`: by a manifest's permanent failure, or by the document
-/// close that set `closed_seq`. A close `known` does not hold reads open.
+/// The accessions closed under `known`, each with the `closed_at` of its earliest close: a
+/// manifest's permanent failure, or the document close that set `closed_seq`. A close `known`
+/// does not hold reads open.
 pub fn closed_filings_at(
     db: &Connection,
     known: Known,
-) -> Result<std::collections::BTreeSet<String>, FilingsError> {
+) -> Result<std::collections::BTreeMap<String, String>, FilingsError> {
     let mut statement = db.prepare(CLOSED_FILINGS)?;
-    let closed = statement
-        .query_map(params![known.until(), known.through()], |row| row.get(0))?
-        .collect::<Result<std::collections::BTreeSet<String>, _>>()?;
+    let rows = statement
+        .query_map(params![known.until(), known.through()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut closed = std::collections::BTreeMap::new();
+    for (accession, at) in rows {
+        closed.entry(accession).or_insert(at);
+    }
     Ok(closed)
 }
 
-const CLOSED_FILINGS: &str = "SELECT target FROM attempts
+const CLOSED_FILINGS: &str = "SELECT target, closed_at FROM attempts
  WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at IS NOT NULL
    AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
-UNION
-SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq
+UNION ALL
+SELECT f.accession, a.closed_at FROM filings f JOIN attempts a ON a.seq = f.closed_seq
  WHERE a.closed_at IS NOT NULL AND (?1 IS NULL OR a.closed_at <= ?1)
-   AND (?2 IS NULL OR a.seq <= ?2)";
+   AND (?2 IS NULL OR a.seq <= ?2)
+ ORDER BY 2";
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {
@@ -1072,7 +1117,7 @@ const OPEN_FILINGS: &str = "SELECT l.accession, l.index_day, l.form, l.cik
 pub fn open_filings_at(
     db: &Connection,
     until: &str,
-    closed: &std::collections::BTreeSet<String>,
+    closed: &std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<OpenFiling>, FilingsError> {
     let mut statement = db.prepare(OPEN_FILINGS)?;
     let rows = statement
@@ -1086,7 +1131,7 @@ pub fn open_filings_at(
         })?
         .filter(|row| {
             row.as_ref()
-                .map_or(true, |row| !closed.contains(&row.accession))
+                .map_or(true, |row| !closed.contains_key(&row.accession))
         })
         .collect::<Result<Vec<OpenFiling>, _>>()?;
     let mut open: std::collections::BTreeMap<String, OpenFiling> =
@@ -1502,6 +1547,15 @@ mod tests {
         RunId::new("filings-test")
     }
 
+    fn test_lag() -> MeasuredLag {
+        MeasuredLag {
+            probe_id: "a test probe".to_owned(),
+            probes: 1,
+            leaks: 0,
+            seconds: 1,
+        }
+    }
+
     /// Mutation 2026-11-27, any `user_version` accepted: red here.
     #[test]
     fn a_store_is_created_once_and_another_version_is_refused() -> TestResult {
@@ -1512,21 +1566,18 @@ mod tests {
             db.query_row("PRAGMA user_version", [], |row| row.get(0))
         };
         let created = version(&open_read(temp.path())?)?;
-        connect(&temp.path().join(LOG), OpenFlags::default())?
-            .execute_batch("PRAGMA user_version = 2")?;
-        let refused = Writer::open(temp.path(), &run()).err();
-        let read = open_read(temp.path()).err();
+        let refused_at = |found: i64| -> Result<[Option<&str>; 2], Box<dyn std::error::Error>> {
+            connect(&temp.path().join(LOG), OpenFlags::default())?
+                .execute_batch(&format!("PRAGMA user_version = {found}"))?;
+            let refused = Writer::open(temp.path(), &run()).err();
+            let read = open_read(temp.path()).err();
+            Ok([refused, read].map(|why| why.map(|why| why.code().name())))
+        };
+        let refused = [refused_at(1)?, refused_at(3)?];
+        let mismatch = Some("input_schema_mismatch");
         assert_eq!(
-            (
-                created,
-                refused.map(|why| why.code().name()),
-                read.map(|why| why.code().name())
-            ),
-            (
-                SCHEMA_VERSION,
-                Some("input_schema_mismatch"),
-                Some("input_schema_mismatch")
-            )
+            (created, refused),
+            (2, [[mismatch, mismatch], [mismatch, mismatch]])
         );
         Ok(())
     }
@@ -1591,12 +1642,13 @@ mod tests {
     /// red here: the `runs.stopped_by`, `runs.budget` and `runs.planned` CHECKs dropped. Mutations
     /// 2026-11-28, each red here: the `rules_version`, `valid_at` and `valid_tz` CHECKs, the
     /// `runs.closed` CHECK and the `filers` foreign key dropped; `document` left out of the kind
-    /// CHECK; the `documents.seq` and `filings.closed_seq` foreign keys dropped.
+    /// CHECK; the `documents.seq` and `filings.closed_seq` foreign keys dropped. Since 2026-11-29
+    /// the two `runs.lag_*` `NOT NULL`s; no `CHECK` on the seconds, which `pit` refuses below 0.
     #[test]
     fn the_store_refuses_a_row_its_schema_or_its_slot_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;
         let mut writer = Writer::open(temp.path(), &run())?;
-        writer.start_run(DateTime::UNIX_EPOCH, 0)?;
+        writer.start_run(DateTime::UNIX_EPOCH, 0, &test_lag())?;
         let refused = |sql: &str| writer.db().execute(sql, []).is_err();
         let orphan = refused(
             "INSERT INTO listings (index_day, cik, accession, form, filed_day, first_seq)
@@ -1613,6 +1665,8 @@ mod tests {
             "UPDATE runs SET planned = -1",
             "UPDATE runs SET closed = -1",
             "UPDATE runs SET left_open = -1",
+            "UPDATE runs SET lag_seconds = NULL",
+            "UPDATE runs SET lag_probe_id = NULL",
         ]
         .map(refused);
         let attempt = |id: &str, kind: &str, rules: &str| {
@@ -1679,7 +1733,7 @@ mod tests {
             (
                 true,
                 true,
-                [true; 5],
+                [true; 7],
                 [true, true, false],
                 [true, true, true, false],
                 [true; 2],
@@ -1695,7 +1749,7 @@ mod tests {
     fn a_documents_close_is_written_once() -> TestResult {
         let temp = TempDir::new()?;
         let mut writer = Writer::open(temp.path(), &run())?;
-        writer.start_run(DateTime::UNIX_EPOCH, 0)?;
+        writer.start_run(DateTime::UNIX_EPOCH, 0, &test_lag())?;
         writer.db().execute_batch(
             "INSERT INTO attempts (attempt_id, run_id, kind, target, url, body_limit, opened_at,
                                    rules_version)

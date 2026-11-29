@@ -1287,6 +1287,119 @@ fn complete_from_is_null_when_the_newest_listed_day_is_not_complete() -> TestRes
     Ok(())
 }
 
+/// `known_at` rests on the window's own reads and closes, not on every attempt: a later run
+/// robots.txt stopped moves it nowhere. Mutation: the filing closes left out.
+#[test]
+fn known_at_is_the_last_close_the_window_rests_on() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let stopped = Stub::sec().replacing(
+        ROBOTS_URL,
+        Reply::Status(OK, b"User-agent: *\nDisallow: /Archives/edgar/\n".to_vec()),
+    );
+    let robots = run(temp.path(), &stopped, NEXT_RUN)?.is_err();
+    let read = checked(temp.path(), "2026-11-16T12:00:00Z")?;
+    let max = |sql: &str| -> Result<String, Box<dyn std::error::Error>> {
+        Ok(rows(temp.path(), sql)?.first().cloned().unwrap_or_default())
+    };
+    let last_close =
+        max("SELECT max(a.closed_at) FROM filings f JOIN attempts a ON a.seq = f.closed_seq")?;
+    let last_attempt = max("SELECT max(closed_at) FROM attempts")?;
+    assert_eq!(
+        (
+            robots,
+            read.report["known_at"].clone(),
+            last_attempt > last_close
+        ),
+        (true, serde_json::json!(last_close), true)
+    );
+    Ok(())
+}
+
+/// `known_at` moves to a re-read that a later write of a window day made necessary: 11-10
+/// written again at 23:00 New York on 11-12, after run 1 read it, and read by run 2. Review of
+/// PR #108, 2026-11-29. Mutation: the read that covers the day's newest write left out.
+#[test]
+fn known_at_is_the_read_after_a_window_days_newest_write() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let written: Vec<(&str, String)> = LISTED
+        .iter()
+        .map(|text| {
+            let [year, month, on] = [&text[..4], &text[5..7], &text[8..]];
+            let written = if *text == "2026-11-10" {
+                "11/12/2026 11:00:00 PM".to_owned()
+            } else {
+                format!("{month}/{on}/{year} 10:00:00 PM")
+            };
+            (*text, written)
+        })
+        .collect();
+    let rewritten = Stub::sec().replacing(
+        &listing_url(LISTED[0]),
+        Reply::Status(OK, listing_written(&written)),
+    );
+    run(temp.path(), &rewritten, NEXT_RUN)??;
+    let reread = rows(
+        temp.path(),
+        "SELECT closed_at FROM attempts WHERE kind = 'index' AND target = '2026-11-10'
+          ORDER BY seq DESC LIMIT 1",
+    )?;
+    let read = checked(temp.path(), "2026-11-13T12:00:00Z")?;
+    assert_eq!(
+        (
+            read.report["complete_through"].clone(),
+            read.report["known_at"].clone()
+        ),
+        (
+            serde_json::json!("2026-11-11"),
+            serde_json::json!(reread.first())
+        )
+    );
+    Ok(())
+}
+
+/// `known_at` moves to the first read asked under every form of the rules: run 1 asked the two
+/// annual forms, run 2 asked `20-F` as well, which no row of the fixture names, so no filing
+/// closes after run 1. Review of PR #108, 2026-11-29. Mutation: the first such read left out.
+#[test]
+fn known_at_is_the_first_read_asked_under_every_form() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let mut wider = ask(temp.path());
+    wider.rules.forms.push("20-F".to_owned());
+    run_ask(&wider, &Stub::sec(), NEXT_RUN)??;
+    let asked = Asked {
+        at: "2026-11-13T12:00:00Z".parse()?,
+        store: temp.path().to_path_buf(),
+        rules: wider.rules,
+        holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
+    };
+    let read = check(&asked, NOW.parse::<DateTime<Utc>>()?)?;
+    let last_read = rows(
+        temp.path(),
+        "SELECT max(closed_at) FROM attempts WHERE kind = 'index'",
+    )?;
+    let last_close = rows(
+        temp.path(),
+        "SELECT max(a.closed_at) FROM filings f JOIN attempts a ON a.seq = f.closed_seq",
+    )?;
+    assert_eq!(
+        (
+            read.report["complete_through"].clone(),
+            read.report["known_at"].clone(),
+            last_close.first() < last_read.first()
+        ),
+        (
+            serde_json::json!("2026-11-11"),
+            serde_json::json!(last_read.first()),
+            true
+        )
+    );
+    Ok(())
+}
+
 /// As of an instant before the document closed its filing, the filing and its day are open.
 /// Mutation 2026-11-28, the `closed_at <= --at` bound of `closed_seq` dropped: red here.
 #[test]
