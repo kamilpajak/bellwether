@@ -625,16 +625,26 @@ fn verify_and_both_dry_runs_read_a_v15_store_under_a_held_lease_without_migratin
 
 /// A log at this build's version without its `dictionaries` table is refused by name, not read as
 /// no dictionary, by every command that asks what it records: owner decision 2026-11-29 (section 8
-/// row R6). The log is left at its version and every raw file in place.
+/// row R6). The log is left at its version and every raw file in place. The trained case keeps an
+/// activation row; on `af425bd` plain `compress` exited 0 there and rewrote every raw file.
 #[test]
 fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table() -> TestResult {
     let at_this_version = format!("user_version {}", store::SCHEMA_VERSION);
     let mut seen = Vec::new();
-    for dropped in [
-        "DROP TABLE dictionaries;",
-        "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+    for (trained, dropped) in [
+        (false, "DROP TABLE dictionaries;"),
+        (
+            false,
+            "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+        ),
+        (true, "DROP TABLE dictionaries;"),
     ] {
         let (root, pages) = legacy_store()?;
+        if trained {
+            let Some(0) = train(root.path(), &[])?.status.code() else {
+                return Err("training the store failed".into());
+            };
+        }
         Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(dropped)?;
         for run in [
             newsvault(root.path(), &["blobs", "verify"])?,
@@ -643,6 +653,8 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
                 root.path(),
                 &["blobs", "compress", "--dry-run", "--allow-no-dictionary"],
             )?,
+            newsvault(root.path(), &["blobs", "compress", "--dry-run"])?,
+            newsvault(root.path(), &["blobs", "compress"])?,
             newsvault(root.path(), &["blobs", "compress", "--allow-no-dictionary"])?,
         ] {
             let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
@@ -666,14 +678,9 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
     }
     let refused = (Some(2), true, Value::from("input_schema_mismatch"), true);
     let left = (Some(store::SCHEMA_VERSION), true, Value::Null, true);
-    let each = [
-        refused.clone(),
-        refused.clone(),
-        refused.clone(),
-        refused.clone(),
-        left,
-    ];
-    assert_eq!(seen, [each.clone(), each].concat());
+    let mut each = vec![refused; 6];
+    each.push(left);
+    assert_eq!(seen, [each.clone(), each.clone(), each].concat());
     Ok(())
 }
 
