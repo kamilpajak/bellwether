@@ -1,0 +1,697 @@
+//! `filings show --at` over stores the collector wrote through a stub (architecture.md section
+//! 12.5): a row is shown only when visible at `--at` and written at or below `--through-seq`,
+//! and an empty answer says whether the window was asked.
+
+mod support;
+
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use filingvault::show::{show, Asked, Shown};
+use serde_json::{json, Value};
+use support::*;
+use tempfile::TempDir;
+
+const NOW: &str = "2026-12-01T00:00:00Z";
+/// After every listed day of [`LISTED`] is observable and the run's fetches are made.
+const LATE: &str = "2026-11-20T00:00:00Z";
+const SKYWORKS: &str = "4127";
+const SKYWORKS_FILING: &str = "0000004127-26-000055";
+const SOLESENCE: &str = "883107";
+const SOLESENCE_FIRST: &str = "0001999371-26-025091";
+const SOLESENCE_SECOND: &str = "0001999371-26-025093";
+/// No row of the index names it.
+const ABSENT: &str = "999999";
+/// [`MANIFEST`]'s acceptance, 17:28:01 New York, and its observation for an index day before it.
+const VALID_AT: &str = "2026-11-10T22:28:01.000000Z";
+const OBSERVED_AT: &str = "2026-11-11T22:33:42.000000Z";
+/// The end of 2026-11-05 in New York plus [`LAG_SECONDS`]: the first listed day's rows.
+const FIRST_DAY_OBSERVABLE: &str = "2026-11-07T05:05:40.999999Z";
+
+type Shows = Result<Shown, Box<dyn std::error::Error>>;
+
+fn asked(store: &Path, at: &str) -> Result<Asked, Box<dyn std::error::Error>> {
+    Ok(Asked {
+        at: at.parse()?,
+        store: store.to_path_buf(),
+        rules: rules(10),
+        lag: lag(),
+        lag_version: "the test lag".to_owned(),
+        through_seq: None,
+        ciks: Vec::new(),
+        forms: Vec::new(),
+        limit: filingvault::cli::DEFAULT_LIMIT,
+        fields: None,
+    })
+}
+
+fn now() -> Result<DateTime<Utc>, chrono::ParseError> {
+    NOW.parse()
+}
+
+fn shown(store: &Path, at: &str, ciks: &[&str]) -> Shows {
+    let mut asked = asked(store, at)?;
+    asked.ciks = ciks.iter().map(|cik| (*cik).to_owned()).collect();
+    Ok(show(&asked, now()?)?)
+}
+
+fn record(shown: &Shown, cik: &str) -> Value {
+    shown.report["filers"]["records"]
+        .as_array()
+        .and_then(|records| records.iter().find(|record| record["cik"] == cik))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn high_water(store: &Path) -> Result<i64, Box<dyn std::error::Error>> {
+    Ok(log(store)?.query_row("SELECT max(seq) FROM attempts", [], |row| row.get(0))?)
+}
+
+/// [`manifest_of`] with every `10-K/A` written `10-K`: an original of the same period.
+fn original(accession: &str, cik: &str) -> Vec<u8> {
+    String::from_utf8_lossy(&manifest_of(accession, cik))
+        .replace("10-K/A", "10-K")
+        .into_bytes()
+}
+
+#[test]
+fn a_held_filing_reads_annual_report_with_its_filers_and_primary_document() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let read = shown(temp.path(), LATE, &[SKYWORKS])?;
+    let stored = rows(
+        temp.path(),
+        "SELECT f.accession, f.form, f.period, f.valid_at, f.observed_at, d.file, d.type,
+                a.raw_blob, b.bytes, b.stored_bytes, a.truncated, a.verdict, l.name, l.sic
+           FROM filings f JOIN documents d ON d.accession = f.accession
+           JOIN attempts a ON a.seq = d.seq JOIN blobs b ON b.digest = a.raw_blob
+           JOIN filers l ON l.accession = f.accession
+          WHERE f.accession = '0000004127-26-000055'",
+    )?;
+    let filer = record(&read, SKYWORKS);
+    let latest = &filer["latest"];
+    let document = &latest["documents"][0];
+    let shown_row = [
+        &latest["accession"],
+        &latest["form"],
+        &latest["period"],
+        &latest["valid_at"],
+        &latest["observed_at"],
+        &document["file"],
+        &document["type"],
+        &document["raw_blob"],
+        &document["bytes"],
+        &document["stored_bytes"],
+        &json!(u8::from(document["truncated"] == true)),
+        &document["verdict"],
+        &filer["name"]["value"],
+        &filer["sic"]["value"],
+    ]
+    .map(|field| {
+        field
+            .as_str()
+            .map_or_else(|| field.to_string(), str::to_owned)
+    })
+    .join("|");
+    assert_eq!(
+        (
+            filer["state"].clone(),
+            vec![shown_row],
+            latest["period"].clone(),
+            latest["valid_at"].clone(),
+            latest["observed_at"].clone(),
+            filer["name"]["as_of"].clone(),
+            filer["sic"]["as_of"].clone(),
+            read.exit,
+        ),
+        (
+            json!("annual_report"),
+            stored,
+            json!("2025-12-31"),
+            json!(VALID_AT),
+            json!(OBSERVED_AT),
+            json!("filing"),
+            json!("fetch"),
+            0
+        )
+    );
+    Ok(())
+}
+
+/// Row FV4. A 404 closes the filing and completes its day, and the filer is still listed, not
+/// "none". Mutation: the state computed from `filings` only.
+#[test]
+fn a_listed_filing_whose_manifest_was_404_is_listed_not_held_and_not_none_in_window() -> TestResult
+{
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(
+        &manifest_url(SKYWORKS, SKYWORKS_FILING),
+        Reply::Status(404, b"Not Found".to_vec()),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let read = shown(temp.path(), LATE, &[SKYWORKS])?;
+    let filer = record(&read, SKYWORKS);
+    assert_eq!(
+        (
+            filer["state"].clone(),
+            filer["listed"]["accession"].clone(),
+            filer["listed"]["last_attempt"]["kind"].clone(),
+            filer["listed"]["last_attempt"]["verdict"].clone(),
+            filer["latest"].clone(),
+            read.report["window"].clone(),
+            read.exit,
+        ),
+        (
+            json!("listed_not_held"),
+            json!(SKYWORKS_FILING),
+            json!("manifest"),
+            json!("permanent_failure"),
+            Value::Null,
+            json!({"complete_from": "2026-11-05", "complete_through": "2026-11-11"}),
+            8
+        )
+    );
+    Ok(())
+}
+
+/// Row FV4. "None" is claimed only inside a window we fully asked. Mutation: every absent filer
+/// reported `none_in_window`.
+#[test]
+fn a_filer_with_no_listing_reads_none_in_window_only_inside_complete_from() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let inside = shown(temp.path(), LATE, &[ABSENT])?;
+    let before = shown(temp.path(), "2026-11-07T00:00:00Z", &[ABSENT])?;
+    assert_eq!(
+        (
+            record(&inside, ABSENT)["state"].clone(),
+            inside.report["window"].clone(),
+            inside.exit,
+            record(&before, ABSENT)["state"].clone(),
+            before.report["window"].clone(),
+            before.exit,
+        ),
+        (
+            json!("none_in_window"),
+            json!({"complete_from": "2026-11-05", "complete_through": "2026-11-11"}),
+            1,
+            json!("window_incomplete"),
+            json!({"complete_from": null, "complete_through": null}),
+            8
+        )
+    );
+    Ok(())
+}
+
+/// Row FV4. 11-11's rows are observable from 2026-11-13T05:05:41Z, so at 11-12 06:00 the window
+/// ends at 11-10. Mutation: the observable-day clip replaced by `ledger check`'s UTC-date rule.
+#[test]
+fn a_day_not_yet_observable_at_at_is_outside_the_window() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let read = shown(temp.path(), "2026-11-12T06:00:00Z", &[ABSENT])?;
+    assert_eq!(
+        read.report["window"].clone(),
+        json!({"complete_from": "2026-11-05", "complete_through": "2026-11-10"})
+    );
+    Ok(())
+}
+
+/// Row FV4. An open filing on the newest observable day breaks the window. Mutation: the window
+/// computed from the index attempts alone.
+#[test]
+fn a_window_day_left_open_reads_window_incomplete() -> TestResult {
+    let temp = TempDir::new()?;
+    let open = "0000004127-11-000055";
+    let stub = distinct_filings().replacing(&document_url(SKYWORKS, open), Reply::Transport);
+    run(temp.path(), &stub, RUN)??;
+    let read = shown(temp.path(), LATE, &[ABSENT])?;
+    assert_eq!(
+        (
+            record(&read, ABSENT)["state"].clone(),
+            read.report["window"]["complete_through"].clone(),
+            read.exit
+        ),
+        (json!("window_incomplete"), Value::Null, 8)
+    );
+    Ok(())
+}
+
+/// Mutation: the filing shown by its valid time alone.
+#[test]
+fn a_filing_is_hidden_until_its_observation_and_shown_at_it() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let before = shown(temp.path(), "2026-11-11T22:33:41.999999Z", &[SKYWORKS])?;
+    let at = shown(temp.path(), OBSERVED_AT, &[SKYWORKS])?;
+    let read = |shown: &Shown| {
+        let filer = record(shown, SKYWORKS);
+        (filer["state"].clone(), filer["latest"]["accession"].clone())
+    };
+    assert_eq!(
+        (read(&before), read(&at)),
+        (
+            (json!("listed_not_held"), Value::Null),
+            (json!("annual_report"), json!(SKYWORKS_FILING))
+        )
+    );
+    Ok(())
+}
+
+/// A filing whose manifest states no acceptance carries its day and zone, never an instant, and
+/// no `modified_after_acceptance_seconds`. Mutation: the day rendered as its midnight `valid_at`.
+#[test]
+fn a_filing_dated_by_its_day_shows_the_day_and_no_instant() -> TestResult {
+    let temp = TempDir::new()?;
+    let page = String::from_utf8_lossy(&manifest_of(SKYWORKS_FILING, SKYWORKS))
+        .replace("<ACCEPTANCE-DATETIME>20261110172801\n", "");
+    let stub = Stub::sec()
+        .replacing(
+            &manifest_url(SKYWORKS, SKYWORKS_FILING),
+            Reply::Status(OK, page.into_bytes()),
+        )
+        .replacing(
+            &document_url(SKYWORKS, SKYWORKS_FILING),
+            Reply::Dated(OK, DOCUMENT.to_vec(), "Wed, 11 Nov 2026 03:01:42 GMT"),
+        );
+    run(temp.path(), &stub, RUN)??;
+    let latest = record(&shown(temp.path(), LATE, &[SKYWORKS])?, SKYWORKS)["latest"].clone();
+    assert_eq!(
+        (
+            latest.get("valid_at").cloned(),
+            latest["valid_day"].clone(),
+            latest["valid_tz"].clone(),
+            latest["documents"][0]["last_modified"].clone(),
+            latest["documents"][0]["modified_after_acceptance_seconds"].clone(),
+        ),
+        (
+            None,
+            json!("2026-11-10"),
+            json!("America/New_York"),
+            json!("Wed, 11 Nov 2026 03:01:42 GMT"),
+            Value::Null
+        )
+    );
+    Ok(())
+}
+
+/// A listing no manifest dated is visible from the end of its index day in New York plus the
+/// lag. Mutation: the listing dated by its day's start.
+#[test]
+fn a_listing_with_no_manifest_is_visible_from_its_index_days_end_plus_the_lag() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(&manifest_url(SKYWORKS, SKYWORKS_FILING), Reply::Transport);
+    run(temp.path(), &stub, RUN)??;
+    let before = shown(temp.path(), "2026-11-07T05:05:40.999998Z", &[SKYWORKS])?;
+    let at = shown(temp.path(), FIRST_DAY_OBSERVABLE, &[SKYWORKS])?;
+    let read = |shown: &Shown| {
+        let filer = record(shown, SKYWORKS);
+        (filer["state"].clone(), filer["listed"]["index_day"].clone())
+    };
+    assert_eq!(
+        (read(&before), read(&at)),
+        (
+            (json!("window_incomplete"), Value::Null),
+            (json!("listed_not_held"), json!("2026-11-05"))
+        )
+    );
+    Ok(())
+}
+
+/// Row FV5: the same `--at` and `--through-seq` give the same bytes after a run that adds a
+/// listed day, a filing and a held document, but for `seq_high_water`, which names the store
+/// as read. Mutations, each red here: the bound not applied to
+/// `listings`, to `filings.manifest_seq`, or to `documents.seq`.
+#[test]
+fn the_same_at_and_through_seq_give_the_same_register_after_a_later_commit() -> TestResult {
+    let temp = TempDir::new()?;
+    let first = listing_of(&LISTED)
+        .documents_failing()
+        .replacing(&manifest_url(SKYWORKS, SKYWORKS_FILING), Reply::Transport);
+    run(temp.path(), &first, RUN)??;
+    let bound = high_water(temp.path())?;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.through_seq = Some(bound);
+    let before = show(&asked, now()?)?;
+    let later: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
+    run(temp.path(), &listing_of(&later), NEXT_RUN)??;
+    let after = show(&asked, now()?)?;
+    let register = |report: &Value| -> Result<Vec<u8>, serde_json::Error> {
+        let mut report = report.clone();
+        report["seq_high_water"] = Value::Null;
+        serde_json::to_vec(&report)
+    };
+    let unbound = shown(temp.path(), LATE, &[])?;
+    assert_eq!(
+        (
+            register(&after.report)? == register(&before.report)?,
+            before.exit,
+            unbound.exit,
+        ),
+        (true, 8, 0)
+    );
+    Ok(())
+}
+
+/// Row FV5. A bound above the high water could change when an attempt below it closes.
+/// Mutation: the high-water check dropped.
+#[test]
+fn a_through_seq_above_the_high_water_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let top = high_water(temp.path())?;
+    let read = |seq: i64| -> Result<Option<String>, Box<dyn std::error::Error>> {
+        let mut asked = asked(temp.path(), LATE)?;
+        asked.through_seq = Some(seq);
+        Ok(show(&asked, now()?)
+            .err()
+            .map(|why| why.code().name().to_owned()))
+    };
+    assert_eq!(
+        (read(top)?, read(top + 1)?, read(0)?),
+        (
+            None,
+            Some("invalid_argument".to_owned()),
+            Some("invalid_argument".to_owned())
+        )
+    );
+    Ok(())
+}
+
+/// `sic` is what SEC's page said when we fetched it, so a read before the fetch withholds it;
+/// the name is the filing's. Mutation: the fetch fields shown whatever `received_at` is.
+#[test]
+fn a_backfilled_filing_read_before_its_fetch_withholds_its_fetch_fields() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let early = record(
+        &shown(temp.path(), "2026-11-12T00:00:00Z", &[SKYWORKS])?,
+        SKYWORKS,
+    );
+    let late = record(&shown(temp.path(), LATE, &[SKYWORKS])?, SKYWORKS);
+    assert_eq!(
+        (
+            early["state"].clone(),
+            early["name"]["value"].clone(),
+            early["sic"]["value"].clone(),
+            early["sic"]["withheld"].clone(),
+            early["former_names"]["value"].clone(),
+            late["sic"]["value"].clone(),
+            late["sic"]["withheld"].clone(),
+        ),
+        (
+            json!("annual_report"),
+            json!("Fastly, Inc."),
+            Value::Null,
+            json!(true),
+            Value::Null,
+            json!("7372"),
+            json!(false)
+        )
+    );
+    Ok(())
+}
+
+/// "Asked and failed" and "never asked" stay apart. Mutation: `last_attempt` read without the
+/// seq bound.
+#[test]
+fn an_unheld_document_states_its_last_attempt_or_none() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(&document_url(SKYWORKS, SKYWORKS_FILING), Reply::Transport);
+    run(temp.path(), &stub, RUN)??;
+    let indexes: i64 = log(temp.path())?.query_row(
+        "SELECT max(seq) FROM attempts WHERE kind = 'index'",
+        [],
+        |row| row.get(0),
+    )?;
+    let failed = record(&shown(temp.path(), LATE, &[SKYWORKS])?, SKYWORKS);
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.ciks = vec![SKYWORKS.to_owned()];
+    asked.through_seq = Some(indexes);
+    let unasked = record(&show(&asked, now()?)?, SKYWORKS);
+    assert_eq!(
+        (
+            failed["state"].clone(),
+            failed["listed"]["last_attempt"]["kind"].clone(),
+            failed["listed"]["last_attempt"]["outcome"].clone(),
+            unasked["state"].clone(),
+            unasked["listed"]["last_attempt"].clone(),
+        ),
+        (
+            json!("listed_not_held"),
+            json!("document"),
+            json!("failed"),
+            json!("listed_not_held"),
+            Value::Null
+        )
+    );
+    Ok(())
+}
+
+/// Two 10-K/A of one filer: the same period and acceptance, so the greater accession; then the
+/// first given a later period. Mutation: `latest` by accession alone.
+#[test]
+fn latest_is_the_greatest_period_then_publication_then_accession() -> TestResult {
+    let (tie, later_period) = (TempDir::new()?, TempDir::new()?);
+    run(tie.path(), &Stub::sec(), RUN)??;
+    let page = String::from_utf8_lossy(&manifest_of(SOLESENCE_FIRST, SOLESENCE))
+        .replace("<PERIOD>20251231", "<PERIOD>20260630");
+    let stub = Stub::sec().replacing(
+        &manifest_url(SOLESENCE, SOLESENCE_FIRST),
+        Reply::Status(OK, page.into_bytes()),
+    );
+    run(later_period.path(), &stub, RUN)??;
+    let latest = |store: &Path| -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(record(&shown(store, LATE, &[SOLESENCE])?, SOLESENCE)["latest"]["accession"].clone())
+    };
+    assert_eq!(
+        (latest(tie.path())?, latest(later_period.path())?),
+        (json!(SOLESENCE_SECOND), json!(SOLESENCE_FIRST))
+    );
+    Ok(())
+}
+
+/// `amends` is the one visible original of the same CIK, form family and period; with none the
+/// count says 0 and the answer is not "ambiguous". Mutation: the period left out of the match.
+#[test]
+fn an_amendment_names_its_one_visible_original_and_none_reads_zero_candidates() -> TestResult {
+    let (none, one) = (TempDir::new()?, TempDir::new()?);
+    run(none.path(), &Stub::sec(), RUN)??;
+    let stub = Stub::sec().replacing(
+        &manifest_url(SOLESENCE, SOLESENCE_FIRST),
+        Reply::Status(OK, original(SOLESENCE_FIRST, SOLESENCE)),
+    );
+    run(one.path(), &stub, RUN)??;
+    let amends = |store: &Path| -> Result<Value, Box<dyn std::error::Error>> {
+        let latest = record(&shown(store, LATE, &[SOLESENCE])?, SOLESENCE)["latest"].clone();
+        Ok(json!([
+            latest["accession"],
+            latest["amends"],
+            latest["amends_ambiguous"],
+            latest["amends_candidates"]
+        ]))
+    };
+    let period_moved = TempDir::new()?;
+    let page = String::from_utf8_lossy(&original(SOLESENCE_FIRST, SOLESENCE))
+        .replace("<PERIOD>20251231", "<PERIOD>20241231");
+    let stub = Stub::sec().replacing(
+        &manifest_url(SOLESENCE, SOLESENCE_FIRST),
+        Reply::Status(OK, page.into_bytes()),
+    );
+    run(period_moved.path(), &stub, RUN)??;
+    assert_eq!(
+        (
+            amends(none.path())?,
+            amends(one.path())?,
+            amends(period_moved.path())?
+        ),
+        (
+            json!([SOLESENCE_SECOND, null, false, 0]),
+            json!([SOLESENCE_SECOND, SOLESENCE_FIRST, false, 1]),
+            json!([SOLESENCE_SECOND, null, false, 0])
+        )
+    );
+    Ok(())
+}
+
+/// 2026-11-11T03:01:42Z less 2026-11-10T22:28:01Z is 16,421 s; a document with no header reads
+/// null. Mutation: the acceptance taken from `observed_at`.
+#[test]
+fn modified_after_acceptance_is_the_documents_last_modified_less_the_acceptance() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(
+        &document_url(SKYWORKS, SKYWORKS_FILING),
+        Reply::Dated(OK, DOCUMENT.to_vec(), "Wed, 11 Nov 2026 03:01:42 GMT"),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let read = shown(temp.path(), LATE, &[SKYWORKS, SOLESENCE])?;
+    let document = |cik: &str| record(&read, cik)["latest"]["documents"][0].clone();
+    assert_eq!(
+        (
+            document(SKYWORKS)["modified_after_acceptance_seconds"].clone(),
+            document(SOLESENCE)["last_modified"].clone(),
+            document(SOLESENCE)["modified_after_acceptance_seconds"].clone(),
+        ),
+        (json!(16_421), Value::Null, Value::Null)
+    );
+    Ok(())
+}
+
+/// The window is complete only for the rules' forms, so "none" for another form would claim a
+/// look never taken. Row FV4. Mutation: the subset check dropped.
+#[test]
+fn a_form_outside_the_rules_list_is_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.forms = vec!["8-K".to_owned()];
+    let argv: Vec<String> = ["filingvault", "filings", "show", "--form", "8-K"]
+        .map(str::to_owned)
+        .to_vec();
+    let object = show(&asked, now()?).err().map(|why| why.object(&argv));
+    assert_eq!(
+        object.map(|object| (object["code"].clone(), object["suggestions"].clone())),
+        Some((
+            json!("invalid_argument"),
+            json!([["filingvault", "filings", "show", "--form", "10-K"]])
+        ))
+    );
+    Ok(())
+}
+
+/// Mutation: `--limit` applied before the count.
+#[test]
+fn limit_and_fields_cut_the_records_and_keep_cik_and_state() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.limit = 1;
+    asked.fields = Some(vec!["name".to_owned()]);
+    let read = show(&asked, now()?)?;
+    let records = read.report["filers"]["records"].clone();
+    let mut keys: Vec<String> = records[0]
+        .as_object()
+        .map(|record| record.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    assert_eq!(
+        (
+            records.as_array().map(Vec::len),
+            read.report["filers"]["count"].clone(),
+            keys,
+            records[0]["cik"].clone(),
+        ),
+        (
+            Some(1),
+            json!(9),
+            vec!["cik".to_owned(), "name".to_owned(), "state".to_owned()],
+            json!(SKYWORKS)
+        )
+    );
+    Ok(())
+}
+
+/// Mutations, each red here: exit 0 for a store with no `annual_report`; exit 1 for a record
+/// `listed_not_held`.
+#[test]
+fn exit_is_0_with_one_annual_report_1_when_every_filer_is_none_in_window_and_8_otherwise(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = Stub::sec().replacing(
+        &manifest_url(SKYWORKS, SKYWORKS_FILING),
+        Reply::Status(404, b"Not Found".to_vec()),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let exit = |ciks: &[&str]| -> Result<u8, Box<dyn std::error::Error>> {
+        Ok(shown(temp.path(), LATE, ciks)?.exit)
+    };
+    assert_eq!(
+        (
+            exit(&[SKYWORKS, SOLESENCE])?,
+            exit(&[ABSENT, "1"])?,
+            exit(&[SKYWORKS, ABSENT])?,
+        ),
+        (0, 1, 8)
+    );
+    Ok(())
+}
+
+/// R6: with no `--cik` and nothing visible, `[]` is "none in a window we asked" (1) or "the
+/// window was not asked" (8). Mutation: exit 1 for every empty answer.
+#[test]
+fn a_store_with_nothing_visible_says_whether_the_window_was_asked() -> TestResult {
+    let temp = TempDir::new()?;
+    let day = "2026-11-10";
+    let body = String::from_utf8_lossy(&index_of(day)).to_string();
+    let only_others: String = body
+        .lines()
+        .filter(|line| !line.starts_with("10-K"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let stub =
+        listing_of(&[day]).replacing(&index_url(day), Reply::Status(OK, only_others.into_bytes()));
+    run(temp.path(), &stub, RUN)??;
+    let asked_window = shown(temp.path(), LATE, &[])?;
+    let not_yet = shown(temp.path(), "2026-11-11T00:00:00Z", &[])?;
+    assert_eq!(
+        (
+            asked_window.report["filers"]["records"].clone(),
+            asked_window.report["window"]["complete_from"].clone(),
+            asked_window.exit,
+            not_yet.report["filers"]["records"].clone(),
+            not_yet.report["window"]["complete_from"].clone(),
+            not_yet.exit,
+        ),
+        (json!([]), json!(day), 1, json!([]), Value::Null, 8)
+    );
+    Ok(())
+}
+
+/// A row SEC added to 11-12 after we first read it is not visible before the attempt that first
+/// listed it. Mutation: the `listed_later` floor dropped.
+#[test]
+fn a_listed_later_row_is_not_visible_before_the_attempt_that_listed_it() -> TestResult {
+    let temp = TempDir::new()?;
+    let first: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
+    run(temp.path(), &listing_of(&first), NEXT_RUN)??;
+    let later = [
+        &first[..],
+        &["2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"],
+    ]
+    .concat();
+    let mut written: Vec<(&str, String)> = later
+        .iter()
+        .map(|text| {
+            (
+                *text,
+                format!("{}/{}/2026 10:00:00 PM", &text[5..7], &text[8..]),
+            )
+        })
+        .collect();
+    written[5].1 = "11/18/2026 09:00:00 PM".to_owned();
+    let added = "10-K             LATE ADDED CORP                                               \
+                 1112223     20261112    edgar/data/1112223/0001112223-26-000001.txt\n";
+    let rewritten = [index_of("2026-11-12"), added.as_bytes().to_vec()].concat();
+    let stub = listing_of(&later)
+        .replacing(
+            &listing_url(LISTED[0]),
+            Reply::Status(OK, listing_written(&written)),
+        )
+        .replacing(&index_url("2026-11-12"), Reply::Status(OK, rewritten))
+        .replacing(
+            &manifest_url("1112223", "0001112223-26-000001"),
+            Reply::Transport,
+        );
+    run(temp.path(), &stub, "2026-11-19T06:10:00Z")??;
+    let state = |at: &str| -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(record(&shown(temp.path(), at, &["1112223"])?, "1112223")["state"].clone())
+    };
+    assert_eq!(
+        (
+            state("2026-11-18T00:00:00Z")? == "listed_not_held",
+            state("2026-11-19T12:00:00Z")?
+        ),
+        (false, json!("listed_not_held"))
+    );
+    Ok(())
+}

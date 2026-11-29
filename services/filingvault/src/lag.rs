@@ -14,6 +14,11 @@ use crate::error::FilingsError;
 /// An absent file is `input_absent`; a file `LagPolicy` refuses, one naming no lag for this
 /// source's archive reads, or a negative lag, is `input_unparseable`. Never a lag of 0.
 pub fn read(path: &Path) -> Result<MeasuredLag, FilingsError> {
+    read_versioned(path).map(|(lag, _)| lag)
+}
+
+/// [`read`] and the sha256 of the file's bytes, which `filings show` prints.
+pub fn read_versioned(path: &Path) -> Result<(MeasuredLag, String), FilingsError> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
@@ -33,5 +38,5 @@ pub fn read(path: &Path) -> Result<MeasuredLag, FilingsError> {
     if lag.seconds < 0 {
         return Err(refused(format!("a negative lag of {} s", lag.seconds)));
     }
-    Ok(lag)
+    Ok((lag, canon::FileDigest::of(&bytes).hex().to_owned()))
 }
