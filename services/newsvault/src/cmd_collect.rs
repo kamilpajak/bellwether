@@ -1657,7 +1657,8 @@ fn planned(
         )
         .map_err(CollectRunError::of_plan)?;
     refuse_an_unverified_robots(ask, opened)?;
-    // The run's store check, read-only, in the run's order (owner decision 2026-11-29).
+    // The run's store check, read-only, after robots as in the run (owner decision 2026-11-29);
+    // the inputs and the plan above come after both in the run (architecture.md §3.1).
     crate::store::refuse_an_unreadable_version(&ask.store)?;
     let driven = Driven {
         collected: Collected::of_plan(&plan, &provider.source()),
