@@ -146,6 +146,7 @@ impl PackError {
             Self::InputAbsent { .. } => "input_absent",
             Self::OutputExists(_) => "invalid_argument",
             Self::Unreadable { .. } => "input_unparseable",
+            Self::Store(StoreError::ShapeDiffers { .. }) => "input_schema_mismatch",
             Self::Store(_) | Self::Sqlite(_) | Self::Io(_) => "io_failed",
         }
     }
@@ -240,7 +241,8 @@ fn manifests_in(dir: &Path) -> Result<BTreeMap<String, Option<String>>, PackErro
     Ok(found)
 }
 
-/// `dictionary <digest>` then `blob <digest>` lines, each kind in digest order.
+/// `dictionary <digest>` then `blob <digest>` lines, each kind in digest order; no dictionary
+/// line from a log below user_version 16 (`store::holds_dictionary_tables`).
 fn named_by(log: &Path) -> Result<Vec<String>, PackError> {
     if !log.is_file() {
         return Err(PackError::InputAbsent {
@@ -250,7 +252,9 @@ fn named_by(log: &Path) -> Result<Vec<String>, PackError> {
     }
     let db = vault_core::sqlite::read_only(log)?;
     let mut lines = Vec::new();
-    for (kind, table) in [(DICTIONARY, "dictionaries"), (BLOB, "blobs")] {
+    let kinds = [(DICTIONARY, "dictionaries"), (BLOB, "blobs")];
+    let skipped = usize::from(!store::holds_dictionary_tables(&db)?);
+    for (kind, table) in kinds.into_iter().skip(skipped) {
         let mut rows = db.prepare(&format!("SELECT digest FROM {table} ORDER BY digest"))?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {

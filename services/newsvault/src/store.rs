@@ -1048,14 +1048,37 @@ pub struct DictionaryRow {
 /// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29). Below
 /// it, [`refuse_another_shape`] compares the whole shape.
 fn refuse_a_current_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    refuse_a_log_without_its_dictionary_tables(db, MIGRATIONS.len())
+}
+
+fn refuse_a_log_without_its_dictionary_tables(
+    db: &Connection,
+    found: usize,
+) -> Result<(), StoreError> {
     if holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")? {
         return Ok(());
     }
-    let found = MIGRATIONS.len();
     Err(StoreError::ShapeDiffers {
         found,
         columns: columns_that_differ(db, found)?,
     })
+}
+
+/// The first `PRAGMA user_version` holding `dictionaries` and `dictionary_activations`:
+/// `MIGRATIONS[15]`.
+const DICTIONARY_VERSION: i32 = 16;
+
+/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16, where
+/// neither table can exist; from 16 on both tables, else `ShapeDiffers` (owner decision
+/// 2026-11-29). `blobs pack` asks it of any log, with no other version check.
+pub fn holds_dictionary_tables(db: &Connection) -> Result<bool, StoreError> {
+    let found = user_version(db)?;
+    if found < DICTIONARY_VERSION {
+        return Ok(false);
+    }
+    let found = usize::try_from(found).map_or(MIGRATIONS.len(), |at| at.min(MIGRATIONS.len()));
+    refuse_a_log_without_its_dictionary_tables(db, found)?;
+    Ok(true)
 }
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
