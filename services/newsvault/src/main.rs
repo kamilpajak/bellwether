@@ -491,6 +491,7 @@ impl Command {
 }
 
 /// The store refusal a run of `collect`, `robots refresh`, `roster fetch` or `publish` ended with.
+/// Every refusal comes from opening the store; `publish` opens it with `?` (a bare `StoreError`).
 fn store_refusal(failure: &anyhow::Error) -> Option<&StoreError> {
     let store = if let Some(store) = failure.downcast_ref::<StoreError>() {
         store
@@ -498,11 +499,7 @@ fn store_refusal(failure: &anyhow::Error) -> Option<&StoreError> {
         store
     } else if let Some(RobotsError::Store(store)) = failure.downcast_ref::<RobotsError>() {
         store
-    } else if let Some(RosterError::Store(store) | RosterError::Robots(RobotsError::Store(store))) =
-        failure.downcast_ref::<RosterError>()
-    {
-        store
-    } else if let Some(PublishError::Store(store)) = failure.downcast_ref::<PublishError>() {
+    } else if let Some(RosterError::Store(store)) = failure.downcast_ref::<RosterError>() {
         store
     } else {
         return None;
