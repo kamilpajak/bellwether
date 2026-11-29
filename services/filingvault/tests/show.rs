@@ -1073,6 +1073,26 @@ fn known_at_names_the_last_close_the_window_rests_on_even_after_at() -> TestResu
     Ok(())
 }
 
+/// Row FV5: `known_at` is read under `--through-seq`, as the window is, so a later run's
+/// listing read does not move it. Mutation: the bound dropped from the listing reads.
+#[test]
+fn known_at_is_read_under_the_through_seq_bound() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &Stub::sec(), RUN)??;
+    let bound = high_water(temp.path())?;
+    let first = rows(temp.path(), "SELECT max(closed_at) FROM attempts")?;
+    let later: Vec<&str> = LISTED.iter().copied().chain(["2026-11-12"]).collect();
+    run(temp.path(), &listing_of(&later), NEXT_RUN)??;
+    let mut asked = asked(temp.path(), LATE)?;
+    asked.through_seq = Some(bound);
+    let read = show(&asked, now()?)?;
+    assert_eq!(
+        read.report["window"]["known_at"].clone(),
+        json!(first.first())
+    );
+    Ok(())
+}
+
 /// The lag dates every listing no manifest dated, so a read under another lag than the one the
 /// rows were written under answers for a store nobody wrote. Mutations, each red here: the
 /// refusal dropped; the run row written with a lag of 0 s.
