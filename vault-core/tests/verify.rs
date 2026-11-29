@@ -31,18 +31,18 @@ impl BlobRows for Rows {
     }
 }
 
-/// Rows that cannot be read: a length asked for is an error, and the digests are none.
+/// Rows that cannot be read, whichever question is asked; each answer names its question.
 struct Unreadable;
 
 impl BlobRows for Unreadable {
     type Error = BlobError;
 
     fn recorded_length(&self, _hex: &str) -> Result<Option<i64>, BlobError> {
-        Err(std::io::Error::other("the rows cannot be read").into())
+        Err(std::io::Error::other("the lengths cannot be read").into())
     }
 
     fn each_digest(&self, _visit: &mut dyn FnMut(&str)) -> Result<(), BlobError> {
-        Ok(())
+        Err(std::io::Error::other("the digests cannot be read").into())
     }
 }
 
@@ -89,13 +89,25 @@ fn a_plain_store_with_rows_of_its_own_verifies_every_blob_and_every_row() -> Tes
     Ok(())
 }
 
+/// The store with no blob asks no length, so its walk reaches `each_digest` first.
 #[test]
-fn a_failing_row_reader_stops_the_walk_with_its_error() -> TestResult {
+fn a_failing_row_reader_stops_the_walk_with_its_error_whichever_question_it_asks() -> TestResult {
     let (root, blobs, _, _) = plain_store()?;
-    let walked = verify::verify(&blobs, Some(&Unreadable), root.path(), 20);
-    assert!(
-        matches!(&walked, Err(BlobError::Io(why)) if why.to_string() == "the rows cannot be read"),
-        "{walked:?}"
+    let empty = TempDir::new()?;
+    let none = BlobStore::new(empty.path().join("blobs"), WritePolicy::PlainZstd);
+    let error = |walked: Result<Verified, BlobError>| match walked {
+        Err(BlobError::Io(why)) => why.to_string(),
+        other => format!("{other:?}"),
+    };
+    assert_eq!(
+        (
+            error(verify::verify(&blobs, Some(&Unreadable), root.path(), 20)),
+            error(verify::verify(&none, Some(&Unreadable), empty.path(), 20)),
+        ),
+        (
+            "the lengths cannot be read".to_owned(),
+            "the digests cannot be read".to_owned(),
+        )
     );
     Ok(())
 }
