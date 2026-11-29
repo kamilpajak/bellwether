@@ -2542,10 +2542,15 @@ fn each_writer_refusing_its_store_writes_the_error_object_under_json() -> TestRe
             refusals.push((
                 answered.code,
                 answered.stdout.is_empty(),
+                error["schema"].clone(),
+                error["message"]
+                    .as_str()
+                    .is_some_and(|said| !said.is_empty()),
                 error["code"].clone(),
                 error["retryable"].clone(),
                 error["suggestions"].clone(),
                 error["details"]["user_version"].clone(),
+                error["details"]["expected"].clone(),
                 error["details"]["columns"]
                     .as_array()
                     .is_some_and(|columns| {
@@ -2554,18 +2559,21 @@ fn each_writer_refusing_its_store_writes_the_error_object_under_json() -> TestRe
             ));
         }
     }
-    let refused = |version: i32, names_the_table: bool| {
+    let current = newsvault::store::SCHEMA_VERSION;
+    let refused = |version: i32, expected: Value, names_the_table: bool| {
         (
             EXIT_USAGE,
+            true,
+            json!("newsvault.error/1"),
             true,
             json!("input_schema_mismatch"),
             json!(false),
             json!([]),
             json!(version),
+            expected,
             names_the_table,
         )
     };
-    let current = newsvault::store::SCHEMA_VERSION;
     let schema: Value = serde_json::from_slice(&binary(&["schema", "--format", "json"])?.stdout)?;
     let listed = json!({"code": "input_schema_mismatch", "exit": EXIT_USAGE, "retryable": false});
     assert_eq!(
@@ -2578,8 +2586,8 @@ fn each_writer_refusing_its_store_writes_the_error_object_under_json() -> TestRe
         (
             true,
             [
-                vec![refused(A_NEWER_USER_VERSION, false); 4],
-                vec![refused(current, true); 4]
+                vec![refused(A_NEWER_USER_VERSION, json!(current), false); 4],
+                vec![refused(current, Value::Null, true); 4]
             ]
             .concat()
         )
@@ -2636,6 +2644,77 @@ fn a_publish_kept_out_by_the_lease_writes_a_retryable_object_under_json_only() -
         (EXIT_LEASE_HELD, true),
         "{said}"
     );
+    Ok(())
+}
+
+/// Without `--format json` each of the four keeps the `error:` line for the same refusal.
+#[test]
+fn each_writer_refusing_its_store_keeps_the_error_line_without_json() -> TestResult {
+    let newer = TempDir::new()?;
+    Connection::open(newer.path().join(COMMIT_LOG))?.pragma_update(
+        None,
+        "user_version",
+        A_NEWER_USER_VERSION,
+    )?;
+    let store = path(newer.path());
+    let (hosts, rules) = (path(&open_web_hosts()), path(&open_web_rules()));
+    let mut collect = collect_args(newer.path(), A_LISTED_SESSION, &[]);
+    collect.truncate(collect.len() - 1);
+    collect.push("human".to_owned());
+    let human = ["--store", &store, "--format", "human"];
+    let commands = [
+        collect,
+        [
+            &[
+                "robots", "refresh", "--source", OPEN_WEB, "--hosts", &hosts, "--rules", &rules,
+            ][..],
+            &human,
+            &["--dry-run"],
+        ]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        [&["roster", "fetch", "--dry-run"][..], &human]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        [&["publish", "--at", AT][..], &human]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    ];
+    let mut said = Vec::new();
+    for args in commands {
+        let answered = offline(&args.iter().map(String::as_str).collect::<Vec<&str>>())?;
+        said.push((
+            answered.code,
+            String::from_utf8_lossy(&answered.stderr).starts_with("error: the commit log is at"),
+        ));
+    }
+    assert_eq!(said, vec![(EXIT_USAGE, true); 4]);
+    Ok(())
+}
+
+/// A store failure with no refusal code (here a commit log that is a directory) stays the
+/// `error:` line under `--format json`.
+#[test]
+fn a_store_failure_with_no_refusal_code_keeps_the_error_line_under_json() -> TestResult {
+    let root = TempDir::new()?;
+    std::fs::create_dir(root.path().join(COMMIT_LOG))?;
+    let answered = offline(&[
+        "publish",
+        "--at",
+        AT,
+        "--store",
+        &path(root.path()),
+        "--format",
+        "json",
+    ])?;
+    let said = String::from_utf8_lossy(&answered.stderr).into_owned();
+    assert!(said.starts_with("error: "), "{said}");
     Ok(())
 }
 
