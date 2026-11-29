@@ -2496,6 +2496,91 @@ fn a_run_against_a_current_log_without_a_dictionary_table_leaves_the_store_uncha
     Ok(())
 }
 
+/// A store at a newer version, a v0 store of another shape, a log at this build's version without
+/// one dictionary table.
+const DEFECTIVE_STORES: [&str; 4] = [
+    "newer",
+    "CREATE TABLE attempts (attempt_id TEXT PRIMARY KEY, run_id TEXT NOT NULL);",
+    "DROP TABLE dictionaries;",
+    "DROP TABLE dictionary_activations;",
+];
+
+fn a_defective_store(defect: &str) -> Result<TempDir, Box<dyn Error>> {
+    let root = TempDir::new()?;
+    if defect == DEFECTIVE_STORES[0] {
+        Connection::open(root.path().join(COMMIT_LOG))?.pragma_update(
+            None,
+            "user_version",
+            A_NEWER_USER_VERSION,
+        )?;
+    } else if defect.starts_with("CREATE") {
+        Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(defect)?;
+    } else {
+        drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+        std::fs::remove_file(root.path().join("LOCK"))?;
+        Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(defect)?;
+    }
+    Ok(root)
+}
+
+/// Owner decision 2026-11-29: a dry run refuses each store the run refuses, with the run's error,
+/// sending nothing and leaving the store as found (section 8 row R6).
+#[test]
+fn a_dry_run_refuses_every_store_the_run_refuses_with_the_same_error() -> TestResult {
+    let mut found = Vec::new();
+    for defect in DEFECTIVE_STORES {
+        let root = a_defective_store(defect)?;
+        let before = tree_digests(root.path());
+        let exchange = Payloads::a_good_day()?;
+        let mut said = Vec::new();
+        for dry_run in [true, false] {
+            let ask = Ask {
+                dry_run,
+                ..ask(root.path(), A_LISTED_SESSION)
+            };
+            let provider = cmd_collect::open_provider(&ask)?;
+            let answered = cmd_collect::run(&ask, &provider, &exchange, &Fixed);
+            said.push(match answered {
+                Err(CollectRunError::Store(refused)) => refused.to_string(),
+                other => format!("not refused by the store: {:?}", other.map(|a| a.exit)),
+            });
+        }
+        found.push((
+            said[0] == said[1],
+            said[0].starts_with("not refused"),
+            exchange.sends(),
+            tree_digests(root.path()) == before,
+        ));
+    }
+    assert_eq!(found, vec![(true, false, 0, true); DEFECTIVE_STORES.len()]);
+    Ok(())
+}
+
+/// The positive control: a dry run over a store directory that does not exist still plans, exit
+/// 0, and creates nothing.
+#[test]
+fn a_dry_run_over_an_absent_store_still_plans_and_creates_nothing() -> TestResult {
+    let parent = TempDir::new()?;
+    let absent = parent.path().join("absent");
+    let ask = Ask {
+        dry_run: true,
+        ..ask(&absent, A_LISTED_SESSION)
+    };
+    let provider = cmd_collect::open_provider(&ask)?;
+    let exchange = Payloads::a_good_day()?;
+    let answer = cmd_collect::run(&ask, &provider, &exchange, &Fixed)?;
+    assert_eq!(
+        (
+            answer.exit,
+            answer.envelope["plan"]["requests"].as_u64(),
+            exchange.sends(),
+            absent.exists(),
+        ),
+        (Exit::Ok, Some(1), 0, false)
+    );
+    Ok(())
+}
+
 fn tree_digests(root: &Path) -> Vec<(String, String)> {
     tree(root)
         .into_iter()
