@@ -1401,15 +1401,18 @@ fn a_plan_ending_on_its_third_traffic_403_ends_traffic_403() -> TestResult {
     Ok(())
 }
 
-/// A failure whose head was read resets the count, but a 403 head whose body was lost neither
-/// counts nor resets: its body cannot be told from `AccessDenied` (review 2026-11-28, F1 and C4).
-/// Mutations 2026-11-28, each red here: a 403 head with a lost body resetting; no head resetting.
+/// A failure whose head was read resets the count, but a body lost after a 403 or a 200 head
+/// neither counts nor resets: it cannot be told from `AccessDenied` or from a traffic page
+/// (review 2026-11-28, F1 and C4; review 2026-11-29, F1). A 200 body over the limit resets.
+/// Mutations, each red here: a body lost after a 403 (2026-11-28) or a 200 (2026-11-29) resetting.
 #[test]
-fn a_failure_after_a_head_resets_the_count_unless_the_head_was_a_403() -> TestResult {
+fn a_failure_after_a_head_resets_the_count_unless_a_403_or_200_body_was_lost() -> TestResult {
     let mut found = Vec::new();
     for between in [
         Reply::OverLimit(b"x".to_vec()),
         Reply::HeadThenLost(403, TRAFFIC_403[..10].to_vec()),
+        Reply::HeadThenLost(OK, traffic_page()[..10].to_vec()),
+        Reply::HeadThenLost(503, b"x".to_vec()),
     ] {
         let temp = TempDir::new()?;
         let stub = traffic_on(
@@ -1422,7 +1425,8 @@ fn a_failure_after_a_head_resets_the_count_unless_the_head_was_a_403() -> TestRe
             .map_err(|why| why.code().name());
         found.push((got, asked_days(&stub).len()));
     }
-    assert_eq!(found, vec![(Ok(8), 5), (Err("traffic_stopped"), 4)]);
+    let stopped = (Err("traffic_stopped"), 4);
+    assert_eq!(found, vec![(Ok(8), 5), stopped, stopped, (Ok(8), 5)]);
     Ok(())
 }
 

@@ -22,10 +22,10 @@ use serde_json::{json, Value};
 
 use crate::discover::{
     allowed, day_states, days_to_ask, document_ask, document_read, filed, index_ask,
-    index_data_day, index_read, listing_ask, listing_read, manifest_ask, manifest_read,
-    quarters_to_ask, request, rewritten_days, robots_ask, robots_rules, robots_verdict,
-    traffic_page, DaysToAsk, ManifestRead, RobotsStop, Written, BODY_LIMIT, DOCUMENT_TRAFFIC_PAGE,
-    QUARTER_SETTLE_DAYS,
+    index_data_day, index_read, listing_ask, listing_read, lost_after_200, manifest_ask,
+    manifest_read, quarters_to_ask, request, rewritten_days, robots_ask, robots_rules,
+    robots_verdict, traffic_page, DaysToAsk, ManifestRead, RobotsStop, Written, BODY_LIMIT,
+    DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
 };
 use crate::error::{ErrorCode, FilingsError};
 use crate::rules::Rules;
@@ -215,6 +215,7 @@ impl Driver<'_> {
             Ok(_) => self.traffic_403s = 0,
             // A 403 head whose body was lost: `AccessDenied` cannot be read from it (§12.2).
             Err(failed) if failed.status() == Some(sec_edgar::FORBIDDEN) => {}
+            Err(failed) if lost_after_200(failed) => {}
             Err(failed) if failed.status().is_some() => self.traffic_403s = 0,
             Err(_) => {}
         }

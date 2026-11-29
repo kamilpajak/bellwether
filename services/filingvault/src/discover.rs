@@ -10,7 +10,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use filing_contract::{Document, Manifest};
 use news_provider::robots::Robots;
 use news_provider::{
-    Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError, Verdict,
+    Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError,
+    TransportKind, Verdict,
 };
 use pit::datedness::{archive_observation, Published};
 use pit::{MeasuredLag, ObservationTime, ValidTime};
@@ -163,6 +164,13 @@ pub fn document_read(
 #[must_use]
 pub fn traffic_page(answer: &Result<RawResponse, TransportError>) -> bool {
     bytes_of_200(answer).is_ok_and(sec_edgar::is_traffic_page)
+}
+
+/// A 200 whose body was lost: it may have been the traffic page, so the traffic stop neither
+/// counts nor resets on it (review 2026-11-29, F1). A body over [`BODY_LIMIT`] is no such page.
+#[must_use]
+pub fn lost_after_200(failed: &TransportError) -> bool {
+    failed.status() == Some(OK) && failed.kind() == TransportKind::Conversation
 }
 
 /// The page's accession is not the listed one.

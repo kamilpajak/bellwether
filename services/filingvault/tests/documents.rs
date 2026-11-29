@@ -346,25 +346,35 @@ fn each_manifest_is_followed_by_its_document_newest_index_day_first() -> TestRes
     Ok(())
 }
 
-/// Three consecutive traffic 403 documents stop the run with no fourth attempt, exit 7.
-/// Mutation 2026-11-28, the stop's check before an attempt dropped: red here.
+/// Three consecutive traffic 403 documents, or 200 traffic pages (owner decision 2026-11-29),
+/// stop the run with no fourth attempt, exit 7. Mutations, each red here: the stop's check
+/// before an attempt dropped (2026-11-28); a document traffic page resetting the count (11-29).
 #[test]
-fn three_traffic_403_documents_open_no_fourth_attempt_and_exit_7() -> TestResult {
-    let temp = TempDir::new()?;
-    run(temp.path(), &one_day().documents_failing(), RUN)??;
-    let stub = documents_answering(one_day(), &Reply::Status(403, TRAFFIC_403.to_vec()));
-    let refused = run(temp.path(), &stub, NEXT_RUN)?;
-    assert_eq!(
-        (
+fn three_traffic_403_or_page_documents_open_no_fourth_attempt_and_exit_7() -> TestResult {
+    let page = format!(
+        "<html><head><title>SEC.gov | {}</title></head></html>",
+        sec_edgar::TRAFFIC_PAGE_PHRASES[0]
+    );
+    let mut found = Vec::new();
+    for reply in [
+        Reply::Status(403, TRAFFIC_403.to_vec()),
+        Reply::Status(OK, page.into_bytes()),
+    ] {
+        let temp = TempDir::new()?;
+        run(temp.path(), &one_day().documents_failing(), RUN)??;
+        let stub = documents_answering(one_day(), &reply);
+        let refused = run(temp.path(), &stub, NEXT_RUN)?;
+        found.push((
             refused.err().map(|why| why.code().name()),
             asked_documents(&stub).len(),
             rows(
                 temp.path(),
-                "SELECT stopped_by, exit FROM runs ORDER BY started_at DESC LIMIT 1"
+                "SELECT stopped_by, exit FROM runs ORDER BY started_at DESC LIMIT 1",
             )?,
-        ),
-        (Some("traffic_stopped"), 3, vec!["traffic_403|7".to_owned()])
-    );
+        ));
+    }
+    let stopped = (Some("traffic_stopped"), 3, vec!["traffic_403|7".to_owned()]);
+    assert_eq!(found, vec![stopped.clone(), stopped]);
     Ok(())
 }
 
