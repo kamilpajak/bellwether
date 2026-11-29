@@ -2,8 +2,8 @@
 //! 12.2). Order: the sweep, robots.txt, the quarter listings, the trailing and forward index days,
 //! the older listed days of the fill window newest first while the open filings are under the
 //! budget, then each open filing, newest index day first, up to the budget: its manifest unless
-//! one is held, then its open documents. No in-run retry; three consecutive traffic 403 answers
-//! stop it.
+//! one is held, then its open documents. No in-run retry; three consecutive traffic answers, a
+//! traffic 403 or a 200 traffic page, stop it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -22,9 +22,10 @@ use serde_json::{json, Value};
 
 use crate::discover::{
     allowed, day_states, days_to_ask, document_ask, document_read, filed, index_ask,
-    index_data_day, index_read, listing_ask, listing_read, manifest_ask, manifest_read,
-    quarters_to_ask, request, rewritten_days, robots_ask, robots_rules, robots_verdict, DaysToAsk,
-    ManifestRead, RobotsStop, Written, BODY_LIMIT, DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
+    index_data_day, index_read, listing_ask, listing_read, lost_after_200, manifest_ask,
+    manifest_read, quarters_to_ask, request, rewritten_days, robots_ask, robots_rules,
+    robots_verdict, traffic_page, DaysToAsk, ManifestRead, RobotsStop, Written, BODY_LIMIT,
+    DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
 };
 use crate::error::{ErrorCode, FilingsError};
 use crate::rules::Rules;
@@ -39,7 +40,7 @@ const STORE_HELD: &str = "held";
 /// `runs.stopped_by` of a run an error ended: its `exit` is the error code's.
 const STOPPED_BY_ERROR: &str = "error";
 /// Consecutive traffic 403 answers that stop a run: no further attempt is opened (owner decision
-/// 2026-11-24, section 12.2).
+/// 2026-11-24, section 12.2). A 200 traffic page counts as one (owner decision 2026-11-29).
 pub const TRAFFIC_403_STOP: u32 = 3;
 
 #[derive(Debug, Clone)]
@@ -122,8 +123,8 @@ struct Driver<'a> {
     run: RunId,
     ordinal: u32,
     failed: u32,
-    /// Traffic 403 answers since the last other answer; a transport error with no status is
-    /// no answer and leaves it as it is.
+    /// Traffic 403 answers and 200 traffic pages since the last other answer; a transport error
+    /// with no status is no answer and leaves it as it is.
     traffic_403s: u32,
     robots: Value,
     listings: Vec<Value>,
@@ -138,6 +139,8 @@ struct Driver<'a> {
     filed_day_differs: u32,
     acceptance_unread: u32,
     /// Document answers that were SEC's traffic page served 200 (`DOCUMENT_TRAFFIC_PAGE`).
+    document_traffic_pages: u32,
+    /// Answers of every kind that were SEC's traffic page served 200 (`discover::traffic_page`).
     traffic_pages: u32,
 }
 
@@ -206,11 +209,13 @@ impl Driver<'_> {
                 return Err(FilingsError::Credential(name));
             }
         };
+        let traffic_page = traffic_page(&answer);
         match &answer {
-            Ok(_) if sec_edgar::is_traffic_403(&answer) => self.traffic_403s += 1,
+            Ok(_) if traffic_page || sec_edgar::is_traffic_403(&answer) => self.traffic_403s += 1,
             Ok(_) => self.traffic_403s = 0,
             // A 403 head whose body was lost: `AccessDenied` cannot be read from it (§12.2).
             Err(failed) if failed.status() == Some(sec_edgar::FORBIDDEN) => {}
+            Err(failed) if lost_after_200(failed) => {}
             Err(failed) if failed.status().is_some() => self.traffic_403s = 0,
             Err(_) => {}
         }
@@ -239,6 +244,7 @@ impl Driver<'_> {
                 }
             },
         };
+        self.traffic_pages += u32::from(traffic_page);
         let (verdict, mut commit, got) = read(&answer);
         let truncated = body.as_ref().is_some_and(|body| body.truncated);
         let rows = commit.listed.len();
@@ -271,6 +277,7 @@ impl Driver<'_> {
                 "verdict": verdict.name(),
                 "listed_rows": rows,
                 "truncated": truncated,
+                "traffic_page": traffic_page,
             }),
             verdict,
             got,
@@ -396,7 +403,7 @@ impl Driver<'_> {
             Ok(turn) => turn,
             Err(stop) => return Ok(Err(stop)),
         };
-        self.traffic_pages += u32::from(turn.got == Some(DOCUMENT_TRAFFIC_PAGE));
+        self.document_traffic_pages += u32::from(turn.got == Some(DOCUMENT_TRAFFIC_PAGE));
         let mut row = turn.row;
         row["accession"] = json!(document.accession);
         row["file"] = json!(document.file);
@@ -683,6 +690,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         filings_asked: 0,
         filed_day_differs: 0,
         acceptance_unread: 0,
+        document_traffic_pages: 0,
         traffic_pages: 0,
     };
     let stop = match driver.collect(&ask.rules, &ask.lag, started.date_naive()) {
@@ -730,8 +738,9 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             "left_open": counts.left_open,
             "filed_day_differs": driver.filed_day_differs,
             "acceptance_unread": driver.acceptance_unread,
-            "traffic_pages": driver.traffic_pages,
+            "traffic_pages": driver.document_traffic_pages,
         },
+        "traffic_pages": driver.traffic_pages,
         "lag": lag_of(&ask.lag),
         "stopped_by": stop.as_ref().map(Stop::name),
         "changed": true,

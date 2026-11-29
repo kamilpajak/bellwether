@@ -140,8 +140,9 @@ pub enum FilingsError {
     /// The report of the run so far rides in `details`.
     #[error("robots.txt of www.sec.gov stops the run: {reason}")]
     RobotsStopped { reason: &'static str, report: Value },
-    /// Consecutive traffic 403 answers (`sec_edgar::is_traffic_403`) stop the run.
-    #[error("{count} consecutive traffic 403 answers of www.sec.gov stop the run")]
+    /// Consecutive traffic answers stop the run: a traffic 403 (`sec_edgar::is_traffic_403`) or a
+    /// 200 traffic page (`discover::traffic_page`).
+    #[error("{count} consecutive traffic answers of www.sec.gov (a traffic 403 or a 200 traffic page) stop the run")]
     TrafficStopped { count: u32, report: Value },
     #[error("the send gate refused attempt {attempt_id} before the socket: {why}")]
     GateRefused {

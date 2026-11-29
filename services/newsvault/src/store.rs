@@ -121,7 +121,8 @@ PRAGMA synchronous = FULL;
 /// SQLite's name for a database that is no file.
 const IN_MEMORY: &str = ":memory:";
 
-/// The `PRAGMA user_version` this build writes, and the only one a read-only reader accepts.
+/// The `PRAGMA user_version` this build writes. [`require_current_version`] accepts it alone;
+/// [`refuse_an_unreadable_version`] accepts 0 to it, each version below it of that version's shape.
 pub const SCHEMA_VERSION: i32 = 18;
 
 /// Version `i + 1` is reached from version `i` by `MIGRATIONS[i]`, run by [`migrate`] with
@@ -1041,9 +1042,12 @@ pub struct DictionaryRow {
     pub last_activated_at: Option<String>,
 }
 
+/// The first `PRAGMA user_version` whose log holds `dictionaries`: `MIGRATIONS[15]`.
+const DICTIONARY_VERSION: usize = 16;
+
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
 /// row. Empty with no log or a log from before user_version 16; a log a writer would refuse is
-/// refused here too.
+/// refused here too, and so is a log from 16 on without `dictionaries` (`ShapeDiffers`).
 pub fn recorded_dictionaries(
     root: &Path,
 ) -> Result<(Option<String>, Vec<DictionaryRow>), StoreError> {
@@ -1053,10 +1057,17 @@ pub fn recorded_dictionaries(
         return Ok((None, Vec::new()));
     }
     let db = read_only(&log)?;
-    let active = active_dictionary(&db)?;
     if !holds_table(&db, "dictionaries")? {
-        return Ok((active, Vec::new()));
+        // `refuse_an_unreadable_version` compares no shape at `SCHEMA_VERSION`.
+        return match usize::try_from(user_version(&db)?) {
+            Ok(found) if found >= DICTIONARY_VERSION => Err(StoreError::ShapeDiffers {
+                found,
+                columns: columns_that_differ(&db, found)?,
+            }),
+            _ => Ok((active_dictionary(&db)?, Vec::new())),
+        };
     }
+    let active = active_dictionary(&db)?;
     let rows = db
         .prepare(
             "SELECT d.digest, d.bytes, d.samples, d.sample_bytes, d.run_id, d.trained_at,
