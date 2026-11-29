@@ -20,7 +20,7 @@ use sec_edgar::{
 };
 
 use crate::error::FilingsError;
-use crate::store::{Ask, Filed, IndexAttempt, Kind, Listed, ToAsk};
+use crate::store::{Ask, DocumentToAsk, Filed, IndexAttempt, Kind, Listed, ToAsk};
 
 /// The ledger's source of every filings request; the `Wire`'s per-IP bucket is SEC's shared one.
 pub const SOURCE: &str = "edgar_filings";
@@ -44,7 +44,10 @@ pub fn request(ask: &Ask, provenance: Provenance) -> Request {
     Request {
         source: SourceId::new(SOURCE),
         target_window: TargetWindow::new(ask.window()),
-        phase: RequestPhase::Index,
+        phase: match ask.kind {
+            Kind::Document => RequestPhase::Document,
+            Kind::Robots | Kind::Listing | Kind::Index | Kind::Manifest => RequestPhase::Index,
+        },
         provenance,
         url: ask.url.clone(),
         headers: Vec::new(),
@@ -113,11 +116,55 @@ pub fn manifest_ask(filing: &ToAsk, rules_version: &str) -> Result<Ask, FilingsE
     })
 }
 
+/// A filing's file in its manifest's folder, under the CIK the manifest was read under, target
+/// `<accession>/<file>`. A stored name no url can carry is `input_unparseable`.
+pub fn document_ask(document: &DocumentToAsk) -> Result<Ask, FilingsError> {
+    let url = sec_edgar::document_url(&document.lowest_cik, &document.accession, &document.file)
+        .ok_or_else(|| FilingsError::Unparseable {
+            what: format!(
+                "the stored document {}/{}",
+                document.accession, document.file
+            ),
+            why: format!("no url under CIK {:?}", document.lowest_cik),
+        })?;
+    Ok(ask(
+        Kind::Document,
+        format!("{}/{}", document.accession, document.file),
+        url,
+        None,
+    ))
+}
+
+/// A 200 whose decoded body is empty: nothing of the file is held (row R6).
+pub const DOCUMENT_EMPTY: &str = "document_empty";
+/// A 200 that is SEC's traffic page, not the file: transient, so the filing stays open (owner
+/// decision 2026-11-28).
+pub const DOCUMENT_TRAFFIC_PAGE: &str = "document_traffic_page";
+
+/// A document's verdict: a 200 with a body is usable, an empty one a permanent failure named
+/// [`DOCUMENT_EMPTY`], a traffic page a transient failure named [`DOCUMENT_TRAFFIC_PAGE`]; every
+/// other answer as SEC's statuses read, a body over the limit a permanent failure stored cut.
+#[must_use]
+pub fn document_read(
+    answer: &Result<RawResponse, TransportError>,
+) -> (Verdict, Option<&'static str>) {
+    match bytes_of_200(answer) {
+        Ok([]) => (Verdict::PermanentFailure, Some(DOCUMENT_EMPTY)),
+        Ok(body) if sec_edgar::is_traffic_page(body) => {
+            (Verdict::TransientFailure, Some(DOCUMENT_TRAFFIC_PAGE))
+        }
+        Ok(_) => (Verdict::Usable, None),
+        Err(verdict) => (verdict, None),
+    }
+}
+
 /// The page's accession is not the listed one.
 pub const ACCESSION_MISMATCH: &str = "manifest_accession_mismatch";
 /// No entry's type is the form, or more than one is.
 pub const NO_PRIMARY_DOCUMENT: &str = "no_primary_document";
 pub const PRIMARY_DOCUMENT_AMBIGUOUS: &str = "primary_document_ambiguous";
+/// The primary document's name holds a byte `sec_edgar::addressable` refuses: no url asks it.
+pub const PRIMARY_DOCUMENT_UNADDRESSABLE: &str = "primary_document_unaddressable";
 /// A `FILING-DATE`, `PERIOD` or `DATE-CHANGED` of 8 digits that is no calendar day, `20261399`.
 pub const MANIFEST_DAY_UNREADABLE: &str = "manifest_day_unreadable";
 
@@ -136,7 +183,7 @@ pub enum ManifestRead {
         primary: Document,
         days: ManifestDays,
     },
-    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the four above.
+    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the five above.
     Refused(&'static str),
     /// Any other answer; its verdict says what it was.
     NotRead,
@@ -175,6 +222,9 @@ pub fn manifest_read(
         [] => return refused(NO_PRIMARY_DOCUMENT),
         _ => return refused(PRIMARY_DOCUMENT_AMBIGUOUS),
     };
+    if !sec_edgar::addressable(&primary.file) {
+        return refused(PRIMARY_DOCUMENT_UNADDRESSABLE);
+    }
     (
         Verdict::Usable,
         ManifestRead::Read {

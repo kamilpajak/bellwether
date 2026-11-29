@@ -69,6 +69,12 @@ const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
 const OK: u16 = 200;
 /// The status of both SEC 403s, the traffic 403 and S3's `AccessDenied`.
 pub const FORBIDDEN: u16 = 403;
+/// The phrases of SEC's traffic pages; architecture.md section 12.10's probe stop rules name them,
+/// and `edgar-press/tests/fixtures/error_403_traffic.html` holds both.
+pub const TRAFFIC_PAGE_PHRASES: [&str; 2] = [
+    "Undeclared Automated Tool",
+    "Request Rate Threshold Exceeded",
+];
 
 /// Every timeout, as one value. An ASSUMPTION taken by default and not a measurement: nothing in
 /// this tree has timed an EDGAR response, so there is no quantile to quote. `transport()` below is
@@ -220,11 +226,32 @@ pub fn archive_url(path: &str) -> String {
 /// accession `##########-##-######`.
 #[must_use]
 pub fn manifest_url(cik: &str, accession: &str) -> Option<String> {
+    accession_folder(cik, accession).map(|folder| format!("{folder}{accession}{MANIFEST_SUFFIX}"))
+}
+
+/// A file of a filing: [`manifest_url`]'s folder with `file` in place of the page's name, as 7
+/// of 7 primary documents answered 200 (the document probe, 2026-11-28, architecture.md section
+/// 12.10). `None` unless [`manifest_url`]'s conditions hold and `file` is [`addressable`].
+#[must_use]
+pub fn document_url(cik: &str, accession: &str, file: &str) -> Option<String> {
+    let folder = accession_folder(cik, accession)?;
+    addressable(file).then(|| format!("{folder}{file}"))
+}
+
+/// Whether a url carries `file` as it is spelled: one path segment of `A-Z a-z 0-9 . _ -`, not
+/// dots alone. 188 of 188 distinct names on the committed manifest pages are (2026-11-28).
+#[must_use]
+pub fn addressable(file: &str) -> bool {
+    let named = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-');
+    file.bytes().all(named) && file.bytes().any(|byte| byte != b'.')
+}
+
+fn accession_folder(cik: &str, accession: &str) -> Option<String> {
     let folder = cik.trim_start_matches('0');
     let digits = !cik.is_empty() && cik.bytes().all(|byte| byte.is_ascii_digit());
     (digits && !folder.is_empty() && accession_shaped(accession)).then(|| {
         format!(
-            "https://{HOST}{ARCHIVES}edgar/data/{folder}/{}/{accession}{MANIFEST_SUFFIX}",
+            "https://{HOST}{ARCHIVES}edgar/data/{folder}/{}/",
             accession.replace('-', "")
         )
     })
@@ -494,6 +521,16 @@ pub fn is_traffic_403(answer: &Result<RawResponse, TransportError>) -> bool {
     })
 }
 
+/// A decoded body holding a phrase of SEC's traffic pages, whatever its status: such a 200 is not
+/// the file asked for (owner decision 2026-11-28, architecture.md section 12.3).
+#[must_use]
+pub fn is_traffic_page(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    TRAFFIC_PAGE_PHRASES
+        .iter()
+        .any(|phrase| text.contains(phrase))
+}
+
 /// The body of SEC's 200, for the caller to read, or the verdict every other answer closes with.
 /// The shared-IP traffic 403 is TRANSIENT: it cleared by waiting (predecessor issues #379, #382,
 /// #383). Permanent: the S3 403 `AccessDenied`, and a body over the limit whatever its status.
@@ -557,6 +594,48 @@ mod tests {
         assert_eq!(
             urls[0].as_deref(),
             Some("https://www.sec.gov/Archives/edgar/data/1517413/000151741326000357/0001517413-26-000357-index-headers.html")
+        );
+    }
+
+    /// A file is asked in its manifest's folder by its name as spelled. Mutations 2026-11-28,
+    /// each red here: the dashes kept; the zeros kept; `?`, `#` and `%` admitted.
+    #[test]
+    fn the_document_url_is_the_file_in_the_accession_folder_and_refuses_an_unaddressable_name() {
+        let folder = "https://www.sec.gov/Archives/edgar/data";
+        let urls = [
+            document_url("0001517413", "0001517413-26-000357", "fsly-20251231.htm"),
+            document_url(
+                "883107",
+                "0001999371-26-025091",
+                "solesence-10ka_123124.htm",
+            ),
+            document_url("1517413", "0001517413-26-000357", "a.htm?b"),
+            document_url("1517413", "0001517413-26-000357", "a#b.htm"),
+            document_url("1517413", "0001517413-26-000357", "a%2Fb.htm"),
+            document_url("1517413", "0001517413-26-000357", ".."),
+            document_url("1517413", "0001517413-26-000357", ""),
+            document_url("1517413", "0001517413-26-000357", "a/b.htm"),
+            document_url("1517413", "0001517413-26-000357", "../x.htm"),
+            document_url("1517413", "0001517413-26-357", "fsly-20251231.htm"),
+        ];
+        assert_eq!(
+            urls,
+            [
+                Some(format!(
+                    "{folder}/1517413/000151741326000357/fsly-20251231.htm"
+                )),
+                Some(format!(
+                    "{folder}/883107/000199937126025091/solesence-10ka_123124.htm"
+                )),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ]
         );
     }
 
@@ -625,6 +704,38 @@ mod tests {
         ]
         .map(|answer| is_traffic_403(&answer));
         assert_eq!(read, [true, false, false, false, false]);
+    }
+
+    /// Either phrase alone marks a traffic page; a document without them is none. Mutations
+    /// 2026-11-28, each red here: the first phrase dropped; the second dropped.
+    #[test]
+    fn a_body_holding_either_traffic_phrase_is_a_traffic_page() {
+        let read = [
+            b"<h1>Your Request Originates from an Undeclared Automated Tool</h1>".as_slice(),
+            b"<title>SEC.gov | Request Rate Threshold Exceeded</title>",
+            b"<html><body>a primary document</body></html>",
+            b"",
+        ]
+        .map(is_traffic_page);
+        assert_eq!(read, [true, true, false, false]);
+    }
+
+    /// A phrase matches in SEC's own case only, so no document holding it in another case pays
+    /// the cost of section 12.6. Mutation 2026-11-29, body and phrases lowercased: red here.
+    #[test]
+    fn a_traffic_phrase_in_another_case_is_no_traffic_page() {
+        assert!(!is_traffic_page(
+            b"<title>sec.gov | request rate threshold exceeded</title>"
+        ));
+    }
+
+    /// A body holding a byte that is not UTF-8 is still read for the phrases. Mutation 2026-11-29,
+    /// strict UTF-8 with an invalid body read as no traffic page: red here.
+    #[test]
+    fn a_traffic_page_holding_a_byte_that_is_not_utf8_is_still_a_traffic_page() {
+        assert!(is_traffic_page(
+            b"\xff\xfe<title>SEC.gov | Request Rate Threshold Exceeded</title>"
+        ));
     }
 
     /// Section 12.2's split of SEC's ceiling: the filings row is 500 ms per IP and per host, the
