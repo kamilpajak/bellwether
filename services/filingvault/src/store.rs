@@ -875,6 +875,18 @@ pub fn run_lags_through(db: &Connection, through: i64) -> Result<Vec<RunLag>, Fi
     Ok(lags)
 }
 
+/// The newest run's `run_id`, `lag_probe_id` and `lag_seconds`; `None` before a store's first run.
+pub fn previous_run_lag(db: &Connection) -> Result<Option<(String, String, i64)>, FilingsError> {
+    Ok(db
+        .query_row(
+            "SELECT run_id, lag_probe_id, lag_seconds FROM runs
+              ORDER BY started_at DESC, run_id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
 /// The UTC dates of the collect runs started by `until`, oldest first.
 pub fn collect_starts(db: &Connection, until: Option<&str>) -> Result<Vec<String>, FilingsError> {
     let mut statement = db.prepare(

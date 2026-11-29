@@ -1284,15 +1284,18 @@ fn an_attempt_whose_run_row_is_gone_is_refused() -> TestResult {
 }
 
 /// Only the runs that wrote an attempt under `--through-seq` name the lag a read must match.
-/// Mutation: the bound dropped from the runs read.
+/// Mutation: the bound dropped from the runs read. `filings collect` refuses a second lag since
+/// 2026-11-29, so a hand edit dates the later run by one.
 #[test]
 fn a_later_run_under_another_lag_refuses_only_the_reads_that_include_it() -> TestResult {
     let temp = TempDir::new()?;
     run(temp.path(), &Stub::sec(), RUN)??;
     let bound = high_water(temp.path())?;
-    let mut later = ask(temp.path());
-    later.lag.seconds = 3_600;
-    run_ask(&later, &Stub::sec(), NEXT_RUN)??;
+    run(temp.path(), &Stub::sec(), NEXT_RUN)??;
+    rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?.execute(
+        "UPDATE runs SET lag_seconds = 3600 WHERE started_at = (SELECT max(started_at) FROM runs)",
+        [],
+    )?;
     let mut asked = asked(temp.path(), LATE)?;
     asked.through_seq = Some(bound);
     let under = show(&asked, now()?).is_ok();

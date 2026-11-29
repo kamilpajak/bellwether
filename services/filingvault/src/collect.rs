@@ -614,6 +614,23 @@ fn lag_of(lag: &MeasuredLag) -> Value {
     json!({"probe_id": lag.probe_id, "seconds": lag.seconds})
 }
 
+/// `LagChanged` when the store's previous run was written under another lag (owner decision
+/// 2026-11-29); a store's first run records its lag.
+fn refuse_another_lag(db: &rusqlite::Connection, lag: &MeasuredLag) -> Result<(), FilingsError> {
+    match store::previous_run_lag(db)? {
+        Some((previous_run, probe_id, seconds))
+            if probe_id != lag.probe_id || seconds != lag.seconds =>
+        {
+            Err(FilingsError::LagChanged {
+                previous_run,
+                read: lag_of(lag),
+                written: json!({"probe_id": probe_id, "seconds": seconds}),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `filing_contract::manifest_version`, or `input_unparseable` naming it.
 fn manifest_version() -> Result<String, FilingsError> {
     filing_contract::manifest_version()
@@ -670,6 +687,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     }
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
+    refuse_another_lag(writer.db(), &ask.lag)?;
     let (swept_attempts, swept_runs) = writer.sweep(started)?;
     writer.start_run(started, ask.rules.filing_budget, &ask.lag)?;
     let mut driver = Driver {
@@ -789,6 +807,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
         }
         Err(other) => return Err(other),
         Ok(db) => {
+            refuse_another_lag(&db, &ask.lag)?;
             let blobs = vault_core::blobs::BlobStore::new(
                 ask.store.join(store::BLOBS),
                 store::WRITE_POLICY,
