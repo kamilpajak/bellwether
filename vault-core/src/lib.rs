@@ -7,6 +7,7 @@ pub mod blobs;
 pub mod lease;
 pub mod log_copy;
 pub mod sqlite;
+pub mod verify;
 
 /// Every failure [`blobs::BlobStore`] returns.
 #[derive(Debug, thiserror::Error)]
