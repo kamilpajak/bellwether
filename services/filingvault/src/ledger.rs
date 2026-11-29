@@ -18,7 +18,7 @@ use crate::discover::{day_states, rewritten_days, DayState, BODY_LIMIT};
 use crate::error::FilingsError;
 use crate::holidays::Holidays;
 use crate::rules::Rules;
-use crate::store;
+use crate::store::{self, Known};
 
 pub const LEDGER_SCHEMA: &str = "filingvault.ledger/1";
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
@@ -64,6 +64,101 @@ fn complete_run(days: &[(NaiveDate, bool)]) -> Option<(NaiveDate, NaiveDate)> {
     Some((*from, *through))
 }
 
+/// What `ledger check` and `filings show` read of the listed days under one knowledge bound:
+/// the one walk both take the window from (section 12.2, "What complete means").
+struct Listed {
+    /// The listed days the caller admits, each with its quarter.
+    listed: BTreeMap<NaiveDate, String>,
+    newest_named: BTreeMap<String, NaiveDate>,
+    usable_listings: u32,
+    attempts: Vec<store::IndexAttempt>,
+    states: BTreeMap<NaiveDate, DayState>,
+    rewritten: BTreeSet<NaiveDate>,
+    rows: BTreeMap<NaiveDate, Rows>,
+    closed: BTreeSet<String>,
+}
+
+impl Listed {
+    fn read(
+        db: &Connection,
+        blobs: &BlobStore,
+        known: Known,
+        forms: &[String],
+        admits: impl Fn(NaiveDate) -> bool,
+    ) -> Result<Self, FilingsError> {
+        let mut listed: BTreeMap<NaiveDate, String> = BTreeMap::new();
+        let mut newest_named: BTreeMap<String, NaiveDate> = BTreeMap::new();
+        let mut usable_listings = 0_u32;
+        let mut writes = Writes::new();
+        for held in store::held_listings(db, known)? {
+            usable_listings += u32::from(held.usable);
+            let days = listed_writes(&store::read_blob(blobs, &held.blob)?).map_err(|why| {
+                FilingsError::Unparseable {
+                    what: format!("the stored listing of {}", held.quarter),
+                    why: why.to_string(),
+                }
+            })?;
+            for (day, _) in &days {
+                let day = *day;
+                let newest = newest_named.entry(held.quarter.clone()).or_insert(day);
+                *newest = (*newest).max(day);
+                if admits(day) {
+                    listed.insert(day, held.quarter.clone());
+                }
+            }
+            merge(&mut writes, days);
+        }
+        let attempts = store::index_attempts(db, known)?;
+        Ok(Self {
+            states: day_states(&attempts, forms, BODY_LIMIT),
+            rewritten: rewritten_days(&writes, &attempts)?,
+            rows: rows_by_day(db, known, &attempts)?,
+            closed: store::closed_filings_at(db, known)?,
+            listed,
+            newest_named,
+            usable_listings,
+            attempts,
+        })
+    }
+
+    fn state(&self, day: NaiveDate) -> DayState {
+        self.states.get(&day).copied().unwrap_or(DayState::Unasked)
+    }
+
+    fn open(&self, day: NaiveDate) -> usize {
+        self.rows.get(&day).map_or(0, |held| {
+            held.accessions
+                .iter()
+                .filter(|accession| !self.closed.contains(*accession))
+                .count()
+        })
+    }
+
+    fn complete(&self, day: NaiveDate) -> bool {
+        self.state(day) == DayState::Asked && !self.rewritten.contains(&day) && self.open(day) == 0
+    }
+
+    fn window(&self) -> Option<(NaiveDate, NaiveDate)> {
+        let days: Vec<(NaiveDate, bool)> = self
+            .listed
+            .keys()
+            .map(|day| (*day, self.complete(*day)))
+            .collect();
+        complete_run(&days)
+    }
+}
+
+/// `[complete_from, complete_through]` over the listed days `admits` keeps, under `known`.
+pub fn window(
+    db: &Connection,
+    blobs: &BlobStore,
+    known: Known,
+    forms: &[String],
+    admits: impl Fn(NaiveDate) -> bool,
+) -> Result<Option<(NaiveDate, NaiveDate)>, FilingsError> {
+    Ok(Listed::read(db, blobs, known, forms, admits)?.window())
+}
+
 pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError> {
     if asked.at > now {
         return Err(FilingsError::Usage(format!(
@@ -80,33 +175,23 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         Some(started) => Some(instant(started)?.date_naive()),
         None => None,
     };
-    let mut listed: BTreeMap<NaiveDate, String> = BTreeMap::new();
-    let mut newest_named: BTreeMap<String, NaiveDate> = BTreeMap::new();
-    let mut usable_listings = 0_u32;
-    let mut writes = Writes::new();
-    for held in store::held_listings(&db, Some(&until))? {
-        usable_listings += u32::from(held.usable);
-        let days = listed_writes(&store::read_blob(&blobs, &held.blob)?).map_err(|why| {
-            FilingsError::Unparseable {
-                what: format!("the stored listing of {}", held.quarter),
-                why: why.to_string(),
-            }
-        })?;
-        for (day, _) in &days {
-            let day = *day;
-            let newest = newest_named.entry(held.quarter.clone()).or_insert(day);
-            *newest = (*newest).max(day);
-            if day < at_date {
-                listed.insert(day, held.quarter.clone());
-            }
-        }
-        merge(&mut writes, days);
-    }
-    let attempts = store::index_attempts(&db, Some(&until))?;
-    let states = day_states(&attempts, &asked.rules.forms, BODY_LIMIT);
-    let rewritten = rewritten_days(&writes, &attempts)?;
-    let rows = rows_by_day(&db, &until, &attempts)?;
-    let closed = store::closed_filings_at(&db, &until)?;
+    let days = Listed::read(
+        &db,
+        &blobs,
+        Known::ClosedBy(&until),
+        &asked.rules.forms,
+        |day| day < at_date,
+    )?;
+    let Listed {
+        listed,
+        newest_named,
+        usable_listings,
+        attempts,
+        rewritten,
+        rows,
+        ..
+    } = &days;
+    let usable_listings = *usable_listings;
     let owed = |day: NaiveDate| {
         forward_from
             .is_some_and(|from| day >= from && day + Days::new(FORWARD_GRACE_DAYS) < at_date)
@@ -132,10 +217,9 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     let mut forward_rewritten = 0_u32;
     let mut data_day_mismatch = 0_u32;
     let (mut complete_days, mut open_days, mut forward_open) = (0_u32, 0_u32, 0_u32);
-    let mut completeness = Vec::with_capacity(listed.len());
     let mut day_rows = Vec::with_capacity(listed.len());
-    for (day, quarter) in &listed {
-        let state = states.get(day).copied().unwrap_or(DayState::Unasked);
+    for (day, quarter) in listed {
+        let state = days.state(*day);
         *counts.entry(state.name()).or_default() += 1;
         let forward = owed(*day);
         if forward && state != DayState::Asked {
@@ -146,18 +230,12 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         }
         let none = Rows::default();
         let held = rows.get(day).unwrap_or(&none);
-        let open = held
-            .accessions
-            .iter()
-            .filter(|accession| !closed.contains(*accession))
-            .count();
-        let is_asked = state == DayState::Asked;
-        let complete = is_asked && !rewritten.contains(day) && open == 0;
-        let is_open = is_asked && open > 0;
+        let open = days.open(*day);
+        let complete = days.complete(*day);
+        let is_open = state == DayState::Asked && open > 0;
         complete_days += u32::from(complete);
         open_days += u32::from(is_open);
         forward_open += u32::from(forward && is_open);
-        completeness.push((*day, complete));
         let of_day: Vec<&store::IndexAttempt> = attempts
             .iter()
             .filter(|attempt| attempt.day == *day)
@@ -206,7 +284,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let last_run = store::last_run(&db, &until)?;
-    let open = store::open_filings_at(&db, &until, &closed)?;
+    let open = store::open_filings_at(&db, &until, &days.closed)?;
     let mut listed_open = Vec::with_capacity(open.len().min(asked.limit));
     for filing in open.iter().take(asked.limit) {
         listed_open.push(json!({
@@ -229,7 +307,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     } else {
         0
     };
-    let window = complete_run(&completeness);
+    let window = days.window();
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,
@@ -257,27 +335,33 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     Ok(Checked { report, exit })
 }
 
-/// The listings rows first listed by an attempt closed by `until`, counted per day; a row is
-/// `listed_later` when its first attempt came after the day's first usable one.
-fn rows_by_day(
-    db: &Connection,
-    until: &str,
-    attempts: &[store::IndexAttempt],
-) -> Result<BTreeMap<NaiveDate, Rows>, FilingsError> {
-    let mut first_usable: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+/// The `seq` of each day's first usable index attempt: a listings row whose `first_seq` is
+/// above it is `listed_later`, a row SEC added after the day was first read (section 12.3).
+pub fn first_usable(attempts: &[store::IndexAttempt]) -> BTreeMap<NaiveDate, i64> {
+    let mut first: BTreeMap<NaiveDate, i64> = BTreeMap::new();
     for attempt in attempts
         .iter()
         .filter(|attempt| attempt.verdict.as_deref() == Some("usable"))
     {
-        first_usable.entry(attempt.day).or_insert(attempt.seq);
+        first.entry(attempt.day).or_insert(attempt.seq);
     }
+    first
+}
+
+/// The listings rows first listed by an attempt `known` holds, counted per day.
+fn rows_by_day(
+    db: &Connection,
+    known: Known,
+    attempts: &[store::IndexAttempt],
+) -> Result<BTreeMap<NaiveDate, Rows>, FilingsError> {
+    let first_usable = first_usable(attempts);
     let mut statement = db.prepare(
         "SELECT l.index_day, l.form, l.filed_day, l.first_seq, l.accession
            FROM listings l JOIN attempts a ON a.seq = l.first_seq
-          WHERE a.closed_at <= ?1",
+          WHERE (?1 IS NULL OR a.closed_at <= ?1) AND (?2 IS NULL OR a.seq <= ?2)",
     )?;
     let found = statement
-        .query_map([until], |row| {
+        .query_map(rusqlite::params![known.until(), known.through()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,

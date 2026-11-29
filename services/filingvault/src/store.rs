@@ -682,17 +682,46 @@ pub fn open_read(store: &Path) -> Result<Connection, FilingsError> {
     }
 }
 
+/// What a reader knows of the attempts: every closed one, those closed by an instant
+/// (`ledger check --at`), or the closed ones of a `seq` prefix (`filings show --through-seq`).
+/// Bound as `?1` and `?2` of each read that takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known<'a> {
+    Closed,
+    ClosedBy(&'a str),
+    ThroughSeq(i64),
+}
+
+impl<'a> Known<'a> {
+    #[must_use]
+    pub const fn until(self) -> Option<&'a str> {
+        match self {
+            Self::ClosedBy(until) => Some(until),
+            Self::Closed | Self::ThroughSeq(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn through(self) -> Option<i64> {
+        match self {
+            Self::ThroughSeq(seq) => Some(seq),
+            Self::Closed | Self::ClosedBy(_) => None,
+        }
+    }
+}
+
 /// The two attempt reads of the planner and `ledger check`, each served by `attempts_by_target`.
 const INDEX_ATTEMPTS: &str =
     "SELECT seq, target, forms, body_limit, outcome, verdict, status, truncated,
        response_headers, data_day, received_at
   FROM attempts
  WHERE kind = 'index' AND closed_at IS NOT NULL AND (?1 IS NULL OR closed_at <= ?1)
+   AND (?2 IS NULL OR seq <= ?2)
  ORDER BY target, seq";
 const HELD_LISTINGS: &str = "SELECT target, raw_blob, max(received_at), max(verdict = 'usable')
   FROM attempts
  WHERE kind = 'listing' AND verdict IN ('usable', 'empty') AND closed_at IS NOT NULL
-   AND (?1 IS NULL OR closed_at <= ?1) AND raw_blob IS NOT NULL
+   AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2) AND raw_blob IS NOT NULL
  GROUP BY target, raw_blob
  ORDER BY target, min(seq)";
 
@@ -713,14 +742,11 @@ pub struct IndexAttempt {
     pub received: Option<String>,
 }
 
-/// Every index attempt closed by `until`, or every closed one; ordered by day, then `seq`.
-pub fn index_attempts(
-    db: &Connection,
-    until: Option<&str>,
-) -> Result<Vec<IndexAttempt>, FilingsError> {
+/// Every index attempt `known` holds, ordered by day, then `seq`.
+pub fn index_attempts(db: &Connection, known: Known) -> Result<Vec<IndexAttempt>, FilingsError> {
     let mut statement = db.prepare(INDEX_ATTEMPTS)?;
     let rows = statement
-        .query_map([until], |row| {
+        .query_map(params![known.until(), known.through()], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
@@ -782,15 +808,12 @@ pub struct HeldListing {
     pub usable: bool,
 }
 
-/// Every distinct usable or empty listing body of each quarter closed by `until`, oldest first:
+/// Every distinct usable or empty listing body of each quarter `known` holds, oldest first:
 /// the ledger and the planner take the union of the days they name (review LBD-1, LBD-2).
-pub fn held_listings(
-    db: &Connection,
-    until: Option<&str>,
-) -> Result<Vec<HeldListing>, FilingsError> {
+pub fn held_listings(db: &Connection, known: Known) -> Result<Vec<HeldListing>, FilingsError> {
     let mut statement = db.prepare(HELD_LISTINGS)?;
     let rows = statement
-        .query_map([until], |row| {
+        .query_map(params![known.until(), known.through()], |row| {
             Ok(HeldListing {
                 quarter: row.get(0)?,
                 blob: row.get(1)?,
@@ -947,23 +970,26 @@ pub fn open_documents(
     Ok(rows)
 }
 
-/// The accessions closed by `until`: by a manifest's permanent failure, or by the document
-/// close that set `closed_seq`. A close after `until` reads open.
+/// The accessions closed under `known`: by a manifest's permanent failure, or by the document
+/// close that set `closed_seq`. A close `known` does not hold reads open.
 pub fn closed_filings_at(
     db: &Connection,
-    until: &str,
+    known: Known,
 ) -> Result<std::collections::BTreeSet<String>, FilingsError> {
     let mut statement = db.prepare(CLOSED_FILINGS)?;
     let closed = statement
-        .query_map([until], |row| row.get(0))?
+        .query_map(params![known.until(), known.through()], |row| row.get(0))?
         .collect::<Result<std::collections::BTreeSet<String>, _>>()?;
     Ok(closed)
 }
 
 const CLOSED_FILINGS: &str = "SELECT target FROM attempts
- WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at <= ?1
+ WHERE kind = 'manifest' AND verdict = 'permanent_failure' AND closed_at IS NOT NULL
+   AND (?1 IS NULL OR closed_at <= ?1) AND (?2 IS NULL OR seq <= ?2)
 UNION
-SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq WHERE a.closed_at <= ?1";
+SELECT f.accession FROM filings f JOIN attempts a ON a.seq = f.closed_seq
+ WHERE a.closed_at IS NOT NULL AND (?1 IS NULL OR a.closed_at <= ?1)
+   AND (?2 IS NULL OR a.seq <= ?2)";
 
 /// The payload a stored listing names, re-hashed on the way out.
 pub fn read_blob(blobs: &BlobStore, hex: &str) -> Result<Vec<u8>, FilingsError> {

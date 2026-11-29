@@ -536,7 +536,7 @@ impl Window {
             .into_iter()
             .map(|quarter| (quarter.label(), quarter))
             .collect();
-        for held in store::held_listings(db, None)? {
+        for held in store::held_listings(db, store::Known::Closed)? {
             let Some(quarter) = labels.get(&held.quarter) else {
                 continue;
             };
@@ -582,7 +582,7 @@ fn plan(
 ) -> Result<DaysToAsk, FilingsError> {
     let writes: Writes = listed.values().flatten().map(|(d, w)| (*d, *w)).collect();
     let days: BTreeSet<NaiveDate> = writes.keys().copied().collect();
-    let attempts = store::index_attempts(db, None)?;
+    let attempts = store::index_attempts(db, store::Known::Closed)?;
     let states = day_states(&attempts, &rules.forms, BODY_LIMIT);
     let rewritten = rewritten_days(&writes, &attempts)?;
     Ok(days_to_ask(
