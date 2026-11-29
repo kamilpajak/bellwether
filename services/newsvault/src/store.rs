@@ -122,7 +122,8 @@ PRAGMA synchronous = FULL;
 const IN_MEMORY: &str = ":memory:";
 
 /// The `PRAGMA user_version` this build writes. [`require_current_version`] accepts it alone;
-/// [`refuse_an_unreadable_version`] accepts 0 to it, each version below it of that version's shape.
+/// [`refuse_an_unreadable_version`] accepts 0 to it, each version below it of that version's shape
+/// and this one holding both dictionary tables.
 pub const SCHEMA_VERSION: i32 = 18;
 
 /// Version `i + 1` is reached from version `i` by `MIGRATIONS[i]`, run by [`migrate`] with
@@ -970,8 +971,9 @@ pub fn require_current_version(db: &Connection) -> Result<(), StoreError> {
 }
 
 /// A writer's check before it writes anything into `root`, the lease and a run record included:
-/// [`migrate`] refuses the same version and v0 shape only after `Committer::open` has taken the
-/// lease. An absent commit log is a new store, which `Committer::open` creates.
+/// [`migrate`] and `Committer::open` refuse the same version, v0 shape and missing dictionary
+/// table only after taking the lease. An absent commit log is a new store, which `Committer::open`
+/// creates.
 pub fn refuse_an_unreadable_version(root: &Path) -> Result<(), StoreError> {
     let log = root.join(COMMIT_LOG);
     if !log.exists() {
@@ -987,7 +989,7 @@ pub fn refuse_an_unreadable_version(root: &Path) -> Result<(), StoreError> {
     }
     match usize::try_from(found) {
         Ok(older) if older < MIGRATIONS.len() => refuse_another_shape(&db, older),
-        _ => Ok(()),
+        _ => refuse_a_current_log_without_its_dictionary_tables(&db),
     }
 }
 
@@ -1042,12 +1044,23 @@ pub struct DictionaryRow {
     pub last_activated_at: Option<String>,
 }
 
-/// The first `PRAGMA user_version` whose log holds `dictionaries`: `MIGRATIONS[15]`.
-const DICTIONARY_VERSION: usize = 16;
+/// A log at `SCHEMA_VERSION` lacking either dictionary table is `ShapeDiffers`: read as no
+/// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29). Below
+/// it, [`refuse_another_shape`] compares the whole shape.
+fn refuse_a_current_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    if holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")? {
+        return Ok(());
+    }
+    let found = MIGRATIONS.len();
+    Err(StoreError::ShapeDiffers {
+        found,
+        columns: columns_that_differ(db, found)?,
+    })
+}
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
-/// row. Empty with no log or a log from before user_version 16; a log a writer would refuse is
-/// refused here too, and so is a log from 16 on without `dictionaries` (`ShapeDiffers`).
+/// row. Empty with no log or a log from before user_version 16; a log a writer would refuse, one
+/// from 16 on without either dictionary table included (`ShapeDiffers`), is refused here too.
 pub fn recorded_dictionaries(
     root: &Path,
 ) -> Result<(Option<String>, Vec<DictionaryRow>), StoreError> {
@@ -1058,14 +1071,7 @@ pub fn recorded_dictionaries(
     }
     let db = read_only(&log)?;
     if !holds_table(&db, "dictionaries")? {
-        // `refuse_an_unreadable_version` compares no shape at `SCHEMA_VERSION`.
-        return match usize::try_from(user_version(&db)?) {
-            Ok(found) if found >= DICTIONARY_VERSION => Err(StoreError::ShapeDiffers {
-                found,
-                columns: columns_that_differ(&db, found)?,
-            }),
-            _ => Ok((active_dictionary(&db)?, Vec::new())),
-        };
+        return Ok((active_dictionary(&db)?, Vec::new()));
     }
     let active = active_dictionary(&db)?;
     let rows = db
@@ -1544,6 +1550,7 @@ impl Committer {
         let mut db = connect(&root.join(COMMIT_LOG), OpenFlags::default())?;
         db.execute_batch(CONNECTION)?;
         migrate(&mut db)?;
+        refuse_a_current_log_without_its_dictionary_tables(&db)?;
         let blobs = BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY);
         if let Some(hex) = active_dictionary(&db)? {
             blobs.activate(&blobs.load_dictionary(&hex)?)?;

@@ -400,6 +400,74 @@ fn a_writer_whose_active_dictionary_file_is_gone_is_refused_by_name() -> TestRes
     Ok(())
 }
 
+fn dictionary_files(store: &Path) -> Result<usize, Box<dyn Error>> {
+    let directory = store.join("blobs/dictionaries");
+    if !directory.is_dir() {
+        return Ok(0);
+    }
+    Ok(std::fs::read_dir(directory)?.count())
+}
+
+/// A writer refuses a log at this build's version without either dictionary table, by the name
+/// the readers use, after its migration and before any write: owner decision 2026-11-29 (section
+/// 8 row R6). The trained cases keep the activation row whose file `Committer::open` loads; with
+/// that file removed, a check after the load named `DictionaryAbsent` (review 2026-11-29).
+#[test]
+fn a_writer_refuses_a_current_log_without_either_dictionary_table() -> TestResult {
+    let found = usize::try_from(store::SCHEMA_VERSION)?;
+    let mut seen = Vec::new();
+    for (trained, file_kept) in [(false, true), (true, true), (true, false)] {
+        for (dropped, column) in [
+            ("DROP TABLE dictionaries;", "dictionaries.digest"),
+            (
+                "DROP TABLE dictionary_activations;",
+                "dictionary_activations.digest",
+            ),
+            (
+                "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+                "dictionaries.digest",
+            ),
+        ] {
+            let (root, _) = legacy_store()?;
+            if trained {
+                let Some(0) = train(root.path(), &[])?.status.code() else {
+                    return Err("training the store failed".into());
+                };
+            }
+            Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(dropped)?;
+            if !file_kept {
+                std::fs::remove_dir_all(root.path().join("blobs/dictionaries"))?;
+            }
+            let files = dictionary_files(root.path())?;
+            let opened = Committer::open(root.path(), &RunId::new("a-collect"));
+            let named = matches!(
+                &opened,
+                Err(StoreError::ShapeDiffers { found: at, columns })
+                    if *at == found && columns.iter().any(|named| named == column)
+            );
+            drop(opened);
+            let run = train(root.path(), &[])?;
+            let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+            seen.push((
+                named,
+                run.status.code(),
+                error["code"].clone(),
+                dictionary_files(root.path())? == files,
+                user_version(root.path())?,
+            ));
+        }
+    }
+    let refused = (
+        true,
+        Some(2),
+        Value::from("input_schema_mismatch"),
+        true,
+        i64::from(store::SCHEMA_VERSION),
+    );
+    assert_eq!(seen, vec![refused; 9]);
+    Ok(())
+}
+
 /// A reader of the payload a digest names gets the same bytes before and after the rewrite.
 #[test]
 fn the_bytes_a_reader_gets_are_the_same_before_and_after_the_rewrite() -> TestResult {
@@ -623,21 +691,26 @@ fn verify_and_both_dry_runs_read_a_v15_store_under_a_held_lease_without_migratin
     Ok(())
 }
 
-/// A log at this build's version without its `dictionaries` table is refused by name, not read as
+/// A log at this build's version without either dictionary table is refused by name, not read as
 /// no dictionary, by every command that asks what it records: owner decision 2026-11-29 (section 8
-/// row R6). The log is left at its version and every raw file in place. The trained case keeps an
+/// row R6). The log is left at its version and every raw file in place. The trained cases keep an
 /// activation row; on `af425bd` plain `compress` exited 0 there and rewrote every raw file.
 #[test]
-fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table() -> TestResult {
+fn every_dictionary_reader_refuses_a_current_log_without_a_dictionary_table() -> TestResult {
+    const DICTIONARIES: &str = "dictionaries.digest";
+    const ACTIVATIONS: &str = "dictionary_activations.digest";
     let at_this_version = format!("user_version {}", store::SCHEMA_VERSION);
     let mut seen = Vec::new();
-    for (trained, dropped) in [
-        (false, "DROP TABLE dictionaries;"),
+    for (trained, dropped, column) in [
+        (false, "DROP TABLE dictionaries;", DICTIONARIES),
         (
             false,
             "DROP TABLE dictionary_activations; DROP TABLE dictionaries;",
+            DICTIONARIES,
         ),
-        (true, "DROP TABLE dictionaries;"),
+        (true, "DROP TABLE dictionaries;", DICTIONARIES),
+        (false, "DROP TABLE dictionary_activations;", ACTIVATIONS),
+        (true, "DROP TABLE dictionary_activations;", ACTIVATIONS),
     ] {
         let (root, pages) = legacy_store()?;
         if trained {
@@ -663,7 +736,7 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
                 run.status.code(),
                 run.stdout.is_empty(),
                 error["code"].clone(),
-                message.contains(&at_this_version) && message.contains("dictionaries.digest"),
+                message.contains(&at_this_version) && message.contains(column),
             ));
         }
         let raw_kept = pages
@@ -680,7 +753,7 @@ fn every_dictionary_reader_refuses_a_current_log_without_its_dictionaries_table(
     let left = (Some(store::SCHEMA_VERSION), true, Value::Null, true);
     let mut each = vec![refused; 6];
     each.push(left);
-    assert_eq!(seen, [each.clone(), each.clone(), each].concat());
+    assert_eq!(seen, vec![each; 5].concat());
     Ok(())
 }
 

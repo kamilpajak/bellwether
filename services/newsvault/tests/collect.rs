@@ -2475,6 +2475,27 @@ fn a_run_against_a_v0_store_of_another_shape_leaves_the_store_unchanged() -> Tes
     Ok(())
 }
 
+/// The sibling at this build's version: a log without `dictionary_activations` (section 8 row
+/// R6). Review 2026-11-29 measured `LOCK` and a `runs/` file with no `finished_at` left behind.
+#[test]
+fn a_run_against_a_current_log_without_a_dictionary_table_leaves_the_store_unchanged() -> TestResult
+{
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?
+        .execute_batch("DROP TABLE dictionary_activations;")?;
+    let before = tree_digests(root.path());
+    let refused = collected(root.path(), A_LISTED_SESSION, &Payloads::a_good_day()?);
+    let said = refused
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("dictionary_activations.digest"), "{said}");
+    assert_eq!(tree_digests(root.path()), before);
+    Ok(())
+}
+
 fn tree_digests(root: &Path) -> Vec<(String, String)> {
     tree(root)
         .into_iter()
