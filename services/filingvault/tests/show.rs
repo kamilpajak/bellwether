@@ -522,6 +522,110 @@ fn an_amendment_names_its_one_visible_original_and_none_reads_zero_candidates() 
     Ok(())
 }
 
+/// The index row of `accession` on 11-11 as SEC writes it, for `form` and `cik` and `name`
+/// padded to the fixture's columns.
+fn index_row(form: &str, name: &str, cik: &str, accession: &str) -> String {
+    format!("{form:<17}{name:<62}{cik:<12}20261111    edgar/data/{cik}/{accession}.txt\n")
+}
+
+/// 11-11's index with `added` rows after the fixture's.
+fn on_11_11(stub: Stub, added: &[String]) -> Stub {
+    let body = [index_of("2026-11-11"), added.concat().into_bytes()].concat();
+    stub.replacing(&index_url("2026-11-11"), Reply::Status(OK, body))
+}
+
+/// A filing listed under two CIKs whose manifest names both reads as one record per CIK, each
+/// with its own filer's name and the one shared filing. Mutation: the filer read without its CIK.
+#[test]
+fn a_combined_filing_reads_as_one_record_per_cik() -> TestResult {
+    let temp = TempDir::new()?;
+    let (first, second, accession) = ("1889106", "7654321", "0001493152-26-050839");
+    let page = String::from_utf8_lossy(&manifest_of(accession, first)).to_string();
+    let block = page
+        .find("<FILER>")
+        .zip(page.find("</FILER>\n"))
+        .map(|(from, to)| page[from..to + "</FILER>\n".len()].to_owned())
+        .unwrap_or_default();
+    let co_filer = block
+        .replace(
+            &format!("<CIK>{first:0>10}"),
+            &format!("<CIK>{second:0>10}"),
+        )
+        .replace("Fastly, Inc.", "CO-FILER HOLDINGS INC");
+    let combined = page.replacen(&block, &format!("{block}{co_filer}"), 1);
+    let stub = on_11_11(
+        Stub::sec(),
+        &[index_row(
+            "10-K",
+            "CO-FILER HOLDINGS INC",
+            second,
+            accession,
+        )],
+    )
+    .replacing(
+        &manifest_url(first, accession),
+        Reply::Status(OK, combined.into_bytes()),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let read = shown(temp.path(), LATE, &[])?;
+    let of = |cik: &str| -> Vec<Value> {
+        read.report["filers"]["records"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|record| record["cik"] == cik)
+            .map(|record| {
+                json!([
+                    record["state"],
+                    record["name"]["value"],
+                    record["latest"]["accession"]
+                ])
+            })
+            .collect()
+    };
+    assert_eq!(
+        (of(first), of(second)),
+        (
+            vec![json!(["annual_report", "Fastly, Inc.", accession])],
+            vec![json!(["annual_report", "CO-FILER HOLDINGS INC", accession])]
+        )
+    );
+    Ok(())
+}
+
+/// Two visible originals of the amendment's CIK, form family and period: `amends` is null and
+/// the answer is ambiguous, never the first of the two. Mutations, each red here: `amends` the
+/// first candidate; `amends_ambiguous` from 3 candidates.
+#[test]
+fn an_amendment_with_two_visible_originals_names_none_and_is_ambiguous() -> TestResult {
+    let temp = TempDir::new()?;
+    let originals = ["0001999371-26-025001", "0001999371-26-025002"];
+    let rows: Vec<String> = originals
+        .iter()
+        .map(|accession| index_row("10-K", "SOLESENCE, INC.", SOLESENCE, accession))
+        .collect();
+    let stub = originals
+        .iter()
+        .fold(on_11_11(Stub::sec(), &rows), |stub, accession| {
+            stub.replacing(
+                &manifest_url(SOLESENCE, accession),
+                Reply::Status(OK, original(accession, SOLESENCE)),
+            )
+        });
+    run(temp.path(), &stub, RUN)??;
+    let latest = record(&shown(temp.path(), LATE, &[SOLESENCE])?, SOLESENCE)["latest"].clone();
+    assert_eq!(
+        json!([
+            latest["accession"],
+            latest["amends"],
+            latest["amends_ambiguous"],
+            latest["amends_candidates"]
+        ]),
+        json!([SOLESENCE_SECOND, null, true, 2])
+    );
+    Ok(())
+}
+
 /// 2026-11-11T03:01:42Z less 2026-11-10T22:28:01Z is 16,421 s; a document with no header reads
 /// null. Mutation: the acceptance taken from `observed_at`.
 #[test]
