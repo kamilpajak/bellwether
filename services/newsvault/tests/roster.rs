@@ -18,7 +18,7 @@ use newsvault::cmd_collect::Registered;
 use newsvault::cmd_ledger;
 use newsvault::cmd_robots::{RobotsError, ROBOTS_SOURCE};
 use newsvault::cmd_roster::{self, Ask, RosterError, FILES, ROSTER_SOURCE};
-use newsvault::store::{Committer, COMMIT_LOG, RUNS_DIR};
+use newsvault::store::{Committer, StoreError, COMMIT_LOG, RUNS_DIR};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -519,6 +519,61 @@ fn an_empty_contact_and_a_dry_run_ask_nothing_and_write_nothing() -> TestResult 
             file_row(&planned)["url"].clone(),
         ),
         (true, Some(2), 0, false, Exit::Ok, json!(FILE_URL))
+    );
+    Ok(())
+}
+
+/// Every file under `root` and its bytes.
+fn files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    let mut found = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                found.insert(path.to_string_lossy().into_owned(), std::fs::read(&path)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A log at this build's version without `dictionaries` is refused by the dry run and by the run
+/// before its envelope and lease, so nothing is asked or written (section 8 row R6). Review
+/// 2026-11-29 measured the dry run exiting 0, and the run leaving `LOCK` and an unfinished envelope.
+#[test]
+fn a_current_log_without_a_dictionary_table_is_refused_by_both_runs_and_left_as_found() -> TestResult
+{
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let before = files(root.path())?;
+    let stub = Stub::sec(ROBOTS_BODY, ROSTER_BODY);
+    let mut refused = Vec::new();
+    for dry_run in [true, false] {
+        let run = cmd_roster::run(
+            &Ask {
+                dry_run,
+                ..ask(root.path())
+            },
+            &stub,
+            &Set::at(FIRST_RUN)?,
+        );
+        refused.push(matches!(
+            run,
+            Err(RosterError::Store(StoreError::ShapeDiffers { .. }))
+        ));
+    }
+    assert_eq!(
+        (
+            refused,
+            stub.asked.borrow().len(),
+            files(root.path())? == before
+        ),
+        (vec![true, true], 0, true)
     );
     Ok(())
 }
