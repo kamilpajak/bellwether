@@ -1090,14 +1090,58 @@ pub struct DictionaryRow {
 /// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29). Below
 /// it, [`refuse_another_shape`] compares the whole shape.
 fn refuse_a_current_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    refuse_a_log_without_its_dictionary_tables(db, MIGRATIONS.len())
+}
+
+fn refuse_a_log_without_its_dictionary_tables(
+    db: &Connection,
+    found: usize,
+) -> Result<(), StoreError> {
     if holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")? {
         return Ok(());
     }
-    let found = MIGRATIONS.len();
     Err(StoreError::ShapeDiffers {
         found,
         columns: columns_that_differ(db, found)?,
     })
+}
+
+/// The first `PRAGMA user_version` holding `dictionaries` and `dictionary_activations`:
+/// `MIGRATIONS[15]`.
+const DICTIONARY_VERSION: i32 = 16;
+
+/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16; from
+/// 16 on both tables, else `ShapeDiffers` (owner decision 2026-11-29). A version outside
+/// 0..=SCHEMA_VERSION is `SchemaVersion`, and either table below 16 `ShapeDiffers`, whose rows
+/// `blobs pack` would otherwise skip. Its only version check.
+pub fn holds_dictionary_tables(db: &Connection) -> Result<bool, StoreError> {
+    let found = user_version(db)?;
+    let Some(at) = usize::try_from(found)
+        .ok()
+        .filter(|at| *at <= MIGRATIONS.len())
+    else {
+        return Err(StoreError::SchemaVersion {
+            found,
+            expected: SCHEMA_VERSION,
+        });
+    };
+    if found >= DICTIONARY_VERSION {
+        refuse_a_log_without_its_dictionary_tables(db, at)?;
+        return Ok(true);
+    }
+    let mut columns = Vec::new();
+    for table in ["dictionaries", "dictionary_activations"] {
+        columns.extend(
+            columns_of(db, table)?
+                .into_keys()
+                .map(|c| format!("{table}.{c}")),
+        );
+    }
+    if columns.is_empty() {
+        Ok(false)
+    } else {
+        Err(StoreError::ShapeDiffers { found: at, columns })
+    }
 }
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
