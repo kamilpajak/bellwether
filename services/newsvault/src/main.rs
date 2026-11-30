@@ -990,8 +990,9 @@ fn emit_collect_error(answer: &cmd_collect::Answer, format: Format) -> anyhow::R
     Ok(())
 }
 
-/// A collect refused by the robots check: section 5.1's code, its exit, the facts behind it, and
-/// whether a `robots refresh` can change the answer (it cannot for a pinned body's own content).
+/// A collect refused by the robots check: section 5.1's code and its exit, both
+/// `CollectRunError::code`'s through `error_code::ALL`, the facts behind it, and whether a
+/// `robots refresh` can change the answer (it cannot for a pinned body's own content).
 struct RobotsRefusal {
     code: &'static str,
     exit: u8,
@@ -1000,9 +1001,10 @@ struct RobotsRefusal {
 }
 
 fn robots_refusal(failure: &CollectRunError) -> Option<RobotsRefusal> {
+    let code = failure.code();
     let refused = |details, refresh_helps| RobotsRefusal {
-        code: "robots_refused",
-        exit: EXIT_USAGE,
+        code,
+        exit: error_code::exit_of(code),
         details,
         refresh_helps,
     };
@@ -1011,12 +1013,10 @@ fn robots_refusal(failure: &CollectRunError) -> Option<RobotsRefusal> {
             host,
             pinned,
             fetched,
-        } => Some(RobotsRefusal {
-            code: "robots_unverified",
-            exit: EXIT_NOT_FOUND,
-            details: serde_json::json!({"host": host, "pinned": pinned, "fetched": fetched}),
-            refresh_helps: true,
-        }),
+        } => Some(refused(
+            serde_json::json!({"host": host, "pinned": pinned, "fetched": fetched}),
+            true,
+        )),
         // A refresh records the changed digest again; a person editing the hosts file is the fix.
         CollectRunError::RobotsRefused {
             host,
