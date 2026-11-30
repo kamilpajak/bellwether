@@ -14,7 +14,7 @@ use std::path::Path;
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use filingvault::collect::{self, Ask, Report};
 use filingvault::error::FilingsError;
-use filingvault::rules::Rules;
+use filingvault::rules::{Exhibits, Rules};
 use filingvault::store::LOG;
 use news_provider::{
     BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
@@ -216,9 +216,27 @@ pub fn listing_of(days: &[&str]) -> Stub {
     })
 }
 
+/// The committed rules file's `10-K` list and text extensions (section 12.3).
+pub const TEN_K_EXHIBITS: [&str; 2] = ["EX-21", "EX-13"];
+pub const TEXT_EXTENSIONS: [&str; 3] = ["htm", "html", "txt"];
+
+/// One exhibit list for the family of [`ANNUAL`], `10-K`, under the committed text extensions.
+pub fn exhibits(listed: &[&str]) -> Exhibits {
+    Exhibits {
+        by_family: [(
+            "10-K".to_owned(),
+            listed.iter().map(|kind| (*kind).to_owned()).collect(),
+        )]
+        .into_iter()
+        .collect(),
+        text_extensions: TEXT_EXTENSIONS.map(str::to_owned).to_vec(),
+    }
+}
+
 pub fn rules(fill_days: u32) -> Rules {
     Rules {
         forms: ANNUAL.map(str::to_owned).to_vec(),
+        exhibits: exhibits(&TEN_K_EXHIBITS),
         fill_days,
         filing_budget: FILING_BUDGET,
         version: canon::FileDigest::of(b"the test rules").hex().to_owned(),
