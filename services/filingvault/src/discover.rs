@@ -21,6 +21,7 @@ use sec_edgar::{
 };
 
 use crate::error::FilingsError;
+use crate::rules::{form_family, Exhibits};
 use crate::store::{Ask, DocumentToAsk, Filed, IndexAttempt, Kind, Listed, ToAsk};
 
 /// The ledger's source of every filings request; the `Wire`'s per-IP bucket is SEC's shared one.
@@ -180,6 +181,11 @@ pub const NO_PRIMARY_DOCUMENT: &str = "no_primary_document";
 pub const PRIMARY_DOCUMENT_AMBIGUOUS: &str = "primary_document_ambiguous";
 /// The primary document's name holds a byte `sec_edgar::addressable` refuses: no url asks it.
 pub const PRIMARY_DOCUMENT_UNADDRESSABLE: &str = "primary_document_unaddressable";
+/// The header's form has no exhibit list: its family is no family of the rules' forms.
+pub const FORM_WITHOUT_EXHIBIT_LIST: &str = "form_without_exhibit_list";
+/// A selected exhibit's name holds a byte `sec_edgar::addressable` refuses (owner decision
+/// 2026-11-30): the manifest is refused, as for the primary document.
+pub const EXHIBIT_UNADDRESSABLE: &str = "exhibit_unaddressable";
 /// A `FILING-DATE`, `PERIOD` or `DATE-CHANGED` of 8 digits that is no calendar day, `20261399`.
 pub const MANIFEST_DAY_UNREADABLE: &str = "manifest_day_unreadable";
 
@@ -190,27 +196,31 @@ pub struct ManifestDays {
     pub period: Option<NaiveDate>,
 }
 
-/// A manifest read: the page and its primary document, or the refusal a usable 200 became.
+/// A manifest read: the page, its primary document and the exhibits the rules select, or the
+/// refusal a usable 200 became.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestRead {
     Read {
         manifest: Box<Manifest>,
         primary: Document,
+        exhibits: Vec<Document>,
         days: ManifestDays,
     },
-    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the five above.
+    /// A 200 refused by name: `filing_contract::Refusal::name` or one of the seven above.
     Refused(&'static str),
     /// Any other answer; its verdict says what it was.
     NotRead,
 }
 
-/// A manifest's verdict: a 200 that reads, names the listed accession, states calendar days and
-/// one entry whose type is its form is usable; a 200 that does not is a permanent failure with
-/// its body kept, so the filing is not asked again; a [`traffic_page`] is transient.
+/// A manifest's verdict: a 200 that reads, names the listed accession, states calendar days, holds
+/// one entry whose type is its form and a url for each selected file is usable; a 200 that does
+/// not is a permanent failure with its body kept, so the filing is not asked again; a
+/// [`traffic_page`] is transient.
 #[must_use]
 pub fn manifest_read(
     answer: &Result<RawResponse, TransportError>,
     accession: &str,
+    listed: &Exhibits,
 ) -> (Verdict, ManifestRead) {
     let body = match bytes_of_200(answer) {
         Ok(_) if traffic_page(answer) => return (Verdict::TransientFailure, ManifestRead::NotRead),
@@ -241,13 +251,54 @@ pub fn manifest_read(
     if !sec_edgar::addressable(&primary.file) {
         return refused(PRIMARY_DOCUMENT_UNADDRESSABLE);
     }
+    let Some(exhibits) = selected_exhibits(&manifest, listed) else {
+        return refused(FORM_WITHOUT_EXHIBIT_LIST);
+    };
+    if exhibits
+        .iter()
+        .any(|exhibit| !sec_edgar::addressable(&exhibit.file))
+    {
+        return refused(EXHIBIT_UNADDRESSABLE);
+    }
     (
         Verdict::Usable,
         ManifestRead::Read {
             manifest: Box::new(manifest),
             primary,
+            exhibits,
             days,
         },
+    )
+}
+
+/// The entries the list of the manifest's form family selects, in page order: a type equal to an
+/// entry `T` or `T.<suffix>`, in a file whose extension is a text extension, ignoring case.
+/// Every entry starts `EX-` (`rules::read`) and no form of the committed rules does, so the
+/// primary is not selected twice. `None` when the family has no list.
+#[must_use]
+pub fn selected_exhibits(manifest: &Manifest, listed: &Exhibits) -> Option<Vec<Document>> {
+    let types = listed.by_family.get(form_family(&manifest.form))?;
+    let typed = |kind: &str| {
+        types.iter().any(|entry| {
+            kind.strip_prefix(entry.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+    };
+    let text = |file: &str| {
+        file.rsplit_once('.').is_some_and(|(_, extension)| {
+            listed
+                .text_extensions
+                .iter()
+                .any(|text| text.eq_ignore_ascii_case(extension))
+        })
+    };
+    Some(
+        manifest
+            .documents
+            .iter()
+            .filter(|entry| typed(&entry.kind) && text(&entry.file))
+            .cloned()
+            .collect(),
     )
 }
 
@@ -276,6 +327,7 @@ fn manifest_days(manifest: &Manifest) -> Option<ManifestDays> {
 pub fn filed(
     manifest: Manifest,
     primary: Document,
+    exhibits: Vec<Document>,
     days: ManifestDays,
     filing: &ToAsk,
     lag: &MeasuredLag,
@@ -316,7 +368,7 @@ pub fn filed(
         observed,
         lowest_cik: filing.lowest_cik.clone(),
         manifest_version: manifest_version.to_owned(),
-        primary,
+        documents: std::iter::once(primary).chain(exhibits).collect(),
         manifest,
     })
 }
@@ -950,5 +1002,142 @@ mod tests {
                 vec![day("2026-11-05")]
             )
         );
+    }
+
+    const PAGES: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../filing-contract/tests/fixtures/"
+    );
+
+    /// The committed page `name`, read by `filing_contract::manifest`.
+    fn page(name: &str) -> Option<Manifest> {
+        let body = std::fs::read(format!("{PAGES}{name}")).ok()?;
+        filing_contract::manifest(&body).ok()
+    }
+
+    /// One exhibit list, keyed by `family`, under the committed text extensions.
+    fn listing(family: &str, types: &[&str], extensions: &[&str]) -> Exhibits {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Exhibits {
+            by_family: [(family.to_owned(), owned(types))].into_iter().collect(),
+            text_extensions: owned(extensions),
+        }
+    }
+
+    /// The (type, file) of each entry `listed` selects on `name`, `None` when nothing is read.
+    fn selected(name: &str, listed: &Exhibits) -> Option<Vec<(String, String)>> {
+        let found = selected_exhibits(&page(name)?, listed)?;
+        Some(
+            found
+                .into_iter()
+                .map(|entry| (entry.kind, entry.file))
+                .collect(),
+        )
+    }
+
+    fn pairs(found: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
+        Some(
+            found
+                .iter()
+                .map(|(kind, file)| ((*kind).to_owned(), (*file).to_owned()))
+                .collect(),
+        )
+    }
+
+    const TEXT: [&str; 3] = ["htm", "html", "txt"];
+
+    /// An entry `T` selects `T` and `T.<suffix>`, never a type that only begins with `T`
+    /// (owner decision 2026-11-30): bitmine's `EX-21`, brightview's `EX-21.1`; on brightview
+    /// `EX-3` takes `EX-3.1` and not `EX-31.1`, `EX-31.2`, `EX-32.1`, `EX-32.2`, and `EX-2` takes
+    /// nothing. Mutations 2026-11-30, each red here: an equal type only; a plain prefix.
+    #[test]
+    fn an_exhibit_entry_selects_its_type_family_on_the_committed_pages() {
+        let found = [
+            selected("10-k_bitmine.html", &listing("10-K", &["EX-21"], &TEXT)),
+            selected("10-k_brightview.html", &listing("10-K", &["EX-21"], &TEXT)),
+            selected("10-k_brightview.html", &listing("10-K", &["EX-3"], &TEXT)),
+            selected("10-k_brightview.html", &listing("10-K", &["EX-2"], &TEXT)),
+        ];
+        assert_eq!(
+            found,
+            [
+                pairs(&[("EX-21", "bmnr-ex21listofsubsidiaries.htm")]),
+                pairs(&[("EX-21.1", "bv-ex21_1.htm")]),
+                pairs(&[("EX-3.1", "bv-ex3_1.htm")]),
+                pairs(&[]),
+            ]
+        );
+    }
+
+    /// The list is the form family's: fastly's `10-K/A` reads the `10-K` list, and another
+    /// family's list selects nothing on it; a family with no list is `None`, never an empty list.
+    /// Mutations 2026-11-30, each red here: `/A` not folded; the lists of every family applied.
+    #[test]
+    fn an_exhibit_list_applies_to_its_form_family() {
+        let mut other = listing("10-KT", &["EX-31"], &TEXT);
+        other.by_family.insert("10-K".to_owned(), Vec::new());
+        let found = [
+            selected("10-ka_fastly.html", &listing("10-K", &["EX-31"], &TEXT)),
+            selected("10-ka_fastly.html", &other),
+            selected("10-ka_fastly.html", &listing("10-KT", &["EX-31"], &TEXT)),
+        ];
+        assert_eq!(
+            found,
+            [
+                pairs(&[
+                    ("EX-31.1", "fsly-123125x10kaex311.htm"),
+                    ("EX-31.2", "fsly-123125x10kaex312.htm"),
+                ]),
+                pairs(&[]),
+                None,
+            ]
+        );
+    }
+
+    /// Only a file whose extension is a text extension, ignoring case, is selected: bitmine's
+    /// `EX-101.*` entries are `.xsd` and `.xml`. Mutation 2026-11-30, the extension check dropped:
+    /// red here.
+    #[test]
+    fn an_exhibit_that_is_not_a_text_file_is_not_selected() {
+        let found = [
+            selected("10-k_bitmine.html", &listing("10-K", &["EX-101"], &TEXT)),
+            selected(
+                "10-k_bitmine.html",
+                &listing("10-K", &["EX-101.SCH"], &["XSD"]),
+            ),
+        ];
+        assert_eq!(
+            found,
+            [pairs(&[]), pairs(&[("EX-101.SCH", "bmnr-20260831.xsd")])]
+        );
+    }
+
+    /// The committed rules select the 40-F's 13 `EX-99.<n>` files, its Annual Information Form
+    /// among them (EX-99.1), and nothing of the 20-F, whose `EX-13.1` and `EX-13.2` are
+    /// certifications (the second 40-F probe, 2026-11-30).
+    #[test]
+    fn the_committed_list_selects_a_40fs_ex99_files_and_no_20f_certification() {
+        let rules = crate::rules::read(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/rules/filingvault.rules.json"
+        )));
+        let found = rules.ok().map(|rules| {
+            [
+                selected("40-f_agnico.html", &rules.exhibits).map(|found| {
+                    found
+                        .iter()
+                        .map(|(kind, _)| kind.clone())
+                        .collect::<Vec<String>>()
+                }),
+                selected("20-f_quartz.html", &rules.exhibits).map(|found| {
+                    found
+                        .iter()
+                        .map(|(kind, _)| kind.clone())
+                        .collect::<Vec<String>>()
+                }),
+            ]
+        });
+        let agnico: Vec<String> = (1..=13).map(|n| format!("EX-99.{n}")).collect();
+        assert_eq!(found, Some([Some(agnico), Some(Vec::new())]));
     }
 }

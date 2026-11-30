@@ -207,8 +207,8 @@ pub struct Listed {
     pub filed_day: NaiveDate,
 }
 
-/// A usable manifest's rows: the `filings` row, one `filers` row per filer block and the
-/// primary document's `documents` row. `valid` and `observed` stay apart (row R2).
+/// A usable manifest's rows: the `filings` row, one `filers` row per filer block and one
+/// `documents` row per selected file. `valid` and `observed` stay apart (row R2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filed {
     pub manifest: filing_contract::Manifest,
@@ -219,7 +219,8 @@ pub struct Filed {
     pub observed: ObservationTime,
     pub lowest_cik: String,
     pub manifest_version: String,
-    pub primary: filing_contract::Document,
+    /// The primary document, then the selected exhibits in page order.
+    pub documents: Vec<filing_contract::Document>,
 }
 
 /// What the closing `Finalised` commits beside the attempt's outcome.
@@ -585,15 +586,17 @@ fn insert_filed(
             ],
         )?;
     }
-    transaction.execute(
-        "INSERT INTO documents (accession, file, type, sequence) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            manifest.accession,
-            filed.primary.file,
-            filed.primary.kind,
-            filed.primary.sequence,
-        ],
-    )?;
+    for document in &filed.documents {
+        transaction.execute(
+            "INSERT INTO documents (accession, file, type, sequence) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                manifest.accession,
+                document.file,
+                document.kind,
+                document.sequence,
+            ],
+        )?;
+    }
     Ok(())
 }
 

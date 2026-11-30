@@ -60,6 +60,13 @@ const MANIFEST_CIK: &str = "0001517413";
 const MANIFEST_SUFFIX: &str = "-index-headers.html";
 /// The primary document [`MANIFEST`] names, the one entry typed as its form.
 pub const PRIMARY: &str = "fsly-20251231.htm";
+/// A real 10-K page listing `EX-21` at `SEQUENCE` 3; its accession is a row of [`INDEX`].
+pub const BITMINE_PAGE: &str =
+    include_str!("../../../../filing-contract/tests/fixtures/10-k_bitmine.html");
+pub const BITMINE: &str = "0001628280-26-072846";
+pub const BITMINE_CIK: &str = "1829311";
+pub const BITMINE_PRIMARY: &str = "bmnr-20260831.htm";
+pub const BITMINE_EX21: &str = "bmnr-ex21listofsubsidiaries.htm";
 /// A synthetic primary document: a filing-folder url no test set answers it.
 pub const DOCUMENT: &[u8] = b"<html><body>a primary document</body></html>";
 const FILING_FOLDERS: &str = "https://www.sec.gov/Archives/edgar/data/";
@@ -133,6 +140,19 @@ pub fn documents_answering(stub: Stub, reply: &Reply) -> Stub {
         .fold(stub, |stub, (cik, accession)| {
             stub.replacing(&document_url(cik, accession), reply.clone())
         })
+}
+
+/// The url of `file` in Bitmine's folder.
+pub fn bitmine_url(file: &str) -> String {
+    sec_edgar::document_url(BITMINE_CIK, BITMINE, file).unwrap_or_default()
+}
+
+/// `stub` with Bitmine's manifest answering [`BITMINE_PAGE`] edited by `edit`.
+pub fn with_bitmine(stub: Stub, edit: impl Fn(&str) -> String) -> Stub {
+    stub.replacing(
+        &manifest_url(BITMINE_CIK, BITMINE),
+        Reply::Status(OK, edit(BITMINE_PAGE).into_bytes()),
+    )
 }
 
 /// The document urls a stub was asked, in order.
