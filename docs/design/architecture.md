@@ -7788,6 +7788,65 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     | transfer time, request start to answer end | 0.130 s to 0.349 s |
 
   - Not shown by the run, beyond the registered list: a redirect (none answered); a file whose name needs escaping in a url.
+- The fresh-document probe: whether a primary document asked minutes after its filing's acceptance answers 404 and later 200 (§12.3's row "a selected file answers 404", §12.6's row "a document 404 on a filing accepted minutes earlier"). Owner rule of 2026-11-28: a 404 then 200 makes a 404 within the trailing days read as transient (a code change in its own PR, before step 14); a 200 at once changes nothing. Standing owner permission for registered probes, 2026-11-28; probes and probe-only PRs allowed again 2026-11-30. Registered 2026-11-30, before any request:
+
+  | registered 2026-11-30, before the run | value |
+  |---|---|
+  | fresh-filing source | `/Archives/edgar/xbrlrss.all.xml`, SEC's RSS feed of XBRL filings. Read from the robots.txt kept by the second 40-F probe (sha256 `f83678ce2bb4a1f7`, 2026-11-30): `Disallow: /cgi-bin` rules out EDGAR's current-filings Atom feed (`/cgi-bin/browse-edgar?action=getcurrent`); no rule matches `/Archives/edgar/xbrlrss.all.xml`, and `Allow: /Archives/edgar/data` covers manifests and documents |
+  | hypotheses, unmeasured | this tree has never requested the feed. That it answers 200, refreshes every 10 minutes, holds about the 100 newest XBRL filings, and that each item carries `edgar:formType`, `edgar:acceptanceDatetime` (`YYYYMMDDHHMMSS`, New York time), `edgar:accessionNumber` and `edgar:cikNumber` is SEC's description, not measured. A filing with no XBRL is absent from it |
+  | run window | Mon 2026-11-30, registered at 11:15 New York; the run is inside EDGAR's filing hours, 06:00 to 22:00 New York on business days (SEC's description, not measured). Outside them the 30-minute window below would hold no filing, and that reads (C), no filing sampled |
+  | sample rule | in request 2's decoded feed: items whose acceptance is at most 30 minutes before request 2's answer ended. Of those, the 2 most recently accepted whose `edgar:formType` is exactly one of the rules' forms (`10-K`, `10-K/A`, `10-KT`, `10-KT/A`, `20-F`, `20-F/A`, `40-F`, `40-F/A`, `filingvault.rules.json`); fewer than 2: filled with the most recently accepted `10-Q`, then the most recently accepted `8-K`. Ties broken by feed order. One filing per accession |
+  | why `10-Q`, then `8-K` | a filing of the rules is rare on 30 November: 6 `10-K` rows on 2026-11-27 and 12 on 2026-11-25 of 4,637 and 5,883 (the 40-F probe below). A `10-Q`'s manifest lists an entry typed as its form at `SEQUENCE` 1 (the committed `10-Q` page of the manifest probe, its request 8 in the document probe). `8-K` is the next: also filed with an inline-XBRL primary document, and frequent. That an `8-K`'s manifest lists its primary document so is assumed, not measured |
+  | manifest url | `sec_edgar::manifest_url` over the item's `edgar:cikNumber`, no leading zeros, and `edgar:accessionNumber` |
+  | primary document | from the manifest as `filing_contract::manifest` reads it at this commit: the one entry whose type is the form (step 12's rule); url as `sec_edgar::document_url` builds it |
+  | requests | at most 9, the one retry included: robots.txt of `www.sec.gov`, the feed, then the next table's GETs in its order; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), in that order, no other header, as `news_provider::wire` sends it for `filingvault`. Checked against a loopback listener before the first request, that output kept with the raw bodies. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | redirects | none followed; a 3xx is recorded as the answer |
+  | body limit | 64 MiB of decoded bytes, `discover::BODY_LIMIT`; a longer body is cut there and recorded `truncated` |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it; every stop and rule below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing for `*` `/Archives/edgar/xbrlrss.all.xml` or `/Archives/edgar/data/`; request 2 answering other than 200, or no item read from it; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded`, whatever its status; any answer with a status other than 200, 403, 404 or 3xx (a challenge page). Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; raw and decoded body length; decoded sha256; `truncated`. Per sampled filing: its form, acceptance, and each ask's start less acceptance. Raw bodies and the request log kept outside the tree |
+  | committed | SEC public records only: the sampled items' form, accession, CIK and acceptance, and the table of answers. No body is committed |
+
+  | # | path | sent when |
+  |---|---|---|
+  | 1 | `/robots.txt` | always |
+  | 2 | `/Archives/edgar/xbrlrss.all.xml` | unless a stop |
+  | 3 | filing 1's manifest; filing 1 is the more recently accepted of the 2 | unless a stop, or no filing sampled |
+  | 4 | filing 1's primary document, the immediate ask | after request 3, unless a stop or request 3 gave no primary document |
+  | 5 | filing 2's manifest | unless a stop, or only 1 filing sampled |
+  | 6 | filing 2's primary document, the immediate ask | after request 5, as request 4 |
+  | 7 | request 4's url again; request 3's when request 4 was not sent and request 3 answered 404 | at least 600 s after request 4's (or 3's) answer ended, unless a stop |
+  | 8 | request 6's url again; request 5's under the same condition | at least 600 s after request 6's (or 5's) answer ended, unless a stop |
+
+  - Decision rule, over the document asks only (requests 4, 6, 7, 8), read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | (C) | a stop; request 2 unreadable; no filing sampled; no immediate document ask sent | recorded; nothing decided |
+    | (C), a mix | one filing's immediate ask 404 and its second 200, and the other filing has a document answer whose last one is not 200 (its second ask's, or its immediate ask's when no second was sent). Read before (A) | recorded; nothing decided: one document became served and the other was not served at its last ask |
+    | (A) | an immediate ask answers 404 and the second ask of the same url answers 200 | the owner's transient rule applies: a separate PR before step 14 |
+    | (B) | 2 immediate asks sent, both answer 200 with a decoded body that is not empty and not cut, and neither second ask answers 404 | no change: a document 404 stays `permanent_failure` |
+    | (C) | anything else: one immediate ask only; a 404 then 404; a 200 then 404; a 403 with `AccessDenied`; a 3xx; an empty or cut body | recorded; nothing decided |
+
+  - A manifest 404 later answered 200 (requests 3 or 5, then 7 or 8) is recorded beside §12.3's manifest 404 row and decides nothing: the owner's rule names documents.
+  - Recorded, deciding nothing: on each document ask `Last-Modified`, `ETag`, `Age`, `x-cache`, `Via`, `Cache-Control`, `Expires` and any `x-amz-*` header; whether the two 200s of one url have the same decoded sha256; the 404 body's `<Code>`.
+  - What the real path's smallest gap is, by reasoning, not measured here:
+
+    | link of the path | value | source |
+    |---|---|---|
+    | the latest acceptance dated filing day D, for a form of the rules | 17:30 New York on D; later acceptances take the next business day | SEC's filing-date cutoff, not measured in this tree; the document probe's request 2 (accepted 21:56 New York, `FILING-DATE` the next day) agrees with it |
+    | `form.<D>.idx` written | about 03:02 UTC on D + 1: `Last-Modified` 03:02:22 (2026-11-12's index), 03:01:52 (2026-11-27's), 03:01:49 (2026-11-25's) | the absent-index probe (§12.2) and the 40-F probe below |
+    | first collect run after it | 06:10 UTC on D + 1, `filingvault-collect.timer` (`FV-Q8`); D is one of its trailing 3 days, and the manifest is asked before the document | §12.2 |
+    | smallest gap, acceptance to first document ask | 17:30 EST = 22:30 UTC to 06:10 UTC: 7 h 40 min; under EDT 8 h 40 min. A filing listed on a later day, or a run that reaches it late, only lengthens it | the three rows above |
+
+    - So `filingvault` never asks a document within minutes of acceptance; this probe asks at minutes (requests 4 and 6) and again after 10 minutes (requests 7 and 8), the re-ask is 46 times closer, at 600 s, than the real path's smallest gap of 27,600 s.
+    - Under (B), a document served minutes after acceptance is served at 7 h 40 min only if a file once served stays served: assumed, not measured.
+    - Under (A), the 404 window seen is shorter than the real path's smallest gap; the owner's rule still applies as written, and the gap is recorded for the owner beside it.
+  - Known before registering: the document probe's 7 documents had `Last-Modified` 24 s to 42 s after acceptance on 6 of 7 (above), so each file was written within a minute; whether an ask before that, or a 404 cached by the CDN, answers 404 later is what this probe asks.
+  - Not shown by it: a filing with no XBRL; more than 2 filings; one moment and one source address (the machine it runs from, not the VPS); a 404 at 7 h 40 min, the real path's gap.
+  - Not shown by it: an ask before the file's `Last-Modified`. On the 2026-11-28 precedent a file is written 24 s to 42 s after acceptance, and the sample takes filings up to 30 minutes old, so no ask is planned before the write; outcome (B) means "200 minutes after acceptance", not "never 404".
 - The 40-F probe: whether a real 40-F manifest has the shape the `40-F` key of step 14's exhibit list (§12.3) assumes. No committed page shows a 40-F or a 20-F (the manifest probe above: 0 rows each in the committed index), so this sample comes from a live index. Standing owner permission for registered probes, 2026-11-28; the owner confirmed on 2026-11-30 that it covers sampling a live index. Registered 2026-11-30, before any request:
 
   | registered 2026-11-30, before the run | value |
