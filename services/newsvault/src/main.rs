@@ -1963,7 +1963,7 @@ fn print_schema(format: Format) {
                 "options": [
                     {"name": "store", "type": "path"},
                     {"name": "log", "type": "path", "required": true,
-                     "doc": "the commit log whose blobs and dictionaries rows are packed"},
+                     "doc": "the commit log whose blobs and dictionaries rows are packed; below user_version 16 it has no dictionaries table and its blobs rows alone are packed"},
                     {"name": "have", "type": "path", "required": true,
                      "doc": "a file of `<pack file name> <bytes> <sha256>` lines, one per pack the folder holds"},
                     {"name": "manifests", "type": "path", "required": true,
@@ -1982,7 +1982,7 @@ fn print_schema(format: Format) {
                 "exits": {
                     "0": "every manifest has its pack, every pack its manifest and not_packed is empty; pack is null when nothing was left to pack",
                     "1": "dry_run only: packed is above 0, so the folder's packs do not hold every blob and dictionary the log names",
-                    "2": "invalid_argument (out or its manifest exists; no out without dry_run), input_unparseable (a line of have), io_failed",
+                    "2": "invalid_argument (out or its manifest exists; no out without dry_run), input_schema_mismatch (a log at a user_version this build does not read, at 16 or above without the dictionaries or dictionary_activations table, or below 16 with either), input_unparseable (a line of have), io_failed",
                     "4": "input_absent: no log, no have file or no manifests directory",
                     "8": "lost, unrecorded or not_packed is not empty; the pack is written and holds the members of every lost one and every member the store gave; not_packed[].reason is absent or digest_mismatch"
                 },
