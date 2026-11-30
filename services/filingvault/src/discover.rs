@@ -272,7 +272,7 @@ pub fn manifest_read(
 }
 
 /// The entries the list of the manifest's form family selects, in page order: a type equal to an
-/// entry `T` or `T.<suffix>`, in a file whose extension is a text extension, ignoring case.
+/// entry `T` or `T.<suffix>`, case kept, in a file whose last extension is a text one, any case.
 /// Every entry starts `EX-` (`rules::read`) and no form of the committed rules does, so the
 /// primary is not selected twice. `None` when the family has no list.
 #[must_use]
@@ -1110,6 +1110,40 @@ mod tests {
             found,
             [pairs(&[]), pairs(&[("EX-101.SCH", "bmnr-20260831.xsd")])]
         );
+    }
+
+    /// Bitmine's page with `from` replaced by `to`, and the files `listed` selects on it.
+    fn edited_bitmine(from: &str, to: &str, listed: &Exhibits) -> Option<Vec<String>> {
+        let body = std::fs::read_to_string(format!("{PAGES}10-k_bitmine.html")).ok()?;
+        let page = filing_contract::manifest(body.replace(from, to).as_bytes()).ok()?;
+        let found = selected_exhibits(&page, listed)?;
+        Some(found.into_iter().map(|entry| entry.file).collect())
+    }
+
+    /// A file name with two dots is read by its last extension: `bmnr-ex21.v2.htm` is a `.htm`
+    /// (review of PR #117, 2026-11-30). Mutation 2026-11-30, the first dot taken: red here.
+    #[test]
+    fn an_exhibit_file_name_is_read_by_its_last_extension() {
+        let renamed = "bmnr-ex21.v2.htm";
+        let found = edited_bitmine(
+            "bmnr-ex21listofsubsidiaries.htm",
+            renamed,
+            &listing("10-K", &["EX-21"], &TEXT),
+        );
+        assert_eq!(found, Some(vec![renamed.to_owned()]));
+    }
+
+    /// An exhibit type is compared with its case, so `ex-21` is not `EX-21` (decided in the build
+    /// 2026-11-30, open to the owner; §12.3). Mutation 2026-11-30, the type compared ignoring
+    /// case: red here.
+    #[test]
+    fn an_exhibit_type_is_compared_with_its_case() {
+        let found = edited_bitmine(
+            "&lt;TYPE&gt;EX-21\n",
+            "&lt;TYPE&gt;ex-21\n",
+            &listing("10-K", &["EX-21"], &TEXT),
+        );
+        assert_eq!(found, Some(Vec::new()));
     }
 
     /// The committed rules select the 40-F's 13 `EX-99.<n>` files, its Annual Information Form

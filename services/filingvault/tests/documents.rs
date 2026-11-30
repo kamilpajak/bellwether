@@ -839,3 +839,57 @@ fn a_wider_exhibit_list_adds_no_row_and_no_request_to_a_held_filing() -> TestRes
     );
     Ok(())
 }
+
+/// The dry run plans every open file of a filing, in `SEQUENCE` order: both of Bitmine's files
+/// after both failed in transit (review of PR #117, 2026-11-30). Mutation 2026-11-30,
+/// `filing_plan` taking the first open file only: red here.
+#[test]
+fn a_dry_run_plans_every_open_file_of_a_filing_in_sequence_order() -> TestResult {
+    let temp = TempDir::new()?;
+    run(
+        temp.path(),
+        &with_bitmine(one_day(), str::to_owned).documents_failing(),
+        RUN,
+    )??;
+    let mut dry = support::ask(temp.path());
+    dry.dry_run = true;
+    let report = run_ask(&dry, &Stub::default(), NEXT_RUN)??.value;
+    let planned: Vec<String> = report["planned"]["documents"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|path| path.starts_with(BITMINE))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        planned,
+        vec![
+            format!("{BITMINE}/{BITMINE_PRIMARY}"),
+            format!("{BITMINE}/{BITMINE_EX21}"),
+        ]
+    );
+    Ok(())
+}
+
+/// The primary is asked first even when its name sorts after its exhibit's, as on
+/// `10-k_alphatime.html` and `10-ka_solesence.html` (review of PR #117, 2026-11-30). Mutation
+/// 2026-11-30, `OPEN_DOCUMENTS` ordered by file alone: red here.
+#[test]
+fn the_primary_is_asked_first_when_its_name_sorts_after_an_exhibits() -> TestResult {
+    let temp = TempDir::new()?;
+    let renamed = "zz-bmnr-20260831.htm";
+    let stub = with_bitmine(one_day(), |page| page.replace(BITMINE_PRIMARY, renamed));
+    run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        asked_bitmine(&stub),
+        vec![
+            manifest_url(BITMINE_CIK, BITMINE),
+            bitmine_url(renamed),
+            bitmine_url(BITMINE_EX21),
+        ]
+    );
+    Ok(())
+}
