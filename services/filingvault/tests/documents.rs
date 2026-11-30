@@ -686,3 +686,210 @@ fn a_200_document_without_a_traffic_phrase_closes_its_filing() -> TestResult {
     );
     Ok(())
 }
+
+/// Bitmine's `documents` rows in page order: file, type, sequence, held or closed, and whether the
+/// row's close is the filing's `closed_seq`.
+fn bitmine_rows(store: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    rows(
+        store,
+        &format!(
+            "SELECT d.file, d.type, d.sequence, d.seq IS NOT NULL, coalesce(d.seq = f.closed_seq, 0)
+               FROM documents d JOIN filings f ON f.accession = d.accession
+              WHERE d.accession = '{BITMINE}' ORDER BY d.sequence"
+        ),
+    )
+}
+
+/// The urls of Bitmine's folder a stub was asked, its manifest included, in order.
+fn asked_bitmine(stub: &Stub) -> Vec<String> {
+    let folder = BITMINE.replace('-', "");
+    stub.asked()
+        .into_iter()
+        .filter(|url| url.contains(&folder))
+        .collect()
+}
+
+/// A 10-K's manifest holds one `documents` row for its primary document and one for its EX-21,
+/// asked in `SEQUENCE` order, and the filing closes at the second close (owner decision
+/// 2026-11-30, the ask order). Mutation 2026-11-30, the exhibit loop of `insert_filed` cut to the
+/// primary: red here.
+#[test]
+fn a_10k_manifest_holds_its_primary_and_its_ex21_and_closes_after_both() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = with_bitmine(one_day(), str::to_owned);
+    run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        (bitmine_rows(temp.path())?, asked_bitmine(&stub)),
+        (
+            vec![
+                format!("{BITMINE_PRIMARY}|10-K|1|1|0"),
+                format!("{BITMINE_EX21}|EX-21|3|1|1"),
+            ],
+            vec![
+                manifest_url(BITMINE_CIK, BITMINE),
+                bitmine_url(BITMINE_PRIMARY),
+                bitmine_url(BITMINE_EX21),
+            ]
+        )
+    );
+    Ok(())
+}
+
+/// A filing whose primary document is held and whose EX-21 failed in transit stays open, and the
+/// next run asks the EX-21 alone: no manifest, no primary document. Mutation 2026-11-30,
+/// `OPEN_DOCUMENTS`' `d.seq IS NULL` dropped: red here.
+#[test]
+fn a_filing_whose_exhibit_failed_asks_only_its_exhibit_next_run() -> TestResult {
+    let temp = TempDir::new()?;
+    let first = with_bitmine(one_day(), str::to_owned)
+        .replacing(&bitmine_url(BITMINE_EX21), Reply::Transport);
+    run(temp.path(), &first, RUN)??;
+    let open = bitmine_rows(temp.path())?;
+    let next = with_bitmine(one_day(), str::to_owned);
+    run(temp.path(), &next, NEXT_RUN)??;
+    assert_eq!(
+        (open, asked_bitmine(&next), bitmine_rows(temp.path())?),
+        (
+            vec![
+                format!("{BITMINE_PRIMARY}|10-K|1|1|0"),
+                format!("{BITMINE_EX21}|EX-21|3|0|0"),
+            ],
+            vec![bitmine_url(BITMINE_EX21)],
+            vec![
+                format!("{BITMINE_PRIMARY}|10-K|1|1|0"),
+                format!("{BITMINE_EX21}|EX-21|3|1|1"),
+            ]
+        )
+    );
+    Ok(())
+}
+
+/// A selected exhibit whose name no url can carry refuses the manifest `exhibit_unaddressable`,
+/// as an unaddressable primary does (owner decision 2026-11-30): no filing row, nothing asked in
+/// its folder after the manifest, and every other filing still asked. Mutation 2026-11-30, the
+/// check dropped (the run then ends `input_unparseable`): red here.
+#[test]
+fn an_exhibit_name_no_url_can_carry_refuses_its_manifest() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = with_bitmine(one_day(), |page| {
+        page.replace(BITMINE_EX21, "bmnr-ex21+subsidiaries.htm")
+    });
+    let report = run(temp.path(), &stub, RUN)??;
+    let refusal = report.value["manifests"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["accession"] == BITMINE))
+        .map(|row| (row["verdict"].clone(), row["refusal"].clone()));
+    assert_eq!(
+        (
+            report.exit,
+            refusal,
+            rows(
+                temp.path(),
+                &format!("SELECT count(*) FROM filings WHERE accession = '{BITMINE}'")
+            )?,
+            asked_bitmine(&stub),
+            asked_documents(&stub).len(),
+        ),
+        (
+            8,
+            Some((
+                serde_json::json!("permanent_failure"),
+                serde_json::json!("exhibit_unaddressable")
+            )),
+            vec!["0".to_owned()],
+            vec![manifest_url(BITMINE_CIK, BITMINE)],
+            9,
+        )
+    );
+    Ok(())
+}
+
+/// A wider exhibit list adds no row and no request to a filing whose manifest is held: rows are
+/// written once, at the manifest's commit (owner decision 2026-11-30). The two runs carry two
+/// rules versions. No mutation of the step's code turns it red: it pins the decision.
+#[test]
+fn a_wider_exhibit_list_adds_no_row_and_no_request_to_a_held_filing() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = || with_bitmine(one_day(), str::to_owned);
+    let mut narrow = ask(temp.path());
+    narrow.rules.exhibits = exhibits(&[]);
+    narrow.rules.version = canon::FileDigest::of(b"the narrow rules").hex().to_owned();
+    run_ask(&narrow, &stub(), RUN)??;
+    let closed = bitmine_rows(temp.path())?;
+    let mut wide = ask(temp.path());
+    wide.rules.version = canon::FileDigest::of(b"the wide rules").hex().to_owned();
+    let later = stub();
+    run_ask(&wide, &later, NEXT_RUN)??;
+    let manifest_versions = format!(
+        "SELECT rules_version FROM attempts WHERE kind = 'manifest' AND target = '{BITMINE}'"
+    );
+    assert_eq!(
+        (
+            closed.clone(),
+            asked_bitmine(&later),
+            bitmine_rows(temp.path())?,
+            rows(temp.path(), &manifest_versions)?,
+        ),
+        (
+            vec![format!("{BITMINE_PRIMARY}|10-K|1|1|1")],
+            Vec::<String>::new(),
+            closed,
+            vec![narrow.rules.version.clone()],
+        )
+    );
+    Ok(())
+}
+
+/// The dry run plans every open file of a filing, in `SEQUENCE` order: both of Bitmine's files
+/// after both failed in transit (review of PR #117, 2026-11-30). Mutation 2026-11-30,
+/// `filing_plan` taking the first open file only: red here.
+#[test]
+fn a_dry_run_plans_every_open_file_of_a_filing_in_sequence_order() -> TestResult {
+    let temp = TempDir::new()?;
+    run(
+        temp.path(),
+        &with_bitmine(one_day(), str::to_owned).documents_failing(),
+        RUN,
+    )??;
+    let mut dry = support::ask(temp.path());
+    dry.dry_run = true;
+    let report = run_ask(&dry, &Stub::default(), NEXT_RUN)??.value;
+    let planned: Vec<String> = report["planned"]["documents"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|path| path.starts_with(BITMINE))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        planned,
+        vec![
+            format!("{BITMINE}/{BITMINE_PRIMARY}"),
+            format!("{BITMINE}/{BITMINE_EX21}"),
+        ]
+    );
+    Ok(())
+}
+
+/// The primary is asked first even when its name sorts after its exhibit's, as on
+/// `10-k_alphatime.html` and `10-ka_solesence.html` (review of PR #117, 2026-11-30). Mutation
+/// 2026-11-30, `OPEN_DOCUMENTS` ordered by file alone: red here.
+#[test]
+fn the_primary_is_asked_first_when_its_name_sorts_after_an_exhibits() -> TestResult {
+    let temp = TempDir::new()?;
+    let renamed = "zz-bmnr-20260831.htm";
+    let stub = with_bitmine(one_day(), |page| page.replace(BITMINE_PRIMARY, renamed));
+    run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        asked_bitmine(&stub),
+        vec![
+            manifest_url(BITMINE_CIK, BITMINE),
+            bitmine_url(renamed),
+            bitmine_url(BITMINE_EX21),
+        ]
+    );
+    Ok(())
+}

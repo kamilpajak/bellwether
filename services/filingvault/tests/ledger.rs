@@ -1156,6 +1156,39 @@ fn a_filing_whose_primary_document_is_not_held_is_open() -> TestResult {
     Ok(())
 }
 
+/// Row FV3's two-file clause: a filing whose primary document is held and whose EX-21 answered
+/// 503 is open, and so is its day; once the EX-21 is held the day is complete. Mutation
+/// 2026-11-30, `close_document`'s `NOT EXISTS` over the filing's open rows dropped: red here.
+#[test]
+fn a_two_file_filing_with_one_file_missing_is_open() -> TestResult {
+    let temp = TempDir::new()?;
+    let first = with_bitmine(listing_of(&["2026-11-10"]), str::to_owned).replacing(
+        &bitmine_url(BITMINE_EX21),
+        Reply::Status(503, b"Service Unavailable".to_vec()),
+    );
+    run(temp.path(), &first, RUN)??;
+    let open = checked(temp.path(), "2026-11-12T12:00:00Z")?;
+    run(
+        temp.path(),
+        &with_bitmine(listing_of(&["2026-11-10"]), str::to_owned),
+        NEXT_RUN,
+    )??;
+    let closed = checked(temp.path(), "2026-11-13T12:00:00Z")?;
+    assert_eq!(
+        (
+            day_close(&open, "2026-11-10"),
+            open_entry(&open.report, BITMINE)["accession"].clone(),
+            day_close(&closed, "2026-11-10"),
+        ),
+        (
+            serde_json::json!([false, 1, 0, 1]),
+            serde_json::json!(BITMINE),
+            serde_json::json!([true, 0, 1, 0]),
+        )
+    );
+    Ok(())
+}
+
 /// A manifest's permanent failure closes its filing, and the day of closed filings is complete.
 /// Mutation 2026-11-28, the manifest's permanent failure dropped from the closed rule: red here.
 #[test]
