@@ -1830,11 +1830,12 @@ fn print_schema(format: Format) {
                           no directory or itself named pace), pace_root_split, an unparseable hosts \
                           or rules file, credential_contact_missing, a store of another version or \
                           shape (input_schema_mismatch), io",
-                    "4": "an absent hosts or rules file or pace root (input_absent), or a hosts \
-                          file admitting no host",
+                    "4": "an absent hosts or rules file or pace root, or the active zstd \
+                          dictionary's file (input_absent), or a hosts file admitting no host",
                     "7": "every row failed transiently (vendor_unreachable), another run holds \
-                          the lease (lease_held), or the send gate refused a send, which ends \
-                          the run with that attempt closed not_sent (gate_refused)",
+                          the lease or another connection the commit log (lease_held), or the \
+                          send gate refused a send, which ends the run with that attempt closed \
+                          not_sent (gate_refused)",
                     "8": "a row failed"
                 },
                 "mutates": true
@@ -1867,8 +1868,8 @@ fn print_schema(format: Format) {
                 "exits": {
                     "0": "every file answered usable",
                     "2": "credential_contact_missing, a store of another version or shape (input_schema_mismatch), io, a pace root that is relative, no directory or itself named pace (invalid_argument), pace_root_split",
-                    "4": "input_absent: the pace root named does not exist",
-                    "7": "every fetch failed transiently (vendor_unreachable), another run holds the lease (lease_held), or the send gate refused a send, which ends the run with that attempt closed not_sent (gate_refused)",
+                    "4": "input_absent: the pace root named does not exist, or the active zstd dictionary's file",
+                    "7": "every fetch failed transiently (vendor_unreachable), another run holds the lease or another connection the commit log (lease_held), or the send gate refused a send, which ends the run with that attempt closed not_sent (gate_refused)",
                     "8": "a file failed, was empty, was another shape, or was not asked"
                 },
                 "mutates": true

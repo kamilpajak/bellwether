@@ -499,6 +499,45 @@ fn a_writer_whose_active_dictionary_file_is_gone_is_refused_by_name() -> TestRes
     Ok(())
 }
 
+/// Through the binary, the same store stops `publish` as `input_absent`, exit 4 (owner decision
+/// 2026-11-30), and the schema's exit 4 of `roster fetch` and `robots refresh`, which meet it too,
+/// names it.
+#[test]
+fn a_run_whose_active_dictionary_file_is_gone_exits_4_as_the_schema_says() -> TestResult {
+    let (root, _) = legacy_store()?;
+    let trained = answered(&train(root.path(), &[])?)?;
+    let hex = trained["dictionary"].as_str().unwrap_or_default();
+    std::fs::remove_file(root.path().join("blobs/dictionaries").join(hex))?;
+    let refused = newsvault(root.path(), &["publish", "--at", "2026-11-10T23:00:00Z"])?;
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    let schema: Value = serde_json::from_slice(
+        &Command::new(env!("CARGO_BIN_EXE_newsvault"))
+            .args(["schema", "--format", "json"])
+            .stdin(Stdio::null())
+            .output()?
+            .stdout,
+    )?;
+    let names_it = |path: &[&str]| {
+        schema["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|command| command["path"] == serde_json::json!(path))
+            .and_then(|command| command["exits"]["4"].as_str())
+            .is_some_and(|said| said.contains("dictionary"))
+    };
+    assert_eq!(
+        (
+            refused.status.code(),
+            error["code"].as_str(),
+            names_it(&["roster", "fetch"]),
+            names_it(&["robots", "refresh"]),
+        ),
+        (Some(4), Some("input_absent"), true, true)
+    );
+    Ok(())
+}
+
 fn dictionary_files(store: &Path) -> Result<usize, Box<dyn Error>> {
     let directory = store.join("blobs/dictionaries");
     if !directory.is_dir() {
