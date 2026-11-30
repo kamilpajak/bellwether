@@ -137,8 +137,7 @@ impl RosterError {
     pub const fn exit(&self) -> u8 {
         match self {
             Self::StoreAbsent(_) => 4,
-            Self::Store(StoreError::LeaseHeld(_))
-            | Self::Robots(RobotsError::Store(StoreError::LeaseHeld(_))) => 7,
+            Self::Store(StoreError::LeaseHeld(_)) => 7,
             Self::Robots(RobotsError::GateRefused { .. }) => cmd_robots::GATE_REFUSED_EXIT,
             _ => 2,
         }

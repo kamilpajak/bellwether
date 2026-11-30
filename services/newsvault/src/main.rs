@@ -24,7 +24,7 @@ use newsvault::cmd_robots::{self, RobotsError};
 use newsvault::cmd_roster::{self, RosterError};
 use newsvault::cmd_snapshot::{self, SnapshotError};
 use newsvault::lake::{Day, LakeError, LakeReader};
-use newsvault::publish::{publish_run, Fsync, PublishError};
+use newsvault::publish::{publish_run, Fsync};
 use newsvault::store::{Committer, StoreError};
 use pace_option::Pace;
 use pit::{Cutoff, ObservationTime};
@@ -608,11 +608,6 @@ fn exit_code(failure: &anyhow::Error) -> u8 {
             cmd_items::ItemsError::StoreAbsent(_) => EXIT_NOT_FOUND,
             _ => EXIT_USAGE,
         };
-    }
-    if let Some(PublishError::Store(StoreError::LeaseHeld(_))) =
-        failure.downcast_ref::<PublishError>()
-    {
-        return EXIT_LEASE_HELD;
     }
     if let Some(StoreError::LeaseHeld(_)) = failure.downcast_ref::<StoreError>() {
         return EXIT_LEASE_HELD;
