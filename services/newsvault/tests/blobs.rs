@@ -188,6 +188,41 @@ fn compress_kept_out_by_the_lease_is_a_retryable_refusal() -> TestResult {
     Ok(())
 }
 
+/// Owner decision 2026-11-30: a `blobs` refusal of the store writes the `details` the store's
+/// table gives, as `collect`, `roster fetch`, `robots refresh` and `publish` do (section 5.1): the
+/// lock for `lease_held`, the version and the columns for a log missing a dictionary table.
+#[test]
+fn a_blobs_refusal_of_the_store_carries_the_stores_details() -> TestResult {
+    let held = TempDir::new()?;
+    let holder = Committer::open(held.path(), &RunId::new("a-run-already-going"))?;
+    let leased = newsvault(held.path(), &["blobs", "compress", "--allow-no-dictionary"])?;
+    drop(holder);
+    let (shaped, _) = legacy_store()?;
+    Connection::open(shaped.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let mismatched = newsvault(shaped.path(), &["blobs", "verify"])?;
+    let (lease, shape): (Value, Value) = (
+        serde_json::from_slice(&leased.stderr)?,
+        serde_json::from_slice(&mismatched.stderr)?,
+    );
+    assert_eq!(
+        (
+            lease["details"]["lock"].as_str().map(PathBuf::from),
+            shape["code"].as_str(),
+            shape["details"]["user_version"].as_i64(),
+            shape["details"]["columns"]
+                .as_array()
+                .is_some_and(|columns| columns.contains(&Value::from("dictionaries.digest"))),
+        ),
+        (
+            Some(held.path().join("LOCK")),
+            Some("input_schema_mismatch"),
+            Some(i64::from(store::SCHEMA_VERSION)),
+            true,
+        )
+    );
+    Ok(())
+}
+
 #[test]
 fn a_dry_run_trains_and_measures_and_stores_and_activates_nothing() -> TestResult {
     let (root, _) = legacy_store()?;

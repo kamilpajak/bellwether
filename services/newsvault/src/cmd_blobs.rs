@@ -92,6 +92,16 @@ impl BlobsError {
     pub const fn retryable(&self) -> bool {
         matches!(self, Self::Store(store) if store.retryable())
     }
+
+    /// The store's `details` for a store failure, so one code carries one `details` in every
+    /// command (section 5.1); `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> serde_json::Value {
+        match self {
+            Self::Store(store) => store.refusal_details(),
+            _ => serde_json::json!({}),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

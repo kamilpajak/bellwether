@@ -1500,7 +1500,7 @@ fn emit_blobs_error(refused: &BlobsError, format: Format) -> anyhow::Result<()> 
         "code": refused.code(),
         "message": refused.to_string(),
         "retryable": refused.retryable(),
-        "details": {},
+        "details": refused.details(),
         "suggestions": if refused.retryable() {
             vec![std::env::args().collect::<Vec<String>>()]
         } else {
