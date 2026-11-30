@@ -29,6 +29,7 @@ use open_web_feed::{
 };
 use pit::{MeasuredLag, ObservationTime};
 use serde_json::{json, Value};
+use vault_core::BlobError;
 
 use crate::cmd_ledger::{Envelope, RunBusy, RunHold, RunKind, LEASE_HELD, RUN_ENVELOPE_SCHEMA};
 use crate::schedule::{self, ScheduleRefusal, SlotAt};
@@ -1426,25 +1427,21 @@ fn read_failure(code: &str, message: String) -> Value {
     json!({"code": code, "message": message})
 }
 
-/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run.
+/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run. A blob
+/// failure carries `vault_core::verify::failure_code`'s code, as a `blobs` report row does.
 fn read_blob(store: &Committer, hex: &str) -> Result<Vec<u8>, Value> {
-    let Some(digest) = store.blobs().named(hex) else {
-        return Err(read_failure(
-            "blob_absent",
-            format!("no blob is stored under {hex}"),
-        ));
+    let read = match store.blobs().named(hex) {
+        Some(digest) => store.blobs().read_verified(&digest),
+        None => Err(BlobError::BlobAbsent {
+            digest: hex.to_owned(),
+        }),
     };
-    match store
-        .blobs()
-        .read_verified(&digest)
-        .map_err(StoreError::from)
-    {
-        Ok(bytes) => Ok(bytes),
-        Err(failure @ StoreError::BlobAltered { .. }) => {
-            Err(read_failure("blob_altered", failure.to_string()))
-        }
-        Err(failure) => Err(read_failure("store_unreadable", failure.to_string())),
-    }
+    read.map_err(|failure| {
+        read_failure(
+            vault_core::verify::failure_code(&failure),
+            StoreError::from(failure).to_string(),
+        )
+    })
 }
 
 fn read_answers(

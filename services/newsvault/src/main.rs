@@ -2066,7 +2066,7 @@ fn print_schema(format: Format) {
                 "output": cmd_blobs::DICTIONARY_SCHEMA,
                 "exits": {
                     "0": "trained; changed false when that dictionary was already the active one",
-                    "2": "invalid_argument (--samples or --holdout 0), input_unparseable (zstd refused to train), input_schema_mismatch, io_failed",
+                    "2": "invalid_argument (--samples or --holdout 0), input_unparseable (zstd refused to train), input_schema_mismatch, blob_altered (a stored payload no longer hashes to its digest), io_failed",
                     "4": "input_absent: no commit log, or fewer payloads than samples plus holdout",
                     "7": "lease_held"
                 },
@@ -2104,6 +2104,7 @@ fn print_schema(format: Format) {
             {"code": "nothing_visible", "exit": 4, "retryable": false},
             {"code": "staging_left", "exit": 2, "retryable": false},
             {"code": "pace_root_split", "exit": 2, "retryable": false},
+            {"code": "blob_altered", "exit": 2, "retryable": false},
             {"code": cmd_robots::GATE_REFUSED, "exit": cmd_robots::GATE_REFUSED_EXIT,
              "retryable": cmd_robots::GATE_REFUSED_RETRYABLE}
         ],

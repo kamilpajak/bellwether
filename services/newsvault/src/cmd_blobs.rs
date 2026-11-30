@@ -64,17 +64,10 @@ impl BlobsError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::StoreAbsent(_)
-            | Self::TooFewPayloads { .. }
-            | Self::Store(StoreError::DictionaryAbsent { .. }) => "input_absent",
+            Self::StoreAbsent(_) | Self::TooFewPayloads { .. } => "input_absent",
             Self::NoActiveDictionary | Self::ZeroCount(_) => "invalid_argument",
-            Self::TrainingRefused(_) | Self::Store(StoreError::DictionaryAltered { .. }) => {
-                "input_unparseable"
-            }
-            Self::Store(store) => match store.refusal_code() {
-                Some(code) => code,
-                None => "io_failed",
-            },
+            Self::TrainingRefused(_) => "input_unparseable",
+            Self::Store(store) => store.code(),
             Self::Sqlite(_) => "io_failed",
         }
     }

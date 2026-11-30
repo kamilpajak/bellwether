@@ -223,6 +223,51 @@ fn a_blobs_refusal_of_the_store_carries_the_stores_details() -> TestResult {
     Ok(())
 }
 
+/// A raw blob whose bytes no longer hash to its name stops `dictionary train` as `blob_altered`,
+/// exit 2, stdout empty; before it the same refusal was `io_failed` (section 12.8, step 16).
+#[test]
+fn training_over_an_altered_raw_blob_is_refused_as_blob_altered() -> TestResult {
+    let (root, pages) = legacy_store()?;
+    let Some(page) = pages.first() else {
+        return Err("the fixture holds no page".into());
+    };
+    std::fs::write(
+        raw_path(root.path(), &sha256(page)),
+        [page, &b" "[..]].concat(),
+    )?;
+    let refused = train(root.path(), &[])?;
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    let schema: Value = serde_json::from_slice(
+        &Command::new(env!("CARGO_BIN_EXE_newsvault"))
+            .args(["schema", "--format", "json"])
+            .output()?
+            .stdout,
+    )?;
+    let registered = schema["error_codes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["code"] == "blob_altered")
+        .map(|entry| (entry["exit"].as_i64(), entry["retryable"].as_bool()));
+    assert_eq!(
+        (
+            refused.status.code(),
+            refused.stdout.is_empty(),
+            error["code"].as_str(),
+            error["retryable"].as_bool(),
+            registered,
+        ),
+        (
+            Some(2),
+            true,
+            Some("blob_altered"),
+            Some(false),
+            Some((Some(2), Some(false)))
+        )
+    );
+    Ok(())
+}
+
 #[test]
 fn a_dry_run_trains_and_measures_and_stores_and_activates_nothing() -> TestResult {
     let (root, _) = legacy_store()?;

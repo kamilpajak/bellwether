@@ -1576,7 +1576,8 @@ fn run_over_a_damaged_feed(damage: Damage) -> Result<DamagedRun, Box<dyn Error>>
 
 /// The cross-check reads after the commit: a direct blob altered or missing on disk is its
 /// `error`, and the run still finishes. Review 2026-11-17: an altered blob failed the run with
-/// `BlobAltered` and left `finished_at` null; a missing one silently added no titles.
+/// `BlobAltered` and left `finished_at` null; a missing one silently added no titles. The codes are
+/// `vault_core::verify::failure_code`'s since owner decision 2026-11-30 (before it `blob_absent`).
 #[test]
 fn a_damaged_direct_blob_is_a_cross_check_error_and_the_run_finishes() -> TestResult {
     let altered: Damage = |file, bytes| Ok(std::fs::write(file, [bytes, b" "].concat())?);
@@ -1605,7 +1606,7 @@ fn a_damaged_direct_blob_is_a_cross_check_error_and_the_run_finishes() -> TestRe
             (
                 1,
                 Exit::PartialCollect,
-                Some("blob_absent".to_owned()),
+                Some("io_failed".to_owned()),
                 true,
                 (3, false)
             ),
