@@ -1,6 +1,6 @@
-//! `manifest(bytes)` over the 7 pages the manifest probe received 2026-11-28 (architecture.md
-//! section 12.10), each committed as SEC served it, and over pages cut from them. Every expected
-//! value below is the probe record's.
+//! `manifest(bytes)` over the 7 pages the manifest probe received 2026-11-28 and the 2 the second
+//! 40-F probe received 2026-11-30 (architecture.md section 12.10), each committed as SEC served
+//! it, and over pages cut from them. Every expected value below is the probe record's.
 
 use filing_contract::{manifest, Document, FormerName, Manifest, Refusal};
 
@@ -11,6 +11,8 @@ const ESMART: &str = include_str!("fixtures/10-k_esmart.html");
 const FASTLY: &str = include_str!("fixtures/10-ka_fastly.html");
 const SOLESENCE: &str = include_str!("fixtures/10-ka_solesence.html");
 const COMBINED: &str = include_str!("fixtures/10-q_combined.html");
+const AGNICO_40F: &str = include_str!("fixtures/40-f_agnico.html");
+const QUARTZ_20F: &str = include_str!("fixtures/20-f_quartz.html");
 
 fn read(page: &str) -> Result<Manifest, Refusal> {
     manifest(page.as_bytes())
@@ -306,6 +308,84 @@ fn a_combined_filing_reads_one_filer_per_block() {
     assert_eq!(
         read,
         Ok((vec!["2030772".to_owned(), "2050229".to_owned()], 92))
+    );
+}
+
+/// The second 40-F probe's two pages (2026-11-30, architecture.md section 12.10): every entry
+/// that is not XBRL, a graphic or a generated page, as the probe recorded it. Mutation
+/// 2026-11-30, `EX-13.2` renamed `EX-14.2` in the 20-F page: red here.
+#[test]
+fn the_40f_and_20f_pages_read_as_the_second_40f_probe_recorded_them() {
+    fn listed(page: &str) -> Result<(String, String, String, usize, Vec<Document>), Refusal> {
+        read(page).map(|page| {
+            let shown = page
+                .documents
+                .iter()
+                .filter(|entry| {
+                    !entry.kind.starts_with("EX-101.")
+                        && !["GRAPHIC", "XML", "JSON", "ZIP"].contains(&entry.kind.as_str())
+                })
+                .cloned()
+                .collect();
+            (
+                page.accession,
+                page.form,
+                page.filers
+                    .iter()
+                    .map(|filer| filer.cik.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                page.documents.len(),
+                shown,
+            )
+        })
+    }
+    fn entry(kind: &str, sequence: u32, file: &str) -> Document {
+        Document {
+            kind: kind.to_owned(),
+            sequence,
+            file: file.to_owned(),
+        }
+    }
+    let mut agnico = vec![
+        entry("40-F", 1, "aem-20251231x40f.htm"),
+        entry("EX-97", 2, "aem-20251231xex97.htm"),
+    ];
+    agnico.extend((1..=13).map(|n| {
+        entry(
+            &format!("EX-99.{n}"),
+            n + 2,
+            &format!("aem-20251231xex99d{n}.htm"),
+        )
+    }));
+    let quartz = vec![
+        entry("20-F", 1, "qzm_20f.htm"),
+        entry("EX-12.1", 2, "qzm_ex121.htm"),
+        entry("EX-12.2", 3, "qzm_ex122.htm"),
+        entry("EX-13.1", 4, "qzm_ex131.htm"),
+        entry("EX-13.2", 5, "qzm_ex132.htm"),
+        entry("EX-99.1", 6, "qzm_ex991.htm"),
+        entry("EX-99.2", 7, "qzm_ex992.htm"),
+    ];
+    let read = [listed(AGNICO_40F), listed(QUARTZ_20F)];
+    assert_eq!(
+        read,
+        [
+            Ok((
+                "0001104659-26-032153".to_owned(),
+                "40-F".to_owned(),
+                "2809".to_owned(),
+                179,
+                agnico,
+            )),
+            Ok((
+                "0001654954-26-010179".to_owned(),
+                "20-F".to_owned(),
+                "811522".to_owned(),
+                103,
+                quartz,
+            )),
+        ]
     );
 }
 
