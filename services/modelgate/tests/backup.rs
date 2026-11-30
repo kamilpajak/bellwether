@@ -140,7 +140,7 @@ impl ModelExchange for Answering {
 fn written_store(root: &Path) -> TestResult {
     let args = Args {
         snapshot: repo("snapshot-contract/fixtures/snapshot_v1"),
-        questions: repo("services/modelgate/questions/ripple-shadow-1.json"),
+        questions: repo("services/modelgate/questions/ripple-shadow-3.json"),
         model: MODEL.to_owned(),
         run_cap_usd: "0.40".to_owned(),
         day_cap_usd: "1.50".to_owned(),
