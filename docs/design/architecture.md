@@ -5932,6 +5932,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | SEC changing or deleting a document after acceptance | not observed; `Last-Modified` is printed; 1 of 43 was modified 2.39 years after acceptance (§12.10) |
 | rows added to a daily index after its day | none in 12 days on the two index days read twice (2026-11-13, 2026-11-25); 10 of 496 files of 2024 Q4 to 2026 Q3 last written after their own day, at most 5.90 d, rows unknown (2026-11-27, §12.2); a later addition unmeasured (§12.3) |
 | a description for a 40-F filer | stored; the cut refuses |
+| the `40-F` key of step 14's exhibit list | unsettled; waits for the owner: no real 40-F manifest has been read. The 40-F probe (2026-11-30, §12.10) found no `40-F` row in the indexes of 2026-11-27 and 2026-11-25, outcome (C). §12.3's `EX-99.*` row rests on probe 2's 2 filings alone |
 | a description from an amendment | never, until an amendments stratum is measured |
 | the 2,233 annual filers with no listed security | stored and cut like any other; scored with no threshold |
 | a clock read in `services/filingvault` outside the seam | unguarded: the clock scan reads `news-provider`, `pit` and `providers/*` only |
@@ -7829,6 +7830,34 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - requests 5 and 6: status, `Content-Type`, decoded size, and whether the decoded body holds `Annual Information Form` (any case).
   - Known before registering: probe 2 (2026-11-24) read 2 40-F filings with 17 `EX-99.*` files, 5,651,556 B, and primary documents of 71,174 B and 137,384 B (§12.3); its urls and bodies are not in the tree.
   - Not shown by it: a `40-F/A` or `20-F/A`; more than one 40-F; whether the first 40-F of a day is typical; one day, one moment and one source address (the machine it runs from, not the VPS).
+  - Result, run 2026-11-30 from the registration commit `7b04c16`: outcome (C). 3 requests, each answered 200, gzip, not truncated; no stop, no retry. The head was checked on a loopback listener first: `accept-encoding: gzip`, `host: www.sec.gov`, `user-agent` equal to the contact, in that order, no other header.
+
+    | # | path | start → end, UTC | status | raw B | decoded B | decoded sha256 | `Last-Modified` |
+    |---|---|---|---|---|---|---|---|
+    | 1 | `/robots.txt` | 10:09:24.705 → 10:09:24.969 | 200 | 916 | 2,736 | `f83678ce2bb4a1f7603e0f7f0eac1bc7f1063f45997516a8cd6f4029f234c623` | Wed, 25 Nov 2026 18:36:59 GMT |
+    | 2 | `/Archives/edgar/daily-index/2026/QTR4/form.20261127.idx` | 10:09:25.975 → 10:09:26.260 | 200 | 60,712 | 902,371 | `3f4a6a1eda952cbd58f260dd31fa679f83f043a1b88be5f7ea1ec66373241189` | Sat, 28 Nov 2026 03:01:52 GMT |
+    | 2a | `/Archives/edgar/daily-index/2026/QTR4/form.20261125.idx` | 10:09:27.266 → 10:09:27.562 | 200 | 96,426 | 1,145,702 | `ef18e36a1bd89fd2bc9a1b8c9779940d34d702dd8f8854363490c3e8a55f02a0` | Thu, 26 Nov 2026 03:01:49 GMT |
+    | 3 to 6 | not sent | | | | | | |
+
+    - robots.txt: `urllib.robotparser` allows `/Archives/edgar/daily-index/` and `/Archives/edgar/data/` for `*`.
+    - The sample day's index existed: `Last Data Received:    Nov 27, 2026`, written 2026-11-28 03:01:52 GMT. The registration had assumed it.
+    - Rows read from the decoded index, after the dashed line, as `sec_edgar::index_rows` reads them:
+
+      | form column, exactly | 2026-11-27 (request 2) | 2026-11-25 (request 2a) |
+      |---|---|---|
+      | all rows | 4,637 | 5,883 |
+      | `40-F` | 0 | 0 |
+      | `40-F/A` | 0 | 2: Cizzle Brands Corp (CIK 2105038, `0001104659-26-132154`), Platinum Group Metals Ltd (CIK 1095052, `0001062993-26-006282`) |
+      | `20-F` | 1: Quartz Mountain Resources Ltd (CIK 811522, `0001654954-26-010179`) | 1: ATIF Holdings Ltd (CIK 1755058, `0001213900-26-124013`) |
+      | `20-F/A` | 0 | 2 |
+      | `10-K` | 6 | 12 |
+      | `6-K` | 102 | 127 |
+
+    - Request 2a was asked under its condition: request 2 listed no `40-F` row. (C) matched by its second clause, so nothing is decided and the `40-F` key of step 14's exhibit list is unsettled. Only (B) writes it `[]`; (C) names no value, so the key waits for the owner.
+    - Request 4 (the 20-F manifest, Q5) was not sent. The sample rule takes both rows from "the index used", and under (C) no index is used. That reading is the runner's, not the registration's words; a 20-F manifest needs a new registration.
+    - Recorded, deciding nothing: none of the three questions has an answer. No 40-F manifest and no 20-F manifest was read, so no entry list (type, sequence, file, description) exists for either; requests 5 and 6 did not apply.
+    - Committed: nothing. The `committed` row names an excerpt of the index used and, under (A), the manifests; (C) used no index and read no manifest. Raw bodies, headers and the request log are kept outside the tree.
+    - Not shown by it: whether a `40-F` is rare in late November in general; any `40-F/A` manifest, which the sample rule excludes.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
