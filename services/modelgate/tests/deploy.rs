@@ -14,7 +14,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const UNIT_SHELL: &str = "/bin/dash";
 /// Dated before the fixture's observations of 2026-07-01 to 2026-07-03.
 const MODEL: &str = "example/decide-1-20260101";
-const QUESTIONS: &str = "/usr/share/bellwether/questions/ripple-shadow-1.json";
+const QUESTIONS: &str = "/usr/share/bellwether/questions/ripple-shadow-3.json";
 const SETTINGS: [(&str, &str); 8] = [
     ("MODELGATE_MODEL", MODEL),
     ("MODELGATE_RUN_CAP_USD", "0.40"),
@@ -264,7 +264,7 @@ fn shadow(setup: Setup, interrupt: Option<&str>) -> TestResult<Ran> {
         )
         .env(
             "STUB_QUESTIONS",
-            repo("services/modelgate/questions/ripple-shadow-1.json"),
+            repo("services/modelgate/questions/ripple-shadow-3.json"),
         )
         .env("STUB_MODELGATE", env!("CARGO_BIN_EXE_modelgate"))
         .env("STUB_CUT_EXIT", setup.cut_exit.to_string())

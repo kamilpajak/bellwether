@@ -1075,7 +1075,7 @@ mod tests {
         std::fs::write(
             dry.root.path().join("questions.json"),
             super::read_input(
-                &Path::new(env!("CARGO_MANIFEST_DIR")).join("questions/ripple-shadow-1.json"),
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("questions/ripple-shadow-3.json"),
             )?,
         )?;
         let mut planned = dry.args(snapshot.path());
@@ -1100,7 +1100,7 @@ mod tests {
         let stub = Stub::scripted(readings.iter().map(|e| full_reading(&doc, e)).collect());
         let done = bench.go(&bench.args(snapshot.path()), &stub)?;
         let asked = u64::try_from(doc.questions().len())?;
-        assert_eq!(asked, 64);
+        assert_eq!(asked, 61);
         assert_eq!(at(&done.envelope, "/stories/labelled"), 5);
         assert_eq!(at(&done.envelope, "/questions/answered"), asked * 5);
         assert_eq!(at(&done.envelope, "/questions/missing"), 0);
