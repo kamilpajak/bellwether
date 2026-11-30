@@ -188,6 +188,86 @@ fn compress_kept_out_by_the_lease_is_a_retryable_refusal() -> TestResult {
     Ok(())
 }
 
+/// Owner decision 2026-11-30: a `blobs` refusal of the store writes the `details` the store's
+/// table gives, as `collect`, `roster fetch`, `robots refresh` and `publish` do (section 5.1): the
+/// lock for `lease_held`, the version and the columns for a log missing a dictionary table.
+#[test]
+fn a_blobs_refusal_of_the_store_carries_the_stores_details() -> TestResult {
+    let held = TempDir::new()?;
+    let holder = Committer::open(held.path(), &RunId::new("a-run-already-going"))?;
+    let leased = newsvault(held.path(), &["blobs", "compress", "--allow-no-dictionary"])?;
+    drop(holder);
+    let (shaped, _) = legacy_store()?;
+    Connection::open(shaped.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let mismatched = newsvault(shaped.path(), &["blobs", "verify"])?;
+    let (lease, shape): (Value, Value) = (
+        serde_json::from_slice(&leased.stderr)?,
+        serde_json::from_slice(&mismatched.stderr)?,
+    );
+    assert_eq!(
+        (
+            lease["details"]["lock"].as_str().map(PathBuf::from),
+            shape["code"].as_str(),
+            shape["details"]["user_version"].as_i64(),
+            shape["details"]["columns"]
+                .as_array()
+                .is_some_and(|columns| columns.contains(&Value::from("dictionaries.digest"))),
+        ),
+        (
+            Some(held.path().join("LOCK")),
+            Some("input_schema_mismatch"),
+            Some(i64::from(store::SCHEMA_VERSION)),
+            true,
+        )
+    );
+    Ok(())
+}
+
+/// A raw blob whose bytes no longer hash to its name stops `dictionary train` as `blob_altered`,
+/// exit 2, stdout empty; before it the same refusal was `io_failed` (section 12.8, step 16).
+#[test]
+fn training_over_an_altered_raw_blob_is_refused_as_blob_altered() -> TestResult {
+    let (root, pages) = legacy_store()?;
+    let Some(page) = pages.first() else {
+        return Err("the fixture holds no page".into());
+    };
+    std::fs::write(
+        raw_path(root.path(), &sha256(page)),
+        [page, &b" "[..]].concat(),
+    )?;
+    let refused = train(root.path(), &[])?;
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    let schema: Value = serde_json::from_slice(
+        &Command::new(env!("CARGO_BIN_EXE_newsvault"))
+            .args(["schema", "--format", "json"])
+            .output()?
+            .stdout,
+    )?;
+    let registered = schema["error_codes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["code"] == "blob_altered")
+        .map(|entry| (entry["exit"].as_i64(), entry["retryable"].as_bool()));
+    assert_eq!(
+        (
+            refused.status.code(),
+            refused.stdout.is_empty(),
+            error["code"].as_str(),
+            error["retryable"].as_bool(),
+            registered,
+        ),
+        (
+            Some(2),
+            true,
+            Some("blob_altered"),
+            Some(false),
+            Some((Some(2), Some(false)))
+        )
+    );
+    Ok(())
+}
+
 #[test]
 fn a_dry_run_trains_and_measures_and_stores_and_activates_nothing() -> TestResult {
     let (root, _) = legacy_store()?;
@@ -415,6 +495,45 @@ fn a_writer_whose_active_dictionary_file_is_gone_is_refused_by_name() -> TestRes
     assert!(
         matches!(&opened, Err(StoreError::DictionaryAbsent { dictionary }) if dictionary == hex),
         "{opened:?}"
+    );
+    Ok(())
+}
+
+/// Through the binary, the same store stops `publish` as `input_absent`, exit 4 (owner decision
+/// 2026-11-30), and the schema's exit 4 of `roster fetch` and `robots refresh`, which meet it too,
+/// names it.
+#[test]
+fn a_run_whose_active_dictionary_file_is_gone_exits_4_as_the_schema_says() -> TestResult {
+    let (root, _) = legacy_store()?;
+    let trained = answered(&train(root.path(), &[])?)?;
+    let hex = trained["dictionary"].as_str().unwrap_or_default();
+    std::fs::remove_file(root.path().join("blobs/dictionaries").join(hex))?;
+    let refused = newsvault(root.path(), &["publish", "--at", "2026-11-10T23:00:00Z"])?;
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    let schema: Value = serde_json::from_slice(
+        &Command::new(env!("CARGO_BIN_EXE_newsvault"))
+            .args(["schema", "--format", "json"])
+            .stdin(Stdio::null())
+            .output()?
+            .stdout,
+    )?;
+    let names_it = |path: &[&str]| {
+        schema["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|command| command["path"] == serde_json::json!(path))
+            .and_then(|command| command["exits"]["4"].as_str())
+            .is_some_and(|said| said.contains("dictionary"))
+    };
+    assert_eq!(
+        (
+            refused.status.code(),
+            error["code"].as_str(),
+            names_it(&["roster", "fetch"]),
+            names_it(&["robots", "refresh"]),
+        ),
+        (Some(4), Some("input_absent"), true, true)
     );
     Ok(())
 }

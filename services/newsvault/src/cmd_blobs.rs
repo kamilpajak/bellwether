@@ -62,25 +62,18 @@ impl From<BlobError> for BlobsError {
 impl BlobsError {
     /// The section 5.1 registry code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::StoreAbsent(_)
-            | Self::TooFewPayloads { .. }
-            | Self::Store(StoreError::DictionaryAbsent { .. }) => "input_absent",
+            Self::StoreAbsent(_) | Self::TooFewPayloads { .. } => "input_absent",
             Self::NoActiveDictionary | Self::ZeroCount(_) => "invalid_argument",
-            Self::TrainingRefused(_) | Self::Store(StoreError::DictionaryAltered { .. }) => {
-                "input_unparseable"
-            }
-            Self::Store(store) => match store.refusal_code() {
-                Some(code) => code,
-                None => "io_failed",
-            },
+            Self::TrainingRefused(_) => "input_unparseable",
+            Self::Store(store) => store.code(),
             Self::Sqlite(_) => "io_failed",
         }
     }
 
     #[must_use]
-    pub const fn exit(&self) -> u8 {
+    pub fn exit(&self) -> u8 {
         match self.code().as_bytes() {
             b"input_absent" => 4,
             b"lease_held" => 7,
@@ -89,8 +82,18 @@ impl BlobsError {
     }
 
     #[must_use]
-    pub const fn retryable(&self) -> bool {
+    pub fn retryable(&self) -> bool {
         matches!(self, Self::Store(store) if store.retryable())
+    }
+
+    /// The store's `details` for a store failure, so one code carries one `details` in every
+    /// command (section 5.1); `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> serde_json::Value {
+        match self {
+            Self::Store(store) => store.refusal_details(),
+            _ => serde_json::json!({}),
+        }
     }
 }
 

@@ -724,9 +724,25 @@ impl From<LeaseError> for StoreError {
     }
 }
 
-/// A refusal of the store as a whole, met at its open: section 5.1's code and the facts behind it.
-/// A failure inside a run keeps its own reporting, so it has no code here.
+/// A refusal of the store as a whole, met at its open: section 5.1's code and the facts behind it;
+/// and the code of every other store failure a command ends with.
 impl StoreError {
+    /// Section 5.1's stderr code of any store failure, one table for every command. A wait for
+    /// the log that ran out is `lease_held`, as `cut` and `snapshot` name it.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self.refusal_code() {
+            Some(code) => code,
+            None => match self {
+                Self::Sqlite(failure) if is_busy(failure) => "lease_held",
+                Self::DictionaryAbsent { .. } => "input_absent",
+                Self::BlobAltered { .. } => "blob_altered",
+                Self::DictionaryAltered { .. } => "input_unparseable",
+                _ => "io_failed",
+            },
+        }
+    }
+
     #[must_use]
     pub const fn refusal_code(&self) -> Option<&'static str> {
         match self {
@@ -740,8 +756,8 @@ impl StoreError {
     }
 
     #[must_use]
-    pub const fn retryable(&self) -> bool {
-        matches!(self, Self::LeaseHeld(_))
+    pub fn retryable(&self) -> bool {
+        crate::error_code::registered(self.code()).retryable
     }
 
     /// The error object's `details`; `{}` for a failure with no refusal code.
@@ -764,6 +780,15 @@ impl StoreError {
             _ => serde_json::json!({}),
         }
     }
+}
+
+/// Another connection held the log past this connection's busy timeout.
+#[must_use]
+pub fn is_busy(failure: &rusqlite::Error) -> bool {
+    matches!(
+        failure.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
 }
 
 /// What the shape of a store at `found` is compared against, as the refusal names it.

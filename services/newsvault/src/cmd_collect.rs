@@ -29,6 +29,7 @@ use open_web_feed::{
 };
 use pit::{MeasuredLag, ObservationTime};
 use serde_json::{json, Value};
+use vault_core::BlobError;
 
 use crate::cmd_ledger::{Envelope, RunBusy, RunHold, RunKind, LEASE_HELD, RUN_ENVELOPE_SCHEMA};
 use crate::schedule::{self, ScheduleRefusal, SlotAt};
@@ -266,6 +267,43 @@ impl CollectRunError {
         }
     }
 
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        if self.is_usage() {
+            return "invalid_argument";
+        }
+        match self {
+            Self::InputAbsent { .. } => "input_absent",
+            // A window with no lag to date it, or inputs its cadence does not take: the caller's.
+            Self::PlanRefused(_) | Self::Driver(CollectError::Planning(_)) => "invalid_argument",
+            Self::Refused(refusal) => edgar_code(refusal),
+            Self::OpenWebRefused(refusal) => open_web_code(refusal),
+            Self::RobotsUnverified { .. } => "robots_unverified",
+            Self::RobotsRefused { .. }
+            | Self::RobotsUnreadable { .. }
+            | Self::RobotsBlobAltered { .. }
+            | Self::RobotsDisallowsPath { .. }
+            | Self::PaceBelowFloor { .. }
+            | Self::CrawlDelayOverInterval { .. } => "robots_refused",
+            Self::Store(store) => store.code(),
+            Self::Driver(CollectError::Credential(_)) => "credential_contact_missing",
+            Self::UnusableCalendar { .. }
+            | Self::ScheduleUnusable(_)
+            | Self::UnusableLagPolicy(_) => "input_unparseable",
+            _ => "io_failed",
+        }
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
+        }
+    }
+
     fn of_plan(refusal: PlanRefusal) -> Self {
         match refusal {
             PlanRefusal::TargetWindowUnreadable(_) | PlanRefusal::NotTheRunDay { .. } => {
@@ -280,6 +318,31 @@ impl CollectRunError {
             CollectError::Planning(refusal) => Self::of_plan(refusal),
             other => Self::Driver(other),
         }
+    }
+}
+
+const fn edgar_code(refusal: &edgar_press::Refusal) -> &'static str {
+    match refusal {
+        edgar_press::Refusal::RosterAbsent(_) | edgar_press::Refusal::RosterEmpty(_) => {
+            "roster_absent"
+        }
+        edgar_press::Refusal::RulesAbsent(_) => "input_absent",
+        edgar_press::Refusal::ContactMissing => "credential_contact_missing",
+        edgar_press::Refusal::RosterUnparseable { .. }
+        | edgar_press::Refusal::RulesUnparseable { .. }
+        | edgar_press::Refusal::RulesZoneUnknown { .. }
+        | edgar_press::Refusal::ListingUnparseable(_) => "input_unparseable",
+    }
+}
+
+/// Every other refusal names a hosts or rules file that is present and not what it must be.
+pub(crate) const fn open_web_code(refusal: &open_web_feed::Refusal) -> &'static str {
+    match refusal {
+        open_web_feed::Refusal::HostsAbsent(_)
+        | open_web_feed::Refusal::RulesAbsent(_)
+        | open_web_feed::Refusal::NoHostAdmitted(_) => "input_absent",
+        open_web_feed::Refusal::ContactMissing => "credential_contact_missing",
+        _ => "input_unparseable",
     }
 }
 
@@ -1426,25 +1489,21 @@ fn read_failure(code: &str, message: String) -> Value {
     json!({"code": code, "message": message})
 }
 
-/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run.
+/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run. A blob
+/// failure carries `vault_core::verify::failure_code`'s code, as a `blobs` report row does.
 fn read_blob(store: &Committer, hex: &str) -> Result<Vec<u8>, Value> {
-    let Some(digest) = store.blobs().named(hex) else {
-        return Err(read_failure(
-            "blob_absent",
-            format!("no blob is stored under {hex}"),
-        ));
+    let read = match store.blobs().named(hex) {
+        Some(digest) => store.blobs().read_verified(&digest),
+        None => Err(BlobError::BlobAbsent {
+            digest: hex.to_owned(),
+        }),
     };
-    match store
-        .blobs()
-        .read_verified(&digest)
-        .map_err(StoreError::from)
-    {
-        Ok(bytes) => Ok(bytes),
-        Err(failure @ StoreError::BlobAltered { .. }) => {
-            Err(read_failure("blob_altered", failure.to_string()))
-        }
-        Err(failure) => Err(read_failure("store_unreadable", failure.to_string())),
-    }
+    read.map_err(|failure| {
+        read_failure(
+            vault_core::verify::failure_code(&failure),
+            StoreError::from(failure).to_string(),
+        )
+    })
 }
 
 fn read_answers(
@@ -1640,6 +1699,11 @@ fn planned(
     stop: &Stop,
 ) -> Result<Answer, CollectRunError> {
     let provider = opened.provider.as_ref();
+    // The run's order (owner decisions 2026-11-29 and 2026-11-30): the window, robots and the
+    // store, read-only, before the inputs and the plan, which the run reads in `drive`.
+    refuse_the_window(ask, provider)?;
+    refuse_an_unverified_robots(ask, opened)?;
+    crate::store::refuse_an_unreadable_version(&ask.store)?;
     let (calendar, listing) = inputs(ask)?;
     let target = target_of(ask);
     let (calendar_in, listing_in) = (calendar.as_ref(), listing.as_ref());
@@ -1656,10 +1720,6 @@ fn planned(
             ObservationTime::new(ask.at),
         )
         .map_err(CollectRunError::of_plan)?;
-    refuse_an_unverified_robots(ask, opened)?;
-    // The run's store check, read-only, after robots as in the run (owner decision 2026-11-29);
-    // the inputs and the plan above come after both in the run (architecture.md §3.1).
-    crate::store::refuse_an_unreadable_version(&ask.store)?;
     let driven = Driven {
         collected: Collected::of_plan(&plan, &provider.source()),
         calendar_version: version_of(calendar_in),

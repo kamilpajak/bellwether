@@ -152,7 +152,7 @@
     ],
     "case": "version_99",
     "exit": 2,
-    "stderr": "{\"code\":\"input_schema_mismatch\",\"details\":{},\"message\":\"the commit log is at schema user_version 99; this build reads 18\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
+    "stderr": "{\"code\":\"input_schema_mismatch\",\"details\":{\"expected\":18,\"user_version\":99},\"message\":\"the commit log is at schema user_version 99; this build reads 18\",\"retryable\":false,\"schema\":\"newsvault.error/1\",\"suggestions\":[]}\n",
     "stdout": ""
   },
   {
