@@ -7933,7 +7933,16 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       ```
 
     - Every row of the sampled accession: one, line 187,795 of the decoded index, its trailing spaces dropped: `40-F             AGNICO EAGLE MINES LTD                                        2809        2026-03-19  edgar/data/2809/0001104659-26-032153.txt`. So the manifest's CIK is 2809.
-    - Against the daily index's layout (the first 40-F probe's kept bodies): `Description:` reads `Master Index`, not `Daily Index`; the 4 blank header lines are empty, not one space; the column line is one line, where the daily index breaks it after `CIK`; `Date Filed` reads `2026-03-19`, not `20260319`. Rows sorted by form type: yes. `truncated`: no, 57,792,529 B under 67,108,864 B.
+    - Against the daily index's layout (the first 40-F probe's kept bodies):
+
+      | header part | quarter index | daily index |
+      |---|---|---|
+      | `Description:` | `Master Index …` | `Daily Index …` |
+      | the 4 blank header lines | empty | one space each |
+      | the column line | one line | broken after `CIK` |
+      | `Date Filed` | `2026-03-19` | `20261127` |
+
+    - Rows sorted by form type: yes. `truncated`: no, 57,792,529 B under 67,108,864 B.
     - Rows read after the dashed line, the form column as the text before the first run of two or more spaces (the first probe's client read the first word, which splits `DEF 14A`; on that probe's two daily indexes both readings give the same counts):
 
       | form column, exactly | rows |
@@ -7944,9 +7953,30 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | `20-F` | 376 |
       | `20-F/A` | 22 |
 
-    - The size bound's unmeasured share, now measured on this one quarter (byte offset of the row over decoded length): the first row whose form starts `40-` or `424` (`40-17F1`) at 28,817,558 B, 49.9%; the first `40-F` row at 29,294,762 B, 50.7%. The daily indexes: 20.2% and 26.7% (registration).
+    - The size bound's unmeasured share, now measured on this one quarter: byte offset of the row over decoded length, recomputed 2026-11-30 on the kept bodies. The registration's 20.2% cuts 20.28% short:
+
+      | index | row | offset B | decoded B | share |
+      |---|---|---|---|---|
+      | 2026 Q1 | first form starting `40-` or `424` (`40-17F1`) | 28,817,558 | 57,792,529 | 49.9% |
+      | 2026 Q1 | first `40-F` | 29,294,762 | 57,792,529 | 50.7% |
+      | 2026-11-27 | first form starting `40-` or `424` (`40-APP/A`) | 183,032 | 902,371 | 20.3% |
+      | 2026-11-25 | first form starting `40-` or `424` (`40-17G`) | 306,168 | 1,145,702 | 26.7% |
+
     - Hypotheses of the registration now measured once: the path answers 200, has the layout above, is sorted by form type, and is 57,792,529 B decoded, 5,610,093 B gzip. Not measured: whether a closed quarter's index no longer changes; its `Last-Modified` is 2026-11-28, 242 days after the quarter closed.
-    - Request 3, the 40-F manifest (AGNICO EAGLE MINES LTD): `filing_contract::manifest` reads it; accession `0001104659-26-032153`, form `40-F`, filer 2809, 179 entries, highest `SEQUENCE` 184. Of them 127 `XML`, 30 `GRAPHIC`, 5 `EX-101.*`, 1 `JSON`, 1 `ZIP`; the other 15, `<DESCRIPTION>` as the decoded page spells it:
+    - Request 3, the 40-F manifest (AGNICO EAGLE MINES LTD): `filing_contract::manifest` reads it; accession `0001104659-26-032153`, form `40-F`, filer 2809. Entries by type, with request 4's page beside it:
+
+      | entries | 40-F page (request 3) | 20-F page (request 4) |
+      |---|---|---|
+      | all | 179 | 103 |
+      | highest `SEQUENCE` | 184 | 108 |
+      | `XML` | 127 | 56 |
+      | `GRAPHIC` | 30 | 33 |
+      | `EX-101.*` | 5 | 5 |
+      | `JSON` | 1 | 1 |
+      | `ZIP` | 1 | 1 |
+      | other, listed below | 15 | 7 |
+
+    - The 40-F page's other 15, `<DESCRIPTION>` as the decoded page spells it:
 
       | type | `SEQUENCE` | file | `<DESCRIPTION>` |
       |---|---|---|---|
@@ -7958,7 +7988,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | `EX-99.<n>`, n = 4 to 13 | n + 2 (6 to 15) | `aem-20251231xex99d<n>.htm` | `EXHIBIT 99.<n>` |
 
     - The Annual Information Form: no `<DESCRIPTION>` names it. EX-99.1's body (request 5) does, 112 times in any case, among them `Annual Information Form for the year ended December 31, 2025 Dated as of March 19, 2026`.
-    - Request 4, the 20-F manifest (QUARTZ MOUNTAIN RESOURCES LTD): `filing_contract::manifest` reads it; accession `0001654954-26-010179`, form `20-F`, filer 811522, 103 entries, highest `SEQUENCE` 108. Of them 56 `XML`, 33 `GRAPHIC`, 5 `EX-101.*`, 1 `JSON`, 1 `ZIP`; the other 7:
+    - Request 4, the 20-F manifest (QUARTZ MOUNTAIN RESOURCES LTD): `filing_contract::manifest` reads it; accession `0001654954-26-010179`, form `20-F`, filer 811522; entries by type in the table under request 3. The other 7:
 
       | type | `SEQUENCE` | file | `<DESCRIPTION>` |
       |---|---|---|---|
@@ -7976,10 +8006,10 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | # | status | `Content-Type` | decoded B | holds `Annual Information Form`, any case |
       |---|---|---|---|---|
       | 5 | 200 | `text/html` | 3,360,667 | yes |
-      | 6 | 200 | `text/html` | 2,676,158 | no; it opens `Exhibit 99.2 … Annual Audited Consolidated Financial Statements` |
+      | 6 | 200 | `text/html` | 2,676,158 | no; its visible text opens `Exhibit 99.2 … Annual Audited Consolidated Financial Statements` |
 
     - Decision rule: (C1) no, request 2 answered 200 with no stop; (C2) no, 117 `40-F` rows; (C3) no stop; (A) on every clause: request 3 answered 200, the page parses at `286a377`, it holds exactly one `40-F` entry, at `SEQUENCE` 1, and 13 `EX-99.<n>` entries with the extension `htm`. So the `40-F` key of step 14's exhibit list is `["EX-99"]` (§12.3, §12.6), and the 40-F manifest is a fixture.
-    - Committed: `filing-contract/tests/fixtures/40-f_agnico.html` and `filing-contract/tests/fixtures/20-f_quartz.html`, each request 3's and 4's decoded body byte for byte (sha256 above), asserted by `filing-contract/tests/manifest.rs::the_40f_and_20f_pages_read_as_the_second_40f_probe_recorded_them`: the 15 and 7 entries above, the accession, form, filer and entry count. Mutation 2026-11-30, `EX-13.2` renamed `EX-14.2` in the 20-F page: red. The 20-F page goes beyond the `committed` row, which names the 40-F page alone; it is an SEC public record and decides nothing. No exhibit body is committed. Raw bodies, headers and the request log are kept outside the tree.
+    - Committed: `filing-contract/tests/fixtures/40-f_agnico.html` and `filing-contract/tests/fixtures/20-f_quartz.html`, each request 3's and 4's decoded body byte for byte (sha256 above), asserted by `filing-contract/tests/manifest.rs::the_40f_and_20f_pages_read_as_the_second_40f_probe_recorded_them`: the type, `SEQUENCE` and file of the 15 and 7 entries above, the accession, form, filer and entry count. Not the `<DESCRIPTION>` column: `Document` carries none, and the fixtures hold it unguarded (mutation 2026-11-30, `EX-13.1`'s `CERTIFICATION` rewritten `ANNUAL REPORT TO SHAREHOLDERS`: green). Mutation 2026-11-30, `EX-13.2` renamed `EX-14.2` in the 20-F page: red. The 20-F page goes beyond the `committed` row, which names the 40-F page alone; it is an SEC public record and decides nothing. No exhibit body is committed. Raw bodies, headers and the request log are kept outside the tree.
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
