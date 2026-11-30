@@ -267,6 +267,43 @@ impl CollectRunError {
         }
     }
 
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        if self.is_usage() {
+            return "invalid_argument";
+        }
+        match self {
+            Self::InputAbsent { .. } => "input_absent",
+            // A window with no lag to date it, or inputs its cadence does not take: the caller's.
+            Self::PlanRefused(_) | Self::Driver(CollectError::Planning(_)) => "invalid_argument",
+            Self::Refused(refusal) => edgar_code(refusal),
+            Self::OpenWebRefused(refusal) => open_web_code(refusal),
+            Self::RobotsUnverified { .. } => "robots_unverified",
+            Self::RobotsRefused { .. }
+            | Self::RobotsUnreadable { .. }
+            | Self::RobotsBlobAltered { .. }
+            | Self::RobotsDisallowsPath { .. }
+            | Self::PaceBelowFloor { .. }
+            | Self::CrawlDelayOverInterval { .. } => "robots_refused",
+            Self::Store(store) => store.code(),
+            Self::Driver(CollectError::Credential(_)) => "credential_contact_missing",
+            Self::UnusableCalendar { .. }
+            | Self::ScheduleUnusable(_)
+            | Self::UnusableLagPolicy(_) => "input_unparseable",
+            _ => "io_failed",
+        }
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
+        }
+    }
+
     fn of_plan(refusal: PlanRefusal) -> Self {
         match refusal {
             PlanRefusal::TargetWindowUnreadable(_) | PlanRefusal::NotTheRunDay { .. } => {
@@ -281,6 +318,31 @@ impl CollectRunError {
             CollectError::Planning(refusal) => Self::of_plan(refusal),
             other => Self::Driver(other),
         }
+    }
+}
+
+const fn edgar_code(refusal: &edgar_press::Refusal) -> &'static str {
+    match refusal {
+        edgar_press::Refusal::RosterAbsent(_) | edgar_press::Refusal::RosterEmpty(_) => {
+            "roster_absent"
+        }
+        edgar_press::Refusal::RulesAbsent(_) => "input_absent",
+        edgar_press::Refusal::ContactMissing => "credential_contact_missing",
+        edgar_press::Refusal::RosterUnparseable { .. }
+        | edgar_press::Refusal::RulesUnparseable { .. }
+        | edgar_press::Refusal::RulesZoneUnknown { .. }
+        | edgar_press::Refusal::ListingUnparseable(_) => "input_unparseable",
+    }
+}
+
+/// Every other refusal names a hosts or rules file that is present and not what it must be.
+pub(crate) const fn open_web_code(refusal: &open_web_feed::Refusal) -> &'static str {
+    match refusal {
+        open_web_feed::Refusal::HostsAbsent(_)
+        | open_web_feed::Refusal::RulesAbsent(_)
+        | open_web_feed::Refusal::NoHostAdmitted(_) => "input_absent",
+        open_web_feed::Refusal::ContactMissing => "credential_contact_missing",
+        _ => "input_unparseable",
     }
 }
 

@@ -130,6 +130,30 @@ impl RobotsError {
             | Self::GateRefused { .. } => false,
         }
     }
+
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::NoHostsFile(_) => "invalid_argument",
+            Self::Collect(failure) => failure.code(),
+            Self::OpenWebRefused(refusal) => crate::cmd_collect::open_web_code(refusal),
+            Self::Store(store) => store.code(),
+            Self::Credential(_) => "credential_contact_missing",
+            Self::GateRefused { .. } => GATE_REFUSED,
+            Self::Ledger(_) | Self::Budget(_) => "io_failed",
+        }
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Collect(failure) => failure.details(),
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
+        }
+    }
 }
 
 /// The exit a refresh takes. `PinDiffers` is decision D1's "the answer is no": every row was

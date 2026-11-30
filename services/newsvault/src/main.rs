@@ -23,8 +23,9 @@ use newsvault::cmd_pack;
 use newsvault::cmd_robots::{self, RobotsError};
 use newsvault::cmd_roster::{self, RosterError};
 use newsvault::cmd_snapshot::{self, SnapshotError};
+use newsvault::error_code;
 use newsvault::lake::{Day, LakeError, LakeReader};
-use newsvault::publish::{publish_run, Fsync};
+use newsvault::publish::{publish_run, Fsync, PublishError};
 use newsvault::store::{Committer, StoreError};
 use pace_option::Pace;
 use pit::{Cutoff, ObservationTime};
@@ -36,7 +37,6 @@ use pit::{Cutoff, ObservationTime};
 const EXIT_NO: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_NOT_FOUND: u8 = 4;
-const EXIT_LEASE_HELD: u8 = 7;
 const EXIT_INCOMPLETE: u8 = 8;
 
 #[derive(Parser)]
@@ -443,20 +443,20 @@ impl Story {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let store_refusal_as_object = cli.command.writes_a_store_refusal_as_an_object();
+    let as_object = cli.command.writes_its_failure_as_an_object();
     match run(cli) {
         Ok(Verdict::Ok) => ExitCode::SUCCESS,
         Ok(Verdict::No(code)) => ExitCode::from(code),
         Err(e) => {
             let code = exit_code(&e);
-            let refused = store_refusal(&e).filter(|_| store_refusal_as_object);
             #[allow(
                 clippy::let_underscore_must_use,
                 reason = "reporting an error must not fail on a closed stderr; the exit code is the verdict"
             )]
-            let _ = match refused {
-                Some(store) => writeln!(std::io::stderr(), "{}", store_refusal_object(store, &e)),
-                None => writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e)),
+            let _ = if as_object {
+                writeln!(std::io::stderr(), "{}", failure_object(&e))
+            } else {
+                writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e))
             };
             ExitCode::from(code)
         }
@@ -464,9 +464,10 @@ fn main() -> ExitCode {
 }
 
 impl Command {
-    /// Owner decision 2026-11-29: these four write a store refusal as section 5.1's object under
-    /// `--format json`; their human text is the fallback's `error:` line, unchanged.
-    const fn writes_a_store_refusal_as_an_object(&self) -> bool {
+    /// Owner decisions 2026-11-29 and 2026-11-30: these four write every failure that reaches
+    /// `main` as section 5.1's object under `--format json`; their human text is the `error:` or
+    /// `usage error:` line, unchanged.
+    const fn writes_its_failure_as_an_object(&self) -> bool {
         matches!(
             self,
             Self::Collect {
@@ -490,33 +491,38 @@ impl Command {
     }
 }
 
-/// The store refusal a run of `collect`, `robots refresh`, `roster fetch` or `publish` ended with.
-/// Every refusal comes from opening the store; `publish` opens it with `?` (a bare `StoreError`).
-fn store_refusal(failure: &anyhow::Error) -> Option<&StoreError> {
-    let store = if let Some(store) = failure.downcast_ref::<StoreError>() {
-        store
-    } else if let Some(CollectRunError::Store(store)) = failure.downcast_ref::<CollectRunError>() {
-        store
-    } else if let Some(RobotsError::Store(store)) = failure.downcast_ref::<RobotsError>() {
-        store
-    } else if let Some(RosterError::Store(store)) = failure.downcast_ref::<RosterError>() {
-        store
+/// The code and `details` of a failure of `collect`, `robots refresh`, `roster fetch` or
+/// `publish`, by the error type that carries it; `io_failed` for a write to stdout that failed.
+fn code_and_details(failure: &anyhow::Error) -> (&'static str, serde_json::Value) {
+    if let Some(store) = failure.downcast_ref::<StoreError>() {
+        (store.code(), store.refusal_details())
+    } else if let Some(collect) = failure.downcast_ref::<CollectRunError>() {
+        (collect.code(), collect.details())
+    } else if let Some(robots) = failure.downcast_ref::<RobotsError>() {
+        (robots.code(), robots.details())
+    } else if let Some(roster) = failure.downcast_ref::<RosterError>() {
+        (roster.code(), roster.details())
+    } else if let Some(publish) = failure.downcast_ref::<PublishError>() {
+        (publish.code(), publish.details())
+    } else if let Some(contact) = failure.downcast_ref::<ContactError>() {
+        (contact.code(), serde_json::json!({}))
     } else {
-        return None;
-    };
-    store.refusal_code().map(|_| store)
+        ("io_failed", serde_json::json!({}))
+    }
 }
 
-/// The object on stderr with stdout empty; its exit is `exit_code`'s, so the text and the object
-/// cannot disagree on it. A retryable one suggests the same argv again.
-fn store_refusal_object(refused: &StoreError, failure: &anyhow::Error) -> serde_json::Value {
+/// The object on stderr with stdout empty; its exit is `exit_code`'s, which reads the same code,
+/// so the text and the object cannot disagree on it. A retryable one suggests the same argv again.
+fn failure_object(failure: &anyhow::Error) -> serde_json::Value {
+    let (code, details) = code_and_details(failure);
+    let retryable = error_code::registered(code).retryable;
     serde_json::json!({
         "schema": "newsvault.error/1",
-        "code": refused.refusal_code(),
+        "code": code,
         "message": format!("{failure:#}"),
-        "retryable": refused.retryable(),
-        "details": refused.refusal_details(),
-        "suggestions": if refused.retryable() {
+        "retryable": retryable,
+        "details": details,
+        "suggestions": if retryable {
             vec![std::env::args().collect::<Vec<String>>()]
         } else {
             Vec::new()
@@ -565,52 +571,20 @@ fn exit_code(failure: &anyhow::Error) -> u8 {
             LedgerReadError::Sqlite(_) | LedgerReadError::Store(_) => EXIT_USAGE,
         };
     }
-    if let Some(collect) = failure.downcast_ref::<CollectRunError>() {
-        return match collect {
-            CollectRunError::InputAbsent { .. } => EXIT_NOT_FOUND,
-            CollectRunError::Refused(
-                edgar_press::Refusal::RosterAbsent(_) | edgar_press::Refusal::RosterEmpty(_),
-            ) => EXIT_NOT_FOUND,
-            // input_absent: an absent hosts or rules file, and a hosts file admitting no host,
-            // which would plan zero requests and read as a quiet day (R6).
-            CollectRunError::OpenWebRefused(
-                open_web_feed::Refusal::HostsAbsent(_)
-                | open_web_feed::Refusal::RulesAbsent(_)
-                | open_web_feed::Refusal::NoHostAdmitted(_),
-            ) => EXIT_NOT_FOUND,
-            CollectRunError::Store(StoreError::LeaseHeld(_)) => EXIT_LEASE_HELD,
-            // invalid_argument, input_unparseable, credential_contact_missing and io_failed.
-            _ => EXIT_USAGE,
-        };
-    }
-    if let Some(robots) = failure.downcast_ref::<RobotsError>() {
-        return match robots {
-            RobotsError::OpenWebRefused(
-                open_web_feed::Refusal::HostsAbsent(_)
-                | open_web_feed::Refusal::RulesAbsent(_)
-                | open_web_feed::Refusal::NoHostAdmitted(_),
-            ) => EXIT_NOT_FOUND,
-            RobotsError::Store(StoreError::LeaseHeld(_)) => EXIT_LEASE_HELD,
-            _ => EXIT_USAGE,
-        };
-    }
-    if let Some(roster) = failure.downcast_ref::<RosterError>() {
-        return roster.exit();
-    }
-    if let Some(refused) = failure.downcast_ref::<ContactError>() {
-        return match refused {
-            ContactError::FileAbsent { .. } => EXIT_NOT_FOUND,
-            _ => EXIT_USAGE,
-        };
+    if failure.downcast_ref::<CollectRunError>().is_some()
+        || failure.downcast_ref::<RobotsError>().is_some()
+        || failure.downcast_ref::<RosterError>().is_some()
+        || failure.downcast_ref::<PublishError>().is_some()
+        || failure.downcast_ref::<ContactError>().is_some()
+        || failure.downcast_ref::<StoreError>().is_some()
+    {
+        return error_code::exit_of(code_and_details(failure).0);
     }
     if let Some(items) = failure.downcast_ref::<cmd_items::ItemsError>() {
         return match items {
             cmd_items::ItemsError::StoreAbsent(_) => EXIT_NOT_FOUND,
             _ => EXIT_USAGE,
         };
-    }
-    if let Some(StoreError::LeaseHeld(_)) = failure.downcast_ref::<StoreError>() {
-        return EXIT_LEASE_HELD;
     }
     EXIT_USAGE
 }
@@ -2084,30 +2058,12 @@ fn print_schema(format: Format) {
             "7": "another run holds the lease, or another sender the send gate (retryable)",
             "8": "the report is incomplete"
         },
-        "error_codes": [
-            {"code": "invalid_argument", "exit": 2, "retryable": false},
-            {"code": "input_absent", "exit": 4, "retryable": false},
-            {"code": "day_absent", "exit": 4, "retryable": false},
-            {"code": "roster_absent", "exit": 4, "retryable": false},
-            {"code": "input_unparseable", "exit": 2, "retryable": false},
-            {"code": "input_schema_mismatch", "exit": 2, "retryable": false},
-            {"code": "credential_contact_missing", "exit": 2, "retryable": false},
-            {"code": "io_failed", "exit": 2, "retryable": false},
-            {"code": "lease_held", "exit": 7, "retryable": true},
-            {"code": "vendor_unreachable", "exit": 7, "retryable": true},
-            {"code": "partial_collect", "exit": 8, "retryable": false},
-            {"code": "vendor_refused_all", "exit": 8, "retryable": false},
-            {"code": "commit_failed", "exit": 8, "retryable": false},
-            {"code": "robots_unverified", "exit": 4, "retryable": false},
-            {"code": "robots_refused", "exit": 2, "retryable": false},
-            {"code": "provenance_unrecorded", "exit": 4, "retryable": false},
-            {"code": "nothing_visible", "exit": 4, "retryable": false},
-            {"code": "staging_left", "exit": 2, "retryable": false},
-            {"code": "pace_root_split", "exit": 2, "retryable": false},
-            {"code": "blob_altered", "exit": 2, "retryable": false},
-            {"code": cmd_robots::GATE_REFUSED, "exit": cmd_robots::GATE_REFUSED_EXIT,
-             "retryable": cmd_robots::GATE_REFUSED_RETRYABLE}
-        ],
+        "error_codes": error_code::ALL
+            .iter()
+            .map(|row| serde_json::json!({
+                "code": row.code, "exit": row.exit, "retryable": row.retryable
+            }))
+            .collect::<Vec<_>>(),
         // Decision D1's companion rule, which `news_provider::Exit` holds as one function.
         "stdout_carries_the_result_for_exits": [0, 1, 8]
     });

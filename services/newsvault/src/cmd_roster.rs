@@ -131,15 +131,34 @@ impl RosterError {
         Some((object, self.exit()))
     }
 
-    /// The section 5.1 exit: `input_absent` 4, `lease_held` and `gate_refused` 7;
-    /// `credential_contact_missing`, `input_unparseable`, `input_schema_mismatch` and `io_failed` 2.
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
     #[must_use]
-    pub const fn exit(&self) -> u8 {
+    pub const fn code(&self) -> &'static str {
         match self {
-            Self::StoreAbsent(_) => 4,
-            Self::Store(StoreError::LeaseHeld(_)) => 7,
-            Self::Robots(RobotsError::GateRefused { .. }) => cmd_robots::GATE_REFUSED_EXIT,
-            _ => 2,
+            Self::ContactMissing => "credential_contact_missing",
+            Self::StoreAbsent(_) => "input_absent",
+            Self::StoredTime { .. } => "input_unparseable",
+            Self::Collect(failure) => failure.code(),
+            Self::Robots(failure) => failure.code(),
+            Self::Store(store) => store.code(),
+            Self::Ledger(_) | Self::Sqlite(_) => "io_failed",
+        }
+    }
+
+    /// The exit of [`RosterError::code`].
+    #[must_use]
+    pub fn exit(&self) -> u8 {
+        crate::error_code::exit_of(self.code())
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Collect(failure) => failure.details(),
+            Self::Robots(failure) => failure.details(),
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
         }
     }
 }
