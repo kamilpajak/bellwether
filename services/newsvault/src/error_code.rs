@@ -47,8 +47,9 @@ pub const ALL: [Registered; 21] = [
     ),
 ];
 
-/// The registered row of `code`; `io_failed`'s for a code the table does not hold, which
-/// `every_code_a_failure_names_is_registered` keeps from happening.
+/// The registered row of `code`; `io_failed`'s for a code the table does not hold.
+/// `every_code_a_failure_names_is_registered_with_its_exit` holds only the failures it lists to a
+/// registered code: a variant left off that list falls back here unseen (section 8 row R6).
 #[must_use]
 pub fn registered(code: &str) -> Registered {
     ALL.iter()
@@ -67,7 +68,7 @@ mod tests {
     use std::path::PathBuf;
 
     use news_provider::lag_policy::LagPolicyError;
-    use news_provider::{CollectError, LedgerError};
+    use news_provider::{CollectError, LedgerError, PlanRefusal};
 
     use super::*;
     use crate::cmd_collect::CollectRunError;
@@ -78,6 +79,14 @@ mod tests {
 
     fn path() -> PathBuf {
         PathBuf::from("a/path")
+    }
+
+    fn cadence_refused() -> PlanRefusal {
+        PlanRefusal::InputsDoNotMatchCadence {
+            source_id: "s".to_owned(),
+            cadence: "c",
+            why: "w",
+        }
     }
 
     /// Each failure's code and exit. The exits are those `exit_code` gave before owner decision
@@ -127,6 +136,17 @@ mod tests {
             CollectRunError::Driver(CollectError::Credential("contact".to_owned())),
             CollectRunError::Driver(CollectError::Ledger(LedgerError::PermitAlreadyTaken)),
             CollectRunError::Io(std::io::Error::other("the disk is full")),
+            CollectRunError::PlanRefused(cadence_refused()),
+            CollectRunError::Driver(CollectError::Planning(cadence_refused())),
+            CollectRunError::RobotsUnverified {
+                host: "h".to_owned(),
+                pinned: "p".to_owned(),
+                fetched: None,
+            },
+            CollectRunError::RobotsDisallowsPath {
+                host: "h".to_owned(),
+                path: "/".to_owned(),
+            },
         ]
         .map(|failure| failure.code());
         let robots = [
@@ -139,12 +159,21 @@ mod tests {
             RosterError::ContactMissing,
             RosterError::StoreAbsent(path()),
             RosterError::Robots(RobotsError::Store(StoreError::LeaseHeld(path()))),
+            RosterError::StoredTime {
+                attempt: "a".to_owned(),
+                why: "w".to_owned(),
+            },
         ]
         .map(|failure| failure.code());
         let publish = [
             PublishError::StagingExists(path()),
             PublishError::MissingColumn("seq"),
             PublishError::Store(StoreError::LeaseHeld(path())),
+            PublishError::SegmentExists(path()),
+            PublishError::NullColumn {
+                column: "seq",
+                row: 0,
+            },
         ]
         .map(|failure| failure.code());
         let named: Vec<&str> = [&store[..], &collect, &robots, &roster, &publish].concat();
@@ -165,6 +194,7 @@ mod tests {
                 ("input_absent", 4),
                 ("input_unparseable", 2),
                 ("io_failed", 2),
+                ("lease_held", 7),
                 ("invalid_argument", 2),
                 ("input_absent", 4),
                 ("roster_absent", 4),
@@ -176,16 +206,22 @@ mod tests {
                 ("credential_contact_missing", 2),
                 ("io_failed", 2),
                 ("io_failed", 2),
-                ("lease_held", 7),
+                ("invalid_argument", 2),
+                ("invalid_argument", 2),
+                ("robots_unverified", 4),
+                ("robots_refused", 2),
                 ("invalid_argument", 2),
                 ("credential_contact_missing", 2),
                 ("input_absent", 4),
                 ("credential_contact_missing", 2),
                 ("input_absent", 4),
                 ("lease_held", 7),
+                ("input_unparseable", 2),
                 ("staging_left", 2),
                 ("input_schema_mismatch", 2),
                 ("lease_held", 7),
+                ("invalid_argument", 2),
+                ("input_unparseable", 2),
             ]
         );
     }
