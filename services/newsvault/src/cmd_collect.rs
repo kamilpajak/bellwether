@@ -1637,6 +1637,11 @@ fn planned(
     stop: &Stop,
 ) -> Result<Answer, CollectRunError> {
     let provider = opened.provider.as_ref();
+    // The run's order (owner decisions 2026-11-29 and 2026-11-30): the window, robots and the
+    // store, read-only, before the inputs and the plan, which the run reads in `drive`.
+    refuse_the_window(ask, provider)?;
+    refuse_an_unverified_robots(ask, opened)?;
+    crate::store::refuse_an_unreadable_version(&ask.store)?;
     let (calendar, listing) = inputs(ask)?;
     let target = target_of(ask);
     let (calendar_in, listing_in) = (calendar.as_ref(), listing.as_ref());
@@ -1653,10 +1658,6 @@ fn planned(
             ObservationTime::new(ask.at),
         )
         .map_err(CollectRunError::of_plan)?;
-    refuse_an_unverified_robots(ask, opened)?;
-    // The run's store check, read-only, after robots as in the run (owner decision 2026-11-29);
-    // the inputs and the plan above come after both in the run (architecture.md §3.1).
-    crate::store::refuse_an_unreadable_version(&ask.store)?;
     let driven = Driven {
         collected: Collected::of_plan(&plan, &provider.source()),
         calendar_version: version_of(calendar_in),

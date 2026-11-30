@@ -2597,6 +2597,50 @@ fn a_dry_run_refuses_every_store_the_run_refuses_with_the_same_error() -> TestRe
     Ok(())
 }
 
+/// Owner decision 2026-11-30: a dry run checks in the run's order. An absent calendar over a store
+/// the run refuses is the store's refusal in both, and an unreadable window over that store is the
+/// window's refusal in both (`refuse_the_window` before the store check). Before it, the dry run
+/// read its inputs first: `no calendar at …`, exit 4, where the run exited 2 (review 2026-11-29).
+#[test]
+fn a_dry_run_meets_an_absent_input_and_a_bad_window_where_the_run_does() -> TestResult {
+    let root = a_defective_store(NEWER)?;
+    let cases = [
+        Ask {
+            calendar: Some(root.path().join("absent-calendar.json")),
+            ..ask(root.path(), A_LISTED_SESSION)
+        },
+        ask(root.path(), "not-a-window"),
+    ];
+    let mut found = Vec::new();
+    for case in cases {
+        let mut said = Vec::new();
+        for dry_run in [true, false] {
+            let ask = Ask {
+                dry_run,
+                ..case.clone()
+            };
+            let provider = cmd_collect::open_provider(&ask)?;
+            let exchange = Payloads::a_good_day()?;
+            said.push(match cmd_collect::run(&ask, &provider, &exchange, &Fixed) {
+                Err(CollectRunError::Store(StoreError::SchemaVersion { .. })) => "SchemaVersion",
+                Err(CollectRunError::WindowRefused(_)) => "WindowRefused",
+                Err(CollectRunError::InputAbsent { .. }) => "InputAbsent",
+                Err(_) => "another refusal",
+                Ok(_) => "not refused",
+            });
+        }
+        found.push(said);
+    }
+    assert_eq!(
+        found,
+        [
+            ["SchemaVersion", "SchemaVersion"],
+            ["WindowRefused", "WindowRefused"]
+        ]
+    );
+    Ok(())
+}
+
 /// A log at 17 or at 16, which the run migrates, still plans under a dry run, sends nothing and
 /// is left as found.
 #[test]
