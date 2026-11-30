@@ -1,6 +1,6 @@
 {
  "schema": "modelgate.examples/1",
- "document": "ripple-shadow/1",
+ "document": "ripple-shadow/3",
  "examples": [
   {
    "id": "open_models_for_a_category",
@@ -23,7 +23,7 @@
     "scope": [
      "whole_category"
     ],
-    "stance_to_category": [
+    "category_stance": [
      "validates",
      "lowers_cost_or_barrier"
     ],
@@ -36,17 +36,20 @@
     "as_names_category_as_purpose": [
      "true"
     ],
-    "as_issuer_described_as_large": [
-     "true"
-    ],
     "as_others_small_or_specialised": [
      "true"
     ],
     "spillover_channel": [
      "none_of_these"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "favourable"
+    ],
+    "publisher_role": [
+     "issuer_own"
+    ],
+    "event_freshness": [
+     "first_report"
     ]
    }
   },
@@ -93,6 +96,9 @@
     ],
     "spillover_channel": [
      "none_of_these"
+    ],
+    "kp_role_is_chair_or_director": [
+     "false"
     ]
    }
   },
@@ -136,6 +142,12 @@
     ],
     "spillover_channel": [
      "none_of_these"
+    ],
+    "kp_removed_not_resigned": [
+     "false"
+    ],
+    "kp_role_is_chair_or_director": [
+     "false"
     ]
    }
   },
@@ -149,9 +161,6 @@
     "ev_guidance_cut_or_warning": [
      "true"
     ],
-    "cx_magnitude_stated": [
-     "true"
-    ],
     "cx_magnitude_size": [
      "small"
     ],
@@ -161,9 +170,9 @@
     "spillover_channel": [
      "demand_falls"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse",
-     "neutral"
+     "none"
     ]
    }
   },
@@ -180,9 +189,6 @@
     "ev_major_customer_or_contract_loss": [
      "true"
     ],
-    "cx_magnitude_stated": [
-     "true"
-    ],
     "cx_magnitude_size": [
      "large"
     ],
@@ -193,7 +199,7 @@
     "spillover_channel": [
      "demand_falls"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse"
     ]
    }
@@ -219,7 +225,7 @@
     "scope": [
      "whole_category"
     ],
-    "stance_to_category": [
+    "category_stance": [
      "validates",
      "lowers_cost_or_barrier"
     ],
@@ -235,7 +241,7 @@
     "spillover_channel": [
      "none_of_these"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "favourable"
     ]
    }
@@ -258,10 +264,7 @@
     "scope": [
      "whole_category"
     ],
-    "names_a_category_of_companies": [
-     "true"
-    ],
-    "stance_to_category": [
+    "category_stance": [
      "threatens_to_absorb"
     ],
     "st_issuer_enters_their_market": [
@@ -273,7 +276,7 @@
     "spillover_channel": [
      "none_of_these"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse"
     ]
    }
@@ -298,9 +301,6 @@
     "as_others_small_or_specialised": [
      "true"
     ],
-    "cx_magnitude_stated": [
-     "true"
-    ],
     "cx_magnitude_size": [
      "no_base"
     ],
@@ -313,7 +313,7 @@
    "id": "law_firm_alert",
    "text": "Claimfirm LLP announces an investigation of Midco Inc. (NYSE: MDCO) on behalf of shareholders. A class action filed in federal court alleges that Midco made misleading statements about its outlook. Shareholders who lost money may contact the firm before the deadline.",
    "expect": {
-    "source_role": [
+    "publisher_role": [
      "third_party_solicitation"
     ],
     "cx_state_body_acts_against": [
@@ -330,6 +330,9 @@
     ],
     "spillover_channel": [
      "none_of_these"
+    ],
+    "ev_restates_financial_statements": [
+     "false"
     ]
    }
   },
@@ -346,14 +349,14 @@
     "cx_state_body_acts_against": [
      "false"
     ],
-    "cx_magnitude_stated": [
-     "true"
-    ],
     "cx_magnitude_size": [
      "no_base"
     ],
     "spillover_channel": [
      "none_of_these"
+    ],
+    "ev_restates_financial_statements": [
+     "false"
     ]
    }
   },
@@ -361,7 +364,7 @@
    "id": "rule_for_a_whole_industry",
    "text": "The central bank today published final rules that raise the capital every bank above a size threshold must hold from next year.",
    "expect": {
-    "source_role": [
+    "publisher_role": [
      "regulator_or_exchange"
     ],
     "issuer_significance": [
@@ -394,7 +397,7 @@
     "spillover_channel": [
      "demand_falls"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse"
     ]
    }
@@ -412,7 +415,7 @@
     "spillover_channel": [
      "demand_rises"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "favourable"
     ]
    }
@@ -434,7 +437,7 @@
     "spillover_channel": [
      "contagion"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse"
     ]
    }
@@ -446,16 +449,13 @@
     "issuer_effect": [
      "adverse"
     ],
-    "cause_scope": [
-     "issuer_specific"
-    ],
     "cx_state_body_acts_against": [
      "false"
     ],
     "spillover_channel": [
      "rival_weakened"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "favourable"
     ],
     "ev_guidance_cut_or_warning": [
@@ -467,7 +467,7 @@
    "id": "export_ban_on_one_company",
    "text": "The trade ministry today barred domestic companies from selling components or software to Farphone Ltd. without a licence, effective immediately. Farphone buys about a fifth of its components from domestic suppliers.",
    "expect": {
-    "source_role": [
+    "publisher_role": [
      "regulator_or_exchange"
     ],
     "cx_state_body_acts_against": [
@@ -479,7 +479,7 @@
     "spillover_channel": [
      "state_action"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "adverse"
     ]
    }
@@ -500,8 +500,8 @@
     "spillover_channel": [
      "none_of_these"
     ],
-    "spillover_effect": [
-     "neutral"
+    "effect_on_others": [
+     "none"
     ]
    }
   },
@@ -539,14 +539,14 @@
     "scope": [
      "whole_category"
     ],
-    "stance_to_category": [
+    "category_stance": [
      "validates",
      "threatens_to_absorb"
     ],
     "spillover_channel": [
      "none_of_these"
     ],
-    "spillover_effect": [
+    "effect_on_others": [
      "mixed"
     ]
    }
