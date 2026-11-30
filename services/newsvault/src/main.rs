@@ -493,6 +493,8 @@ impl Command {
 
 /// The code and `details` of a failure of `collect`, `robots refresh`, `roster fetch` or
 /// `publish`, by the error type that carries it; `io_failed` for a write to stdout that failed.
+/// `publish` meets every store refusal at `Committer::open`, a bare `StoreError`, so its own type
+/// carries none and no `details`.
 fn code_and_details(failure: &anyhow::Error) -> (&'static str, serde_json::Value) {
     if let Some(store) = failure.downcast_ref::<StoreError>() {
         (store.code(), store.refusal_details())
@@ -503,7 +505,7 @@ fn code_and_details(failure: &anyhow::Error) -> (&'static str, serde_json::Value
     } else if let Some(roster) = failure.downcast_ref::<RosterError>() {
         (roster.code(), roster.details())
     } else if let Some(publish) = failure.downcast_ref::<PublishError>() {
-        (publish.code(), publish.details())
+        (publish.code(), serde_json::json!({}))
     } else if let Some(contact) = failure.downcast_ref::<ContactError>() {
         (contact.code(), serde_json::json!({}))
     } else {

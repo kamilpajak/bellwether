@@ -75,15 +75,6 @@ impl PublishError {
             }
         }
     }
-
-    /// The store's `details` for a store failure, `{}` otherwise.
-    #[must_use]
-    pub fn details(&self) -> serde_json::Value {
-        match self {
-            Self::Store(store) => store.refusal_details(),
-            _ => serde_json::json!({}),
-        }
-    }
 }
 
 /// The three filesystem acts that decide whether a half-written segment can reach a final name.
