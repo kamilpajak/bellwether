@@ -272,7 +272,8 @@ pub fn manifest_read(
 }
 
 /// The entries the list of the manifest's form family selects, in page order: a type equal to an
-/// entry `T` or `T.<suffix>`, case kept, in a file whose last extension is a text one, any case.
+/// entry `T` or `T.<suffix>`, ignoring ASCII case (owner decision 2026-11-30), in a file whose
+/// last extension is a text one, any case.
 /// Every entry starts `EX-` (`rules::read`) and no form of the committed rules does, so the
 /// primary is not selected twice. `None` when the family has no list.
 #[must_use]
@@ -280,8 +281,10 @@ pub fn selected_exhibits(manifest: &Manifest, listed: &Exhibits) -> Option<Vec<D
     let types = listed.by_family.get(form_family(&manifest.form))?;
     let typed = |kind: &str| {
         types.iter().any(|entry| {
-            kind.strip_prefix(entry.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            kind.split_at_checked(entry.len())
+                .is_some_and(|(head, rest)| {
+                    head.eq_ignore_ascii_case(entry) && (rest.is_empty() || rest.starts_with('.'))
+                })
         })
     };
     let text = |file: &str| {
@@ -1133,17 +1136,37 @@ mod tests {
         assert_eq!(found, Some(vec![renamed.to_owned()]));
     }
 
-    /// An exhibit type is compared with its case, so `ex-21` is not `EX-21` (decided in the build
-    /// 2026-11-30, open to the owner; §12.3). Mutation 2026-11-30, the type compared ignoring
-    /// case: red here.
+    /// An exhibit type is compared ignoring ASCII case, so a page's `ex-21` is `EX-21` (owner
+    /// decision 2026-11-30; §12.3). Mutation 2026-11-30, the type compared with its case: red here.
     #[test]
-    fn an_exhibit_type_is_compared_with_its_case() {
+    fn an_exhibit_type_is_compared_ignoring_its_case() {
         let found = edited_bitmine(
             "&lt;TYPE&gt;EX-21\n",
             "&lt;TYPE&gt;ex-21\n",
             &listing("10-K", &["EX-21"], &TEXT),
         );
-        assert_eq!(found, Some(Vec::new()));
+        assert_eq!(
+            found,
+            Some(vec!["bmnr-ex21listofsubsidiaries.htm".to_owned()])
+        );
+    }
+
+    /// A lowercase type keeps the `T.<suffix>` rule: `EX-21` selects `ex-21.1` and not `ex-210`.
+    /// Mutation 2026-11-30, the type compared with its case: red here.
+    #[test]
+    fn a_lowercase_type_is_selected_by_its_entry_and_its_suffix_rule() {
+        let listed = listing("10-K", &["EX-21"], &TEXT);
+        let found = [
+            edited_bitmine("&lt;TYPE&gt;EX-21\n", "&lt;TYPE&gt;ex-21.1\n", &listed),
+            edited_bitmine("&lt;TYPE&gt;EX-21\n", "&lt;TYPE&gt;ex-210\n", &listed),
+        ];
+        assert_eq!(
+            found,
+            [
+                Some(vec!["bmnr-ex21listofsubsidiaries.htm".to_owned()]),
+                Some(Vec::new()),
+            ]
+        );
     }
 
     /// The committed rules select the 40-F's 13 `EX-99.<n>` files, its Annual Information Form
