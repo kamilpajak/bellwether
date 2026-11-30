@@ -7200,7 +7200,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | `sec_edgar::addressable` admitting `/` | 164 of 164 green over `-p sec-edgar -p filingvault` | gate added | `a/b.htm` and `../x.htm` in the url test's refused names; `filing-contract`'s `one_segment` already refused a separator on the real path |
       | `OPEN_DOCUMENTS`' `seq IS NULL` dropped | green | not changed | no path reaches it with one row a filing (§12.6) |
       | a 200 traffic page stored as the document, closing its filing for good | a stub answering 200 with each phrase: `usable`, the filing closed (red run of the test below, 2026-11-28) | fixed by owner decision 2026-11-28 | `transient_failure` `document_traffic_page` (below) |
-      | a document 404 on a filing accepted minutes earlier closes it for good | not run: the probe asked older filings only | pending, owner decision 2026-11-28 | a probe on Monday 2026-11-30, before step 14 (§12.6) |
+      | a document 404 on a filing accepted minutes earlier closes it for good | not run: the probe asked older filings only | probed 2026-11-30 under owner decision 2026-11-28: outcome (C), nothing decided; a 404 minutes after acceptance stays unmeasured (§12.6) | none (the fresh-document probe, §12.10) |
 
       - After the review: 1,561 tests pass (`cargo test --offline --locked --no-fail-fast` inside the offline sandbox, 2026-11-28); 11 names added, all in `services/filingvault`: `tests/ledger.rs` 6, `tests/documents.rs` 4, `store::tests` 1.
       - The size rule, CI's construction from `60a9f43`: source 39,100 → 39,115 (+15), tests 62,251 → 62,556 (+305); 1.5921× → 1.5993×. `services/filingvault/src` 3,793 → 3,808. The CLI contract is unchanged: the same 4,813 bytes, sha256 `7711bbcf…`.
@@ -7849,8 +7849,9 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   - Not shown by it: an ask before the file's `Last-Modified`. On the 2026-11-28 precedent a file is written 24 s to 42 s after acceptance, and the sample takes filings up to 30 minutes old, so no ask is planned before the write; outcome (B) means "200 minutes after acceptance", not "never 404".
 - The fresh-document probe's run, 2026-11-30, 16:27:09Z to 16:37:14Z: the registered source, sample rule, requests, order, head, spacing and stops. Every number below was recomputed 2026-11-30 from the kept log and bodies.
   - Outcome, by the registered rule: **(C), recorded, nothing decided**, on its last row, "one immediate ask only". The 30-minute window held 1 filing the sample rule takes, so requests 5, 6 and 8 were not sent. Its immediate ask answered 200 and its second ask 200. A document 404 stays `permanent_failure`; no code PR follows from this run.
+  - The registration, `82cdce5`, was committed 16:20:20Z and its branch pushed 16:20:22Z (GitHub's activity log), 6 min 47 s before request 1; its "registered at 11:15 New York" is 5 min 20 s earlier than that commit (11:20:20 New York).
   - 5 requests of the 9 allowed; no stop fired, no retry. Each request was sent at least 1 s after the previous answer ended; every answer was `gzip`, decoded before reading; none cut; no decoded body holds either traffic phrase.
-  - The client was a Python script (no redirect followed), not `filingvault`. Its head, checked against a loopback listener before request 1: the request line, then `accept-encoding: gzip`, `host`, `user-agent` (the contact), in that order, and no other header. The manifest's reading and the document url came from `filing_contract::manifest`, `sec_edgar::manifest_url` and `sec_edgar::document_url` at commit `82cdce5`, linked into a small reader outside the tree.
+  - The client was a Python script (no redirect followed), not `filingvault`. Its head, checked against a loopback listener before request 1: the request line, then `accept-encoding: gzip`, `host`, `user-agent` (the contact), in that order, and no other header. The script refused to start unless the contact held a token shaped as `sec_edgar::contact_is_addressed` requires (a non-empty part before the first `@`, a `.` after it); it held. The manifest's reading and the document url came from `filing_contract::manifest`, `sec_edgar::manifest_url` and `sec_edgar::document_url` at commit `82cdce5`, linked into a small reader outside the tree.
   - robots.txt: sha256 `f83678ce2bb4a1f7`, the second 40-F probe's. `/Archives/edgar/xbrlrss.all.xml` matches no rule; `/Archives/edgar/data/` matches `Allow: /Archives/edgar/data`. A longest-match reader and Python's `urllib.robotparser` agree on both.
   - The feed, request 2, against the registered hypotheses:
 
@@ -7869,13 +7870,15 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
     - The registered assumption that an `8-K`'s manifest lists its primary document typed as its form held for this filing.
 
-  | # | path | status | start, UTC | end, UTC | start less acceptance, s | raw B | decoded B | decoded sha256, first 16 | `Last-Modified` |
-  |---|---|---|---|---|---|---|---|---|---|
-  | 1 | `/robots.txt` | 200 | 16:27:09.635 | 16:27:09.985 | — | 916 | 2,736 | `f83678ce2bb4a1f7` | Wed, 25 Nov 2026 18:36:59 GMT |
-  | 2 | `/Archives/edgar/xbrlrss.all.xml` | 200 | 16:27:10.995 | 16:27:11.282 | — | 62,702 | 874,106 | `d8591485a4115186` | Mon, 30 Nov 2026 16:22:03 GMT |
-  | 3 | `/Archives/edgar/data/1290658/000168316826009178/0001683168-26-009178-index-headers.html` | 200 | 16:27:12.297 | 16:27:12.439 | 997.297 | 1,752 | 5,723 | `89b8c02e3b15b841` | Mon, 30 Nov 2026 16:10:48 GMT |
-  | 4 | `/Archives/edgar/data/1290658/000168316826009178/iiot_8k.htm`, the immediate ask | 200 | 16:27:13.448 | 16:27:13.626 | 998.448 | 8,048 | 45,539 | `f427a7ff08e9dc64` | Mon, 30 Nov 2026 16:10:48 GMT |
-  | 7 | request 4's url, 600.51 s after its answer ended | 200 | 16:37:14.136 | 16:37:14.288 | 1,599.136 | 8,048 | 45,539 | `f427a7ff08e9dc64` | Mon, 30 Nov 2026 16:10:48 GMT |
+  - The requests, in the order sent:
+
+    | # | path | status | start, UTC | end, UTC | start less acceptance, s | raw B | decoded B | decoded sha256, first 16 | `Last-Modified` |
+    |---|---|---|---|---|---|---|---|---|---|
+    | 1 | `/robots.txt` | 200 | 16:27:09.635 | 16:27:09.985 | — | 916 | 2,736 | `f83678ce2bb4a1f7` | Wed, 25 Nov 2026 18:36:59 GMT |
+    | 2 | `/Archives/edgar/xbrlrss.all.xml` | 200 | 16:27:10.995 | 16:27:11.282 | — | 62,702 | 874,106 | `d8591485a4115186` | Mon, 30 Nov 2026 16:22:03 GMT |
+    | 3 | `/Archives/edgar/data/1290658/000168316826009178/0001683168-26-009178-index-headers.html` | 200 | 16:27:12.297 | 16:27:12.439 | 997.297 | 1,752 | 5,723 | `89b8c02e3b15b841` | Mon, 30 Nov 2026 16:10:48 GMT |
+    | 4 | `/Archives/edgar/data/1290658/000168316826009178/iiot_8k.htm`, the immediate ask | 200 | 16:27:13.448 | 16:27:13.626 | 998.448 | 8,048 | 45,539 | `f427a7ff08e9dc64` | Mon, 30 Nov 2026 16:10:48 GMT |
+    | 7 | request 4's url, 600.51 s after its answer ended | 200 | 16:37:14.136 | 16:37:14.288 | 1,599.136 | 8,048 | 45,539 | `f427a7ff08e9dc64` | Mon, 30 Nov 2026 16:10:48 GMT |
 
   - Recorded, deciding nothing, requests 4 and 7:
 
@@ -7885,7 +7888,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     | the immediate ask less `Last-Modified` | 985 s: the ask came after the write, so the run shows nothing about an ask before it |
     | `ETag`, `Age`, `x-cache`, `Via`, `Cache-Control`, `Expires` | none on either |
     | `x-amz-*` | `x-amz-request-id`, `x-amz-id-2`, `x-amz-version-id`, `x-amz-server-side-encryption` `AES256`, `x-amz-meta-mode` `33188`, `x-amz-replication-status` `PENDING`; and `x-akamai-transformed`, on both |
-    | `x-amz-request-id` and `x-amz-id-2` | equal on requests 4 and 7. Read as request 7 served from the CDN's copy of request 4's answer, not from S3 again: inferred from the headers, not measured |
+    | `x-amz-request-id`, `x-amz-id-2` and `x-amz-version-id` | equal on requests 4 and 7; the values are in the kept log, not committed. Read as request 7 served from the CDN's copy of request 4's answer, not from S3 again: inferred from the headers, not measured |
     | decoded sha256 of the two 200s | equal |
     | the 404 body's `<Code>` | none: no 404 answered |
 
