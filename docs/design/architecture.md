@@ -871,7 +871,7 @@ The key:
 | affected company profiles, supporting span | generative | text | not asked: `generate` is design |
 
 - The document: `services/modelgate/questions/ripple-shadow-3.json`, 61 questions (12 choice, 49 noul), 22,573 encoded bytes (`QuestionDoc::wire().len()`, 2026-11-30), file sha256 `4b0e5a1c688e7454835af495443095aee3c365e3f8e52ddda59f4982ef1a6f71`.
-- `question_version` `d71ed865becab8f43806117bb981283e05c26de60400b4af123b411f8c9875d2`; `the_committed_ripple_shadow_document_parses_and_has_the_version_the_design_names` reads this line, the size and the counts above and the count of examples below, so an edit to the file without an edit here is red.
+- `question_version` `d71ed865becab8f43806117bb981283e05c26de60400b4af123b411f8c9875d2`; `the_committed_ripple_shadow_document_parses_and_has_the_version_the_design_names` reads this line, the file sha256, the size and the counts above and the count of examples below, so an edit to the file without an edit here is red.
 - What changed from `ripple-shadow/1` and why: "ripple/3" below.
 
 | version | questions | encoded bytes | state |
@@ -1003,7 +1003,9 @@ The key:
 #### ripple/3: `ripple-shadow/3`, validated against `ripple-shadow/1` (2026-11-30)
 
 - Drafted 2026-11-30 from three readings of `ripple-shadow/1`'s first production week: counts over its answers, 120 stories read by hand, and dictionary checks on their texts. Five wordings come from the `ripple-shadow/2` draft.
-- Rule: the same id carries the same bytes as in `ripple-shadow/1` (id, type, instructions, options, their order). 54 of the 61 questions are byte-equal to `ripple-shadow/1`'s, checked with `QuestionDoc::parse` (2026-11-30); each changed question has a new id.
+- Rule: the same id carries the same bytes as in `ripple-shadow/1` (id, type, instructions, options, their order). 54 of the 61 questions are byte-equal to `ripple-shadow/1`'s; each changed question has a new id.
+  - Held by `question::tests::a_question_kept_from_ripple_shadow_1_carries_its_bytes_and_a_changed_one_a_new_id` against `services/modelgate/tests/fixtures/ripple-shadow-1.question-digests.json`: the sha256 of each of v1's 64 encoded entries (`encode` of one question), taken 2026-11-30 from its file at d13da46 (sha256 `1f6f5bb9…`; the 64 entries re-joined give its 22,399 bytes).
+  - The test reads the count above and the 10 dropped ids of `DROPPED`. Until 2026-11-30 nothing held the rule: a kept id reworded with §3.5's version and size moved to match passed `cargo test -p modelgate` (review run `rev-v3-0-shared2`, 2026-11-30: 106 passed, 0 failed).
 - Owner decision 2026-11-30: `ripple-shadow/3` replaces `ripple-shadow/1` in the production shadow, no parallel run ("Switching the document", in "The shadow run on the VPS").
 
 Sets the numbers below are counted on (all 2026-11-30):

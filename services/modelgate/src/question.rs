@@ -412,6 +412,7 @@ pub(crate) mod tests {
         let size = format!("{},{:03} encoded bytes", bytes / 1_000, bytes % 1_000);
         assert_eq!(doc.name(), "ripple-shadow/3");
         assert!(DESIGN.contains(doc.version()), "{}", doc.version());
+        assert!(DESIGN.contains(doc.file_sha256()), "{}", doc.file_sha256());
         assert!(DESIGN.contains(&size), "{size}");
         let asked = doc.questions().len();
         let choice = doc
@@ -865,6 +866,47 @@ pub(crate) mod tests {
         for id in DROPPED {
             assert!(doc.questions().iter().all(|q| q.id != id), "{id}");
         }
+        Ok(())
+    }
+
+    /// Section 3.5 "ripple/3": an id `ripple-shadow/1` asked carries the bytes it carried there.
+    /// The fixture is the sha256 of each v1 question's `encode` entry, taken from its file at
+    /// d13da46 (2026-11-30), since that file is no longer in the tree.
+    #[test]
+    fn a_question_kept_from_ripple_shadow_1_carries_its_bytes_and_a_changed_one_a_new_id(
+    ) -> TestResult {
+        let v1: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/ripple-shadow-1.question-digests.json"
+        ))?;
+        assert_eq!(v1["document"], "ripple-shadow/1");
+        let version = v1["question_version"].as_str().unwrap_or_default();
+        assert!(!version.is_empty() && DESIGN.contains(version), "{version}");
+        let digests = v1["questions"].as_object().cloned().unwrap_or_default();
+        let doc = committed()?;
+        let mut kept = 0;
+        for question in doc.questions() {
+            let Some(digest) = digests.get(&question.id) else {
+                continue;
+            };
+            let entry = super::encode(std::slice::from_ref(question));
+            let ours = super::FileDigest::of(entry.as_bytes());
+            assert_eq!(digest.as_str(), Some(ours.hex()), "{}", question.id);
+            kept += 1;
+        }
+        let shared = format!(
+            "{kept} of the {} questions are byte-equal",
+            doc.questions().len()
+        );
+        assert!(DESIGN.contains(&shared), "{shared}");
+        let mut gone: Vec<&str> = digests
+            .keys()
+            .map(String::as_str)
+            .filter(|id| doc.questions().iter().all(|q| q.id != *id))
+            .collect();
+        gone.sort_unstable();
+        let mut dropped = DROPPED;
+        dropped.sort_unstable();
+        assert_eq!(gone, dropped);
         Ok(())
     }
 }
