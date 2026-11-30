@@ -724,6 +724,48 @@ impl From<LeaseError> for StoreError {
     }
 }
 
+/// A refusal of the store as a whole, met at its open: section 5.1's code and the facts behind it.
+/// A failure inside a run keeps its own reporting, so it has no code here.
+impl StoreError {
+    #[must_use]
+    pub const fn refusal_code(&self) -> Option<&'static str> {
+        match self {
+            Self::LeaseHeld(_) => Some("lease_held"),
+            Self::SchemaVersion { .. }
+            | Self::ShapeDiffers { .. }
+            | Self::MigrationFailed { .. }
+            | Self::MigrationFoundADanglingReference { .. } => Some("input_schema_mismatch"),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn retryable(&self) -> bool {
+        matches!(self, Self::LeaseHeld(_))
+    }
+
+    /// The error object's `details`; `{}` for a failure with no refusal code.
+    #[must_use]
+    pub fn refusal_details(&self) -> serde_json::Value {
+        match self {
+            Self::LeaseHeld(lock) => serde_json::json!({"lock": lock.display().to_string()}),
+            Self::SchemaVersion { found, expected } => {
+                serde_json::json!({"user_version": found, "expected": expected})
+            }
+            Self::ShapeDiffers { found, columns } => {
+                serde_json::json!({"user_version": found, "columns": columns})
+            }
+            Self::MigrationFailed { from, step, cause } => {
+                serde_json::json!({"user_version": from, "step": step.to_string(), "cause": cause})
+            }
+            Self::MigrationFoundADanglingReference { table, rowid } => {
+                serde_json::json!({"table": table, "rowid": rowid})
+            }
+            _ => serde_json::json!({}),
+        }
+    }
+}
+
 /// What the shape of a store at `found` is compared against, as the refusal names it.
 fn declared_by(found: usize) -> String {
     match found {
@@ -1048,14 +1090,58 @@ pub struct DictionaryRow {
 /// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29). Below
 /// it, [`refuse_another_shape`] compares the whole shape.
 fn refuse_a_current_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    refuse_a_log_without_its_dictionary_tables(db, MIGRATIONS.len())
+}
+
+fn refuse_a_log_without_its_dictionary_tables(
+    db: &Connection,
+    found: usize,
+) -> Result<(), StoreError> {
     if holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")? {
         return Ok(());
     }
-    let found = MIGRATIONS.len();
     Err(StoreError::ShapeDiffers {
         found,
         columns: columns_that_differ(db, found)?,
     })
+}
+
+/// The first `PRAGMA user_version` holding `dictionaries` and `dictionary_activations`:
+/// `MIGRATIONS[15]`.
+const DICTIONARY_VERSION: i32 = 16;
+
+/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16; from
+/// 16 on both tables, else `ShapeDiffers` (owner decision 2026-11-29). A version outside
+/// 0..=SCHEMA_VERSION is `SchemaVersion`, and either table below 16 `ShapeDiffers`, whose rows
+/// `blobs pack` would otherwise skip. Its only version check.
+pub fn holds_dictionary_tables(db: &Connection) -> Result<bool, StoreError> {
+    let found = user_version(db)?;
+    let Some(at) = usize::try_from(found)
+        .ok()
+        .filter(|at| *at <= MIGRATIONS.len())
+    else {
+        return Err(StoreError::SchemaVersion {
+            found,
+            expected: SCHEMA_VERSION,
+        });
+    };
+    if found >= DICTIONARY_VERSION {
+        refuse_a_log_without_its_dictionary_tables(db, at)?;
+        return Ok(true);
+    }
+    let mut columns = Vec::new();
+    for table in ["dictionaries", "dictionary_activations"] {
+        columns.extend(
+            columns_of(db, table)?
+                .into_keys()
+                .map(|c| format!("{table}.{c}")),
+        );
+    }
+    if columns.is_empty() {
+        Ok(false)
+    } else {
+        Err(StoreError::ShapeDiffers { found: at, columns })
+    }
 }
 
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
@@ -3466,6 +3552,53 @@ mod tests {
         );
         let db = Connection::open(temp.path().join(COMMIT_LOG))?;
         assert_eq!(user_version(&db)?, 0);
+        Ok(())
+    }
+
+    /// Section 5.1's code, `retryable` and `details` of each refusal at the open, taken from the
+    /// refusal its own producer returns; a failure inside a run carries no code (`{}` details).
+    #[test]
+    fn each_refusal_at_the_open_names_its_code_and_its_facts() -> TestResult {
+        let (failed, dangling, held) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
+        a_store_at_user_version_zero(&failed)?;
+        Connection::open(failed.path().join(COMMIT_LOG))?
+            .execute_batch("CREATE TABLE items_v1 (x)")?;
+        a_store_at_user_version_zero(&dangling)?;
+        Connection::open(dangling.path().join(COMMIT_LOG))?.execute("DELETE FROM attempts", [])?;
+        let holder = open(&held)?;
+        let facts = |refused: Result<Committer, StoreError>| {
+            refused
+                .err()
+                .map(|why| (why.refusal_code(), why.retryable(), why.refusal_details()))
+        };
+        let in_a_run = StoreError::BlobAbsent {
+            digest: FileDigest::of(PAYLOAD).hex().to_owned(),
+        };
+        let lock = held.path().join("LOCK").display().to_string();
+        assert_eq!(
+            [
+                facts(open(&failed)),
+                facts(open(&dangling)),
+                facts(open(&held)),
+                facts(Err(in_a_run)),
+            ],
+            [
+                Some((
+                    Some("input_schema_mismatch"),
+                    false,
+                    serde_json::json!({"user_version": 0, "step": "at the step to user_version 1",
+                                       "cause": "table items_v1 already exists"}),
+                )),
+                Some((
+                    Some("input_schema_mismatch"),
+                    false,
+                    serde_json::json!({"table": "items", "rowid": 7}),
+                )),
+                Some((Some("lease_held"), true, serde_json::json!({"lock": lock}))),
+                Some((None, false, serde_json::json!({}))),
+            ]
+        );
+        drop(holder);
         Ok(())
     }
 

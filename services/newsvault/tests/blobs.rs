@@ -169,6 +169,25 @@ fn compress_without_an_active_dictionary_is_refused_unless_allowed() -> TestResu
     Ok(())
 }
 
+/// A store another run holds is `lease_held`, exit 7, retryable: the call may be made again.
+#[test]
+fn compress_kept_out_by_the_lease_is_a_retryable_refusal() -> TestResult {
+    let root = TempDir::new()?;
+    let holder = Committer::open(root.path(), &RunId::new("a-run-already-going"))?;
+    let refused = newsvault(root.path(), &["blobs", "compress", "--allow-no-dictionary"])?;
+    drop(holder);
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    assert_eq!(
+        (
+            refused.status.code(),
+            error["code"].as_str(),
+            error["retryable"].as_bool()
+        ),
+        (Some(7), Some("lease_held"), Some(true))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_dry_run_trains_and_measures_and_stores_and_activates_nothing() -> TestResult {
     let (root, _) = legacy_store()?;
@@ -1480,6 +1499,128 @@ fn a_dictionary_no_blob_names_yet_is_packed_from_the_logs_row() -> TestResult {
                 refusal("input_absent", "absent"),
             ],
         )
+    );
+    Ok(())
+}
+
+/// A log from before user_version 16 holds no dictionary table and packs its blobs alone, which
+/// section 12.2's deploy step 2 relies on; one from 16 on without either table is refused by the
+/// readers' name, exit 2 (owner decision 2026-11-29, section 8 row R6). On `b83eea8` the first
+/// exited 2 `io_failed` "no such table", and a log without `dictionary_activations` packed.
+#[test]
+fn pack_reads_a_v15_log_as_no_dictionaries_and_refuses_a_later_one_without_either_table(
+) -> TestResult {
+    let out = TempDir::new()?;
+    let facts = folder_facts(out.path(), out.path())?;
+    let (old, pages) = legacy_store()?;
+    Connection::open(old.path().join(COMMIT_LOG))?.execute_batch(
+        "DROP TRIGGER attempts_provenance_set_once; ALTER TABLE attempts DROP COLUMN provenance;
+         DROP TABLE dictionary_activations; DROP TABLE dictionaries; PRAGMA user_version = 15;",
+    )?;
+    let tar = out.path().join(PACK_1).display().to_string();
+    let packed = pack(
+        old.path(),
+        &old.path().join(COMMIT_LOG),
+        &facts,
+        &["--out", &tar],
+    )?;
+    let report: Value = serde_json::from_slice(&packed.stdout).unwrap_or_default();
+    let manifest = std::fs::read_to_string(format!("{tar}.manifest")).unwrap_or_default();
+    let mut refused = Vec::new();
+    for version in [16, 17, store::SCHEMA_VERSION] {
+        for (dropped, column) in [
+            ("dictionaries", "dictionaries.digest"),
+            ("dictionary_activations", "dictionary_activations.digest"),
+        ] {
+            let (root, _) = legacy_store()?;
+            let log = root.path().join(COMMIT_LOG);
+            Connection::open(&log)?.execute_batch(&format!(
+                "DROP TABLE {dropped}; PRAGMA user_version = {version};"
+            ))?;
+            let run = pack(root.path(), &log, &facts, &["--dry-run"])?;
+            let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+            let message = error["message"].as_str().unwrap_or_default();
+            refused.push((
+                run.status.code(),
+                run.stdout.is_empty(),
+                error["code"].clone(),
+                message.contains(&format!("user_version {version} ")) && message.contains(column),
+            ));
+        }
+    }
+    let blobs = u64::try_from(pages.len())?;
+    assert_eq!(
+        (
+            packed.status.code(),
+            report["named"].as_u64(),
+            report["packed"].as_u64(),
+            manifest.contains("dictionary "),
+            refused,
+        ),
+        (
+            Some(0),
+            Some(blobs),
+            Some(blobs),
+            false,
+            vec![(Some(2), true, Value::from("input_schema_mismatch"), true); 6],
+        )
+    );
+    Ok(())
+}
+
+/// A log `blobs pack` cannot read is refused, exit 2 `input_schema_mismatch` with stdout empty: a
+/// version outside 0..=SCHEMA_VERSION by its own number, and one below 16 holding a dictionary
+/// table, whose rows it would skip (section 8 row R6). On `402a797` the v19 log with both tables
+/// packed, the one without `dictionaries` was named user_version 18, and the rest packed.
+#[test]
+fn pack_refuses_a_version_it_cannot_read_and_a_dictionary_table_below_16() -> TestResult {
+    let out = TempDir::new()?;
+    let facts = folder_facts(out.path(), out.path())?;
+    let above = store::SCHEMA_VERSION + 1;
+    let v15 =
+        "DROP TRIGGER attempts_provenance_set_once; ALTER TABLE attempts DROP COLUMN provenance;";
+    let cases = [
+        (above, String::new(), format!("user_version {above};")),
+        (
+            above,
+            "DROP TABLE dictionaries;".to_owned(),
+            format!("user_version {above};"),
+        ),
+        (-1, String::new(), "user_version -1;".to_owned()),
+        (
+            15,
+            format!("{v15} DROP TABLE dictionary_activations;"),
+            "in dictionaries.bytes".to_owned(),
+        ),
+        (
+            15,
+            format!("{v15} DROP TABLE dictionaries;"),
+            "in dictionary_activations.activated_at".to_owned(),
+        ),
+    ];
+    let mut refused = Vec::new();
+    for (version, change, named) in cases {
+        let (root, _) = legacy_store()?;
+        let log = root.path().join(COMMIT_LOG);
+        Connection::open(&log)?
+            .execute_batch(&format!("{change} PRAGMA user_version = {version};"))?;
+        let run = pack(root.path(), &log, &facts, &["--dry-run"])?;
+        let error: Value = serde_json::from_slice(&run.stderr).unwrap_or_default();
+        let message = error["message"].as_str().unwrap_or_default();
+        refused.push((
+            version,
+            run.status.code(),
+            run.stdout.is_empty(),
+            error["code"].clone(),
+            message.contains(&named),
+        ));
+    }
+    let code = Value::from("input_schema_mismatch");
+    assert_eq!(
+        refused,
+        [above, above, -1, 15, 15]
+            .map(|version| (version, Some(2), true, code.clone(), true))
+            .to_vec()
     );
     Ok(())
 }
