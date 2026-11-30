@@ -7787,6 +7787,48 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     | transfer time, request start to answer end | 0.130 s to 0.349 s |
 
   - Not shown by the run, beyond the registered list: a redirect (none answered); a file whose name needs escaping in a url.
+- The 40-F probe: whether a real 40-F manifest has the shape the `40-F` key of step 14's exhibit list (§12.3) assumes. No committed page shows a 40-F or a 20-F (the manifest probe above: 0 rows each in the committed index), so this sample comes from a live index. Standing owner permission for registered probes, 2026-11-28; the owner confirmed on 2026-11-30 that it covers sampling a live index. Registered 2026-11-30, before any request:
+
+  | registered 2026-11-30, before the run | value |
+  |---|---|
+  | sample day | fixed now, with no request: the newest weekday before 2026-11-30 (New York) that is no federal holiday (5 U.S.C. 6103(a)), Fri 2026-11-27. That SEC has written its `form.<YYYYMMDD>.idx` three days later is assumed, not measured; the fallback day covers a day not written |
+  | fallback day | Wed 2026-11-25, the next older weekday that is no federal holiday (Thu 2026-11-26 is Thanksgiving). Asked once, only if request 2 answers 404, or 403 with `<Code>AccessDenied</Code>`, or lists no `40-F` row. Never a third day |
+  | sample rule | in the index used: the first row whose form column is exactly `40-F`, and the first whose form column is exactly `20-F`, each in the index's own file order. `40-F/A` and `20-F/A` rows are not taken. No `20-F` row in that index: recorded, not asked |
+  | manifest url | `/Archives/edgar/data/<lowest CIK the index lists for the accession, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`, as `sec_edgar::manifest_url` builds it |
+  | exhibit sample | from the 40-F manifest: the first 2 entries, in `SEQUENCE` order, whose type is `EX-99` or `EX-99.<suffix>` and whose file extension is `htm`, `html` or `txt`; fewer if fewer exist. Url: the manifest's folder with the file name, as `sec_edgar::document_url` builds it. Nothing is chosen by size: the page states none |
+  | requests | at most 7 here, and never more than 8: robots.txt of `www.sec.gov` once, then the GETs of the next table in its order; strictly one at a time, each sent at least 1 s after the previous answer ended; the eighth only as the one retry below |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), in that order, no other header, as `news_provider::wire` sends it for `filingvault`. Checked against a loopback listener before the first request. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | redirects | none followed, as `wire`; a 3xx is recorded as the answer |
+  | body limit | 64 MiB of decoded bytes, `discover::BODY_LIMIT`; a longer body is cut there and recorded `truncated` |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it; every stop and rule below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing for `*` `/Archives/edgar/daily-index/` or `/Archives/edgar/data/`; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded`, whatever its status; any answer with a status other than 200, 403, 404 or 3xx (a challenge page). Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; raw and decoded body length; decoded sha256; `truncated`. Raw bodies and the request log kept outside the tree |
+  | committed | SEC public records only: an excerpt of the used index (its header and the sampled rows), and under (A) the 40-F and 20-F manifests as `filing-contract/tests/fixtures/` pages. No exhibit body is committed |
+
+  | # | path | why |
+  |---|---|---|
+  | 1 | `/robots.txt` | the robots check, as the manifest probe's |
+  | 2 | `/Archives/edgar/daily-index/2026/QTR4/form.20261127.idx` | the sample day |
+  | 2a | `/Archives/edgar/daily-index/2026/QTR4/form.20261125.idx` | the fallback day; only under its condition above |
+  | 3 | the 40-F row's manifest | the sample rule's `40-F` row |
+  | 4 | the 20-F row's manifest | the sample rule's `20-F` row (Q5 of the step-14 plan); skipped when there is none |
+  | 5, 6 | the exhibit sample's 1st and 2nd file | each only if the exhibit sample holds it |
+
+  - Decision rule, read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | (C) | a stop before request 3 answered; or no `40-F` row in request 2's index nor in 2a's | recorded; nothing decided |
+    | (A) | request 3 answers 200; its decoded body parses with `filing_contract::manifest` as it stands at this commit; the page has exactly one entry typed `40-F`, that entry is `SEQUENCE` 1, and at least one entry of type `EX-99` or `EX-99.<suffix>` has the extension `htm`, `html` or `txt` | the `40-F` key of step 14's exhibit list is built as §12.3 writes it, `["EX-99"]`; the 40-F manifest becomes a fixture of `filing-contract/tests/fixtures/` |
+    | (B) | otherwise: request 3 answers other than 200, the page is refused, or it holds no or two `40-F` entries, a `40-F` entry not at `SEQUENCE` 1, or no text `EX-99` entry | the `40-F` key is written `[]` and waits for the owner; EX-21 and EX-13 for 10-K and 10-KT are built |
+
+  - Recorded, deciding nothing:
+    - the 40-F: each `EX-99` family entry's type, sequence, extension and `<DESCRIPTION>` as the decoded page spells it (`filing_contract::manifest::Document` carries no description), and which one the page names an Annual Information Form;
+    - the 20-F: whether `filing_contract::manifest` reads it; whether an `EX-13` family entry exists, and its `<DESCRIPTION>` as the page spells it. §12.3 states that in a 20-F EX-13 is a certification (probe 2: 13 files in 7 filings, 66,233 B); a description naming something else is recorded against that row, and changes no key here;
+    - requests 5 and 6: status, `Content-Type`, decoded size, and whether the decoded body holds `Annual Information Form` (any case).
+  - Known before registering: probe 2 (2026-11-24) read 2 40-F filings with 17 `EX-99.*` files, 5,651,556 B, and primary documents of 71,174 B and 137,384 B (§12.3); its urls and bodies are not in the tree.
+  - Not shown by it: a `40-F/A` or `20-F/A`; more than one 40-F; whether the first 40-F of a day is typical; one day, one moment and one source address (the machine it runs from, not the VPS).
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
