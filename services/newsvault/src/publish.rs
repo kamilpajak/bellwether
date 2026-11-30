@@ -63,7 +63,7 @@ impl PublishError {
     /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s. A segment read back
     /// without a column or of another type is `input_schema_mismatch`; a null cell, unparseable.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::SegmentExists(_) => "invalid_argument",
             Self::StagingExists(_) => "staging_left",

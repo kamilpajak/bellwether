@@ -62,7 +62,7 @@ impl From<BlobError> for BlobsError {
 impl BlobsError {
     /// The section 5.1 registry code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::StoreAbsent(_) | Self::TooFewPayloads { .. } => "input_absent",
             Self::NoActiveDictionary | Self::ZeroCount(_) => "invalid_argument",
@@ -73,7 +73,7 @@ impl BlobsError {
     }
 
     #[must_use]
-    pub const fn exit(&self) -> u8 {
+    pub fn exit(&self) -> u8 {
         match self.code().as_bytes() {
             b"input_absent" => 4,
             b"lease_held" => 7,
@@ -82,7 +82,7 @@ impl BlobsError {
     }
 
     #[must_use]
-    pub const fn retryable(&self) -> bool {
+    pub fn retryable(&self) -> bool {
         matches!(self, Self::Store(store) if store.retryable())
     }
 

@@ -2899,6 +2899,34 @@ fn a_publish_kept_out_by_the_lease_writes_a_retryable_object_under_json_only() -
     Ok(())
 }
 
+/// A log another connection holds in an exclusive transaction, with no lease taken: the writer's
+/// wait for it ends as `cut` and `snapshot` end the same wait, `lease_held`, exit 7, retryable.
+/// Before review 2026-11-30 the object said `io_failed`, exit 2, not retryable.
+#[test]
+fn a_publish_kept_out_by_another_connections_lock_is_lease_held_and_retryable() -> TestResult {
+    let root = TempDir::new()?;
+    drop(Committer::open(
+        root.path(),
+        &RunId::new("the-run-that-made-it"),
+    )?);
+    let holder = Connection::open(root.path().join(COMMIT_LOG))?;
+    holder.execute_batch("BEGIN EXCLUSIVE;")?;
+    let store = path(root.path());
+    let refused = offline(&["publish", "--at", AT, "--store", &store, "--format", "json"])?;
+    holder.execute_batch("ROLLBACK;")?;
+    let error: Value = serde_json::from_slice(&refused.stderr).unwrap_or(Value::Null);
+    assert_eq!(
+        (
+            refused.code,
+            error["code"].clone(),
+            error["retryable"].clone()
+        ),
+        (EXIT_LEASE_HELD, json!("lease_held"), json!(true)),
+        "{error}"
+    );
+    Ok(())
+}
+
 /// Without `--format json` each of the four keeps the `error:` line for the same refusal.
 #[test]
 fn each_writer_refusing_its_store_keeps_the_error_line_without_json() -> TestResult {

@@ -106,6 +106,10 @@ mod tests {
                 found: "e".to_owned(),
             },
             StoreError::Io(std::io::Error::other("the disk is full")),
+            StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                None,
+            )),
         ]
         .map(|failure| failure.code());
         let collect = [
@@ -172,6 +176,7 @@ mod tests {
                 ("credential_contact_missing", 2),
                 ("io_failed", 2),
                 ("io_failed", 2),
+                ("lease_held", 7),
                 ("invalid_argument", 2),
                 ("credential_contact_missing", 2),
                 ("input_absent", 4),

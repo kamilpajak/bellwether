@@ -152,7 +152,9 @@ impl CutError {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Sqlite(failure) | Self::Store(StoreError::Sqlite(failure)) if busy(failure) => {
+            Self::Sqlite(failure) | Self::Store(StoreError::Sqlite(failure))
+                if crate::store::is_busy(failure) =>
+            {
                 "lease_held"
             }
             Self::OutMissing
@@ -235,13 +237,6 @@ impl CutError {
             _ => json!({}),
         }
     }
-}
-
-fn busy(failure: &rusqlite::Error) -> bool {
-    matches!(
-        failure.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-    )
 }
 
 /// One stored row as both passes read it: the row, its attempt's provenance (`None`: not

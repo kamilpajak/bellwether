@@ -269,7 +269,7 @@ impl CollectRunError {
 
     /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         if self.is_usage() {
             return "invalid_argument";
         }

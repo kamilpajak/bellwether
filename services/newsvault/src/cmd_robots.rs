@@ -133,7 +133,7 @@ impl RobotsError {
 
     /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::NoHostsFile(_) => "invalid_argument",
             Self::Collect(failure) => failure.code(),
