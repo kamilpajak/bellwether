@@ -1012,10 +1012,10 @@ pub fn require_current_version(db: &Connection) -> Result<(), StoreError> {
     }
 }
 
-/// A writer's check before it writes anything into `root`, the lease and a run record included:
-/// [`migrate`] and `Committer::open` refuse the same version, v0 shape and missing dictionary
-/// table only after taking the lease. An absent commit log is a new store, which `Committer::open`
-/// creates.
+/// A writer's check, its dry run's too, before it writes anything into `root`, the lease and a run
+/// record included: [`migrate`] and `Committer::open` refuse the same version, v0 shape and missing
+/// dictionary table only after taking the lease. An absent commit log is a new store, which
+/// `Committer::open` creates.
 pub fn refuse_an_unreadable_version(root: &Path) -> Result<(), StoreError> {
     let log = root.join(COMMIT_LOG);
     if !log.exists() {

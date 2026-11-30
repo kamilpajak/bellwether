@@ -2496,6 +2496,210 @@ fn a_run_against_a_current_log_without_a_dictionary_table_leaves_the_store_uncha
     Ok(())
 }
 
+/// The column and trigger `MIGRATIONS[16]` adds, which a log below user_version 17 lacks.
+const PROVENANCE: &str = "DROP TRIGGER attempts_provenance_set_once;
+     ALTER TABLE attempts DROP COLUMN provenance;";
+const NEWER: &str = "newer";
+
+/// Each store the run refuses and the refusal it names: a newer version, a v0 store of another
+/// shape, a log at this build's version without one dictionary table, and a log at 17 or 16
+/// without one, which the shape comparison refuses.
+const DEFECTIVE_STORES: [(&str, &str); 6] = [
+    (NEWER, "SchemaVersion"),
+    (
+        "CREATE TABLE attempts (attempt_id TEXT PRIMARY KEY, run_id TEXT NOT NULL);",
+        "ShapeDiffers",
+    ),
+    ("DROP TABLE dictionaries;", "ShapeDiffers"),
+    ("DROP TABLE dictionary_activations;", "ShapeDiffers"),
+    (
+        "DROP TABLE dictionaries; PRAGMA user_version = 17;",
+        "ShapeDiffers",
+    ),
+    (
+        "DROP TRIGGER attempts_provenance_set_once;
+         ALTER TABLE attempts DROP COLUMN provenance;
+         DROP TABLE dictionary_activations; PRAGMA user_version = 16;",
+        "ShapeDiffers",
+    ),
+];
+
+/// A store at this build's version, its lease released, then `change` applied to its log.
+fn a_current_store_changed(change: &str) -> Result<TempDir, Box<dyn Error>> {
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(change)?;
+    Ok(root)
+}
+
+fn a_defective_store(defect: &str) -> Result<TempDir, Box<dyn Error>> {
+    if defect == NEWER {
+        let root = TempDir::new()?;
+        Connection::open(root.path().join(COMMIT_LOG))?.pragma_update(
+            None,
+            "user_version",
+            A_NEWER_USER_VERSION,
+        )?;
+        Ok(root)
+    } else if defect.starts_with("CREATE") {
+        let root = TempDir::new()?;
+        Connection::open(root.path().join(COMMIT_LOG))?.execute_batch(defect)?;
+        Ok(root)
+    } else {
+        a_current_store_changed(defect)
+    }
+}
+
+fn store_refusal(answered: &Result<cmd_collect::Answer, CollectRunError>) -> String {
+    match answered {
+        Err(CollectRunError::Store(StoreError::SchemaVersion { .. })) => "SchemaVersion".to_owned(),
+        Err(CollectRunError::Store(StoreError::ShapeDiffers { .. })) => "ShapeDiffers".to_owned(),
+        Err(other) => format!("another refusal: {other}"),
+        Ok(answer) => format!("not refused: {:?}", answer.exit),
+    }
+}
+
+/// Owner decision 2026-11-29: a dry run refuses each store the run refuses, with the run's error,
+/// sending nothing and leaving the store as found (section 8 row R6).
+#[test]
+fn a_dry_run_refuses_every_store_the_run_refuses_with_the_same_error() -> TestResult {
+    let mut found = Vec::new();
+    for (defect, _) in DEFECTIVE_STORES {
+        let root = a_defective_store(defect)?;
+        let before = tree_digests(root.path());
+        let exchange = Payloads::a_good_day()?;
+        let mut said = Vec::new();
+        for dry_run in [true, false] {
+            let ask = Ask {
+                dry_run,
+                ..ask(root.path(), A_LISTED_SESSION)
+            };
+            let provider = cmd_collect::open_provider(&ask)?;
+            let answered = cmd_collect::run(&ask, &provider, &exchange, &Fixed);
+            said.push((
+                store_refusal(&answered),
+                answered.err().map(|refused| refused.to_string()),
+            ));
+        }
+        found.push((
+            said[0].0.clone(),
+            said[0] == said[1],
+            exchange.sends(),
+            tree_digests(root.path()) == before,
+        ));
+    }
+    let expected: Vec<_> = DEFECTIVE_STORES
+        .iter()
+        .map(|(_, refusal)| ((*refusal).to_owned(), true, 0, true))
+        .collect();
+    assert_eq!(found, expected);
+    Ok(())
+}
+
+/// A log at 17 or at 16, which the run migrates, still plans under a dry run, sends nothing and
+/// is left as found.
+#[test]
+fn a_dry_run_over_an_older_readable_log_still_plans_and_leaves_it_as_found() -> TestResult {
+    let mut found = Vec::new();
+    for change in [
+        "PRAGMA user_version = 17;".to_owned(),
+        format!("{PROVENANCE} PRAGMA user_version = 16;"),
+    ] {
+        let root = a_current_store_changed(&change)?;
+        let before = tree_digests(root.path());
+        let ask = Ask {
+            dry_run: true,
+            ..ask(root.path(), A_LISTED_SESSION)
+        };
+        let provider = cmd_collect::open_provider(&ask)?;
+        let exchange = Payloads::a_good_day()?;
+        let answer = cmd_collect::run(&ask, &provider, &exchange, &Fixed)?;
+        found.push((
+            answer.exit,
+            answer.envelope["plan"]["requests"].as_u64(),
+            exchange.sends(),
+            tree_digests(root.path()) == before,
+        ));
+    }
+    assert_eq!(found, vec![(Exit::Ok, Some(1), 0, true); 2]);
+    Ok(())
+}
+
+/// The binary's channel for that refusal: exit 2 and stdout empty in either format; stderr the
+/// `input_schema_mismatch` object under `--format json` (§5.1) and one line naming the version
+/// under `--format human`.
+#[test]
+fn a_dry_run_the_store_refuses_exits_two_with_stdout_empty_in_either_format() -> TestResult {
+    let root = a_defective_store(NEWER)?;
+    let mut found = Vec::new();
+    for format in ["json", "human"] {
+        let args: Vec<String> = collect_args(root.path(), A_LISTED_SESSION, &["--dry-run"])
+            .into_iter()
+            .map(|arg| {
+                if arg == "json" {
+                    format.to_owned()
+                } else {
+                    arg
+                }
+            })
+            .collect();
+        let answered = binary(&args.iter().map(String::as_str).collect::<Vec<&str>>())?;
+        let said = String::from_utf8_lossy(&answered.stderr).into_owned();
+        let error: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
+        found.push((
+            answered.code,
+            answered.stdout.len(),
+            error["code"].clone(),
+            error["details"]["user_version"].clone(),
+            if error.is_null() { said } else { String::new() },
+        ));
+    }
+    let line = format!(
+        "error: the commit log is at schema user_version {A_NEWER_USER_VERSION}; this build reads {}\n",
+        newsvault::store::SCHEMA_VERSION
+    );
+    assert_eq!(
+        found,
+        vec![
+            (
+                EXIT_USAGE,
+                0,
+                json!("input_schema_mismatch"),
+                json!(A_NEWER_USER_VERSION),
+                String::new()
+            ),
+            (EXIT_USAGE, 0, Value::Null, Value::Null, line),
+        ]
+    );
+    Ok(())
+}
+
+/// The positive control: a dry run over a store directory that does not exist still plans, exit
+/// 0, and creates nothing.
+#[test]
+fn a_dry_run_over_an_absent_store_still_plans_and_creates_nothing() -> TestResult {
+    let parent = TempDir::new()?;
+    let absent = parent.path().join("absent");
+    let ask = Ask {
+        dry_run: true,
+        ..ask(&absent, A_LISTED_SESSION)
+    };
+    let provider = cmd_collect::open_provider(&ask)?;
+    let exchange = Payloads::a_good_day()?;
+    let answer = cmd_collect::run(&ask, &provider, &exchange, &Fixed)?;
+    assert_eq!(
+        (
+            answer.exit,
+            answer.envelope["plan"]["requests"].as_u64(),
+            exchange.sends(),
+            absent.exists(),
+        ),
+        (Exit::Ok, Some(1), 0, false)
+    );
+    Ok(())
+}
+
 /// Owner decision 2026-11-29: each writer that refuses a store at another user_version or of
 /// another shape writes section 5.1's object under `--format json`, stdout empty. Before it,
 /// `error: <text>` with no `code` (§8 row R6). `collect` is a real run; the refusal precedes
