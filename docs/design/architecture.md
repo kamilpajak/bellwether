@@ -7858,6 +7858,51 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - Recorded, deciding nothing: none of the three questions has an answer. No 40-F manifest and no 20-F manifest was read, so no entry list (type, sequence, file, description) exists for either; requests 5 and 6 did not apply.
     - Committed: nothing. The `committed` row names an excerpt of the index used and, under (A), the manifests; under the client's reading above, (C) used no index, and no manifest was read. Raw bodies, headers and the request log are kept outside the tree.
     - Not shown by it: whether a `40-F` is rare in late November in general; any `40-F/A` manifest, which the sample rule excludes.
+- The second 40-F probe: the same question as the 40-F probe above, from a quarter's index instead of a day's, plus that probe's unanswered 20-F manifest. Under the same standing permission (2026-11-28; live index confirmed 2026-11-30). The first registration and its result stay as they are. Registered 2026-11-30, before any request:
+
+  | registered 2026-11-30, before the run | value |
+  |---|---|
+  | sample source | `/Archives/edgar/full-index/2026/QTR1/form.idx`, one request, no fallback. QTR1 because 31 March is the usual 40-F deadline for calendar-year filers (the step-14 plan's reason); nothing decided depends on that being true |
+  | hypotheses, unmeasured | this tree has never requested a `full-index` path. That `/Archives/edgar/full-index/<YYYY>/QTR<n>/form.idx` is SEC's quarterly form index, that it has the daily index's layout (header, dashed line, rows sorted by form type, as requests 2 and 2a above show), that a closed quarter's index no longer changes, and its size are assumed, not measured |
+  | size bound | 64 MiB of decoded bytes, `discover::BODY_LIMIT`, about 345,900 rows at the 194 B a row of the two daily indexes above. In those, rows before the first form starting `40-` or `424` were 20.2% (2026-11-27) and 26.7% (2026-11-25) of the decoded bytes (byte offset of that row over decoded length, measured 2026-11-30 on the kept bodies). A quarter's share is unmeasured |
+  | 40-F sample rule | in request 2's decoded index: the first row in file order whose form column is exactly `40-F`. `40-F/A` rows are not taken |
+  | 20-F sample | fixed now, with no request: QUARTZ MOUNTAIN RESOURCES LTD, CIK 811522, `0001654954-26-010179`, the only `20-F` row of 2026-11-27's index (request 2 above). That index lists 811522 as the only CIK of that accession |
+  | manifest url | `/Archives/edgar/data/<lowest CIK the index lists for the accession, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`, as `sec_edgar::manifest_url` builds it. The 20-F's: `/Archives/edgar/data/811522/000165495426010179/0001654954-26-010179-index-headers.html` |
+  | exhibit sample | from the 40-F manifest as `filing_contract::manifest` reads it: the first 2 entries, in `SEQUENCE` order, whose type is `EX-99` or `EX-99.<suffix>` and whose file extension is `htm`, `html` or `txt`; fewer if fewer exist; none if the page is refused. Url as `sec_edgar::document_url` builds it. Nothing is chosen by size |
+  | requests | at most 7, the one retry included: robots.txt of `www.sec.gov` once, then the GETs of the next table in its order; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), in that order, no other header, as `news_provider::wire` sends it for `filingvault`. Checked against a loopback listener before the first request, that output kept with the raw bodies. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | redirects | none followed; a 3xx is recorded as the answer |
+  | body limit | 64 MiB of decoded bytes, `discover::BODY_LIMIT`; a longer body is cut there and recorded `truncated` |
+  | decoding | a body sent `Content-Encoding: gzip` is decoded before anything reads it; every stop and rule below reads the decoded body |
+  | retry | one, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt answering other than 200, or disallowing for `*` `/Archives/edgar/full-index/` or `/Archives/edgar/data/`; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding `Undeclared Automated Tool` or `Request Rate Threshold Exceeded`, whatever its status; any answer with a status other than 200, 403, 404 or 3xx (a challenge page); request 2 answering other than 200; request 2 listing no `40-F` row. Nothing is sent after a stop, and the stop is the result |
+  | recorded per request | the path; the request's start and the answer's end, UTC; the status; every response header, name and value; raw and decoded body length; decoded sha256; `truncated`. Raw bodies and the request log kept outside the tree |
+  | committed | SEC public records only: an excerpt of request 2's index (its lines up to the dashed line, and every row of the sampled 40-F accession), and under (A) the 40-F manifest as a `filing-contract/tests/fixtures/` page. No exhibit body is committed |
+
+  | # | path | why | sent when |
+  |---|---|---|---|
+  | 1 | `/robots.txt` | the robots check | always |
+  | 2 | `/Archives/edgar/full-index/2026/QTR1/form.idx` | the sample source | unless a stop |
+  | 3 | the 40-F row's manifest | the 40-F sample rule | unless a stop |
+  | 4 | the 20-F's manifest, url above | Q5 of the step-14 plan, unanswered by the first probe | whatever request 3 answered, unless a stop |
+  | 5, 6 | the exhibit sample's 1st and 2nd file | the 40-F's `EX-99` family | each only if the exhibit sample holds it, unless a stop |
+
+  - Decision rule, read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | (C1) | a stop before request 2 answered; or request 2 answers other than 200 | recorded; nothing decided |
+    | (C2) | request 2's decoded index lists no `40-F` row; when it is `truncated`, recorded as "not read past 64 MiB", not as "no 40-F in the quarter" | recorded; nothing decided; requests 3 to 6 not sent |
+    | (C3) | a stop after request 2 and before request 3 answered | recorded; nothing decided |
+    | (A) | request 3 answers 200; its decoded body parses with `filing_contract::manifest` as it stands at this commit; the page has exactly one entry typed `40-F`, that entry is `SEQUENCE` 1, and at least one entry of type `EX-99` or `EX-99.<suffix>` has the extension `htm`, `html` or `txt` | the `40-F` key of step 14's exhibit list is `["EX-99"]`, as §12.3 writes it; the 40-F manifest becomes a fixture of `filing-contract/tests/fixtures/` |
+    | (B) | otherwise: request 3 answers other than 200, the page is refused, or it holds no or two `40-F` entries, a `40-F` entry not at `SEQUENCE` 1, or no text `EX-99` entry | the `40-F` key is written `[]` and waits for the owner |
+
+  - Recorded, deciding nothing:
+    - request 2: its header lines; how many rows have the form column exactly `40-F`, `40-F/A`, `20-F` and `20-F/A`, and all rows; whether its rows are sorted by form type; `truncated`;
+    - the 40-F: each `EX-99` family entry's type, sequence, extension and `<DESCRIPTION>` as the decoded page spells it (`filing_contract::manifest::Document` carries no description), and which one the page names an Annual Information Form;
+    - the 20-F: whether `filing_contract::manifest` reads it; whether an `EX-13` or `EX-13.<suffix>` entry exists, and each one's `<DESCRIPTION>` as the page spells it. §12.3 states that in a 20-F EX-13 is a certification (probe 2: 13 files in 7 filings, 66,233 B); a description naming something else is recorded against that row, and changes no key here;
+    - requests 5 and 6: status, `Content-Type`, decoded size, and whether the decoded body holds `Annual Information Form` (any case).
+  - Not shown by it: a `40-F/A` or `20-F/A` manifest; more than one 40-F or one 20-F; whether the first 40-F in file order is typical; one quarter, one moment and one source address (the machine it runs from, not the VPS).
 
 ### 12.11 Owner decisions, 2026-11-25 (`FV-Q1` to `FV-Q11`)
 
