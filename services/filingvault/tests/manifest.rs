@@ -100,7 +100,8 @@ fn a_usable_manifest_writes_its_filing_filers_and_primary_document() -> TestResu
 /// Each 200 that is not this filing's whole manifest, and a 404, closes it `permanent_failure`
 /// with no filing row and its refusal named; `runs.closed` counts it, and the next run does not
 /// ask it again. Mutations 2026-11-28, each red here: the accession check dropped; the first
-/// typed entry taken when two are.
+/// typed entry taken when two are. A header form whose family the rules list no exhibits for
+/// since 2026-11-30; mutation that day, it read as an empty list: red here.
 #[test]
 fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filing() -> TestResult {
     let cases = [
@@ -108,6 +109,7 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
         fastly_page(|page| page.replacen("&lt;TYPE&gt;10-K/A\n", "&lt;TYPE&gt;10-K\n", 1)),
         fastly_page(|page| page.replace("&lt;TYPE&gt;EX-31.1\n", "&lt;TYPE&gt;10-K/A\n")),
         fastly_page(|page| page.replace("<PRE>", "<DIV>")),
+        fastly_page(|page| page.replace("10-K/A", "10-Q")),
         Reply::Status(404, b"Not Found".to_vec()),
     ];
     let mut found = Vec::new();
@@ -136,6 +138,7 @@ fn a_manifest_that_is_not_the_filings_is_a_permanent_failure_and_writes_no_filin
         "no_primary_document",
         "primary_document_ambiguous",
         "no_document_list",
+        "form_without_exhibit_list",
     ]
     .iter()
     .map(|name| serde_json::json!(name))

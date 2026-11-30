@@ -146,6 +146,45 @@ fn a_held_filing_reads_annual_report_with_its_filers_and_primary_document() -> T
     Ok(())
 }
 
+/// A filing whose primary document answered 404 and whose EX-21 is held reads `listed_not_held`:
+/// the state is the primary's, the row typed as the form (owner decision 2026-11-30), and both
+/// rows are printed. Mutation 2026-11-30, the primary pick `.find` replaced by `.last()`: red here.
+#[test]
+fn a_filing_whose_primary_failed_and_exhibit_is_held_reads_listed_not_held() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = with_bitmine(Stub::sec(), str::to_owned).replacing(
+        &bitmine_url(BITMINE_PRIMARY),
+        Reply::Status(404, b"Not Found".to_vec()),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let read = shown(temp.path(), LATE, &[BITMINE_CIK])?;
+    let filer = record(&read, BITMINE_CIK);
+    let documents: Vec<(Value, Value)> = filer["latest"]["documents"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| (row["file"].clone(), row["verdict"].clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        (
+            filer["state"].clone(),
+            filer["listed"]["last_attempt"]["status"].clone(),
+            documents,
+        ),
+        (
+            json!("listed_not_held"),
+            json!(404),
+            vec![
+                (json!(BITMINE_PRIMARY), json!("permanent_failure")),
+                (json!(BITMINE_EX21), json!("usable")),
+            ]
+        )
+    );
+    Ok(())
+}
+
 /// Row FV4. A 404 closes the filing and completes its day, and the filer is still listed, not
 /// "none". Mutation: the state computed from `filings` only.
 #[test]

@@ -294,14 +294,12 @@ fn a_dry_run_refuses_a_spaced_form_and_a_fill_window_past_the_calendar() -> Test
     let temp = TempDir::new()?;
     let root = TempDir::new()?;
     let mut refused = Vec::new();
-    for (forms, fill_days) in [(r#"["DEF 14A"]"#, "456"), (r#"["10-K"]"#, "4294967295")] {
+    let mut spaced = rules_with("forms", Some(serde_json::json!(["DEF 14A"])));
+    spaced["exhibits"] = serde_json::json!({"DEF 14A": []});
+    let past = rules_with("fill_days", Some(serde_json::json!(4_294_967_295_u64)));
+    for body in [spaced, past] {
         let rules = temp.path().join("rules.json");
-        std::fs::write(
-            &rules,
-            format!(
-                r#"{{"schema": "filingvault.rules/2", "forms": {forms}, "fill_days": {fill_days}, "filing_budget": 1800}}"#
-            ),
-        )?;
+        std::fs::write(&rules, body.to_string())?;
         let out = filingvault(&[
             "filings",
             "collect",
@@ -326,28 +324,138 @@ fn a_dry_run_refuses_a_spaced_form_and_a_fill_window_past_the_calendar() -> Test
     Ok(())
 }
 
-/// The committed rules file carries the budget of section 12.2, 1,800; a file of schema 1, or
-/// one whose `filing_budget` is absent or no count, is refused and never read as a default.
-/// Mutations 2026-11-28, each red here: the schema check dropped; an absent budget read as 0.
+/// A `filingvault.rules/3` body the reader takes whole: each refusal case below changes one field.
+fn rules_base() -> Value {
+    serde_json::json!({
+        "schema": "filingvault.rules/3",
+        "forms": ["10-K", "10-K/A", "40-F"],
+        "exhibits": {"10-K": ["EX-21"], "40-F": []},
+        "text_extensions": ["htm", "TXT"],
+        "fill_days": 456,
+        "filing_budget": 1800
+    })
+}
+
+/// [`rules_base`] with `key` set to `value`, or removed for `None`.
+fn rules_with(key: &str, value: Option<Value>) -> Value {
+    let mut body = rules_base();
+    if let Some(object) = body.as_object_mut() {
+        match value {
+            Some(value) => object.insert(key.to_owned(), value),
+            None => object.remove(key),
+        };
+    }
+    body
+}
+
+/// Each body read, `Ok(())` or the reason of an `input_unparseable` refusal.
+fn read_each(bodies: &[Value]) -> Result<Vec<Result<(), String>>, Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    let rules = temp.path().join("rules.json");
+    let mut read = Vec::new();
+    for body in bodies {
+        std::fs::write(&rules, body.to_string())?;
+        read.push(match filingvault::rules::read(&rules) {
+            Ok(_) => Ok(()),
+            Err(filingvault::error::FilingsError::Unparseable { why, .. }) => Err(why),
+            Err(other) => Err(format!("not unparseable: {other}")),
+        });
+    }
+    Ok(read)
+}
+
+/// The committed rules file carries the budget of section 12.2, 1,800; a file of an older schema,
+/// or one whose `filing_budget` is absent or no count, is refused by that field and never read
+/// as a default. Mutations 2026-11-28, each red here: the schema check dropped; an absent budget
+/// read as 0.
 #[test]
 fn a_rules_file_without_a_filing_budget_or_of_schema_1_is_refused() -> TestResult {
-    let temp = TempDir::new()?;
     let committed = filingvault::rules::read(Path::new(RULES))?.filing_budget;
-    let head = r#""forms": ["10-K"], "fill_days": 456"#;
-    let mut refused = Vec::new();
-    for body in [
-        format!(r#"{{"schema": "filingvault.rules/1", {head}, "filing_budget": 1800}}"#),
-        format!(r#"{{"schema": "filingvault.rules/2", {head}}}"#),
-        format!(r#"{{"schema": "filingvault.rules/2", {head}, "filing_budget": -1}}"#),
-        format!(r#"{{"schema": "filingvault.rules/2", {head}, "filing_budget": "1800"}}"#),
-    ] {
-        let rules = temp.path().join("rules.json");
-        std::fs::write(&rules, body)?;
-        refused.push(filingvault::rules::read(&rules).map_err(|why| why.code().name()));
-    }
+    let read = read_each(&[
+        rules_base(),
+        rules_with("schema", Some(serde_json::json!("filingvault.rules/1"))),
+        rules_with("schema", Some(serde_json::json!("filingvault.rules/2"))),
+        rules_with("filing_budget", None),
+        rules_with("filing_budget", Some(serde_json::json!(-1))),
+        rules_with("filing_budget", Some(serde_json::json!("1800"))),
+    ])?;
+    let schema = Err("schema is not filingvault.rules/3".to_owned());
+    let budget = Err("filing_budget is not a count of filings".to_owned());
     assert_eq!(
-        (committed, refused),
-        (1_800, vec![Err("input_unparseable"); 4])
+        (committed, read),
+        (
+            1_800,
+            vec![
+                Ok(()),
+                schema.clone(),
+                schema,
+                budget.clone(),
+                budget.clone(),
+                budget
+            ]
+        )
+    );
+    Ok(())
+}
+
+/// The committed file's exhibit list is section 12.3's, keyed by form family; a body with one
+/// defect in `exhibits` or `text_extensions` is refused by that field, never read as an empty list.
+#[test]
+fn a_rules_file_whose_exhibit_list_is_unreadable_is_refused() -> TestResult {
+    let committed = filingvault::rules::read(Path::new(RULES))?.exhibits;
+    let exhibits = |list: Value| rules_with("exhibits", Some(list));
+    let extensions = |list: Value| rules_with("text_extensions", Some(list));
+    let read = read_each(&[
+        rules_base(),
+        rules_with("exhibits", None),
+        rules_with("text_extensions", None),
+        exhibits(serde_json::json!({"10-K": ["EX-21"]})),
+        exhibits(serde_json::json!({"10-K": ["EX-21"], "40-F": [], "10-K/A": []})),
+        exhibits(serde_json::json!({"10-K": ["EX-21"], "40-F": [], "20-F": []})),
+        exhibits(serde_json::json!({"10-K": ["GRAPHIC"], "40-F": []})),
+        exhibits(serde_json::json!({"10-K": ["EX-"], "40-F": []})),
+        exhibits(serde_json::json!({"10-K": ["EX-21 "], "40-F": []})),
+        exhibits(serde_json::json!({"10-K": ["EX-21", "EX-21"], "40-F": []})),
+        exhibits(serde_json::json!({"10-K": "EX-21", "40-F": []})),
+        extensions(serde_json::json!([])),
+        extensions(serde_json::json!([".htm"])),
+        extensions(serde_json::json!(["htm", "HTM"])),
+        extensions(serde_json::json!([""])),
+    ])?;
+    let types = || Err("exhibits of \"10-K\" is not a list of distinct EX- types".to_owned());
+    let no_family = |key: &str| Err(format!("exhibits key {key:?} is no family of forms"));
+    let text = || Err("text_extensions is not a list of distinct extensions".to_owned());
+    let list = |types: &[&str]| types.iter().map(|kind| (*kind).to_owned()).collect();
+    assert_eq!(
+        (committed.by_family, committed.text_extensions, read,),
+        (
+            [
+                ("10-K".to_owned(), list(&["EX-21", "EX-13"])),
+                ("10-KT".to_owned(), list(&["EX-21", "EX-13"])),
+                ("20-F".to_owned(), Vec::new()),
+                ("40-F".to_owned(), list(&["EX-99"])),
+            ]
+            .into_iter()
+            .collect(),
+            list(&["htm", "html", "txt"]),
+            vec![
+                Ok(()),
+                Err("exhibits is not an object of form families".to_owned()),
+                text(),
+                Err("exhibits has no key for the family \"40-F\"".to_owned()),
+                no_family("10-K/A"),
+                no_family("20-F"),
+                types(),
+                types(),
+                types(),
+                types(),
+                types(),
+                text(),
+                text(),
+                text(),
+                text(),
+            ]
+        )
     );
     Ok(())
 }

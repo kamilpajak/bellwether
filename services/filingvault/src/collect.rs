@@ -429,16 +429,17 @@ impl Driver<'_> {
         }
         let listed = filing.clone();
         let turn = match self.turn(described, Provenance::VendorArchive, |answer| {
-            let (verdict, read) = manifest_read(answer, &listed.accession);
+            let (verdict, read) = manifest_read(answer, &listed.accession, &rules.exhibits);
             match read {
                 ManifestRead::Read {
                     manifest,
                     primary,
+                    exhibits,
                     days,
                 } => {
                     let differs = days.filed != listed.filed_day;
                     let stated = manifest.acceptance.is_some();
-                    match filed(*manifest, primary, days, &listed, lag, version) {
+                    match filed(*manifest, primary, exhibits, days, &listed, lag, version) {
                         Ok(rows) => {
                             let unread = stated && matches!(rows.valid, Published::On { .. });
                             (
