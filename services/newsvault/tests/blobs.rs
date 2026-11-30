@@ -169,6 +169,25 @@ fn compress_without_an_active_dictionary_is_refused_unless_allowed() -> TestResu
     Ok(())
 }
 
+/// A store another run holds is `lease_held`, exit 7, retryable: the call may be made again.
+#[test]
+fn compress_kept_out_by_the_lease_is_a_retryable_refusal() -> TestResult {
+    let root = TempDir::new()?;
+    let holder = Committer::open(root.path(), &RunId::new("a-run-already-going"))?;
+    let refused = newsvault(root.path(), &["blobs", "compress", "--allow-no-dictionary"])?;
+    drop(holder);
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    assert_eq!(
+        (
+            refused.status.code(),
+            error["code"].as_str(),
+            error["retryable"].as_bool()
+        ),
+        (Some(7), Some("lease_held"), Some(true))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_dry_run_trains_and_measures_and_stores_and_activates_nothing() -> TestResult {
     let (root, _) = legacy_store()?;

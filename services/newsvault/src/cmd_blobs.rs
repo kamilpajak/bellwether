@@ -71,13 +71,11 @@ impl BlobsError {
             Self::TrainingRefused(_) | Self::Store(StoreError::DictionaryAltered { .. }) => {
                 "input_unparseable"
             }
-            Self::Store(StoreError::LeaseHeld(_)) => "lease_held",
-            Self::Store(
-                StoreError::SchemaVersion { .. }
-                | StoreError::ShapeDiffers { .. }
-                | StoreError::MigrationFailed { .. },
-            ) => "input_schema_mismatch",
-            Self::Store(_) | Self::Sqlite(_) => "io_failed",
+            Self::Store(store) => match store.refusal_code() {
+                Some(code) => code,
+                None => "io_failed",
+            },
+            Self::Sqlite(_) => "io_failed",
         }
     }
 
@@ -92,7 +90,7 @@ impl BlobsError {
 
     #[must_use]
     pub const fn retryable(&self) -> bool {
-        matches!(self, Self::Store(StoreError::LeaseHeld(_)))
+        matches!(self, Self::Store(store) if store.retryable())
     }
 }
 
