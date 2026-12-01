@@ -645,8 +645,8 @@ tests:
             exp_annotations:
               summary: no filingvault collect run has ended for over a day, or none ever.
 
-  # No filings run and no ledger read ever: missed and stale, not silent; the open-days alert has
-  # no series to read and stays quiet.
+  # No filings run and no ledger read ever: missed and stale, not silent, each carrying the
+  # matcher `absent` names; the open-days alert has no series to read and stays quiet.
   - interval: 1h
     input_series:
       - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
@@ -657,6 +657,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              unit: filings
             exp_annotations:
               summary: no filingvault collect run has ended for over a day, or none ever.
       - eval_time: 0m
@@ -664,6 +665,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              schema: filingvault.prom/1
             exp_annotations:
               summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
       - eval_time: 0m
