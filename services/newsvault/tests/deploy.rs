@@ -3382,3 +3382,25 @@ fn the_image_carries_filingvault_and_its_files_and_each_image_job_runs_it_on_the
     );
     Ok(())
 }
+
+/// `timeout --kill-after` exits 137 when its KILL ends the read: the same exit 7 and kept file as
+/// 124, with the container removed.
+#[test]
+fn the_coverage_script_treats_a_killed_read_as_past_its_bound() -> TestResult {
+    let (exit, names, prom, calls) = coverage(137)?;
+    assert_eq!(
+        (
+            exit,
+            names,
+            prom,
+            calls.contains("rm --force filingvault-coverage")
+        ),
+        (
+            Some(7),
+            vec![FILINGS_PROM.to_owned()],
+            OLD_METRICS.to_owned(),
+            true
+        )
+    );
+    Ok(())
+}

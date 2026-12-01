@@ -1868,3 +1868,76 @@ fn the_prometheus_rendering_is_the_reports_gauges_and_refuses_a_missing_one() ->
     assert_eq!((gauges, refused), (expected, true));
     Ok(())
 }
+
+/// The gauge equals the per-day count of owed days not complete plus the unlisted ones, for a
+/// failed day with nothing open (`three_runs`' 11-12) and for a rewritten day with nothing open.
+#[test]
+fn the_forward_gauge_counts_a_failed_day_and_a_rewritten_day_with_nothing_open() -> TestResult {
+    let gauge_and_days = |read: &Checked| {
+        let count = |name: &str| read.report[name].as_u64().unwrap_or(u64::MAX);
+        let owed = read.report["per_day"]
+            .as_array()
+            .map(|days| {
+                days.iter()
+                    .filter(|day| day["forward"] == true && day["complete"] == false)
+                    .count()
+            })
+            .unwrap_or_default();
+        (
+            count("forward_days_not_complete"),
+            u64::try_from(owed).unwrap_or(u64::MAX) + count("forward_unlisted"),
+        )
+    };
+    let failed = TempDir::new()?;
+    three_runs(failed.path())?;
+    let failed_read = checked(failed.path(), "2026-11-17T12:00:00Z")?;
+
+    let rewritten = TempDir::new()?;
+    run(rewritten.path(), &listing_of(&FIRST), RUN)??;
+    let named: Vec<&str> = FIRST.iter().copied().chain(["2026-11-12"]).collect();
+    let dated = listing_of(&named).replacing(
+        &index_url("2026-11-12"),
+        Reply::Dated(OK, index_of("2026-11-12"), "Fri, 13 Nov 2026 03:00:00 GMT"),
+    );
+    run(rewritten.path(), &dated, NEXT_RUN)??;
+    let later = [&LATER[..], &["2026-11-17", "2026-11-18"]].concat();
+    let written: Vec<(&str, String)> = later
+        .iter()
+        .map(|text| match *text {
+            "2026-11-12" => (*text, "11/18/2026 09:00:00 PM".to_owned()),
+            _ => (
+                *text,
+                format!("{}/{}/2026 10:00:00 PM", &text[5..7], &text[8..]),
+            ),
+        })
+        .collect();
+    let failing = listing_of(&later)
+        .replacing(
+            &listing_url(LISTED[0]),
+            Reply::Status(OK, listing_written(&written)),
+        )
+        .replacing(&index_url("2026-11-12"), Reply::Transport);
+    drop(run(rewritten.path(), &failing, "2026-11-19T06:10:00Z")?);
+    let rewritten_read = checked(rewritten.path(), "2026-11-19T12:00:00Z")?;
+    let (failed_gauge, failed_days) = gauge_and_days(&failed_read);
+    let (rewritten_gauge, rewritten_days) = gauge_and_days(&rewritten_read);
+    assert_eq!(
+        (
+            per_day(&failed_read, "2026-11-12")["state"].clone(),
+            per_day(&rewritten_read, "2026-11-12")["rewritten"].clone(),
+            per_day(&rewritten_read, "2026-11-12")["open_filings"].clone(),
+            failed_gauge,
+            rewritten_gauge,
+            failed_gauge > 0 && rewritten_gauge > 0,
+        ),
+        (
+            serde_json::json!("failed"),
+            serde_json::json!(true),
+            serde_json::json!(0),
+            failed_days,
+            rewritten_days,
+            true,
+        )
+    );
+    Ok(())
+}

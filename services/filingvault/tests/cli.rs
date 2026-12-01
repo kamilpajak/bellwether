@@ -973,3 +973,30 @@ fn ledger_check_writes_prometheus_gauges_for_exits_0_and_1_and_an_object_for_an_
     );
     Ok(())
 }
+
+/// A parser refusal under `--format prometheus` is the error object on stderr, as under `json`.
+#[test]
+fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
+    let refused = filingvault(&[
+        "ledger",
+        "check",
+        "--at",
+        "notadate",
+        "--store",
+        "s",
+        "--rules",
+        "r",
+        "--format",
+        "prometheus",
+    ])?;
+    let object: Value = serde_json::from_slice(&refused.stderr).unwrap_or_default();
+    assert_eq!(
+        (
+            refused.status.code(),
+            refused.stdout.len(),
+            object["code"].clone()
+        ),
+        (Some(2), 0, serde_json::json!("invalid_argument"))
+    );
+    Ok(())
+}

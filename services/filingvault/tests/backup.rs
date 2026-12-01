@@ -519,3 +519,120 @@ fn every_filingvault_family_a_rule_reads_has_a_writer() -> TestResult {
     assert_eq!(unwritten, Vec::<String>::new());
     Ok(())
 }
+
+/// One `blobs pack --out` over `store`'s snapshot, with `have` and `manifests` as the folder.
+fn pack_out(
+    store: &Path,
+    have: &str,
+    manifest: Option<&str>,
+) -> Result<(Output, TempDir), Box<dyn std::error::Error>> {
+    let work = TempDir::new()?;
+    let (listing, manifests, copy) = (
+        work.path().join("have"),
+        work.path().join("manifests"),
+        work.path().join(LOG),
+    );
+    std::fs::write(&listing, have)?;
+    std::fs::create_dir(&manifests)?;
+    if let Some(name) = manifest {
+        std::fs::write(manifests.join(name), "pack x 1 y\nend 0\n")?;
+    }
+    snapshot(store, &copy, &[])?;
+    let out = work.path().join("p.tar");
+    let ran = filingvault(&[
+        "blobs",
+        "pack",
+        "--store",
+        text(store),
+        "--log",
+        text(&copy),
+        "--have",
+        text(&listing),
+        "--manifests",
+        text(&manifests),
+        "--out",
+        text(&out),
+        "--format",
+        "json",
+    ])?;
+    Ok((ran, work))
+}
+
+fn first_blob(store: &Path, order: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let digest = support::rows(
+        store,
+        &format!("SELECT digest FROM blobs ORDER BY digest {order} LIMIT 1"),
+    )?
+    .join("");
+    Ok(store.join(format!(
+        "blobs/sha256/{}/{}/{digest}.zst",
+        &digest[..2],
+        &digest[2..4]
+    )))
+}
+
+/// Exit 8 for each way the folder or the store is not whole: a blob the log names is absent
+/// (named `absent`), a pack no manifest names, a manifest whose pack the folder does not hold.
+#[test]
+fn blobs_pack_exits_8_for_an_absent_blob_an_unrecorded_pack_and_a_lost_one() -> TestResult {
+    let _alone = alone();
+    let absent = collected()?;
+    std::fs::remove_file(first_blob(absent.path(), "ASC")?)?;
+    let (gone, _w1) = pack_out(absent.path(), "", None)?;
+    let whole = collected()?;
+    let (unrecorded, _w2) = pack_out(whole.path(), "ghost.tar 10 abc\n", None)?;
+    let (lost, _w3) = pack_out(whole.path(), "", Some("old.tar.manifest"))?;
+    assert_eq!(
+        (
+            gone.status.code(),
+            json(&gone)["not_packed"][0]["reason"].clone(),
+            unrecorded.status.code(),
+            json(&unrecorded)["unrecorded"].clone(),
+            lost.status.code(),
+            json(&lost)["lost"].clone(),
+        ),
+        (
+            Some(8),
+            serde_json::json!("absent"),
+            Some(8),
+            serde_json::json!(["ghost.tar"]),
+            Some(8),
+            serde_json::json!(["old.tar"]),
+        )
+    );
+    Ok(())
+}
+
+/// A blob the store cannot read is `io_failed`, never a member left out, and the partial pack
+/// and its manifest are removed.
+#[test]
+fn blobs_pack_stops_on_an_unreadable_blob_and_leaves_no_partial_pack() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let _alone = alone();
+    let store = collected()?;
+    let sealed = first_blob(store.path(), "DESC")?;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000))?;
+    let (ran, work) = pack_out(store.path(), "", None)?;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o644))?;
+    assert_eq!(
+        (
+            ran.status.code(),
+            error_code(&ran),
+            work.path().join("p.tar").exists(),
+            work.path().join("p.tar.manifest").exists(),
+        ),
+        (Some(2), serde_json::json!("io_failed"), false, false)
+    );
+    Ok(())
+}
+
+/// A connection outside the lease that keeps the log locked is `lease_held`, retryable, as the
+/// `snapshot` exit table states.
+#[test]
+fn a_log_kept_busy_outside_the_lease_is_lease_held() {
+    let refused = filingvault::error::FilingsError::of_copy(
+        vault_core::CopyError::SourceBusy,
+        Path::new("filings.sqlite3"),
+    );
+    assert_eq!(refused.code().name(), "lease_held");
+}
