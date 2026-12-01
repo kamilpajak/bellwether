@@ -17,6 +17,9 @@ use tempfile::TempDir;
 const NOW: &str = "2026-12-01T00:00:00Z";
 const EXTRACTED: &str = "2026-11-13T00:00:00Z";
 const LATE: &str = "2026-11-20T00:00:00Z";
+/// After the run that stored every filing, before [`EXTRACTED`].
+const BEFORE_EXTRACT: &str = "2026-11-12T23:59:59Z";
+const BITMINE: &str = "1829311";
 const SKYWORKS: &str = "4127";
 const SECTION_WORDS: usize = 300;
 /// Each filing's primary document, the business section linked from a contents table.
@@ -71,21 +74,33 @@ fn original(accession: &str, cik: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-/// A store whose every annual filing holds `document(accession)` as its primary document.
-fn store_with(store: &Path, document: impl Fn(&str) -> Vec<u8>) -> TestResult {
-    let stub = annual_filings()
+/// [`Stub::sec`] with every annual filing's manifest an original's.
+fn manifests() -> Stub {
+    annual_filings()
         .iter()
         .fold(Stub::sec(), |stub, (cik, accession)| {
             stub.replacing(
                 &manifest_url(cik, accession),
                 Reply::Status(OK, original(accession, cik)),
             )
-            .replacing(
+        })
+}
+
+/// [`manifests`] with every annual filing's primary document `document(accession)`.
+fn documents(document: impl Fn(&str) -> Vec<u8>) -> Stub {
+    annual_filings()
+        .iter()
+        .fold(manifests(), |stub, (cik, accession)| {
+            stub.replacing(
                 &document_url(cik, accession),
                 Reply::Status(OK, document(accession)),
             )
-        });
-    run(store, &stub, RUN)??;
+        })
+}
+
+/// A store whose every annual filing holds `document(accession)` as its primary document.
+fn store_with(store: &Path, document: impl Fn(&str) -> Vec<u8>) -> TestResult {
+    run(store, &documents(document), RUN)??;
     Ok(())
 }
 
@@ -108,9 +123,10 @@ fn extracted(
     let ask = Extract {
         store: store.to_path_buf(),
         limit,
+        deadline: None,
         dry_run,
     };
-    Ok(extract(&ask, &Tick::at(EXTRACTED)?)?)
+    Ok(extract(&ask, &Tick::at(EXTRACTED)?)?.0)
 }
 
 fn asked(store: &Path, at: &str) -> Result<Asked, Box<dyn std::error::Error>> {
@@ -209,6 +225,42 @@ fn a_dry_run_counts_and_writes_nothing_and_a_limit_leaves_the_rest() -> TestResu
     Ok(())
 }
 
+/// The unit's bound: no document is cut at or after the deadline, the rest is `left` and the
+/// exit is 8; the next run cuts them. The clock ticks 1 s per read: the start, then one read
+/// before each document. Mutation 2026-12-01, the deadline check dropped: red here.
+#[test]
+fn a_deadline_stops_the_extract_with_exit_8_and_the_next_run_cuts_the_rest() -> TestResult {
+    let temp = TempDir::new()?;
+    mixed(temp.path())?;
+    let ask = Extract {
+        store: temp.path().to_path_buf(),
+        limit: None,
+        deadline: Some("2026-11-13T00:00:04Z".parse()?),
+        dry_run: false,
+    };
+    let (stopped, exit) = extract(&ask, &Tick::at(EXTRACTED)?)?;
+    let rest = extracted(temp.path(), None, false)?;
+    assert_eq!(
+        (
+            exit,
+            stopped["stopped_by"].clone(),
+            stopped["written"].clone(),
+            stopped["left"].clone(),
+            rest["written"].clone(),
+            rest["stopped_by"].clone(),
+        ),
+        (
+            8,
+            json!("deadline"),
+            json!(3),
+            json!(7),
+            json!(7),
+            Value::Null
+        )
+    );
+    Ok(())
+}
+
 /// The record's cut, the filing it describes and its trust: `unmeasured`, with no structural row
 /// in the committed file.
 #[test]
@@ -246,9 +298,8 @@ fn a_cut_is_shown_with_its_span_and_reads_unmeasured() -> TestResult {
     Ok(())
 }
 
-/// §8 row FV5's `extract_version` clause: a row of another version is read only when named, and
-/// a row written after `--at` is not read. Mutation 2026-12-01, the version left out of
-/// `store::section_of`: red here.
+/// §8 row FV5's `extract_version` clause: a row of another version is read only when named.
+/// Mutation 2026-12-01, the version left out of `store::section_of`: red here.
 #[test]
 fn a_row_of_another_extract_version_is_never_shown() -> TestResult {
     let temp = TempDir::new()?;
@@ -272,11 +323,66 @@ fn a_row_of_another_extract_version_is_never_shown() -> TestResult {
     let own = record(&shown(&named)?, &cik)["latest"]["business"]["verdict"].clone();
     named.extract_version = Some(other);
     let other_read = record(&shown(&named)?, &cik)["latest"]["business"]["verdict"].clone();
-    named.at = "2026-11-12T23:59:59Z".parse()?;
-    let before = record(&shown(&named)?, &cik)["latest"]["business"].clone();
+    assert_eq!((own, other_read), (json!("not_extracted"), json!("cut")));
+    Ok(())
+}
+
+/// Owner decision 2026-12-01: a row is read by its document, never by when it was cut, as the
+/// cut is a function of the document's stored bytes and the version read. A read at an `--at`
+/// before the extract, made after it, shows what the later read shows. Red on 2026-12-01 at
+/// `98ceb62`, whose `store::section_of` read a row only when its `extracted_at` was by `--at`.
+#[test]
+fn a_backward_read_after_a_later_extract_shows_the_section() -> TestResult {
+    let temp = TempDir::new()?;
+    mixed(temp.path())?;
+    let business = |at: &str| -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(record(&shown(&asked(temp.path(), at)?)?, BITMINE)["latest"]["business"].clone())
+    };
+    let unextracted = business(BEFORE_EXTRACT)?;
+    extracted(temp.path(), None, false)?;
+    let backward = business(BEFORE_EXTRACT)?;
+    let later = business(LATE)?;
     assert_eq!(
-        (own, other_read, before["verdict"].clone()),
-        (json!("not_extracted"), json!("cut"), json!("not_extracted"))
+        (
+            unextracted["verdict"].clone(),
+            backward["verdict"].clone(),
+            backward == later
+        ),
+        (json!("not_extracted"), json!("cut"), true)
+    );
+    Ok(())
+}
+
+/// Owner decision 2026-12-01: the row of a document the read does not know is not read. The
+/// document is closed by a later run, above `--through-seq`, and cut; under the bound the filing
+/// shows no business and no description, without it the cut. Mutation 2026-12-01, the
+/// document looked up under the high water in `show::Reading::business`: red here.
+#[test]
+fn a_section_whose_document_is_not_known_under_the_bound_is_not_shown() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &manifests().documents_failing(), RUN)??;
+    let bound: i64 = count(temp.path(), "SELECT max(seq) FROM attempts")?
+        .first()
+        .and_then(|seq| seq.parse().ok())
+        .unwrap_or_default();
+    run(
+        temp.path(),
+        &documents(|accession| ten_k(accession).into_bytes()),
+        NEXT_RUN,
+    )??;
+    extracted(temp.path(), None, false)?;
+    let mut bounded = asked(temp.path(), LATE)?;
+    bounded.through_seq = Some(bound);
+    let under = record(&shown(&bounded)?, BITMINE);
+    let unbound = record(&shown(&asked(temp.path(), LATE)?)?, BITMINE);
+    assert_eq!(
+        (
+            under["latest"]["accession"] == unbound["latest"]["accession"],
+            under["latest"]["business"].clone(),
+            under["description_from"].clone(),
+            unbound["latest"]["business"]["verdict"].clone(),
+        ),
+        (true, Value::Null, Value::Null, json!("cut"))
     );
     Ok(())
 }

@@ -141,7 +141,6 @@ CREATE TABLE sections (
     text_bytes      INTEGER CHECK (text_bytes >= 0),
     words           INTEGER CHECK (words >= 0),
     document_words  INTEGER CHECK (document_words >= 0),
-    extracted_at    TEXT NOT NULL,
     CHECK ((verdict = 'cut') = (start_byte IS NOT NULL AND end_byte IS NOT NULL
         AND text_sha256 IS NOT NULL AND text_bytes IS NOT NULL AND words IS NOT NULL
         AND document_words IS NOT NULL)),
@@ -1633,7 +1632,6 @@ pub struct SectionRow {
     pub text_bytes: Option<i64>,
     pub words: Option<i64>,
     pub document_words: Option<i64>,
-    pub extracted_at: String,
 }
 
 /// Writes the row of (`raw_blob`, `form`, `extract_version`); a second one fails on the key.
@@ -1646,8 +1644,8 @@ pub fn insert_section(
     db.execute(
         "INSERT INTO sections (raw_blob, form, extract_version, section, verdict, refusal, method,
                                start_byte, end_byte, text_sha256, text_bytes, words,
-                               document_words, extracted_at)
-         VALUES (?1, ?2, ?3, 'business', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                               document_words)
+         VALUES (?1, ?2, ?3, 'business', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             cut.raw_blob,
             cut.form,
@@ -1661,14 +1659,13 @@ pub fn insert_section(
             row.text_bytes,
             row.words,
             row.document_words,
-            row.extracted_at,
         ],
     )?;
     Ok(())
 }
 
 const SECTION_COLUMNS: &str = "s.verdict, s.refusal, s.method, s.start_byte, s.end_byte,
-    s.text_sha256, s.text_bytes, s.words, s.document_words, s.extracted_at";
+    s.text_sha256, s.text_bytes, s.words, s.document_words";
 
 fn section_row(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<SectionRow> {
     Ok(SectionRow {
@@ -1681,26 +1678,25 @@ fn section_row(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Section
         text_bytes: row.get(from + 6)?,
         words: row.get(from + 7)?,
         document_words: row.get(from + 8)?,
-        extracted_at: row.get(from + 9)?,
     })
 }
 
-/// The `business` row of a blob read as `form` under one version, written by `until`.
+/// The `business` row of a blob read as `form` under one version, whenever it was written: the
+/// caller bounds the document, and the row is a function of its bytes and the version.
 pub fn section_of(
     db: &Connection,
     raw_blob: &str,
     form: &str,
     extract_version: &str,
-    until: &str,
 ) -> Result<Option<SectionRow>, FilingsError> {
     let found = db
         .query_row(
             &format!(
                 "SELECT {SECTION_COLUMNS} FROM sections s
                   WHERE s.raw_blob = ?1 AND s.form = ?2 AND s.extract_version = ?3
-                    AND s.section = 'business' AND s.extracted_at <= ?4"
+                    AND s.section = 'business'"
             ),
-            params![raw_blob, form, extract_version, until],
+            params![raw_blob, form, extract_version],
             |row| section_row(row, 0),
         )
         .optional()?;

@@ -103,6 +103,9 @@ pub struct ExtractArgs {
     /// At most this many documents are cut; `left` counts the rest.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub limit: Option<u32>,
+    /// No document is cut after this many seconds from the command's start: the unit's form.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub deadline_after: Option<u32>,
     /// Count what would be cut; open the store read-only and write nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -391,6 +394,7 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
             (2, "input_unparseable (a stored blob that does not read back included), input_schema_mismatch (a store at another user_version; a dry run reads a version 2 store as one), io_failed"),
             (4, "input_absent: a dry run finds no filings.sqlite3, or a blob a row names is absent"),
             (7, "lease_held: another writer holds the store; retryable"),
+            (8, "the --deadline-after deadline stopped the run: stopped_by is deadline and left counts the documents not cut; the next run cuts them"),
         ],
     ),
     (
@@ -589,12 +593,14 @@ fn show(args: &ShowArgs) -> Result<(Value, u8), FilingsError> {
 }
 
 fn extract(args: &ExtractArgs) -> Result<(Value, u8), FilingsError> {
+    let after = |seconds: u32| SystemClock.now() + chrono::TimeDelta::seconds(seconds.into());
     let ask = sections::Extract {
         store: args.store.clone(),
         limit: args.limit.map(|limit| limit as usize),
+        deadline: args.deadline_after.map(after),
         dry_run: args.dry_run,
     };
-    Ok((sections::extract(&ask, &SystemClock)?, 0))
+    sections::extract(&ask, &SystemClock)
 }
 
 /// The trust file and the registration are read whole before the store.

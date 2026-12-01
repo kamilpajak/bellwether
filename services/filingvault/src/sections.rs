@@ -22,6 +22,9 @@ pub const SECTIONS_SCHEMA: &str = "filingvault.sections/1";
 const RUN_PREFIX: &str = "extract";
 const RUN_ID_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
 const AMENDMENT: &str = "/A";
+/// A run the deadline stopped with documents left; `left` counts them.
+pub const STOPPED: u8 = 8;
+const DEADLINE: &str = "deadline";
 /// The working pool (owner decision 2026-12-01, step 15's plan D10): a filer whose CIK's
 /// sha256, read as one big-endian number, is 0 or 1 modulo 10. `probes/section_cut/` registers it.
 pub const POOL_MODULUS: u32 = 10;
@@ -59,10 +62,12 @@ pub fn version_and_rules() -> Result<(String, Rules), FilingsError> {
 pub struct Extract {
     pub store: PathBuf,
     pub limit: Option<usize>,
+    /// No document is cut at or after it; `None` is no deadline.
+    pub deadline: Option<DateTime<Utc>>,
     pub dry_run: bool,
 }
 
-fn row_of(outcome: &Outcome, at: DateTime<Utc>) -> Result<SectionRow, FilingsError> {
+fn row_of(outcome: &Outcome) -> Result<SectionRow, FilingsError> {
     let count = |value: usize| i64::try_from(value).map_err(|why| unread("a section's size", why));
     Ok(match outcome {
         Outcome::Cut(cut) => SectionRow {
@@ -75,7 +80,6 @@ fn row_of(outcome: &Outcome, at: DateTime<Utc>) -> Result<SectionRow, FilingsErr
             text_bytes: Some(count(cut.text_bytes)?),
             words: Some(count(cut.words)?),
             document_words: Some(count(cut.document_words)?),
-            extracted_at: store::stamp(at),
         },
         Outcome::Refused { refusal, method } => SectionRow {
             verdict: "refused".to_owned(),
@@ -87,21 +91,23 @@ fn row_of(outcome: &Outcome, at: DateTime<Utc>) -> Result<SectionRow, FilingsErr
             text_bytes: None,
             words: None,
             document_words: None,
-            extracted_at: store::stamp(at),
         },
     })
 }
 
-/// A writer under the lease; the dry run opens the store read-only and creates nothing.
-pub fn extract(ask: &Extract, clock: &dyn Clock) -> Result<Value, FilingsError> {
+/// A writer under the lease; the dry run opens the store read-only and creates nothing. Exit
+/// [`STOPPED`] when the deadline left a document uncut, else 0.
+pub fn extract(ask: &Extract, clock: &dyn Clock) -> Result<(Value, u8), FilingsError> {
     let (version, rules) = version_and_rules()?;
     let started = clock.now();
-    let report = |planned: usize, written: &BTreeMap<String, usize>| {
+    let report = |planned: usize, written: &BTreeMap<String, usize>, stopped: bool| {
         let count: usize = written.values().sum();
         json!({
             "schema": SECTIONS_SCHEMA,
             "extract_version": version,
             "dry_run": ask.dry_run,
+            "deadline": ask.deadline.map(store::stamp),
+            "stopped_by": stopped.then_some(DEADLINE),
             "planned": planned,
             "written": count,
             "verdicts": written,
@@ -112,21 +118,27 @@ pub fn extract(ask: &Extract, clock: &dyn Clock) -> Result<Value, FilingsError> 
     if ask.dry_run {
         let db = store::open_read(&ask.store)?;
         let planned = store::primaries_to_cut(&db, &version)?.len();
-        return Ok(report(planned, &BTreeMap::new()));
+        return Ok((report(planned, &BTreeMap::new(), false), 0));
     }
     let run = RunId::new(format!("{RUN_PREFIX}-{}", started.format(RUN_ID_FORMAT)));
     let writer = Writer::open(&ask.store, &run)?;
     let planned = store::primaries_to_cut(writer.db(), &version)?;
     let mut written: BTreeMap<String, usize> = BTreeMap::new();
+    let mut stopped = false;
     for cut in planned.iter().take(ask.limit.unwrap_or(usize::MAX)) {
+        if ask.deadline.is_some_and(|deadline| clock.now() >= deadline) {
+            stopped = true;
+            break;
+        }
         let bytes = store::read_blob(writer.blobs(), &cut.raw_blob)?;
         let outcome = section::section(&bytes, &cut.form, cut.truncated, &rules);
-        let row = row_of(&outcome, clock.now())?;
+        let row = row_of(&outcome)?;
         store::insert_section(writer.db(), cut, &version, &row)?;
         let name = row.refusal.unwrap_or(row.verdict);
         *written.entry(name).or_default() += 1;
     }
-    Ok(report(planned.len(), &written))
+    let exit = if stopped { STOPPED } else { 0 };
+    Ok((report(planned.len(), &written, stopped), exit))
 }
 
 /// Whether a filer is in the working pool: its CIK's sha256 modulo 10 is 0 or 1.

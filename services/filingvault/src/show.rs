@@ -329,7 +329,6 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         blobs: &blobs,
         through,
         at: asked.at,
-        until: store::stamp(asked.at),
         filings: &filings,
         window: window.is_some(),
         version: &version,
@@ -398,8 +397,6 @@ struct Reading<'a> {
     blobs: &'a BlobStore,
     through: i64,
     at: DateTime<Utc>,
-    /// `--at` as the store spells an instant: a `sections` row written after it is not read.
-    until: String,
     /// The filings visible at `--at` under the bound, by accession.
     filings: &'a BTreeMap<String, (FilingRow, Datedness)>,
     window: bool,
@@ -421,7 +418,7 @@ fn filing_order(
 
 impl Reading<'_> {
     /// The cut of a filing's held primary document under the version read: `null` when no
-    /// primary document is held, `not_extracted` when no row was written by `--at`.
+    /// primary document is held under the bound, `not_extracted` when the version has no row.
     fn business(&self, filing: &FilingRow) -> Result<Value, FilingsError> {
         let documents = store::documents_through(self.db, &filing.accession, self.through)?;
         let blob = documents
@@ -433,7 +430,7 @@ impl Reading<'_> {
         let Some(blob) = blob else {
             return Ok(Value::Null);
         };
-        let found = store::section_of(self.db, &blob, &filing.form, self.version, &self.until)?;
+        let found = store::section_of(self.db, &blob, &filing.form, self.version)?;
         let Some(row) = found else {
             return Ok(json!({"verdict": "not_extracted"}));
         };
