@@ -171,8 +171,8 @@ impl Refusal {
     }
 }
 
-/// `start` is the byte of the anchor's `<` or of the heading's first character; `end` the same
-/// byte of what follows the section.
+/// `start` is the first byte of the section's first block: the block the contents anchor sits in
+/// or precedes, or the heading's; `end` the same byte of what follows the section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub method: Method,
@@ -269,12 +269,17 @@ impl Read<'_> {
         self.tokens.blocks.iter().position(|block| block.end > at)
     }
 
+    /// The first byte of the block the named anchor sits in or precedes: an anchor inside a
+    /// heading's block starts the span at that heading, not in the middle of it.
     fn anchor(&self, name: &str) -> Option<usize> {
         self.tokens
             .anchors
             .iter()
             .find(|anchor| anchor.name == name)
-            .map(|anchor| anchor.at)
+            .map(|anchor| {
+                self.block_at(anchor.at)
+                    .map_or(anchor.at, |block| self.tokens.blocks[block].start)
+            })
     }
 
     /// The first block after `after` heading an item other than the section's.
@@ -326,28 +331,42 @@ impl Read<'_> {
         )
     }
 
+    /// Per block, the number of item lines in its run: item lines with only page-number lines
+    /// between them, the run ending before a line naming an item it already named, so the real
+    /// heading right after a contents list starts a run of its own. 0 for a block heading no item.
+    fn runs(&self) -> Vec<usize> {
+        let item = |index: usize| {
+            item_of(&self.words[index])
+                .map(str::to_owned)
+                .or_else(|| item_of(&without_page(self.words[index].clone())).map(str::to_owned))
+        };
+        let mut runs = vec![0; self.words.len()];
+        let mut members: Vec<usize> = Vec::new();
+        let mut named: Vec<String> = Vec::new();
+        for index in 0..=self.words.len() {
+            let here = (index < self.words.len()).then(|| item(index)).flatten();
+            let ends = match &here {
+                Some(here) => named.contains(here),
+                None => index == self.words.len() || !is_page_number(&self.words[index]),
+            };
+            if ends {
+                for member in members.drain(..) {
+                    runs[member] = named.len();
+                }
+                named.clear();
+            }
+            if let Some(here) = here {
+                members.push(index);
+                named.push(here);
+            }
+        }
+        runs
+    }
+
     /// Method step 3: exactly one block whose whole text is the heading and no contents line.
     fn by_heading(&self) -> Result<Span, Refusal> {
-        let line = |index: usize| {
-            item_of(&self.words[index]).is_some()
-                || item_of(&without_page(self.words[index].clone())).is_some()
-        };
         let page = |index: usize| is_page_number(&self.words[index]);
-        let run_through = |index: usize| {
-            let mut count = 1;
-            for step in [-1_isize, 1] {
-                let mut at = index.checked_add_signed(step);
-                while let Some(here) = at.filter(|here| *here < self.words.len()) {
-                    if line(here) {
-                        count += 1;
-                    } else if !page(here) {
-                        break;
-                    }
-                    at = here.checked_add_signed(step);
-                }
-            }
-            count
-        };
+        let runs = self.runs();
         let candidates: Vec<usize> = (0..self.words.len())
             .filter(|index| self.names_section(&self.words[*index]))
             .filter(|index| {
@@ -356,7 +375,7 @@ impl Read<'_> {
                     .starts_with(|first: char| QUOTES.contains(&first))
             })
             .filter(|index| !(index + 1 < self.words.len() && page(index + 1)))
-            .filter(|index| run_through(*index) < CONTENTS_RUN)
+            .filter(|index| runs[*index] < CONTENTS_RUN)
             .collect();
         let start = match candidates.as_slice() {
             [] => return Err(Refusal::HeadingNotFound),

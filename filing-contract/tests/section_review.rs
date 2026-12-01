@@ -1,6 +1,7 @@
-//! Review s15-rev-1: one killing test per surviving mutation of the cut (section 12.4).
+//! The cut's rules one case at a time (section 12.4): each test kills a mutation that passed the
+//! step's own tests, or fails on a document a review of the step cut wrongly.
 
-use filing_contract::section::{section, Method, Outcome, Refusal, Rules};
+use filing_contract::section::{methods, render, section, Method, Outcome, Refusal, Rules};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -136,7 +137,7 @@ fn a_contents_link_with_no_next_entry_ends_at_the_following_item_heading() -> Te
             .map(|(method, start, end, _)| (method, start, end)),
         Some((
             Method::ContentsAnchor,
-            document.find("<a name").unwrap_or_default(),
+            document.rfind("Item 1. Business").unwrap_or_default(),
             document.find(TAIL).unwrap_or_default() + "<p>".len()
         ))
     );
@@ -329,6 +330,12 @@ fn linked(rows: &[(&str, &str)], body: &str) -> String {
     format!("<html><body>{rows}<p>PART I</p>{body}</body></html>")
 }
 
+/// The byte of the heading inside anchor `id`'s `div`: the block the anchor precedes.
+fn heading_at(document: &str, id: &str) -> Option<usize> {
+    let tag = format!("<div id=\"{id}\"><p>");
+    document.find(&tag).map(|at| at + tag.len())
+}
+
 fn anchored(id: &str, heading: &str, words: usize) -> String {
     format!(
         "<div id=\"{id}\"><p>{heading}</p></div>{}",
@@ -346,7 +353,7 @@ fn a_contents_entry_of_two_words_names_its_item() -> TestResult {
     ]
     .concat();
     let document = linked(&[("i1", "Item 1. Business"), ("i2", "Item 2")], &body);
-    assert_eq!(end_of(&document)?, document.find("<div id=\"i2\">"));
+    assert_eq!(end_of(&document)?, heading_at(&document, "i2"));
     Ok(())
 }
 
@@ -368,7 +375,7 @@ fn a_contents_entry_of_the_same_item_does_not_end_the_section() -> TestResult {
         ],
         &body,
     );
-    assert_eq!(end_of(&document)?, document.find("<div id=\"i1a\">"));
+    assert_eq!(end_of(&document)?, heading_at(&document, "i1a"));
     Ok(())
 }
 
@@ -389,7 +396,7 @@ fn a_next_entry_anchored_before_the_start_is_passed_over() -> TestResult {
         ],
         &body,
     );
-    assert_eq!(end_of(&document)?, document.find("<div id=\"i2\">"));
+    assert_eq!(end_of(&document)?, heading_at(&document, "i2"));
     Ok(())
 }
 
@@ -435,5 +442,107 @@ fn contents_rows_of_15_words_and_a_page_count_toward_the_run() -> TestResult {
         .collect();
     let document = after(&format!("<p>Item 1. Business</p>{rows}"));
     assert_eq!(start_of(&document)?, real_start(&document));
+    Ok(())
+}
+
+const SIX: [&str; 6] = [
+    "Item 1. Business",
+    "Item 1A. Risk Factors",
+    "Item 1B. Unresolved Staff Comments",
+    "Item 2. Properties",
+    "Item 3. Legal Proceedings",
+    "Item 4. Mine Safety Disclosures",
+];
+
+/// Six contents lines with no page and no link, then at once the real heading, no `PART I`.
+fn heading_right_after_contents(linked: bool) -> String {
+    let contents: String = SIX
+        .iter()
+        .map(|line| {
+            if linked && line.starts_with("Item 1A") {
+                format!("<p><a href=\"#r\">{line}</a></p>")
+            } else {
+                format!("<p>{line}</p>")
+            }
+        })
+        .collect();
+    let anchor = if linked { "<a name=\"r\"></a>" } else { "" };
+    format!(
+        "<html><body>{contents}<p>Item 1. Business</p>{}{anchor}{TAIL}{}</body></html>",
+        prose("a", 300),
+        prose("b", 400)
+    )
+}
+
+// review s15-rev-0 finding 2: the run of contents lines ends before the line repeating item 1
+#[test]
+fn the_real_heading_right_after_a_contents_list_with_no_page_is_cut() -> TestResult {
+    let document = heading_right_after_contents(false);
+    assert_eq!(start_of(&document)?, real_start(&document));
+    Ok(())
+}
+
+// the same on a linked document: the heading method still places its span, so C5 applies
+#[test]
+fn the_heading_method_places_a_span_after_a_linked_contents_list_with_no_page() -> TestResult {
+    let document = heading_right_after_contents(true);
+    let both = methods(document.as_bytes(), "10-K", &rules()?).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(both.heading.map(|span| span.start), real_start(&document));
+    Ok(())
+}
+
+// review s15-rev-0 finding 3: an anchor inside a heading's block starts the span at that heading,
+// and the next entry's anchor inside its heading ends the span before it
+#[test]
+fn an_anchor_inside_a_heading_block_cuts_from_that_heading_to_the_next() -> TestResult {
+    let document = format!(
+        "<html><body><p><a href=\"#i1\">Item 1. Business</a> 3</p><p><a href=\"#i1a\">Item 1A. Risk Factors</a> 9</p><p>PART I</p><p>Item 1. <a name=\"i1\"></a>Business</p>{}<p>Item 1A. <a name=\"i1a\"></a>Risk Factors</p>{}</body></html>",
+        prose("a", 300),
+        prose("b", 400)
+    );
+    let Outcome::Cut(cut) = section(document.as_bytes(), "10-K", false, &rules()?) else {
+        return Err("no cut".into());
+    };
+    assert_eq!(
+        (
+            cut.span.method,
+            Some(cut.span.start),
+            Some(cut.span.end),
+            cut.text.lines().next(),
+            cut.text
+                .lines()
+                .last()
+                .and_then(|line| line.split(' ').next()),
+        ),
+        (
+            Method::ContentsAnchor,
+            document.find("Item 1. <a"),
+            document.find("Item 1A. <a"),
+            Some("Item 1. Business"),
+            Some("a250"),
+        )
+    );
+    Ok(())
+}
+
+// review s15-rev-0 finding 4: a `<` before no letter is text, and a quote inside a bare attribute
+// value opens no quoted value
+#[test]
+fn a_less_than_sign_in_text_and_a_quote_in_a_bare_value_are_read_as_written() -> TestResult {
+    let line = "<p class=o'brien>Our margins < 5% of revenue at the company's plants</p>";
+    let document = format!(
+        "<html><body><p>Item 1. Business</p>{line}{}{TAIL}{}</body></html>",
+        prose("a", 300),
+        prose("b", 400)
+    );
+    let Outcome::Cut(cut) = section(document.as_bytes(), "10-K", false, &rules()?) else {
+        return Err("no cut".into());
+    };
+    let rendered = render(document.as_bytes(), cut.span.start, cut.span.end)
+        .map_err(|why| format!("{why:?}"))?;
+    assert_eq!(
+        rendered.lines().nth(1),
+        Some("Our margins < 5% of revenue at the company's plants")
+    );
     Ok(())
 }

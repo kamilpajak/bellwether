@@ -90,7 +90,8 @@ fn refusal(outcome: &Outcome) -> Option<(Refusal, Option<Method>)> {
 }
 
 #[test]
-fn a_linked_contents_list_cuts_from_the_items_anchor_to_the_next_entrys_anchor() -> TestResult {
+fn a_linked_contents_list_cuts_from_the_anchored_heading_to_the_next_entrys_heading() -> TestResult
+{
     let document = ten_k(true, SECTION_WORDS);
     let Outcome::Cut(cut) = section(document.as_bytes(), "10-K", false, &rules()?) else {
         return Err("no cut".into());
@@ -104,8 +105,8 @@ fn a_linked_contents_list_cuts_from_the_items_anchor_to_the_next_entrys_anchor()
         ),
         (
             Method::ContentsAnchor,
-            at(&document, "<div id=\"i1\">"),
-            at(&document, "<div id=\"i1a\">"),
+            at(&document, "Item&nbsp;1. Business"),
+            at(&document, "Item&nbsp;1A. Risk"),
             SECTION_WORDS + 3
         )
     );
@@ -324,7 +325,8 @@ fn an_amendment_reads_its_familys_rule_and_a_20_f_cuts_item_4() -> TestResult {
     Ok(())
 }
 
-/// Both methods are computed apart for check C5; here they differ by the anchor's markup.
+/// Both methods are computed apart for check C5; the anchor's span starts at the block the
+/// anchor precedes, so here both start at the heading.
 #[test]
 fn both_methods_place_a_span_on_a_linked_document() -> TestResult {
     let document = ten_k(true, SECTION_WORDS);
@@ -336,7 +338,7 @@ fn both_methods_place_a_span_on_a_linked_document() -> TestResult {
     assert_eq!(
         starts,
         (
-            at(&document, "<div id=\"i1\">"),
+            at(&document, "Item&nbsp;1. Business"),
             at(&document, "Item&nbsp;1. Business")
         )
     );

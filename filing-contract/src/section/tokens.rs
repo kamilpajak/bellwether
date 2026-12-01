@@ -69,7 +69,7 @@ pub struct Tokens {
     pub links: Vec<Link>,
 }
 
-/// A `<` no `>` closes, a comment with no end, or a raw element never closed.
+/// A tag's `<` no `>` closes, a comment with no end, or a raw element never closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Malformed {
     pub at: usize,
@@ -189,16 +189,33 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|offset| from + offset)
 }
 
-/// The `>` closing the tag that opens at `at`, outside quoted attribute values.
+/// Whether the `<` at `at` opens markup: a letter, `/`, `!` or `?` follows it, as in HTML. Any
+/// other `<` is text: `margins < 5%`.
+fn opens_tag(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at + 1)
+        .is_some_and(|next| next.is_ascii_alphabetic() || b"/!?".contains(next))
+}
+
+/// The `>` closing the tag that opens at `at`, outside quoted attribute values. A quote opens a
+/// value only right after `=`: the `'` of a bare `class=o'brien` is a letter.
 fn tag_end(bytes: &[u8], at: usize) -> Option<usize> {
     let mut quote = None;
+    let mut value = false;
     for (index, byte) in bytes.iter().enumerate().skip(at + 1) {
         match (quote, *byte) {
-            (None, b'"' | b'\'') => quote = Some(*byte),
             (Some(open), close) if open == close => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') if value => quote = Some(*byte),
             (None, b'>') => return Some(index),
+            (None, b'=') => {
+                value = true;
+                continue;
+            }
+            (None, space) if space.is_ascii_whitespace() => continue,
             _ => {}
         }
+        value = false;
     }
     None
 }
@@ -272,6 +289,11 @@ pub fn tokenize(bytes: &[u8]) -> Result<Tokens, Malformed> {
         };
         let open = at + open;
         building.text(bytes, at, open);
+        if !opens_tag(bytes, open) {
+            building.text(bytes, open, open + 1);
+            at = open + 1;
+            continue;
+        }
         if bytes[open..].starts_with(b"<!--") {
             let close = find(bytes, open + 4, b"-->").ok_or(Malformed { at: open })?;
             at = close + 3;
