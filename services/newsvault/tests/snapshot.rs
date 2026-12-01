@@ -462,3 +462,27 @@ fn every_option_the_snapshot_parser_takes_is_in_the_machine_readable_schema() ->
     assert_eq!((named.len(), missing), (5, Vec::<String>::new()));
     Ok(())
 }
+
+/// A refusal other than `lease_held` names the store and the output in `details`, `{store, out}`.
+#[test]
+fn a_refusal_other_than_the_lease_names_the_store_and_the_out() -> TestResult {
+    let root = tempfile::TempDir::new()?;
+    let empty = tempfile::TempDir::new()?;
+    store_at(root.path())?;
+    let existing = root.path().join("existing");
+    std::fs::write(&existing, b"kept")?;
+    let no_store = snapshot(empty.path(), &root.path().join(COPY), &[])?;
+    let exists = snapshot(root.path(), &existing, &[])?;
+    let names = |store: &Path, out: &Path| serde_json::json!({"store": store.display().to_string(), "out": out.display().to_string()});
+    assert_eq!(
+        (
+            details_and_suggestions(&no_store).0,
+            details_and_suggestions(&exists).0
+        ),
+        (
+            names(empty.path(), &root.path().join(COPY)),
+            names(root.path(), &existing)
+        )
+    );
+    Ok(())
+}

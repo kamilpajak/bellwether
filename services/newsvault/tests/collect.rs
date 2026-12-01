@@ -3324,7 +3324,9 @@ fn every_collect_usage_error_is_written_as_a_usage_error() -> TestResult {
 
 /// The parser's refusals in any command: under `--format json` the `invalid_argument` object,
 /// stdout empty, exit 2; under `--format human` the `error:` or `usage error:` text as before
-/// (owner decision 2026-11-30). `--help` stays on stdout, exit 0.
+/// (owner decision 2026-11-30); the json `message` is that text up to its first blank line,
+/// without its prefix.
+/// `--help` stays on stdout, exit 0.
 #[test]
 fn a_parse_refusal_is_the_invalid_argument_object_under_json_only() -> TestResult {
     let range = ["--from", "2026-11-10", "--to", "2026-11-10"];
@@ -3362,13 +3364,15 @@ fn a_parse_refusal_is_the_invalid_argument_object_under_json_only() -> TestResul
         let error: Value = serde_json::from_slice(&as_json.stderr).unwrap_or_default();
         let said = String::from_utf8_lossy(&as_text.stderr).into_owned();
         let message = error["message"].as_str().unwrap_or("no message");
+        let reason = said.split("\n\n").next();
+        let reason = reason.and_then(|first| first.trim_end().strip_prefix(prefix));
         seen.push((
             row,
             (as_json.code, as_json.stdout.len(), error["schema"].clone()),
             (error["code"].clone(), error["retryable"].clone()),
             (error["details"].clone(), error["suggestions"].clone()),
             (as_text.code, as_text.stdout.len(), said.starts_with(prefix)),
-            said.contains(message),
+            (reason == Some(message), message.is_empty()),
         ));
     }
     let help = binary(&["snapshot", "--help", "--format", "json"])?;
@@ -3379,7 +3383,7 @@ fn a_parse_refusal_is_the_invalid_argument_object_under_json_only() -> TestResul
             (json!("invalid_argument"), json!(false)),
             (json!({}), json!([])),
             (EXIT_USAGE, 0, true),
-            true,
+            (true, false),
         )
     };
     assert_eq!(
