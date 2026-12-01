@@ -3201,17 +3201,14 @@ fn busy(timer: &str, service: &str) -> Result<Vec<(i64, i64)>, Box<dyn Error>> {
         .collect())
 }
 
-/// Owner decision 2026-12-01: the extract meets no filings collect or backup, no news collect
-/// slot or backup, no modelgate backup and no roster fetch (the other caller of SEC's shared
-/// bucket), each span read from its own units, a day before and after included; it fires once a
-/// day, never late, and its deadline is `TIMEOUT_MARGIN` inside its bound. Mutation 2026-12-01,
-/// the timer moved to 08:20 UTC, inside the 08:00 news slot's span: red here.
-#[test]
-fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
-    let extract = busy(FILINGS_EXTRACT_TIMER, FILINGS_EXTRACT)?;
-    let unit = read(FILINGS_EXTRACT)?;
-    let timer = read(FILINGS_EXTRACT_TIMER)?;
-    let mut others: Vec<(&str, (i64, i64))> = Vec::new();
+/// A unit's name and one busy span of it, as [`busy`] reads them.
+type NamedSpan = (&'static str, (i64, i64));
+
+/// The busy spans the extract must not meet (owner decision 2026-12-01): the filings collect and
+/// backup, every news collect slot, the news and modelgate backups and the roster fetch (the
+/// other caller of SEC's shared bucket), each read from its own units.
+fn extract_neighbours() -> Result<Vec<NamedSpan>, Box<dyn Error>> {
+    let mut others: Vec<NamedSpan> = Vec::new();
     for (name, timer, service) in [
         (
             "filingvault-collect",
@@ -3246,6 +3243,19 @@ fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
     ] {
         others.extend(busy(timer, service)?.into_iter().map(|span| (name, span)));
     }
+    Ok(others)
+}
+
+/// Owner decision 2026-12-01: the extract meets no span of [`extract_neighbours`], a day before
+/// and after included; it fires once a day, never late, and its deadline is `TIMEOUT_MARGIN`
+/// inside its bound. Mutation 2026-12-01, the timer moved to 08:20 UTC, inside the 08:00 news
+/// slot's span: red here.
+#[test]
+fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
+    let extract = busy(FILINGS_EXTRACT_TIMER, FILINGS_EXTRACT)?;
+    let unit = read(FILINGS_EXTRACT)?;
+    let timer = read(FILINGS_EXTRACT_TIMER)?;
+    let others = extract_neighbours()?;
     let met: Vec<&str> = others
         .iter()
         .filter(|(_, (start, end))| {
@@ -3277,6 +3287,65 @@ fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
             vec!["1s".to_owned()],
         )
     );
+    Ok(())
+}
+
+/// The UTC start windows, both ends included, that step 3 of the step 15 runbook names for a start
+/// of the extract by hand (architecture.md section 12.2): each start whose span meets no span of
+/// [`extract_neighbours`] nor the extract's own 08:50 run, a day before and after included.
+const EXTRACT_HAND_STARTS: [(&str, &str); 5] = [
+    ("01:24:30", "01:43:30"),
+    ("02:48:00", "03:13:30"),
+    ("04:18:00", "04:43:30"),
+    ("05:48:00", "05:53:30"),
+    ("10:18:00", "10:43:30"),
+];
+
+fn hms(seconds: i64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3_600,
+        seconds % 3_600 / 60,
+        seconds % 60
+    )
+}
+
+/// A unit or timer change that moves a window turns this red, so the runbook changes with it.
+/// Mutation 2026-12-02, the roster timer at 01:30 UTC: red here.
+#[test]
+fn the_extracts_hand_start_windows_are_the_runbooks() -> TestResult {
+    let unit = read(FILINGS_EXTRACT)?;
+    let length = only(&unit, "TimeoutStartSec").unwrap_or_default()
+        + only(&unit, "TimeoutStopSec").unwrap_or(DEFAULT_TIMEOUT_STOP_S);
+    let mut spans: Vec<(i64, i64)> = extract_neighbours()?
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect();
+    spans.extend(busy(FILINGS_EXTRACT_TIMER, FILINGS_EXTRACT)?);
+    let free = |start: i64| {
+        spans.iter().all(|(from, to)| {
+            [-DAY_S, 0, DAY_S]
+                .iter()
+                .all(|shift| !(start < to + shift && from + shift < start + length))
+        })
+    };
+    let mut windows: Vec<(String, String)> = Vec::new();
+    let mut open: Option<i64> = None;
+    for start in 0..=DAY_S {
+        match (open, start < DAY_S && free(start)) {
+            (None, true) => open = Some(start),
+            (Some(from), false) => {
+                windows.push((hms(from), hms(start - 1)));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    let expected: Vec<(String, String)> = EXTRACT_HAND_STARTS
+        .iter()
+        .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+        .collect();
+    assert_eq!((length, windows), (990, expected));
     Ok(())
 }
 

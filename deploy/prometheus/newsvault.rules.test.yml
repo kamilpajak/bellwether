@@ -746,13 +746,14 @@ tests:
         exp_alerts: []
 
   # The filings extract unit: a failed run alerts by its own unit label, and so does an exit other
-  # than 0 and 8 written as a success; exit 8 (the deadline) is quiet, and the collect's alert too.
+  # than 0 and 8 written as a success; exit 8 (the deadline) is quiet, and the collect's alert too;
+  # a failed unit whose exit reads 8 alerts (review 2026-12-02: the first clause had no case).
   - interval: 1h
     input_series:
       - series: 'newsvault_unit_result_success{unit="filingsextract"}'
-        values: '1 0 1 1'
+        values: '1 0 1 1 0'
       - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
-        values: '0 7 8 2'
+        values: '0 7 8 2 8'
     alert_rule_test:
       - eval_time: 0h
         alertname: FilingvaultExtractFailed
@@ -769,6 +770,14 @@ tests:
         alertname: FilingvaultExtractFailed
         exp_alerts: []
       - eval_time: 3h
+        alertname: FilingvaultExtractFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+      - eval_time: 4h
         alertname: FilingvaultExtractFailed
         exp_alerts:
           - exp_labels:
