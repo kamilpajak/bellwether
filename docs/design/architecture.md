@@ -5794,7 +5794,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   | no output change: two exit arms nothing reached removed; the flaky `snapshot` test fixed (below) | §5.1; this bullet, below |
 
   - Owner decision 2026-11-30: the three exit changes above (2 to 4 twice, 2 to 7 `lease_held`) are accepted.
-  - Follow-ups, owner decision 2026-11-30: one small PR after the release, not part of it; built 2026-12-01 on `fix/newsvault-snapshot-and-usage-json`, not yet in a release. What each changes that the binary prints:
+  - Follow-ups, owner decision 2026-11-30: one small PR after the release, not part of it; built 2026-12-01 on `fix/newsvault-snapshot-and-usage-json` (PR #120), merged into `main` by owner decision 2026-12-01; not yet in a release. What each changes that the binary prints:
     - `snapshot` writes the store's `{lock}` as `details` for a held lease, and `{}` for a wait on the log, where it wrote `{out, store}`; the `--format human` line is unchanged (§5.1).
     - `snapshot --dry-run` on a log another connection keeps locked past `BUSY_WAIT` exits 7 `lease_held`, retryable, its argv as the suggestion, where it exited 2 `io_failed`; the `--format human` line names `(lease_held)` where it named `(io_failed)` (§5.1; §12.6's row for it).
     - clap's own refusals and the values `usage_exit` refuses while parsing are the `newsvault.error/1` object under `--format json`, where they were text; exit 2 and the empty stdout unchanged; `--format human`, help and the version unchanged (§5.1).
