@@ -3322,6 +3322,86 @@ fn every_collect_usage_error_is_written_as_a_usage_error() -> TestResult {
     Ok(())
 }
 
+/// The parser's refusals in any command: under `--format json` the `invalid_argument` object,
+/// stdout empty, exit 2; under `--format human` the `error:` or `usage error:` text as before
+/// (owner decision 2026-11-30). `--help` stays on stdout, exit 0.
+#[test]
+fn a_parse_refusal_is_the_invalid_argument_object_under_json_only() -> TestResult {
+    let range = ["--from", "2026-11-10", "--to", "2026-11-10"];
+    let rows: [(&str, Vec<&str>, &str); 4] = [
+        (
+            "clap: unknown flag",
+            vec!["day", "2026-11-10", "--bogus"],
+            "error: ",
+        ),
+        ("clap: missing --out", vec!["snapshot"], "error: "),
+        (
+            "usage_exit: --at",
+            [&["ledger", "--at", "soon"][..], &range].concat(),
+            "usage error: ",
+        ),
+        (
+            "usage_exit: pack without --out",
+            vec![
+                "blobs",
+                "pack",
+                "--log",
+                "absent",
+                "--have",
+                "absent",
+                "--manifests",
+                "absent",
+            ],
+            "usage error: ",
+        ),
+    ];
+    let mut seen = Vec::new();
+    for (row, args, prefix) in rows {
+        let as_json = binary(&[&args[..], &["--format", "json"]].concat())?;
+        let as_text = binary(&[&args[..], &["--format", "human"]].concat())?;
+        let error: Value = serde_json::from_slice(&as_json.stderr).unwrap_or_default();
+        let said = String::from_utf8_lossy(&as_text.stderr).into_owned();
+        let message = error["message"].as_str().unwrap_or("no message");
+        seen.push((
+            row,
+            (as_json.code, as_json.stdout.len(), error["schema"].clone()),
+            (error["code"].clone(), error["retryable"].clone()),
+            (error["details"].clone(), error["suggestions"].clone()),
+            (as_text.code, as_text.stdout.len(), said.starts_with(prefix)),
+            said.contains(message),
+        ));
+    }
+    let help = binary(&["snapshot", "--help", "--format", "json"])?;
+    let expected = |row| {
+        (
+            row,
+            (EXIT_USAGE, 0, json!("newsvault.error/1")),
+            (json!("invalid_argument"), json!(false)),
+            (json!({}), json!([])),
+            (EXIT_USAGE, 0, true),
+            true,
+        )
+    };
+    assert_eq!(
+        (
+            seen,
+            help.code,
+            String::from_utf8_lossy(&help.stdout).contains("--out")
+        ),
+        (
+            vec![
+                expected("clap: unknown flag"),
+                expected("clap: missing --out"),
+                expected("usage_exit: --at"),
+                expected("usage_exit: pack without --out"),
+            ],
+            EXIT_OK,
+            true
+        )
+    );
+    Ok(())
+}
+
 /// `Registered::cadence` decides the calendar and listing flags before the provider is opened, so
 /// it must be what each provider declares once open.
 #[test]

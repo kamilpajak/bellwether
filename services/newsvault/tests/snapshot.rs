@@ -292,6 +292,63 @@ fn each_refusal_exits_by_its_code_with_stdout_empty() -> TestResult {
     Ok(())
 }
 
+/// `(details, suggestions)` of one refused snapshot's object.
+fn details_and_suggestions(answered: &Output) -> (Value, Value) {
+    let object: Value = serde_json::from_slice(&answered.stderr).unwrap_or(Value::Null);
+    (object["details"].clone(), object["suggestions"].clone())
+}
+
+/// `lease_held` carries the store's `details`, `{lock}`, as the writers and `blobs` write it
+/// (owner decision 2026-11-30); before it, `{store, out}`.
+#[test]
+fn a_snapshot_kept_out_by_the_lease_names_the_lock_as_the_store_does() -> TestResult {
+    let root = tempfile::TempDir::new()?;
+    store_at(root.path())?;
+    let held = {
+        let _writer = Committer::open(root.path(), &RunId::new("a-collect"))?;
+        snapshot(root.path(), &root.path().join(COPY), &[])?
+    };
+    let (details, suggestions) = details_and_suggestions(&held);
+    assert_eq!(
+        (details, suggestions.as_array().map(Vec::len)),
+        (
+            serde_json::json!({"lock": root.path().join("LOCK").display().to_string()}),
+            Some(1)
+        )
+    );
+    Ok(())
+}
+
+/// A dry run on a log another connection keeps locked past `BUSY_WAIT` (30 s) is `lease_held`,
+/// exit 7, retryable, `details` `{}` as the store writes a wait on the log; before owner decision
+/// 2026-11-30's follow-up it was `io_failed`, exit 2. The test waits the whole 30 s.
+#[test]
+fn a_dry_run_on_a_log_another_connection_keeps_locked_is_lease_held() -> TestResult {
+    let root = tempfile::TempDir::new()?;
+    store_at(root.path())?;
+    let holder = Connection::open(root.path().join(COMMIT_LOG))?;
+    holder.execute_batch("BEGIN EXCLUSIVE")?;
+    let answered = snapshot(root.path(), &root.path().join(COPY), &["--dry-run"]);
+    holder.execute_batch("ROLLBACK")?;
+    let answered = answered?;
+    let (details, suggestions) = details_and_suggestions(&answered);
+    assert_eq!(
+        (
+            refusal(&answered),
+            details,
+            suggestions.as_array().map(Vec::len)
+        ),
+        (
+            (Some(7), Some("lease_held".to_owned()), Some(true), true),
+            serde_json::json!({}),
+            Some(1)
+        ),
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    Ok(())
+}
+
 /// One snapshot of a store `damage` changed, given the page size: its refusal, the message, and
 /// what is left beside the store.
 fn damaged(
