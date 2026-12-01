@@ -31,6 +31,7 @@ pub mod sinks;
 pub mod sockets;
 pub mod sql;
 pub mod temp_store;
+pub mod unit_locks;
 
 const MANIFEST: &str = "Cargo.toml";
 /// The two lines a crate needs in its own manifest to inherit the floor, indented for a message.
