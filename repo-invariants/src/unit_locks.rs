@@ -14,7 +14,11 @@ pub const FILINGS_LOCK: &str =
 /// Where a unit starts a script from, as the install puts it.
 const SCRIPT_DIR: &str = "%h/.local/lib/bellwether/";
 /// The filings services that write the store, and so hold the filings lock.
-pub const WRITERS: [&str; 2] = ["filingvault-backup.service", "filingvault-collect.service"];
+pub const WRITERS: [&str; 3] = [
+    "filingvault-backup.service",
+    "filingvault-collect.service",
+    "filingvault-extract.service",
+];
 
 fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path)
@@ -119,7 +123,8 @@ mod tests {
     /// Section 8 row FV8. Mutations 2026-12-01, each red here: `%t/bellwether-store.lock` given
     /// to `filingvault-collect.service`; the filings lock dropped from `filingvault-backup.service`;
     /// `flock … bellwether-store.lock` written into the filingvault case of `newsvault-backup`; a
-    /// second `ExecStart` without the filings lock in `filingvault-collect.service`.
+    /// second `ExecStart` without the filings lock in `filingvault-collect.service`; the filings
+    /// lock dropped from `filingvault-extract.service`.
     #[test]
     fn no_filingvault_unit_takes_the_news_stores_lock() {
         let root = here();
@@ -136,6 +141,8 @@ mod tests {
                     "filingvault-collect.service".to_owned(),
                     "filingvault-collect.timer".to_owned(),
                     "filingvault-coverage".to_owned(),
+                    "filingvault-extract.service".to_owned(),
+                    "filingvault-extract.timer".to_owned(),
                     "newsvault-backup".to_owned(),
                     "newsvault-unit-result".to_owned(),
                 ],
@@ -164,6 +171,7 @@ mod tests {
         );
         std::fs::write(dir.join(WRITERS[0]), second_start).unwrap();
         std::fs::write(dir.join(WRITERS[1]), unit(NEWS_LOCK)).unwrap();
+        std::fs::write(dir.join(WRITERS[2]), unit("bellwether-filingvault.lock")).unwrap();
         std::fs::write(
             dir.join("starter"),
             "#!/bin/sh\nflock \"$XDG_RUNTIME_DIR/bellwether-store.lock\" true\n",

@@ -133,6 +133,10 @@ pub enum FilingsError {
         read: Value,
         written: Value,
     },
+    /// `filings show --section-text` without `--accept-unmeasured-cut`: no cut has a labelled
+    /// run (section 12.4, `FV-Q9`), so the text is printed only when the reader accepts that.
+    #[error("no cut under extract_version {extract_version} is measured; pass --accept-unmeasured-cut to print its text")]
+    UnmeasuredCut { extract_version: String },
     #[error(transparent)]
     Contact(#[from] ContactError),
     /// SEC answers a User-Agent with no contact address with 403 (`sec_edgar::CONTACT_CREDENTIAL`).
@@ -210,9 +214,10 @@ impl FilingsError {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Usage(_) | Self::Refused { .. } | Self::OutputExists(_) => {
-                ErrorCode::InvalidArgument
-            }
+            Self::Usage(_)
+            | Self::Refused { .. }
+            | Self::OutputExists(_)
+            | Self::UnmeasuredCut { .. } => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
             Self::SchemaMismatch { .. } | Self::LagMismatch { .. } | Self::LagChanged { .. } => {
@@ -261,6 +266,9 @@ impl FilingsError {
                 read,
                 written,
             } => json!({"previous_run": previous_run, "read": read, "written": written}),
+            Self::UnmeasuredCut { extract_version } => {
+                json!({"extract_version": extract_version, "cut_trust": crate::trust::UNMEASURED})
+            }
             _ => json!({}),
         };
         let suggestions: Vec<Vec<String>> = match self {
@@ -274,6 +282,11 @@ impl FilingsError {
                 .map(|arg| if arg == refused { instead } else { arg })
                 .cloned()
                 .collect()],
+            Self::UnmeasuredCut { .. } => {
+                let mut accepted = argv.to_vec();
+                accepted.push("--accept-unmeasured-cut".to_owned());
+                vec![accepted]
+            }
             _ => Vec::new(),
         };
         json!({

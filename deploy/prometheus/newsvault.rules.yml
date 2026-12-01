@@ -270,3 +270,14 @@ groups:
           severity: warning
         annotations:
           summary: the last filingvault backup run failed; at exit 7 a filings run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+
+      # The extract unit's first ExecStopPost (section 12.2): a failed unit, or an exit other than 0
+      # and 8 (8: the deadline stopped the run, and the next run cuts the rest).
+      - alert: FilingvaultExtractFailed
+        expr: |
+          max by (unit) (newsvault_unit_result_success{unit="filingsextract"} == 0)
+          or max by (unit) (newsvault_unit_exit_status{unit="filingsextract"} != 0 and newsvault_unit_exit_status{unit="filingsextract"} != 8)
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.

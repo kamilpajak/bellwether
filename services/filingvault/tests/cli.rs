@@ -109,6 +109,8 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 serde_json::json!(["filings", "collect"]),
                 serde_json::json!(["filings", "show"]),
                 serde_json::json!(["ledger", "check"]),
+                serde_json::json!(["sections", "extract"]),
+                serde_json::json!(["sections", "check"]),
                 serde_json::json!(["snapshot"]),
                 serde_json::json!(["blobs", "verify"]),
                 serde_json::json!(["blobs", "pack"]),
@@ -733,6 +735,9 @@ fn the_schema_lists_filings_show_with_its_exits_output_and_options() -> TestResu
                 named("form", false, Value::Null),
                 named("limit", false, serde_json::json!("50")),
                 named("fields", false, Value::Null),
+                named("extract-version", false, Value::Null),
+                named("section-text", false, Value::Null),
+                named("accept-unmeasured-cut", false, Value::Null),
                 named("format", false, serde_json::json!("human")),
             ]
         )
@@ -997,6 +1002,41 @@ fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
             object["code"].clone()
         ),
         (Some(2), 0, serde_json::json!("invalid_argument"))
+    );
+    Ok(())
+}
+
+/// The extract unit's `--deadline-after 780` is the command's start plus 780 s, printed as
+/// `deadline`. Mutations 2026-12-02, each survived every other test of the crate and is red here:
+/// the option not mapped to the run's deadline; its seconds read as minutes.
+#[test]
+fn extract_deadline_after_is_the_commands_start_plus_the_seconds() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    let before = chrono::Utc::now();
+    let out = filingvault(&[
+        "sections",
+        "extract",
+        "--store",
+        text(&store),
+        "--deadline-after",
+        "780",
+        "--format",
+        "json",
+    ])?;
+    let after = chrono::Utc::now();
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let deadline =
+        chrono::DateTime::parse_from_rfc3339(report["deadline"].as_str().unwrap_or_default())?;
+    let from_before = (deadline.to_utc() - before).num_seconds();
+    let from_after = (deadline.to_utc() - after).num_seconds();
+    assert_eq!(
+        (
+            out.status.code(),
+            (779..=781).contains(&from_before),
+            (778..=780).contains(&from_after)
+        ),
+        (Some(0), true, true)
     );
     Ok(())
 }
