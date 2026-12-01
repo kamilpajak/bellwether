@@ -18,18 +18,25 @@ use crate::collect::instant;
 use crate::error::FilingsError;
 use crate::ledger::{self, ANSWER_IS_NO};
 use crate::rules::Rules;
-use crate::store::{self, FilingRow, Kind, Known, ListingRow};
+use crate::sections;
+use crate::store::{self, FilingRow, Kind, Known, ListingRow, SectionRow};
+use crate::trust::Trust;
 
 pub const FILINGS_SCHEMA: &str = "filingvault.filings/1";
 /// The record fields `--fields` may name beside [`KEPT`], which every record keeps.
-pub const FIELDS: [&str; 6] = [
+pub const FIELDS: [&str; 8] = [
     "listed",
     "name",
     "sic",
     "state_of_incorporation",
     "former_names",
     "latest",
+    "description_from",
+    "cut_trust",
 ];
+/// A digest as `extract_version` spells it: 64 lowercase hex digits.
+const DIGEST_DIGITS: usize = 64;
+const CUT: &str = "cut";
 pub const KEPT: [&str; 2] = ["cik", "state"];
 /// SEC prints a CIK zero-padded to this many digits.
 const CIK_DIGITS: usize = 10;
@@ -74,6 +81,12 @@ pub struct Asked {
     pub forms: Vec<String>,
     pub limit: usize,
     pub fields: Option<Vec<String>>,
+    /// The one version whose `sections` rows are read; `None` is the binary's own.
+    pub extract_version: Option<String>,
+    /// Each cut's text, rendered from its blob and checked against its digest.
+    pub section_text: bool,
+    pub accept_unmeasured_cut: bool,
+    pub trust: Trust,
 }
 
 #[derive(Debug)]
@@ -215,6 +228,31 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         )));
     }
     let (ciks, forms) = validated(asked)?;
+    let version = match &asked.extract_version {
+        Some(named) => {
+            let digest = named.len() == DIGEST_DIGITS
+                && named
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+            if !digest {
+                return Err(refused(
+                    format!(
+                        "--extract-version {named:?} is not {DIGEST_DIGITS} lowercase hex digits"
+                    ),
+                    json!({"extract_version": named}),
+                    named,
+                    None,
+                ));
+            }
+            named.clone()
+        }
+        None => sections::version_and_rules()?.0,
+    };
+    if asked.section_text && !asked.accept_unmeasured_cut {
+        return Err(FilingsError::UnmeasuredCut {
+            extract_version: version,
+        });
+    }
     let db = store::open_read(&asked.store)?;
     let blobs = BlobStore::new(asked.store.join(store::BLOBS), store::WRITE_POLICY);
     let high_water = store::seq_high_water(&db)?;
@@ -288,10 +326,15 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
     };
     let reading = Reading {
         db: &db,
+        blobs: &blobs,
         through,
         at: asked.at,
+        until: store::stamp(asked.at),
         filings: &filings,
         window: window.is_some(),
+        version: &version,
+        section_text: asked.section_text,
+        trust: &asked.trust,
     };
     let mut states = Vec::with_capacity(ciks.len());
     let mut records = Vec::with_capacity(ciks.len().min(asked.limit));
@@ -324,6 +367,7 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         },
         "forms": forms,
         "rules_version": asked.rules.version,
+        "extract_version": version,
         "window": {
             "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
             "complete_through": window.as_ref().map(|window| store::day_text(window.through)),
@@ -351,14 +395,123 @@ fn cut(record: Value, fields: Option<&[String]>) -> Value {
 /// What every record is read under.
 struct Reading<'a> {
     db: &'a Connection,
+    blobs: &'a BlobStore,
     through: i64,
     at: DateTime<Utc>,
+    /// `--at` as the store spells an instant: a `sections` row written after it is not read.
+    until: String,
     /// The filings visible at `--at` under the bound, by accession.
     filings: &'a BTreeMap<String, (FilingRow, Datedness)>,
     window: bool,
+    version: &'a str,
+    section_text: bool,
+    trust: &'a Trust,
+}
+
+/// A visible filing's order among a filer's: period, then publication, then accession.
+fn filing_order(
+    (row, dated): &(FilingRow, Datedness),
+) -> (Option<String>, Option<DateTime<Utc>>, String) {
+    (
+        row.period.clone(),
+        dated.published().lower_bound(),
+        row.accession.clone(),
+    )
 }
 
 impl Reading<'_> {
+    /// The cut of a filing's held primary document under the version read: `null` when no
+    /// primary document is held, `not_extracted` when no row was written by `--at`.
+    fn business(&self, filing: &FilingRow) -> Result<Value, FilingsError> {
+        let documents = store::documents_through(self.db, &filing.accession, self.through)?;
+        let blob = documents
+            .iter()
+            .find(|document| document.kind == filing.form)
+            .and_then(|document| document.closed.as_ref())
+            .filter(|closed| closed.verdict.as_deref() == Some(USABLE))
+            .and_then(|closed| closed.raw_blob.clone());
+        let Some(blob) = blob else {
+            return Ok(Value::Null);
+        };
+        let found = store::section_of(self.db, &blob, &filing.form, self.version, &self.until)?;
+        let Some(row) = found else {
+            return Ok(json!({"verdict": "not_extracted"}));
+        };
+        let mut business = json!({
+            "verdict": row.verdict,
+            "refusal": row.refusal,
+            "method": row.method,
+            "start_byte": row.start_byte,
+            "end_byte": row.end_byte,
+            "words": row.words,
+            "text_sha256": row.text_sha256,
+        });
+        if self.section_text && row.verdict == CUT {
+            business["text"] = json!(self.text(&blob, &row)?);
+        }
+        Ok(business)
+    }
+
+    /// The span rendered again from its blob; a text of another digest is refused, never printed.
+    fn text(&self, blob: &str, row: &SectionRow) -> Result<String, FilingsError> {
+        let what = format!("the section of {blob}");
+        let (Some(start), Some(end), Some(recorded)) =
+            (row.start_byte, row.end_byte, row.text_sha256.as_deref())
+        else {
+            return Err(unplaced(&what, "a cut with no span"));
+        };
+        let [start, end] = [start, end].map(|byte| usize::try_from(byte).unwrap_or_default());
+        let bytes = store::read_blob(self.blobs, blob)?;
+        let text = filing_contract::section::render(&bytes, start, end)
+            .map_err(|why| unplaced(&what, format!("malformed at byte {}", why.at)))?;
+        if canon::FileDigest::of(text.as_bytes()).hex() == recorded {
+            Ok(text)
+        } else {
+            Err(unplaced(
+                &what,
+                "the rendered text is not the recorded digest",
+            ))
+        }
+    }
+
+    /// The newest visible non-amendment filing whose cut is `cut`, with its cut's trust.
+    fn description(
+        &self,
+        own: &BTreeMap<&str, &(FilingRow, Datedness)>,
+    ) -> Result<(Value, Value), FilingsError> {
+        let mut ordered: Vec<&(FilingRow, Datedness)> = own
+            .values()
+            .copied()
+            .filter(|(row, _)| !row.form.ends_with(AMENDMENT))
+            .collect();
+        ordered.sort_by_key(|filing| std::cmp::Reverse(filing_order(filing)));
+        for (filing, _) in ordered {
+            let business = self.business(filing)?;
+            if business["verdict"] != CUT {
+                continue;
+            }
+            let trust =
+                self.trust
+                    .cut_trust(self.version, &filing.form, business["method"].as_str());
+            let mut from = json!({
+                "accession": filing.accession,
+                "form": filing.form,
+                "period": filing.period,
+                "observed_at": filing.observed_at,
+                "business": business,
+            });
+            match &filing.valid_at {
+                Some(at) => from["valid_at"] = json!(at),
+                None => {
+                    from["valid_day"] = json!(filing.valid_day);
+                    from["valid_tz"] = json!(filing.valid_tz);
+                }
+            }
+            return Ok((from, trust));
+        }
+        Ok((Value::Null, Value::Null))
+    }
+
     /// One filer's record from its visible listing rows.
     fn record(&self, cik: &str, listed: &[ListingRow]) -> Result<(State, Value), FilingsError> {
         let own: BTreeMap<&str, &(FilingRow, Datedness)> = listed
@@ -369,16 +522,9 @@ impl Reading<'_> {
                     .map(|filing| (row.accession.as_str(), filing))
             })
             .collect();
-        let latest = own.values().max_by(|left, right| {
-            let key = |(row, dated): &(FilingRow, Datedness)| {
-                (
-                    row.period.clone(),
-                    dated.published().lower_bound(),
-                    row.accession.clone(),
-                )
-            };
-            key(left).cmp(&key(right))
-        });
+        let latest = own
+            .values()
+            .max_by(|left, right| filing_order(left).cmp(&filing_order(right)));
         let newest = listed.iter().max_by(|left, right| {
             (left.index_day, &left.accession).cmp(&(right.index_day, &right.accession))
         });
@@ -436,6 +582,8 @@ impl Reading<'_> {
             "state_of_incorporation": Value::Null,
             "former_names": Value::Null,
             "latest": Value::Null,
+            "description_from": Value::Null,
+            "cut_trust": Value::Null,
         });
         if let Some((filing, dated)) = latest {
             if let Some(filer) = store::filer(self.db, &filing.accession, cik)? {
@@ -455,6 +603,9 @@ impl Reading<'_> {
                 record["former_names"] = fetch(filer.former_names);
             }
             record["latest"] = self.latest(filing, dated, &own)?;
+            let (from, trust) = self.description(&own)?;
+            record["description_from"] = from;
+            record["cut_trust"] = trust;
         }
         Ok((state, record))
     }
@@ -521,6 +672,7 @@ impl Reading<'_> {
             "amends_ambiguous": candidates.is_some_and(|count| count > 1),
             "amends_candidates": candidates,
             "documents": documents,
+            "business": self.business(filing)?,
         });
         match (&filing.valid_at, &filing.valid_day) {
             (Some(at), _) => latest["valid_at"] = json!(at),

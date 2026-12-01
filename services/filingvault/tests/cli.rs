@@ -109,6 +109,8 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 serde_json::json!(["filings", "collect"]),
                 serde_json::json!(["filings", "show"]),
                 serde_json::json!(["ledger", "check"]),
+                serde_json::json!(["sections", "extract"]),
+                serde_json::json!(["sections", "check"]),
                 serde_json::json!(["snapshot"]),
                 serde_json::json!(["blobs", "verify"]),
                 serde_json::json!(["blobs", "pack"]),
@@ -733,6 +735,9 @@ fn the_schema_lists_filings_show_with_its_exits_output_and_options() -> TestResu
                 named("form", false, Value::Null),
                 named("limit", false, serde_json::json!("50")),
                 named("fields", false, Value::Null),
+                named("extract-version", false, Value::Null),
+                named("section-text", false, Value::Null),
+                named("accept-unmeasured-cut", false, Value::Null),
                 named("format", false, serde_json::json!("human")),
             ]
         )

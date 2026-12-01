@@ -8,7 +8,7 @@
 //! [`doctests`]. Row G2, no `\r` outside a `-text` path, is [`line_ends`]. Row B2, no committed
 //! zstd dictionary, is [`dictionaries`]. Row T1, no SQLite connection opened outside the two
 //! `connect` functions, is [`temp_store`]. Row FV1's socket clause is [`sockets`], its SQL clause
-//! [`sql`].
+//! [`sql`]. Row FV10, the structural checks' renderer apart from the cut, is [`renderer`].
 //!
 //! The member set comes from `cargo metadata`, never from `workspace.members`: measured
 //! 2026-11-12 on cargo 1.99.1, a crate reached only by a `path` dependency from inside the
@@ -27,6 +27,7 @@ pub mod doctests;
 pub mod layout;
 pub mod line_ends;
 pub mod pace_roots;
+pub mod renderer;
 pub mod sinks;
 pub mod sockets;
 pub mod sql;

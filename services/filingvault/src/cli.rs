@@ -15,8 +15,10 @@ use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 use crate::pack::{self, PACK_SCHEMA};
+use crate::sections::{self, SECTIONS_SCHEMA};
 use crate::show::{self, FILINGS_SCHEMA};
 use crate::snapshot::{self, SNAPSHOT_SCHEMA};
+use crate::trust::{Trust, TRUST_SCHEMA};
 use crate::verify::{self, VERIFY_SCHEMA};
 use crate::{holidays, lag, rules};
 
@@ -52,6 +54,11 @@ pub enum Command {
         #[command(subcommand)]
         action: LedgerAction,
     },
+    /// Cut each held primary document's business section, or count the cuts' structural checks.
+    Sections {
+        #[command(subcommand)]
+        action: SectionsAction,
+    },
     /// One consistent copy of filings.sqlite3, taken under the store's lease, for the backup.
     Snapshot(SnapshotArgs),
     /// Read or copy the blob tree.
@@ -78,6 +85,47 @@ pub enum FilingsAction {
 pub enum LedgerAction {
     /// Which listed index days were asked and which filings are open, as of --at.
     Check(CheckArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SectionsAction {
+    /// Write a sections row for each held primary document with none under the binary's extract_version.
+    Extract(ExtractArgs),
+    /// The trust file with this version's rows replaced by the working pool's structural counts.
+    Check(SectionsCheckArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ExtractArgs {
+    /// The store directory: LOCK, filings.sqlite3 and blobs/.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// At most this many documents are cut; `left` counts the rest.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Count what would be cut; open the store read-only and write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+#[derive(Args, Debug)]
+pub struct SectionsCheckArgs {
+    /// The store directory, read only.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The trust file the rows are merged into: filing-contract/cut-trust.json.
+    #[arg(long)]
+    pub trust: PathBuf,
+    /// The registration the checks are read under: probes/section_cut/PREREGISTRATION.md.
+    #[arg(long)]
+    pub preregistration: PathBuf,
+    #[arg(long, value_enum, default_value_t = Format::Json)]
+    pub format: Format,
 }
 
 #[derive(Subcommand, Debug)]
@@ -224,6 +272,15 @@ pub struct ShowArgs {
     /// A comma list of record fields kept beside cik and state; without it, every field.
     #[arg(long, value_delimiter = ',')]
     pub fields: Option<Vec<String>>,
+    /// The one extract_version whose sections rows are read; without it, the binary's own.
+    #[arg(long)]
+    pub extract_version: Option<String>,
+    /// Print each cut's text, rendered from its blob and checked against its digest.
+    #[arg(long)]
+    pub section_text: bool,
+    /// --section-text is refused without it: no cut is measured (FV-Q9).
+    #[arg(long, requires = "section_text")]
+    pub accept_unmeasured_cut: bool,
     #[arg(long, value_enum, default_value_t = ShowFormat::Human)]
     pub format: ShowFormat,
 }
@@ -311,7 +368,7 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
         &[
             (0, "at least one filer is annual_report"),
             (1, "the answer is no: every filer asked is none_in_window, or none is asked and the window is set"),
-            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form or --fields value refused), input_unparseable, input_schema_mismatch (another user_version, or a --lag-policy other than a lag the runs under the bound wrote with), io_failed"),
+            (2, "invalid_argument (--at after now, --through-seq not from 1 to the high water, a --cik, --form, --fields or --extract-version value refused, --section-text without --accept-unmeasured-cut), input_unparseable (a section whose rendered text is not its recorded digest included), input_schema_mismatch (another user_version, or a --lag-policy other than a lag the runs under the bound wrote with), io_failed"),
             (4, "input_absent: no store, rules file or lag policy"),
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
             (8, "otherwise: a filer listed_not_held or window_incomplete and none annual_report, or none asked and the window null"),
@@ -324,6 +381,25 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
             (1, "the answer is no: a forward day is unasked, or rewritten since it was read and not read again, or open with a filing not closed, or no listing held by --at could name it yet, or no collect run had started by --at, or --at holds no usable listing"),
             (2, "invalid_argument, input_unparseable, input_schema_mismatch, holidays_uncovered, io_failed"),
             (4, "input_absent: no store, rules file or holiday list"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
+        ],
+    ),
+    (
+        "sections extract",
+        &[
+            (0, "every planned document is cut or refused by name, or a dry run counted them; left counts what --limit held back"),
+            (2, "input_unparseable (a stored blob that does not read back included), input_schema_mismatch (a store at another user_version; a dry run reads a version 2 store as one), io_failed"),
+            (4, "input_absent: a dry run finds no filings.sqlite3, or a blob a row names is absent"),
+            (7, "lease_held: another writer holds the store; retryable"),
+        ],
+    ),
+    (
+        "sections check",
+        &[
+            (0, "the trust file, this version's rows replaced by the working pool's counts"),
+            (1, "the answer is no: the pool holds no sections row under this version; the file is printed unchanged"),
+            (2, "input_unparseable (the trust file), input_schema_mismatch, io_failed"),
+            (4, "input_absent: the store, the trust file or the registration"),
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
@@ -363,6 +439,8 @@ const OUTPUTS: &[(&str, &str)] = &[
     ("filings collect", COLLECT_SCHEMA),
     ("filings show", FILINGS_SCHEMA),
     ("ledger check", LEDGER_SCHEMA),
+    ("sections extract", SECTIONS_SCHEMA),
+    ("sections check", TRUST_SCHEMA),
     ("snapshot", SNAPSHOT_SCHEMA),
     ("blobs verify", VERIFY_SCHEMA),
     ("blobs pack", PACK_SCHEMA),
@@ -501,9 +579,46 @@ fn show(args: &ShowArgs) -> Result<(Value, u8), FilingsError> {
         forms: args.form.clone(),
         limit: args.limit,
         fields: args.fields.clone(),
+        extract_version: args.extract_version.clone(),
+        section_text: args.section_text,
+        accept_unmeasured_cut: args.accept_unmeasured_cut,
+        trust: Trust::committed()?,
     };
     let shown = show::show(&asked, SystemClock.now())?;
     Ok((shown.report, shown.exit))
+}
+
+fn extract(args: &ExtractArgs) -> Result<(Value, u8), FilingsError> {
+    let ask = sections::Extract {
+        store: args.store.clone(),
+        limit: args.limit.map(|limit| limit as usize),
+        dry_run: args.dry_run,
+    };
+    Ok((sections::extract(&ask, &SystemClock)?, 0))
+}
+
+/// The trust file and the registration are read whole before the store.
+fn sections_check(args: &SectionsCheckArgs) -> Result<(Value, u8), FilingsError> {
+    let read = |path: &PathBuf| match std::fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            Err(FilingsError::Absent(path.clone()))
+        }
+        Err(why) => Err(FilingsError::Io(why)),
+    };
+    let trust_text =
+        String::from_utf8(read(&args.trust)?).map_err(|why| FilingsError::Unparseable {
+            what: args.trust.display().to_string(),
+            why: why.to_string(),
+        })?;
+    let ask = sections::Check {
+        store: args.store.clone(),
+        trust: Trust::parse(&trust_text)?,
+        preregistration: canon::FileDigest::of(&read(&args.preregistration)?)
+            .hex()
+            .to_owned(),
+    };
+    sections::check_pool(&ask, &SystemClock)
 }
 
 /// Runs one command and writes its streams: the result on stdout for 0, 1 and 8, else one
@@ -519,6 +634,12 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.format.into()),
+        Command::Sections {
+            action: SectionsAction::Extract(args),
+        } => (extract(args), args.format.into()),
+        Command::Sections {
+            action: SectionsAction::Check(args),
+        } => (sections_check(args), args.format.into()),
         Command::Snapshot(args) => (snapshot(args), args.format.into()),
         Command::Blobs {
             action: BlobsAction::Verify(args),

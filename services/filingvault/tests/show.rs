@@ -42,6 +42,10 @@ fn asked(store: &Path, at: &str) -> Result<Asked, Box<dyn std::error::Error>> {
         forms: Vec::new(),
         limit: filingvault::cli::DEFAULT_LIMIT,
         fields: None,
+        extract_version: None,
+        section_text: false,
+        accept_unmeasured_cut: false,
+        trust: filingvault::trust::Trust::committed()?,
     })
 }
 

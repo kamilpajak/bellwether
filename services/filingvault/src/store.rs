@@ -1,6 +1,6 @@
 //! The filings store: `LOCK`, `filings.sqlite3` and `blobs/` under `--store` (architecture.md
-//! section 12.2). Schema version 2 is created or another version refused; no migration exists
-//! before the deploy step. The writer is the attempt sink: `Opened` is committed before the slot
+//! section 12.2). Schema version 3 is created, a version 2 store is brought to 3 by a writer
+//! (`sections` added), and another version refused. The writer is the attempt sink: `Opened` is committed before the slot
 //! hands out its permit, and `Finalised` commits the answer's blob row, listings, a usable
 //! manifest's filing, filers and primary document, and a document's close with it. First sighting
 //! wins: `ON CONFLICT DO NOTHING` for blobs and listings; for a filing, the planner, which never
@@ -28,7 +28,7 @@ pub const LOG: &str = "filings.sqlite3";
 pub const BLOBS: &str = "blobs";
 /// One form for every payload: a plain zstd frame (architecture.md section 12.3).
 pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 const DAY: &str = "%Y-%m-%d";
 
 const SCHEMA: &str = "
@@ -123,6 +123,34 @@ CREATE TABLE documents (
     PRIMARY KEY (accession, file)
 );
 ";
+
+/// Version 3 (§12.8 step 15): the cut per (`raw_blob`, `form`, `extract_version`, section). A
+/// version 2 store is brought to 3 by a writer adding this table, its rows untouched.
+const SECTIONS: &str = "
+CREATE TABLE sections (
+    raw_blob        TEXT NOT NULL REFERENCES blobs (digest),
+    form            TEXT NOT NULL,
+    extract_version TEXT NOT NULL,
+    section         TEXT NOT NULL CHECK (section IN ('business')),
+    verdict         TEXT NOT NULL CHECK (verdict IN ('cut', 'refused')),
+    refusal         TEXT CHECK ((verdict = 'refused') = (refusal IS NOT NULL)),
+    method          TEXT CHECK (method IN ('contents_anchor', 'heading')),
+    start_byte      INTEGER CHECK (start_byte >= 0),
+    end_byte        INTEGER CHECK (end_byte > start_byte),
+    text_sha256     TEXT,
+    text_bytes      INTEGER CHECK (text_bytes >= 0),
+    words           INTEGER CHECK (words >= 0),
+    document_words  INTEGER CHECK (document_words >= 0),
+    extracted_at    TEXT NOT NULL,
+    CHECK ((verdict = 'cut') = (start_byte IS NOT NULL AND end_byte IS NOT NULL
+        AND text_sha256 IS NOT NULL AND text_bytes IS NOT NULL AND words IS NOT NULL
+        AND document_words IS NOT NULL)),
+    CHECK (verdict = 'refused' OR method IS NOT NULL),
+    PRIMARY KEY (raw_blob, form, extract_version, section)
+);
+";
+/// The version before step 15, which a writer migrates.
+const BEFORE_SECTIONS: i64 = 2;
 
 /// The RFC 3339 text every instant is stored as: microseconds and `Z`, so text order is time order.
 #[must_use]
@@ -668,7 +696,13 @@ fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), FilingsError> {
         SCHEMA_VERSION => Ok(()),
         0 => {
             db.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {SCHEMA} {SECTIONS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?;
+            Ok(())
+        }
+        BEFORE_SECTIONS => {
+            db.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {SECTIONS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?;
             Ok(())
         }
@@ -1550,6 +1584,168 @@ fn last_document_attempt(
     Ok(found)
 }
 
+/// A held primary document with no `sections` row under a version: its blob, its filing's form
+/// and whether its body was cut at the limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToCut {
+    pub raw_blob: String,
+    pub form: String,
+    pub truncated: bool,
+}
+
+/// Every primary document (the `documents` row typed as its filing's form) closed `usable`, with
+/// no `business` row under `extract_version`, by blob.
+pub fn primaries_to_cut(
+    db: &Connection,
+    extract_version: &str,
+) -> Result<Vec<ToCut>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT a.raw_blob, f.form, coalesce(a.truncated, 0)
+           FROM documents d JOIN filings f ON f.accession = d.accession AND d.type = f.form
+           JOIN attempts a ON a.seq = d.seq
+          WHERE a.verdict = 'usable' AND a.raw_blob IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM sections s
+                             WHERE s.raw_blob = a.raw_blob AND s.form = f.form
+                               AND s.extract_version = ?1 AND s.section = 'business')
+          ORDER BY a.raw_blob, f.form",
+    )?;
+    let rows = statement
+        .query_map([extract_version], |row| {
+            Ok(ToCut {
+                raw_blob: row.get(0)?,
+                form: row.get(1)?,
+                truncated: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<ToCut>, _>>()?;
+    Ok(rows)
+}
+
+/// One `sections` row; the span's columns are `None` for a refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionRow {
+    pub verdict: String,
+    pub refusal: Option<String>,
+    pub method: Option<String>,
+    pub start_byte: Option<i64>,
+    pub end_byte: Option<i64>,
+    pub text_sha256: Option<String>,
+    pub text_bytes: Option<i64>,
+    pub words: Option<i64>,
+    pub document_words: Option<i64>,
+    pub extracted_at: String,
+}
+
+/// Writes the row of (`raw_blob`, `form`, `extract_version`); a second one fails on the key.
+pub fn insert_section(
+    db: &Connection,
+    cut: &ToCut,
+    extract_version: &str,
+    row: &SectionRow,
+) -> Result<(), FilingsError> {
+    db.execute(
+        "INSERT INTO sections (raw_blob, form, extract_version, section, verdict, refusal, method,
+                               start_byte, end_byte, text_sha256, text_bytes, words,
+                               document_words, extracted_at)
+         VALUES (?1, ?2, ?3, 'business', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            cut.raw_blob,
+            cut.form,
+            extract_version,
+            row.verdict,
+            row.refusal,
+            row.method,
+            row.start_byte,
+            row.end_byte,
+            row.text_sha256,
+            row.text_bytes,
+            row.words,
+            row.document_words,
+            row.extracted_at,
+        ],
+    )?;
+    Ok(())
+}
+
+const SECTION_COLUMNS: &str = "s.verdict, s.refusal, s.method, s.start_byte, s.end_byte,
+    s.text_sha256, s.text_bytes, s.words, s.document_words, s.extracted_at";
+
+fn section_row(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<SectionRow> {
+    Ok(SectionRow {
+        verdict: row.get(from)?,
+        refusal: row.get(from + 1)?,
+        method: row.get(from + 2)?,
+        start_byte: row.get(from + 3)?,
+        end_byte: row.get(from + 4)?,
+        text_sha256: row.get(from + 5)?,
+        text_bytes: row.get(from + 6)?,
+        words: row.get(from + 7)?,
+        document_words: row.get(from + 8)?,
+        extracted_at: row.get(from + 9)?,
+    })
+}
+
+/// The `business` row of a blob read as `form` under one version, written by `until`.
+pub fn section_of(
+    db: &Connection,
+    raw_blob: &str,
+    form: &str,
+    extract_version: &str,
+    until: &str,
+) -> Result<Option<SectionRow>, FilingsError> {
+    let found = db
+        .query_row(
+            &format!(
+                "SELECT {SECTION_COLUMNS} FROM sections s
+                  WHERE s.raw_blob = ?1 AND s.form = ?2 AND s.extract_version = ?3
+                    AND s.section = 'business' AND s.extracted_at <= ?4"
+            ),
+            params![raw_blob, form, extract_version, until],
+            |row| section_row(row, 0),
+        )
+        .optional()?;
+    Ok(found)
+}
+
+/// A `business` row with its filing: the filer it is grouped by and the period it is ordered by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiledSection {
+    pub cik: String,
+    pub accession: String,
+    pub form: String,
+    pub period: Option<String>,
+    pub raw_blob: String,
+    pub row: SectionRow,
+}
+
+/// Every `business` row under one version, once per filing whose primary document is its blob.
+pub fn sections_of_version(
+    db: &Connection,
+    extract_version: &str,
+) -> Result<Vec<FiledSection>, FilingsError> {
+    let mut statement = db.prepare(&format!(
+        "SELECT f.lowest_cik, f.accession, f.form, f.period, s.raw_blob, {SECTION_COLUMNS}
+           FROM sections s JOIN attempts a ON a.raw_blob = s.raw_blob AND a.verdict = 'usable'
+           JOIN documents d ON d.seq = a.seq
+           JOIN filings f ON f.accession = d.accession AND d.type = f.form AND f.form = s.form
+          WHERE s.extract_version = ?1 AND s.section = 'business'
+          ORDER BY f.lowest_cik, f.period, f.accession"
+    ))?;
+    let rows = statement
+        .query_map([extract_version], |row| {
+            Ok(FiledSection {
+                cik: row.get(0)?,
+                accession: row.get(1)?,
+                form: row.get(2)?,
+                period: row.get(3)?,
+                raw_blob: row.get(4)?,
+                row: section_row(row, 5)?,
+            })
+        })?
+        .collect::<Result<Vec<FiledSection>, _>>()?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -1588,11 +1784,37 @@ mod tests {
             let read = open_read(temp.path()).err();
             Ok([refused, read].map(|why| why.map(|why| why.code().name())))
         };
-        let refused = [refused_at(1)?, refused_at(3)?];
+        let refused = [refused_at(1)?, refused_at(4)?];
         let mismatch = Some("input_schema_mismatch");
         assert_eq!(
             (created, refused),
-            (2, [[mismatch, mismatch], [mismatch, mismatch]])
+            (3, [[mismatch, mismatch], [mismatch, mismatch]])
+        );
+        Ok(())
+    }
+
+    /// A store written before step 15 is read by no reader until a writer adds `sections`, and
+    /// the writer keeps every row. Mutation 2026-12-01, the version 2 arm removed: red here.
+    #[test]
+    fn a_version_2_store_is_brought_to_3_by_a_writer_and_keeps_its_rows() -> TestResult {
+        let temp = TempDir::new()?;
+        let log = temp.path().join(LOG);
+        let before = connect(&log, OpenFlags::default())?;
+        before.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 2;"))?;
+        before.execute(
+            "INSERT INTO blobs (digest, bytes, stored_bytes) VALUES ('kept', 1, 1)",
+            [],
+        )?;
+        drop(before);
+        let unread = open_read(temp.path()).err().map(|why| why.code().name());
+        drop(Writer::open(temp.path(), &run())?);
+        let db = open_read(temp.path())?;
+        let kept: String = db.query_row("SELECT digest FROM blobs", [], |row| row.get(0))?;
+        let sections: i64 = db.query_row("SELECT count(*) FROM sections", [], |row| row.get(0))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        assert_eq!(
+            (unread, kept.as_str(), sections, version),
+            (Some("input_schema_mismatch"), "kept", 0, 3)
         );
         Ok(())
     }
