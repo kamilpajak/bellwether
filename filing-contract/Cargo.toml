@@ -2,7 +2,7 @@
 name = "filing-contract"
 version = "0.1.0"
 edition = "2021"
-description = "Pure functions over a filing's stored bytes: the manifest page read into header fields, filers and the typed document list."
+description = "Pure functions over a filing's stored bytes: the manifest page read into header fields, filers and the typed document list; the business section cut from the primary document."
 publish = false
 
 # `canon` alone (architecture.md section 12.1): no clock, socket, store or parsing dependency, so a

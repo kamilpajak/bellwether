@@ -1,0 +1,16 @@
+# The section cut's rules (architecture.md section 12.4). Its sha256 is the rules slot of
+# extract_version: one byte changed here is a new version. One directive per line:
+#   form <family>...   starts a rule for these form families (a form less a trailing /A)
+#   item <number>      the item the section is
+#   heading <words>    a heading naming it: lowercase words, punctuation dropped
+#   next <items>       the items that may follow it, in order
+form 10-K 10-KT
+item 1
+heading item 1 business
+heading items 1 and 2 business and properties
+heading item 1 and 2 business and properties
+next 1a 1b 1c 2
+form 20-F
+item 4
+heading item 4 information on the company
+next 4a 5
