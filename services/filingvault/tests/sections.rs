@@ -535,3 +535,331 @@ fn the_renderer_reads_a_heading_through_markup_and_entities_and_no_quoted_or_lon
         .collect();
     assert_eq!(items, vec![Some("1a".to_owned()), None, None]);
 }
+
+// ---- review s15-rev-1: one killing test per surviving mutation of the checks ----
+
+/// [`ten_k`] with `business` words of prose in the business section.
+fn ten_k_of(marker: &str, business: usize) -> String {
+    ten_k(marker).replace(&prose("i1", SECTION_WORDS), &prose("i1", business))
+}
+
+const FIRST_883107: &str = "0001999371-26-025091";
+const SECOND_883107: &str = "0001999371-26-025093";
+
+/// A store whose pool filings hold `words(accession)` words of business prose; `amended` is
+/// filed as a `10-K/A`.
+fn store_sized(store: &Path, words: impl Fn(&str) -> usize, amended: Option<&str>) -> TestResult {
+    let stub = annual_filings()
+        .iter()
+        .fold(Stub::sec(), |stub, (cik, accession)| {
+            let manifest = if Some(accession.as_str()) == amended {
+                manifest_of(accession, cik)
+            } else {
+                original(accession, cik)
+            };
+            stub.replacing(&manifest_url(cik, accession), Reply::Status(OK, manifest))
+                .replacing(
+                    &document_url(cik, accession),
+                    Reply::Status(
+                        OK,
+                        match words(accession) {
+                            0 => format!("<html><body>{}</body></html>", prose("none", 500)),
+                            business => ten_k_of(accession, business),
+                        }
+                        .into_bytes(),
+                    ),
+                )
+        });
+    run(store, &stub, RUN)??;
+    Ok(())
+}
+
+fn checked_pool(store: &Path) -> Result<(Value, u8), Box<dyn std::error::Error>> {
+    let ask = Check {
+        store: store.to_path_buf(),
+        trust: Trust::parse(
+            &json!({"schema": "filing-contract.cut-trust/1", "rows": []}).to_string(),
+        )?,
+        preregistration: "the registration".to_owned(),
+    };
+    Ok(check_pool(&ask, &Tick::at(NOW)?)?)
+}
+
+fn anchored_row(file: &Value, form: &str) -> Value {
+    file["rows"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["form"] == form && row["method"] == "contents_anchor")
+        })
+        .map(|row| row["structural"].clone())
+        .unwrap_or_default()
+}
+
+fn c7_of(
+    first: usize,
+    second: usize,
+    amended: Option<&str>,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    store_sized(
+        temp.path(),
+        |accession| match accession {
+            FIRST_883107 => first,
+            SECOND_883107 => second,
+            _ => SECTION_WORDS,
+        },
+        amended,
+    )?;
+    extracted(temp.path(), None, false)?;
+    let file = checked_pool(temp.path())?.0;
+    Ok(json!([
+        anchored_row(&file, "10-K")["c7"],
+        anchored_row(&file, "10-K/A")["c7"]
+    ]))
+}
+
+// kills c7-strict, c7-factor-3, c7-never-flag: twice the words is inside, 2.5 times is flagged
+#[test]
+fn review_c7_holds_twice_the_words_and_flags_two_and_a_half_times() -> TestResult {
+    assert_eq!(
+        [c7_of(300, 603, None)?, c7_of(300, 755, None)?],
+        [
+            json!([{"pairs": 1, "flagged": 0}, null]),
+            json!([{"pairs": 1, "flagged": 1}, null])
+        ]
+    );
+    Ok(())
+}
+
+// kills c7-amendments-counted: an amendment is never half of a pair
+#[test]
+fn review_c7_pairs_no_amendment() -> TestResult {
+    assert_eq!(
+        c7_of(300, 755, Some(SECOND_883107))?,
+        json!([{"pairs": 0, "flagged": 0}, {"pairs": 0, "flagged": 0}])
+    );
+    Ok(())
+}
+
+// kills quantile-rank-floor and share-words-only: nearest rank over four distinct cuts, and the
+// share is words per mille of the document's words, read apart from the stored row
+#[test]
+fn review_c6_is_the_nearest_rank_of_words_and_of_their_share() -> TestResult {
+    let temp = TempDir::new()?;
+    store_sized(
+        temp.path(),
+        |accession| match accession {
+            "0001260221-26-000077" => 200,
+            "0001193125-26-455474" => 300,
+            FIRST_883107 => 400,
+            "0000004127-26-000055" => 0,
+            _ => 500,
+        },
+        None,
+    )?;
+    extracted(temp.path(), None, false)?;
+    let shares = count(
+        temp.path(),
+        "SELECT words * 1000 / document_words FROM sections s JOIN attempts a ON a.raw_blob = s.raw_blob JOIN documents d ON d.seq = a.seq JOIN filings f ON f.accession = d.accession WHERE f.lowest_cik IN ('1260221', '1734713', '883107') ORDER BY words",
+    )?;
+    let share: Vec<Value> = [0, 0, 1, 3, 3]
+        .iter()
+        .map(|at: &usize| {
+            shares
+                .get(*at)
+                .and_then(|text| text.parse::<u64>().ok())
+                .map_or(Value::Null, |value| json!(value))
+        })
+        .collect();
+    let c6 = anchored_row(&checked_pool(temp.path())?.0, "10-K")["c6"].clone();
+    assert_eq!(
+        (c6["words"].clone(), c6["share_permille"].clone()),
+        (json!([203, 203, 303, 503, 503]), json!(share))
+    );
+    Ok(())
+}
+
+// kills dedupe-off: two filings holding the same bytes are one sections row, counted once
+#[test]
+fn review_one_blob_under_two_filings_is_counted_once() -> TestResult {
+    let temp = TempDir::new()?;
+    store_with(temp.path(), |accession| match accession {
+        "0001193125-26-455474" | "0001260221-26-000077" => ten_k("same").into_bytes(),
+        "0000004127-26-000055" => {
+            format!("<html><body>{}</body></html>", prose("none", 500)).into_bytes()
+        }
+        _ => ten_k(accession).into_bytes(),
+    })?;
+    extracted(temp.path(), None, false)?;
+    let file = checked_pool(temp.path())?.0;
+    assert_eq!(anchored_row(&file, "10-K")["documents"], json!(3));
+    Ok(())
+}
+
+// kills empty-exit-zero: a pool with no row of the version answers no
+#[test]
+fn review_a_pool_with_no_row_of_the_version_exits_1() -> TestResult {
+    let temp = TempDir::new()?;
+    mixed(temp.path())?;
+    assert_eq!(checked_pool(temp.path())?.1, 1);
+    Ok(())
+}
+
+fn ten_items(items: &[(&str, &str, usize)]) -> String {
+    items
+        .iter()
+        .map(|(number, title, words)| headed(number, title, *words))
+        .collect()
+}
+
+// kills c1-any-item and inside-from-first: a span opening on item 1A fails C1 alone
+#[test]
+fn review_a_span_opening_on_another_item_fails_c1_and_only_c1() -> TestResult {
+    let rule = rule()?;
+    let document = plain(
+        "",
+        &ten_items(&[
+            ("1.", "Business", 300),
+            ("1A.", "Risk Factors", 150),
+            ("2.", "Properties", 150),
+        ]),
+    );
+    let start = document.find("Item 1A.").unwrap_or_default();
+    let end = document.find("Item 2.").unwrap_or_default();
+    let found = check(document.as_bytes(), start, end, &rule, &both(start, end));
+    assert_eq!(
+        (found.c1, found.c2, found.c3, found.c4),
+        (false, true, true, true)
+    );
+    Ok(())
+}
+
+// kills other-includes-own: a running header of the section's own item is no other item
+#[test]
+fn review_a_continued_header_of_the_same_item_breaks_no_check() -> TestResult {
+    let rule = rule()?;
+    let document = plain(
+        "",
+        &ten_items(&[
+            ("1.", "Business", 100),
+            ("1.", "Business (continued)", 200),
+            ("1A.", "Risk Factors", 150),
+        ]),
+    );
+    let start = document.find("Item 1. Business").unwrap_or_default();
+    let end = document.find("Item 1A.").unwrap_or_default();
+    let found = check(document.as_bytes(), start, end, &rule, &both(start, end));
+    assert_eq!(
+        (found.c1, found.c2, found.c3, found.c4),
+        (true, true, true, true)
+    );
+    Ok(())
+}
+
+// kills c2-le and c2-words-20: another item after exactly 200 words passes C2, after 199 fails
+#[test]
+fn review_c2_reads_the_first_200_words_exactly() -> TestResult {
+    let rule = rule()?;
+    let c2 = |before: usize| -> Result<bool, Box<dyn std::error::Error>> {
+        let document = plain(
+            "",
+            &ten_items(&[
+                ("1.", "Business", before),
+                ("7.", "Management", 100),
+                ("1A.", "Risk Factors", 150),
+            ]),
+        );
+        let start = document.find("Item 1. Business").unwrap_or_default();
+        let end = document.find("Item 1A.").unwrap_or_default();
+        Ok(check(document.as_bytes(), start, end, &rule, &both(start, end)).c2)
+    };
+    assert_eq!((c2(200)?, c2(199)?), (true, false));
+    Ok(())
+}
+
+// kills c5-start-only, c5-lt, c5-one-missing-fails
+#[test]
+fn review_c5_compares_both_ends_within_200_bytes_and_skips_a_missing_method() -> TestResult {
+    let rule = rule()?;
+    let document = plain(
+        "",
+        &ten_items(&[("1.", "Business", 300), ("1A.", "Risk Factors", 150)]),
+    );
+    let start = document.find("Item 1. Business").unwrap_or_default();
+    let end = document.find("Item 1A.").unwrap_or_default();
+    let with_anchor = |anchor_start: usize, anchor_end: usize, heading: bool| {
+        let methods = Methods {
+            contents_anchor: Some(Span {
+                method: Method::ContentsAnchor,
+                start: anchor_start,
+                end: anchor_end,
+            }),
+            heading: heading.then_some(Span {
+                method: Method::Heading,
+                start,
+                end,
+            }),
+        };
+        check(document.as_bytes(), start, end, &rule, &methods).c5
+    };
+    assert_eq!(
+        [
+            with_anchor(start + 200, end - 200, true),
+            with_anchor(start, end + 201, true),
+            with_anchor(start, end, false),
+        ],
+        [Some(true), Some(false), None]
+    );
+    Ok(())
+}
+
+// kills cluster-gt and cluster-3: 8 distinct items are a contents cluster, 7 are not
+#[test]
+fn review_a_run_of_8_distinct_items_is_a_cluster_and_of_7_is_not() -> TestResult {
+    let rule = rule()?;
+    let all = ["1.", "1A.", "1B.", "1C.", "2.", "3.", "4.", "5."];
+    let c1 = |count: usize| {
+        let lines: String = all[..count]
+            .iter()
+            .map(|number| format!("<p>Item {number} Title</p>\n"))
+            .collect();
+        let document = plain(
+            &lines,
+            &ten_items(&[("1.", "Business", 300), ("1A.", "Risk Factors", 150)]),
+        );
+        let start = document.find("Item 1. Title").unwrap_or_default();
+        let end = document.find("Item 1A. Risk").unwrap_or_default();
+        check(document.as_bytes(), start, end, &rule, &both(start, end)).c1
+    };
+    assert_eq!((c1(8), c1(7)), (false, true));
+    Ok(())
+}
+
+// kills ren-digits-3, ren-ends-off, ren-items-plural-off, ren-heading-words-14
+#[test]
+fn review_the_renderer_names_items_as_registered() {
+    let heading =
+        "Item 1A. Risk Factors Relating to Our Business Operations and the Markets We Serve Today";
+    assert_eq!(
+        [
+            "Item 101 of Regulation S-K",
+            "Item 1Business",
+            "Items 1 and 2. Business and Properties",
+            heading,
+        ]
+        .map(filingvault::render::heading_item),
+        [None, None, Some("1".to_owned()), Some("1a".to_owned())]
+    );
+}
+
+// kills ren-byte-of-text-offset: a Windows-1252 byte before a line does not move its start
+#[test]
+fn review_a_line_after_an_undecodable_byte_starts_at_its_raw_byte() {
+    let bytes = b"<p>It\x92s</p><p>Item 1. Business</p>";
+    let starts: Vec<usize> = filingvault::render::lines(bytes)
+        .iter()
+        .map(|line| line.start)
+        .collect();
+    assert_eq!(starts, vec![3, 14]);
+}
