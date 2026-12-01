@@ -1744,9 +1744,9 @@ fn pack_refuses_a_version_it_cannot_read_and_a_dictionary_table_below_16() -> Te
     Ok(())
 }
 
-/// Each refusal exits by its code with stdout empty: no `--out` outside a dry run, an input that
-/// is absent, a listing line that is not three words, and an `--out` or its manifest that
-/// exists, which is left as it was.
+/// Each refusal exits by its code with stdout empty: no `--out` outside a dry run (`usage_exit`'s
+/// object since owner decision 2026-11-30; before, text), an input that is absent, a listing line
+/// that is not three words, and an `--out` or its manifest that exists, which is left as it was.
 #[test]
 fn each_pack_refusal_exits_by_its_code_with_stdout_empty() -> TestResult {
     const KEPT: &str = "a manifest that was there";
@@ -1799,7 +1799,7 @@ fn each_pack_refusal_exits_by_its_code_with_stdout_empty() -> TestResult {
         ),
         (
             vec![
-                (Some(2), true, None),
+                coded(2, "invalid_argument"),
                 coded(4, "input_absent"),
                 coded(4, "input_absent"),
                 coded(2, "invalid_argument"),
