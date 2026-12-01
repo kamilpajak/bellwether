@@ -38,6 +38,7 @@ const EXIT_NO: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_NOT_FOUND: u8 = 4;
 const EXIT_INCOMPLETE: u8 = 8;
+const INVALID_ARGUMENT: &str = "invalid_argument";
 
 #[derive(Parser)]
 #[command(
@@ -442,7 +443,13 @@ impl Story {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(refused) if refused.use_stderr() && asks_for_json(&argv()) => {
+            usage_exit(clap_message(&refused))
+        }
+        Err(refused) => refused.exit(),
+    };
     let as_object = cli.command.writes_its_failure_as_an_object();
     match run(cli) {
         Ok(Verdict::Ok) => ExitCode::SUCCESS,
@@ -1178,7 +1185,7 @@ fn emit_snapshot_error(
         "code": refused.code(),
         "message": refused.to_string(),
         "retryable": refused.retryable(),
-        "details": {"store": ask.store.display().to_string(), "out": ask.out.display().to_string()},
+        "details": refused.details(ask),
         "suggestions": if refused.retryable() {
             vec![std::env::args().collect::<Vec<String>>()]
         } else {
@@ -1567,13 +1574,66 @@ fn usage(message: String) -> anyhow::Error {
     usage_exit(message)
 }
 
+/// Under `--format json` the section 5.1 object, code `invalid_argument`, stdout empty (owner
+/// decision 2026-11-30); otherwise the `usage error:` line.
 fn usage_exit(message: String) -> ! {
     #[allow(
         clippy::let_underscore_must_use,
         reason = "reporting a usage error must not fail on a closed stderr; EXIT_USAGE is the verdict"
     )]
-    let _ = writeln!(std::io::stderr(), "usage error: {message}");
+    let _ = if asks_for_json(&argv()) {
+        writeln!(std::io::stderr(), "{}", usage_object(&message))
+    } else {
+        writeln!(std::io::stderr(), "usage error: {message}")
+    };
     std::process::exit(i32::from(EXIT_USAGE));
+}
+
+fn usage_object(message: &str) -> serde_json::Value {
+    let registered = error_code::registered(INVALID_ARGUMENT);
+    serde_json::json!({
+        "schema": "newsvault.error/1",
+        "code": registered.code,
+        "message": message,
+        "retryable": registered.retryable,
+        "details": {},
+        "suggestions": Vec::<Vec<String>>::new(),
+    })
+}
+
+fn argv() -> Vec<String> {
+    std::env::args().collect()
+}
+
+/// Whether the last `--format` names `json`, read from the raw arguments because a refusal of the
+/// parser leaves no parsed format; tokens after `--` are values, never options.
+fn asks_for_json(args: &[String]) -> bool {
+    let options = args.iter().take_while(|arg| *arg != "--");
+    let mut chosen = None;
+    let mut after_format = false;
+    for arg in options {
+        if after_format {
+            chosen = Some(arg.as_str());
+            after_format = false;
+        } else if arg == "--format" {
+            after_format = true;
+        } else if let Some(value) = arg.strip_prefix("--format=") {
+            chosen = Some(value);
+        }
+    }
+    chosen == Some("json")
+}
+
+/// clap's refusal up to its first blank line, without its `error: ` prefix: the reason and any
+/// `[possible values: ...]`, not the usage line or the `--help` hint.
+fn clap_message(refused: &clap::Error) -> String {
+    let rendered = refused.render().to_string();
+    let reason = rendered.split("\n\n").next().unwrap_or_default();
+    reason
+        .strip_prefix("error: ")
+        .unwrap_or(reason)
+        .trim_end()
+        .to_owned()
 }
 
 fn emit(day: &Day, before_cutoff: usize, format: Format) -> anyhow::Result<()> {
@@ -1947,7 +2007,7 @@ fn print_schema(format: Format) {
                     "0": "the copy is at out",
                     "2": "invalid_argument (out exists), input_unparseable (the copy fails quick_check), io_failed",
                     "4": "input_absent: no commit log, or out's directory does not exist",
-                    "7": "lease_held: a writer holds the store"
+                    "7": "lease_held: a writer holds the store's lease (details.lock), or another connection kept the commit log locked past 30 s, the dry run too (details {})"
                 },
                 "mutates": true
             },
@@ -2073,5 +2133,28 @@ fn print_schema(format: Format) {
     match format {
         Format::Human => println!("{doc:#}"),
         Format::Json => println!("{doc}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_for_json;
+
+    fn args(raw: &[&str]) -> Vec<String> {
+        raw.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_last_format_before_a_double_dash_decides_json() {
+        let asked = [
+            &["newsvault", "day", "--format", "json"][..],
+            &["newsvault", "day", "--format=json"],
+            &["newsvault", "day", "--format", "json", "--format", "human"],
+            &["newsvault", "day", "--", "--format", "json"],
+            &["newsvault", "ledger", "--format", "prometheus"],
+            &["newsvault", "day", "--format"],
+        ]
+        .map(|raw| asks_for_json(&args(raw)));
+        assert_eq!(asked, [true, true, false, false, false, false]);
     }
 }
