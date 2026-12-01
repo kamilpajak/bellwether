@@ -712,7 +712,7 @@ fn a_holiday_list_not_covering_a_forward_day_aborts_the_check() -> TestResult {
     std::fs::write(
         &path,
         format!(
-            r#"{{"schema": "{}", "first_year": 2025, "last_year": 2025, "days": []}}"#,
+            r#"{{"schema": "{}", "first_year": 2025, "last_year": 2025, "days": [], "closures": []}}"#,
             filingvault::holidays::HOLIDAYS_SCHEMA
         ),
     )?;
@@ -745,7 +745,7 @@ fn a_holiday_list_not_covering_an_owed_weekend_day_aborts_the_check() -> TestRes
     std::fs::write(
         &path,
         format!(
-            r#"{{"schema": "{}", "first_year": 2027, "last_year": 2027, "days": ["2027-12-24", "2027-12-31"]}}"#,
+            r#"{{"schema": "{}", "first_year": 2027, "last_year": 2027, "days": ["2027-12-24", "2027-12-31"], "closures": []}}"#,
             filingvault::holidays::HOLIDAYS_SCHEMA
         ),
     )?;
@@ -1675,5 +1675,196 @@ fn complete_through_is_the_newest_listed_day_and_unlisted_days_after_it_are_not_
             serde_json::json!(10)
         )
     );
+    Ok(())
+}
+
+/// The weekdays SEC writes from 2026-12-14 to 2027-01-15 but the statute days and 2026-12-31, as
+/// each nightly run from 2026-12-28 to 2027-01-12 finds them; then the check at 2027-01-12 under
+/// `holidays`.
+fn a_quarter_ending_on_a_closure(
+    holidays: filingvault::holidays::Holidays,
+) -> Result<Checked, Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    let written: Vec<String> = day("2026-12-14")
+        .iter_days()
+        .take_while(|on| *on <= day("2027-01-15"))
+        .filter(|on| {
+            !matches!(
+                chrono::Datelike::weekday(on),
+                chrono::Weekday::Sat | chrono::Weekday::Sun
+            )
+        })
+        .map(|on| on.format("%Y-%m-%d").to_string())
+        .filter(|text| !["2026-12-25", "2026-12-31", "2027-01-01"].contains(&text.as_str()))
+        .collect();
+    for night in day("2026-12-28")
+        .iter_days()
+        .take_while(|on| *on <= day("2027-01-12"))
+    {
+        let at = format!("{}T06:10:00Z", night.format("%Y-%m-%d"));
+        run(temp.path(), &sec_on(&at, &written), &at)??;
+    }
+    let asked = Asked {
+        at: "2027-01-12T12:00:00Z".parse()?,
+        store: temp.path().to_path_buf(),
+        rules: rules(10),
+        holidays,
+        limit: filingvault::cli::DEFAULT_LIMIT,
+    };
+    Ok(check(&asked, "2029-01-01T00:00:00Z".parse()?)?)
+}
+
+/// Section 12.2's closure gate: a closure on a quarter's last weekday answers 0 and counts in
+/// `forward_closed`; the committed list, which does not hold it, answers no with it unlisted.
+/// Mutation 2026-12-01, the closure branch of `ledger::check` removed: red here, exit 1.
+#[test]
+fn a_closure_on_a_quarters_last_weekday_is_closed_and_not_unlisted() -> TestResult {
+    let temp = TempDir::new()?;
+    let committed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/rules/holidays.json"))?;
+    let mut list: serde_json::Value = serde_json::from_str(&committed)?;
+    if let Some(closures) = list["closures"].as_array_mut() {
+        closures.push(serde_json::json!({"day": "2026-12-31", "source": "a made-up order"}));
+    }
+    let path = temp.path().join("holidays.json");
+    std::fs::write(&path, list.to_string())?;
+    let closed = a_quarter_ending_on_a_closure(filingvault::holidays::read(&path)?)?;
+    let unlisted = a_quarter_ending_on_a_closure(holidays()?)?;
+    let read = |checked: &Checked| {
+        (
+            checked.exit,
+            checked.report["forward_closed"].clone(),
+            checked.report["forward_unlisted"].clone(),
+            checked.report["forward_days_not_complete"].clone(),
+        )
+    };
+    assert_eq!(
+        (read(&closed), read(&unlisted)),
+        (
+            (
+                0,
+                serde_json::json!(1),
+                serde_json::json!(0),
+                serde_json::json!(0)
+            ),
+            (
+                1,
+                serde_json::json!(0),
+                serde_json::json!(1),
+                serde_json::json!(1)
+            )
+        )
+    );
+    Ok(())
+}
+
+/// `forward_days_not_complete` counts each owed day once, whatever makes it so: 11-12 is both
+/// rewritten and open here, so the four counts it is in sum above it. `backfill_days_not_complete`
+/// counts the days before the first run that are not complete. Mutations 2026-12-01, each red
+/// here: the gauge as the sum of the four counts; the open clause dropped from it; the backfill
+/// count taken over every listed day.
+#[test]
+fn the_forward_gauge_counts_each_day_not_complete_once() -> TestResult {
+    let temp = TempDir::new()?;
+    let failing_document = |stub: Stub| stub.replacing(&fastly_document(), Reply::Transport);
+    run(temp.path(), &failing_document(listing_of(&FIRST)), RUN)??;
+    let named: Vec<&str> = FIRST.iter().copied().chain(["2026-11-12"]).collect();
+    let dated = listing_of(&named).replacing(
+        &index_url("2026-11-12"),
+        Reply::Dated(OK, index_of("2026-11-12"), "Fri, 13 Nov 2026 03:00:00 GMT"),
+    );
+    run(temp.path(), &failing_document(dated), NEXT_RUN)??;
+    let later = [&LATER[..], &["2026-11-17", "2026-11-18"]].concat();
+    let written: Vec<(&str, String)> = later
+        .iter()
+        .map(|text| match *text {
+            "2026-11-12" => (*text, "11/18/2026 09:00:00 PM".to_owned()),
+            _ => (
+                *text,
+                format!("{}/{}/2026 10:00:00 PM", &text[5..7], &text[8..]),
+            ),
+        })
+        .collect();
+    let failing = listing_of(&later)
+        .replacing(
+            &listing_url(LISTED[0]),
+            Reply::Status(OK, listing_written(&written)),
+        )
+        .replacing(&index_url("2026-11-12"), Reply::Transport);
+    drop(run(
+        temp.path(),
+        &failing_document(failing),
+        "2026-11-19T06:10:00Z",
+    )?);
+    let read = checked(temp.path(), "2026-11-19T12:00:00Z")?;
+    let count = |name: &str| read.report[name].as_u64().unwrap_or(u64::MAX);
+    let days = read.report["per_day"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let owed_not_complete = days
+        .iter()
+        .filter(|day| day["forward"] == true && day["complete"] == false)
+        .count();
+    let backfill_not_complete = days
+        .iter()
+        .filter(|day| day["index_day"].as_str() < Some("2026-11-12") && day["complete"] == false)
+        .count();
+    assert_eq!(
+        (
+            per_day(&read, "2026-11-12")["rewritten"].clone(),
+            per_day(&read, "2026-11-12")["open_filings"].as_u64() > Some(0),
+            count("forward_unasked")
+                + count("forward_unlisted")
+                + count("forward_rewritten")
+                + count("forward_open")
+                > count("forward_days_not_complete"),
+            count("forward_days_not_complete"),
+            count("backfill_days_not_complete"),
+            backfill_not_complete > 0,
+        ),
+        (
+            serde_json::json!(true),
+            true,
+            true,
+            u64::try_from(owed_not_complete)? + count("forward_unlisted"),
+            u64::try_from(backfill_not_complete)?,
+            true,
+        )
+    );
+    Ok(())
+}
+
+/// `--format prometheus` writes the instant and each gauge of `ledger::GAUGES` under the report
+/// field of its name, and a report missing one is an error, never a 0 (section 8 row R6).
+/// Mutation 2026-12-01, a missing field written as 0: red here.
+#[test]
+fn the_prometheus_rendering_is_the_reports_gauges_and_refuses_a_missing_one() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&FIRST), RUN)??;
+    let read = checked(temp.path(), "2026-11-12T12:00:00Z")?;
+    let mut text = Vec::new();
+    filingvault::ledger::prometheus(&read.report, &mut text)?;
+    let mut lacking = read.report.clone();
+    if let Some(fields) = lacking.as_object_mut() {
+        fields.remove("blob_stored_bytes");
+    }
+    let refused = filingvault::ledger::prometheus(&lacking, &mut Vec::new()).is_err();
+    let gauges: Vec<String> = String::from_utf8(text)?
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let expected: Vec<String> = std::iter::once(format!(
+        "filingvault_ledger_at_timestamp_seconds{{schema=\"filingvault.prom/1\"}} {}",
+        "2026-11-12T12:00:00Z".parse::<DateTime<Utc>>()?.timestamp()
+    ))
+    .chain(
+        filingvault::ledger::GAUGES
+            .iter()
+            .map(|name| format!("filingvault_{name} {}", read.report[*name])),
+    )
+    .collect();
+    assert_eq!((gauges, refused), (expected, true));
     Ok(())
 }

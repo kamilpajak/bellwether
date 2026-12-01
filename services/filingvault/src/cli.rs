@@ -84,8 +84,11 @@ pub struct CollectArgs {
     #[arg(long)]
     pub lag_policy: PathBuf,
     /// No request is reserved after this RFC 3339 instant; without it, no deadline.
-    #[arg(long, value_parser = instant)]
+    #[arg(long, value_parser = instant, conflicts_with = "deadline_after")]
     pub deadline: Option<DateTime<Utc>>,
+    /// No request is reserved after this many seconds from the command's start: the unit's form.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub deadline_after: Option<u32>,
     /// Plan from the store and ask nothing; creates nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -113,8 +116,8 @@ pub struct CheckArgs {
     /// The open filings listed, oldest first; the count covers them all.
     #[arg(long, default_value_t = DEFAULT_LIMIT)]
     pub limit: usize,
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    pub format: Format,
+    #[arg(long, value_enum, default_value_t = CheckFormat::Human)]
+    pub format: CheckFormat,
 }
 
 #[derive(Args, Debug)]
@@ -156,21 +159,58 @@ pub enum Format {
     Json,
 }
 
-/// `filings show` alone streams: one line per record, then a summary.
+/// `ledger check` alone has a node-exporter rendering: the gauges of `ledger::GAUGES`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShowFormat {
+pub enum CheckFormat {
+    Human,
+    Json,
+    Prometheus,
+}
+
+/// How a result is written: each command's `--format` maps into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rendering {
     Human,
     Json,
     Ndjson,
+    Prometheus,
 }
 
-impl From<Format> for ShowFormat {
+impl From<Format> for Rendering {
     fn from(format: Format) -> Self {
         match format {
             Format::Human => Self::Human,
             Format::Json => Self::Json,
         }
     }
+}
+
+impl From<ShowFormat> for Rendering {
+    fn from(format: ShowFormat) -> Self {
+        match format {
+            ShowFormat::Human => Self::Human,
+            ShowFormat::Json => Self::Json,
+            ShowFormat::Ndjson => Self::Ndjson,
+        }
+    }
+}
+
+impl From<CheckFormat> for Rendering {
+    fn from(format: CheckFormat) -> Self {
+        match format {
+            CheckFormat::Human => Self::Human,
+            CheckFormat::Json => Self::Json,
+            CheckFormat::Prometheus => Self::Prometheus,
+        }
+    }
+}
+
+/// `filings show` alone streams: one line per record, then a summary.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowFormat {
+    Human,
+    Json,
+    Ndjson,
 }
 
 fn instant(text: &str) -> Result<DateTime<Utc>, String> {
@@ -306,11 +346,12 @@ fn collect(args: &CollectArgs) -> Result<(Value, u8), FilingsError> {
     let rules = rules::read(&args.rules)?;
     let lag = lag::read(&args.lag_policy)?;
     let pace_root = args.pace.resolve(&args.store)?;
+    let after = |seconds: u32| SystemClock.now() + chrono::TimeDelta::seconds(seconds.into());
     let ask = collect::Ask {
         store: args.store.clone(),
         rules,
         lag,
-        deadline: args.deadline,
+        deadline: args.deadline.or_else(|| args.deadline_after.map(after)),
         dry_run: args.dry_run,
     };
     let wire = collect::wire_for(&contact, &pace_root);
@@ -355,10 +396,10 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
     let (answered, format) = match &cli.command {
         Command::Filings {
             action: FilingsAction::Collect(args),
-        } => (collect(args), args.format.into()),
+        } => (collect(args), Rendering::from(args.format)),
         Command::Filings {
             action: FilingsAction::Show(args),
-        } => (show(args), args.format),
+        } => (show(args), args.format.into()),
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.format.into()),
@@ -366,16 +407,19 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
     };
     let written = match &answered {
         Ok((value, _)) => match format {
-            ShowFormat::Json => writeln!(out, "{value}"),
-            ShowFormat::Ndjson => render_ndjson(value, out),
-            ShowFormat::Human if value["schema"] == FILINGS_SCHEMA => render_records(value, out),
-            ShowFormat::Human => render_human(value, out),
+            Rendering::Json => writeln!(out, "{value}"),
+            Rendering::Ndjson => render_ndjson(value, out),
+            Rendering::Prometheus => ledger::prometheus(value, out),
+            Rendering::Human if value["schema"] == FILINGS_SCHEMA => render_records(value, out),
+            Rendering::Human => render_human(value, out),
         },
         Err(why) => {
             let object = why.object(argv);
             match format {
-                ShowFormat::Json | ShowFormat::Ndjson => writeln!(err, "{object}"),
-                ShowFormat::Human => writeln!(
+                Rendering::Json | Rendering::Ndjson | Rendering::Prometheus => {
+                    writeln!(err, "{object}")
+                }
+                Rendering::Human => writeln!(
                     err,
                     "error: {} (retryable {}): {}",
                     why.code().name(),
@@ -399,7 +443,7 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
 /// is `invalid_argument`, an object on stderr when argv asks for `--format json`, else clap's text.
 pub fn refused(why: &clap::Error, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     use clap::error::ErrorKind;
-    let machine = |format: &str| format == "json" || format == "ndjson";
+    let machine = |format: &str| matches!(format, "json" | "ndjson" | "prometheus");
     let json = argv
         .windows(2)
         .any(|pair| pair[0] == "--format" && machine(&pair[1]))
