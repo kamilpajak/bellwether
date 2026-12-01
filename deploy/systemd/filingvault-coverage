@@ -1,0 +1,38 @@
+#!/bin/sh
+# ExecStopPost of filingvault-collect.service: `filingvault ledger check --format prometheus` at the
+# UTC now as node-exporter textfile metrics in filingvault.prom (filingvault.prom/1, architecture.md
+# section 12.2's alerts). Written to a dot-file beside the target and renamed for the ledger's
+# answers 0 and 1 only: any other exit keeps the last file, whose instant FilingvaultCoverageStale
+# reads, and is never written as a 0 (section 8 row R6). Exits: 2 setup, 7 past its bound, else the
+# ledger's own.
+set -u
+: "${NEWSVAULT_IMAGE:?set in newsvault.env}" "${NEWSVAULT_TEXTFILE_DIR:?set in newsvault.env}"
+case $NEWSVAULT_TEXTFILE_DIR in
+    /*) ;;
+    *) echo "NEWSVAULT_TEXTFILE_DIR is not an absolute path: '$NEWSVAULT_TEXTFILE_DIR'" >&2; exit 2 ;;
+esac
+# Inside the unit's TimeoutStopSec of 300 s; services/newsvault/tests/deploy.rs holds the two.
+bound=240
+kill_after=20
+shared=/usr/share/bellwether/filingvault
+at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+tmp="$NEWSVAULT_TEXTFILE_DIR/.filingvault.prom.$$"
+timeout --kill-after "$kill_after" "$bound" \
+    /usr/bin/docker run --rm --name filingvault-coverage --pull never \
+    --user "$(id -u):$(id -g)" --read-only --network none \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,src=$HOME/.bellwether/filingvault,dst=/filingvault,readonly" \
+    --entrypoint /usr/bin/tini "$NEWSVAULT_IMAGE" -- /usr/local/bin/filingvault \
+    ledger check --at "$at" --store /filingvault --rules "$shared/filingvault.rules.json" \
+    --holidays "$shared/holidays.json" --limit 0 --format prometheus >"$tmp"
+status=$?
+case $status in
+    0 | 1) exec mv -f "$tmp" "$NEWSVAULT_TEXTFILE_DIR/filingvault.prom" ;;
+    124 | 137)
+        rm -f "$tmp"
+        /usr/bin/docker rm --force filingvault-coverage >/dev/null 2>&1
+        echo "ledger check passed its $bound s bound; the last filingvault.prom is kept" >&2
+        exit 7
+        ;;
+    *) rm -f "$tmp"; exit "$status" ;;
+esac

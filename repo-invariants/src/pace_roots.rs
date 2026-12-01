@@ -16,10 +16,20 @@ const WIRE_HANDED: &str = "wire_for(";
 const ROOT_RESOLVED: &str = "PaceRoot::resolve(";
 /// The option's own field: what a resolve call in a service must start with.
 const FROM_THE_OPTION: &str = "self.pace_root";
-/// The `newsvault` commands that build a `Wire`, one per file [`wire_sites`] finds. A new site
-/// adds its command here, and its unit then needs the mount.
-pub const SENDING_COMMANDS: [&[&str]; 3] =
-    [&["collect"], &["robots", "refresh"], &["roster", "fetch"]];
+/// The commands that build a `Wire`, by binary, one per file [`wire_sites`] finds. A new site adds
+/// its command here, and its unit then needs the mount.
+pub const SENDING_COMMANDS: [(&str, &[&str]); 4] = [
+    ("newsvault", &["collect"]),
+    ("newsvault", &["robots", "refresh"]),
+    ("newsvault", &["roster", "fetch"]),
+    ("filingvault", &["filings", "collect"]),
+];
+/// The image's entrypoint runs `newsvault`; a unit runs another binary either as
+/// `--entrypoint /usr/bin/tini` with `--` and the binary's path after the image, or as an
+/// `--entrypoint` in this directory.
+const DEFAULT_BINARY: &str = "newsvault";
+const ENTRYPOINT: &str = "--entrypoint";
+const BINARY_DIR: &str = "/usr/local/bin/";
 const UNIT_DIR: &str = "deploy/systemd";
 /// The word naming the image in a unit's `ExecStart`; the words after it are the command.
 const IMAGE: &str = "${NEWSVAULT_IMAGE}";
@@ -139,9 +149,27 @@ pub fn senders(text: &str) -> Vec<(String, Vec<String>)> {
             continue;
         };
         let (container, command) = words.split_at(image);
-        let Some(sending) = SENDING_COMMANDS
+        let after = command.get(1..).unwrap_or_default();
+        let entrypoint = container
+            .windows(2)
+            .find(|pair| pair[0] == ENTRYPOINT)
+            .map(|pair| pair[1].as_str())
+            .or_else(|| {
+                container
+                    .iter()
+                    .find_map(|word| word.strip_prefix(ENTRYPOINT)?.strip_prefix('='))
+            });
+        let named = entrypoint.and_then(|path| path.strip_prefix(BINARY_DIR));
+        let (binary, words_of) = match (named, after) {
+            (Some(binary), _) => (binary, after),
+            (None, [separator, path, rest @ ..]) if separator == "--" => {
+                (path.strip_prefix(BINARY_DIR).unwrap_or(path), rest)
+            }
+            _ => (DEFAULT_BINARY, after),
+        };
+        let Some((_, sending)) = SENDING_COMMANDS
             .iter()
-            .find(|sending| command[1..].starts_with_words(sending))
+            .find(|(named, sending)| *named == binary && words_of.starts_with_words(sending))
         else {
             continue;
         };
@@ -311,6 +339,7 @@ mod tests {
         assert_eq!(
             sending_units(&root).unwrap(),
             vec![
+                unit("filingvault-collect.service", "filings collect"),
                 unit("newsvault-collect.service", "collect"),
                 unit("newsvault-robots-refresh.service", "robots refresh"),
                 unit("newsvault-roster.service", "roster fetch"),
@@ -319,7 +348,8 @@ mod tests {
     }
 
     /// The control: a start with neither is named for both, and a command that sends nothing and
-    /// a commented start are not read.
+    /// a commented start are not read; `filings collect` behind the entrypoint is read as
+    /// filingvault's, and the same words for `newsvault` or another binary send nothing.
     #[test]
     fn a_sending_start_without_the_mount_or_the_option_is_named_for_each() {
         let unit = concat!(
@@ -327,11 +357,50 @@ mod tests {
             "ExecStart=docker run --mount type=bind,src=%h/.bellwether/vault,dst=/vault \\\n",
             "    ${NEWSVAULT_IMAGE} roster fetch --format json\n",
             "ExecStart=docker run ${NEWSVAULT_IMAGE} roster show --at now\n",
+            "ExecStart=docker run --entrypoint /usr/bin/tini ${NEWSVAULT_IMAGE} \\\n",
+            "    -- /usr/local/bin/filingvault filings collect --pace-root /shared\n",
+            "ExecStart=docker run ${NEWSVAULT_IMAGE} filings collect\n",
+            "ExecStart=docker run ${NEWSVAULT_IMAGE} -- /usr/local/bin/modelgate filings collect\n",
+        );
+        assert_eq!(
+            senders(unit),
+            vec![
+                (
+                    "roster fetch".to_owned(),
+                    vec![MOUNT.join(" "), OPTION.join(" ")]
+                ),
+                ("filings collect".to_owned(), vec![MOUNT.join(" ")]),
+            ]
+        );
+    }
+
+    /// The binary named by `--entrypoint` itself, with no tini and no `--`, is still a sender.
+    #[test]
+    fn a_sender_named_by_its_entrypoint_is_read() {
+        let unit = concat!(
+            "ExecStart=docker run --entrypoint /usr/local/bin/filingvault ${NEWSVAULT_IMAGE} \\\n",
+            "    filings collect --store /filingvault\n",
         );
         assert_eq!(
             senders(unit),
             vec![(
-                "roster fetch".to_owned(),
+                "filings collect".to_owned(),
+                vec![MOUNT.join(" "), OPTION.join(" ")]
+            )]
+        );
+    }
+
+    /// `--entrypoint=<path>` names the sender as the two-word form does.
+    #[test]
+    fn a_sender_named_by_an_entrypoint_with_an_equals_sign_is_read() {
+        let unit = concat!(
+            "ExecStart=docker run --entrypoint=/usr/local/bin/filingvault ${NEWSVAULT_IMAGE} \\\n",
+            "    filings collect --store /filingvault\n",
+        );
+        assert_eq!(
+            senders(unit),
+            vec![(
+                "filings collect".to_owned(),
                 vec![MOUNT.join(" "), OPTION.join(" ")]
             )]
         );

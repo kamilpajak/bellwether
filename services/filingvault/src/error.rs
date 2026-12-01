@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use news_provider::contact::ContactError;
 use news_provider::{BudgetError, LedgerError, PaceRootError};
 use serde_json::{json, Value};
-use vault_core::BlobError;
+use vault_core::{BlobError, CopyError};
 
 pub const ERROR_SCHEMA: &str = "filingvault.error/1";
 
@@ -144,6 +144,12 @@ pub enum FilingsError {
     PaceRoot(#[from] PaceRootError),
     #[error("{} is held by another writer", .0.display())]
     LeaseHeld(PathBuf),
+    /// `snapshot` and `blobs pack` never replace a file.
+    #[error("{} exists, and a copy never replaces a file", .0.display())]
+    OutputExists(PathBuf),
+    /// A connection outside the lease kept the log locked past `vault_core`'s busy wait.
+    #[error("a writer outside the lease kept {} locked past {:?}", .0.display(), vault_core::log_copy::BUSY_WAIT)]
+    SourceBusy(PathBuf),
     /// The report of the run so far rides in `details`.
     #[error("robots.txt of www.sec.gov stops the run: {reason}")]
     RobotsStopped { reason: &'static str, report: Value },
@@ -169,6 +175,28 @@ pub enum FilingsError {
     Io(#[from] std::io::Error),
 }
 
+/// `vault_core`'s log copy refusals in this store's words: the log is named by its path, never as
+/// the news store's commit log (section 12.6).
+impl FilingsError {
+    #[must_use]
+    pub fn of_copy(failure: CopyError, log: &std::path::Path) -> Self {
+        match failure {
+            CopyError::StoreAbsent(path) | CopyError::OutputDirectoryAbsent(path) => {
+                Self::Absent(path)
+            }
+            CopyError::OutputExists(path) => Self::OutputExists(path),
+            CopyError::LeaseHeld(lock) => Self::LeaseHeld(lock),
+            CopyError::SourceBusy => Self::SourceBusy(log.to_path_buf()),
+            CopyError::CopyMalformed(why) => Self::Unparseable {
+                what: format!("the copy of {}", log.display()),
+                why,
+            },
+            CopyError::Sqlite(why) => Self::Sqlite(why),
+            CopyError::Io(why) => Self::Io(why),
+        }
+    }
+}
+
 /// Another connection held the database past the busy wait: 5.33 s measured on 2026-11-29 for
 /// `filings show` against a `BEGIN EXCLUSIVE` held by `sqlite3`.
 fn is_locked(why: &rusqlite::Error) -> bool {
@@ -182,7 +210,9 @@ impl FilingsError {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Usage(_) | Self::Refused { .. } => ErrorCode::InvalidArgument,
+            Self::Usage(_) | Self::Refused { .. } | Self::OutputExists(_) => {
+                ErrorCode::InvalidArgument
+            }
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
             Self::SchemaMismatch { .. } | Self::LagMismatch { .. } | Self::LagChanged { .. } => {
@@ -192,7 +222,7 @@ impl FilingsError {
             Self::Contact(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::ContactUnaddressed | Self::Credential(_) => ErrorCode::CredentialContactMissing,
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
-            Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::LeaseHeld(_) | Self::SourceBusy(_) => ErrorCode::LeaseHeld,
             Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::TrafficStopped { .. } => ErrorCode::TrafficStopped,

@@ -28,6 +28,10 @@ jobs:
         run: docker run --rm --read-only --user 1000:1000 newsvault:ci schema --format json | jq -e '.schema == "newsvault.schema/1"'
       - name: the runtime SQLite is 3.45, the one CI's tests link
         run: docker run --rm --entrypoint dpkg-query newsvault:ci --showformat '${Version}' --show libsqlite3-0 | grep -E '^3\.45\.'
+      - name: filingvault's dry run reads the shipped rules and lag policy (read-only root, no network)
+        run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini --mount "type=bind,src=$RUNNER_TEMP,dst=/shared,readonly" --env BELLWETHER_FEED_CONTACT="bellwether ci contact@example.test" newsvault:ci -- /usr/local/bin/filingvault filings collect --store /tmp/none --pace-root /shared --rules /usr/share/bellwether/filingvault/filingvault.rules.json --lag-policy /usr/share/bellwether/filingvault/observation-lag.json --deadline-after 7080 --dry-run --format json | jq -e '.dry_run and .lag.seconds == 86741'
+      - name: filingvault reads the shipped holiday list before the store
+        run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini newsvault:ci -- /usr/local/bin/filingvault ledger check --at 2026-12-01T00:00:00Z --store /none --rules /usr/share/bellwether/filingvault/filingvault.rules.json --holidays /usr/share/bellwether/filingvault/holidays.json --format json 2>&1 >/dev/null | jq -e '.code == "input_absent" and .message == "/none/filings.sqlite3 does not exist"'
       - name: the image runs as user 10001 under tini
         run: docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}' newsvault:ci | grep -Fx '10001 ["/usr/bin/tini","--","/usr/local/bin/newsvault"]'
       - name: modelgate's dry run (read-only root, no network, the shipped question file)
@@ -62,6 +66,8 @@ jobs:
             --tag "$IMAGE:$GITHUB_REF_NAME" .
       - run: docker run --rm --read-only --user 1000:1000 "$IMAGE:$GITHUB_REF_NAME" schema --format json | jq -e '.schema == "newsvault.schema/1"'
       - run: docker run --rm --entrypoint dpkg-query "$IMAGE:$GITHUB_REF_NAME" --showformat '${Version}' --show libsqlite3-0 | grep -E '^3\.45\.'
+      - run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini --mount "type=bind,src=$RUNNER_TEMP,dst=/shared,readonly" --env BELLWETHER_FEED_CONTACT="bellwether ci contact@example.test" "$IMAGE:$GITHUB_REF_NAME" -- /usr/local/bin/filingvault filings collect --store /tmp/none --pace-root /shared --rules /usr/share/bellwether/filingvault/filingvault.rules.json --lag-policy /usr/share/bellwether/filingvault/observation-lag.json --deadline-after 7080 --dry-run --format json | jq -e '.dry_run and .lag.seconds == 86741'
+      - run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini "$IMAGE:$GITHUB_REF_NAME" -- /usr/local/bin/filingvault ledger check --at 2026-12-01T00:00:00Z --store /none --rules /usr/share/bellwether/filingvault/filingvault.rules.json --holidays /usr/share/bellwether/filingvault/holidays.json --format json 2>&1 >/dev/null | jq -e '.code == "input_absent" and .message == "/none/filings.sqlite3 does not exist"'
       - run: docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}' "$IMAGE:$GITHUB_REF_NAME" | grep -Fx '10001 ["/usr/bin/tini","--","/usr/local/bin/newsvault"]'
       - run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini --mount "type=bind,src=$PWD/snapshot-contract/fixtures/snapshot_v1,dst=/cut,readonly" "$IMAGE:$GITHUB_REF_NAME" -- /usr/local/bin/modelgate shadow run --snapshot /cut --questions /usr/share/bellwether/questions/ripple-shadow-3.json --model example/decide-1-20261014 --run-cap-usd 0.01 --day-cap-usd 0.01 --total-cap-usd 0.01 --input-price-per-mtok 0.042 --give-up-after-hours 24 --store /none --dry-run --format json | jq -e '.dry_run and .question_document == "ripple-shadow/3"'
       - env:

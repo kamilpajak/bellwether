@@ -125,17 +125,16 @@ pub struct VerifyReport {
     pub indexed: Option<Indexed>,
     pub failures: Vec<Failure>,
     pub changed: bool,
+    /// `vault_core::verify::Verified::is_sound` of the walk; not on the wire.
+    #[serde(skip)]
+    pub sound: bool,
 }
 
 impl VerifyReport {
     /// Every blob read back to its digest, the whole tree was walked, and every row matches it.
     #[must_use]
-    pub fn is_sound(&self) -> bool {
-        self.failed == 0
-            && self.listing_failed == 0
-            && self
-                .indexed
-                .is_none_or(|indexed| indexed.absent == 0 && indexed.length_differs == 0)
+    pub const fn is_sound(&self) -> bool {
+        self.sound
     }
 }
 
@@ -179,6 +178,7 @@ pub fn verify(root: &std::path::Path, limit: usize) -> Result<VerifyReport, Blob
         .transpose()?;
     let rows = db.as_ref().map(LogRows);
     let walked = vault_core::verify::verify(&store::blob_store(root), rows.as_ref(), root, limit)?;
+    let sound = walked.is_sound();
     let by_dictionary = walked
         .by_dictionary
         .into_iter()
@@ -205,6 +205,7 @@ pub fn verify(root: &std::path::Path, limit: usize) -> Result<VerifyReport, Blob
         indexed: walked.indexed,
         failures: walked.failures,
         changed: false,
+        sound,
     })
 }
 

@@ -21,6 +21,16 @@ use crate::rules::Rules;
 use crate::store::{self, Known};
 
 pub const LEDGER_SCHEMA: &str = "filingvault.ledger/1";
+/// `ledger check --format prometheus`: the gauges node-exporter reads (section 12.2's alerts).
+pub const PROM_SCHEMA: &str = "filingvault.prom/1";
+/// Each gauge is the report field of the same name, prefixed `filingvault_`.
+pub const GAUGES: [&str; 5] = [
+    "forward_days_not_complete",
+    "forward_closed",
+    "backfill_days_not_complete",
+    "blob_raw_bytes",
+    "blob_stored_bytes",
+];
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
 pub const FORWARD_GRACE_DAYS: u64 = 3;
 pub const ANSWER_IS_NO: u8 = 1;
@@ -240,13 +250,22 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
                 .is_none_or(|named| *named < day)
             && !holiday)
     };
-    let mut forward_unlisted = 0_u32;
+    let (mut forward_unlisted, mut forward_closed) = (0_u32, 0_u32);
+    let mut not_complete: BTreeSet<NaiveDate> = BTreeSet::new();
     for day in forward_from
         .iter()
         .flat_map(|from| from.iter_days().take_while(|day| owed(*day)))
     {
-        forward_unlisted += u32::from(unlisted(day)?);
+        if unlisted(day)? {
+            if asked.holidays.closed(day) {
+                forward_closed += 1;
+            } else {
+                forward_unlisted += 1;
+                not_complete.insert(day);
+            }
+        }
     }
+    let mut backfill_not_complete = 0_u32;
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     let mut forward_unasked = 0_u32;
     let mut forward_rewritten = 0_u32;
@@ -271,6 +290,12 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         complete_days += u32::from(complete);
         open_days += u32::from(is_open);
         forward_open += u32::from(forward && is_open);
+        if forward && (state != DayState::Asked || rewritten.contains(day) || is_open) {
+            not_complete.insert(*day);
+        }
+        if !complete && forward_from.is_none_or(|from| *day < from) {
+            backfill_not_complete += 1;
+        }
         let of_day: Vec<&store::IndexAttempt> = attempts
             .iter()
             .filter(|attempt| attempt.day == *day)
@@ -353,6 +378,9 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "forward_unlisted": forward_unlisted,
         "forward_rewritten": forward_rewritten,
         "forward_open": forward_open,
+        "forward_closed": forward_closed,
+        "forward_days_not_complete": not_complete.len(),
+        "backfill_days_not_complete": backfill_not_complete,
         "complete_days": complete_days,
         "open_days": open_days,
         "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
@@ -369,6 +397,33 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "exit": exit,
     });
     Ok(Checked { report, exit })
+}
+
+/// The report as node-exporter textfile gauges: the instant it answers as of, then [`GAUGES`].
+/// A field the report lacks is an error, never a 0 (section 8 row R6).
+pub fn prometheus(report: &Value, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+    let absent = |name: &str| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("the report holds no {name}"),
+        )
+    };
+    let at = report["at"]
+        .as_str()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .ok_or_else(|| absent("at"))?;
+    writeln!(out, "# TYPE filingvault_ledger_at_timestamp_seconds gauge")?;
+    writeln!(
+        out,
+        "filingvault_ledger_at_timestamp_seconds{{schema=\"{PROM_SCHEMA}\"}} {}",
+        at.timestamp()
+    )?;
+    for name in GAUGES {
+        let value = report[name].as_u64().ok_or_else(|| absent(name))?;
+        writeln!(out, "# TYPE filingvault_{name} gauge")?;
+        writeln!(out, "filingvault_{name} {value}")?;
+    }
+    Ok(())
 }
 
 /// The `seq` of each day's first usable index attempt: a listings row whose `first_seq` is
