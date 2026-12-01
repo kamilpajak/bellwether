@@ -272,7 +272,6 @@ fn a_row_of_another_extract_version_is_never_shown() -> TestResult {
     let own = record(&shown(&named)?, &cik)["latest"]["business"]["verdict"].clone();
     named.extract_version = Some(other);
     let other_read = record(&shown(&named)?, &cik)["latest"]["business"]["verdict"].clone();
-    named.extract_version = None;
     named.at = "2026-11-12T23:59:59Z".parse()?;
     let before = record(&shown(&named)?, &cik)["latest"]["business"].clone();
     assert_eq!(
