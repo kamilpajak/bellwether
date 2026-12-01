@@ -339,7 +339,7 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
     (
         "blobs verify",
         &[
-            (0, "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length"),
+            (0, "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length; staging leftovers and digests held as both files are counted and do not change the exit"),
             (1, "the answer is no: a blob failed, a directory could not be listed, or a row names a blob absent or of another length"),
             (2, "input_schema_mismatch, io_failed"),
             (4, "input_absent: no filings.sqlite3"),
