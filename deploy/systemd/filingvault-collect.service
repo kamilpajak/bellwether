@@ -31,8 +31,9 @@ ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingv
 ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result filings
 # `-`, as a failed removal would otherwise skip the coverage line below it.
 ExecStopPost=-/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force filingvault-collect; fi'
-# The ledger's gauges after every run, whatever its result; bounded by the script inside
-# TimeoutStopSec, and `-`, so a gauge never changes the unit's result.
+# The ledger's gauges read after every run, whatever its result; a failed read keeps the last
+# file (a killed run's hot journal: section 12.6); bounded by the script inside TimeoutStopSec,
+# and `-`, so a gauge never changes the unit's result.
 ExecStopPost=-%h/.local/lib/bellwether/filingvault-coverage
 # Exit 8 is a partial run: the budget, the deadline or a failed request (section 12.2).
 SuccessExitStatus=8
