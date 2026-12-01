@@ -3233,7 +3233,32 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - Incident 2026-12-01: under `%d`'s exact reprint every PRN RSS row dated 1 Dec was `NoParseableValidTime`/`IndexRow` (`Tue, 1 Dec 2026 00:08:00 +0000`). `attempts.listing_unusable` per run, the store read-only at 09:46Z: 7 at 00:30Z, 13 at 02:00Z, 20 in each of 03:30Z, 05:00Z, 06:30Z, 08:00Z and 09:30Z. PRN was admitted 2026-11-16, so this was its first day 1-9 under collection; not a v0.10.0 regression.
       - Cost, same read: 120 document fetches over 87 distinct stories, each fetched again by every poll that listed it (the held table below); 67 committed through a PRN sitemap follow-up (`prn_sitemap`, dated by `news:publication_date`); 20 not committed, all first listed by the 09:30Z run.
       - What v0.10.1 does to them, read from the code: nothing stored is re-keyed, refetched or re-extracted (P5 below). The 67 are held through their item, so their RSS listing is at most a `relisted` row (§8 row R15). The 20 are not held (`listing_unusable` > 0), so the first poll on v0.10.1 whose RSS or sitemap still lists one fetches it and commits it once, observed at that run; PRN's RSS holds 20 items, so one no index lists any more is not asked again: `carry` re-asks cut bodies and deferred rows only.
-      - After the deploy the 67's RSS rows parse, so `relisted_compared` rises; a `relisted` row is written only where the RSS minute differs from the sitemap's, and `relisted_disputed` gates nothing (`cmd_ledger.rs`), so a non-zero value is no alarm.
+      - `relisted_compared`, read from the code: the listed rows a run did not issue (`relisted_of`, `news-provider/src/collect.rs`) whose listing is a minute and whose story already holds an item with a `valid_minute` (`Committer::record_relisted`, `services/newsvault/src/store.rs`); written right after the index commit, before the run's documents are fetched.
+      - So it counts how many listed stories the archive already holds, not extraction quality, and the deploy does not make it rise: it rises only when an index lists a held story again.
+      - PRN's RSS rotates its 20 rows about every 90 minutes, so the first two RSS polls after the 10:23Z deploy re-listed none of the 87: 11:00Z and 11:30Z each issued 20 new stories, `held` 0, none with an item from another attempt. 12:00Z: 7 held, 13 new; whether the 7 are among the 87 was not checked.
+      - Measured read-only 2026-12-01 about 12:08–12:25Z, `newsvault-collect.service` inactive: `relisted_compared` summed over every index attempt of a run, the index named by `payloads.url`.
+
+      | run 2026-12-01 | yahoo | gnw | fed | prn rss | prn sitemap | sum |
+      |---|---|---|---|---|---|---|
+      | 06:30Z | 51 | 2 | 20 | 0 | 50 | 123 |
+      | 08:00Z | 40 | 0 | 20 | 0 | 66 | 126 |
+      | 09:30Z | 41 | 0 | 20 | 0 | 41 | 102 |
+      | 11:00Z (v0.10.1) | 37 | 0 | 20 | 0 | 41 | 98 |
+      | 11:30Z | 55 | 2 | 20 | 0 | 62 | 139 |
+      | 12:00Z | 70 | 0 | 20 | 7 | 93 | 190 |
+
+      - The fall from 126 to 102 came before the deploy, all from the PRN sitemap (66 → 41): a story with a `listing_unusable` RSS row is not held, so the next run issued it again from the sitemap instead of comparing it (20 of 41 at 09:30Z, 20 of 42 at 11:00Z).
+      - PRN sitemap, each run 08:00Z to 12:00Z: `relisted_compared` = 100 rows − documents it issued − stories the same run's RSS queued first (intersection of the sitemap blob's `<loc>` with the RSS document URLs): 100 − 14 − 20 = 66, 100 − 41 − 18 = 41, 100 − 42 − 17 = 41, 100 − 20 − 18 = 62, 100 − 0 − 7 = 93, each equal to the stored count.
+      - The per-run sum, same construction, 31 runs a day (10 on 2026-12-01, to 12:00Z): 98 at 11:00Z is near a weekday's low, and 12:00Z is back at 190.
+
+      | day | min | max | mean |
+      |---|---|---|---|
+      | 11-28 (Sat) | 166 | 183 | 174.0 |
+      | 11-29 (Sun) | 156 | 171 | 167.2 |
+      | 11-30 (Mon) | 119 | 201 | 153.8 |
+      | 12-01 (Tue, to 12:00Z) | 98 | 190 | 148.1 |
+
+      - A `relisted` row is written only where the listed minute differs from the kept item's, and `relisted_disputed` gates nothing (`cmd_ledger.rs`), so a non-zero value is no alarm.
     - Every rule against every index value the store held, measured 2026-12-01 over the 1,859 index blobs with a `payloads` row (2026-11-19 to 2026-12-01; each `<pubDate>`, channel included, and each `news:publication_date`, digits and names reduced to a shape). Hours, month names and weekdays had one spelling each: two-digit hour, `Jan`…`Dec`, `Mon`…`Sun`.
 
       | rule | format's day | values (every occurrence in every blob) | one-digit day | before 2026-12-01's fix | since |
