@@ -1052,9 +1052,10 @@ fn absolute(href: &str, base: &str) -> Option<String> {
         .then(|| format!("https://{host}{href}"))
 }
 
-/// The exact minute form the rule names: the value must print back byte for byte, because
-/// chrono's `%Y` reads `26` as the year 26 and `%H` reads `9` (review 2026-11-15). A value with
-/// seconds is refused by `Minute::new`. A format with an offset reprints at the value's own one.
+/// The exact minute form the rule names: the value must print back byte for byte but for the
+/// day's width (`read_exactly`), because chrono's `%Y` reads `26` as the year 26 and `%H` reads
+/// `9` (review 2026-11-15). A value with seconds is refused by `Minute::new`. A format with an
+/// offset reprints at the value's own one.
 pub(crate) fn minute_of(raw: &str, format: &str) -> Option<Minute> {
     Minute::new(read_exactly(raw, format)?).ok()
 }
@@ -1067,22 +1068,64 @@ pub(crate) fn minute_containing(raw: &str, format: &str) -> Option<Minute> {
     Minute::new(read_exactly(raw, format)?.with_second(0)?).ok()
 }
 
+/// The day of month alone may print in either width: on 2026-12-01 GNW printed `01 Dec` and PRN
+/// `1 Dec`, and `%d` refused PRN's 7 rows at 00:30Z and 13 at 02:00Z. Every other field still
+/// prints back byte for byte; chrono's parse alone reads `%d` as `1` or `01` either way.
 fn read_exactly(raw: &str, format: &str) -> Option<DateTime<Utc>> {
-    use std::fmt::Write;
     let raw = raw.trim();
-    let mut printed = String::new();
-    let instant = match DateTime::parse_from_str(raw, format) {
-        Ok(stated) => {
-            write!(printed, "{}", stated.format(format)).ok()?;
-            stated.with_timezone(&Utc)
-        }
+    let spellings = [format.to_owned(), other_day_width(format)];
+    let (instant, printed): (_, Vec<String>) = match DateTime::parse_from_str(raw, format) {
+        Ok(stated) => (
+            stated.with_timezone(&Utc),
+            spellings
+                .iter()
+                .filter_map(|spelling| shown(stated.format(spelling)))
+                .collect(),
+        ),
         Err(_) => {
             let naive = NaiveDateTime::parse_from_str(raw, format).ok()?;
-            write!(printed, "{}", naive.format(format)).ok()?;
-            naive.and_utc()
+            (
+                naive.and_utc(),
+                spellings
+                    .iter()
+                    .filter_map(|spelling| shown(naive.format(spelling)))
+                    .collect(),
+            )
         }
     };
-    (printed == raw).then_some(instant)
+    printed.iter().any(|text| text == raw).then_some(instant)
+}
+
+/// `None` where chrono's `Display` fails on a format it cannot print; `to_string` panics there.
+fn shown(value: impl std::fmt::Display) -> Option<String> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    write!(text, "{value}").ok()?;
+    Some(text)
+}
+
+/// `format` with each `%d` written `%-d` and each `%-d` written `%d`.
+fn other_day_width(format: &str) -> String {
+    let mut other = String::with_capacity(format.len() + 1);
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            other.push(c);
+            continue;
+        }
+        let spec: String = match chars.next() {
+            Some('d') => "%-d".to_owned(),
+            Some('-') => match chars.next() {
+                Some('d') => "%d".to_owned(),
+                Some(next) => format!("%-{next}"),
+                None => "%-".to_owned(),
+            },
+            Some(next) => format!("%{next}"),
+            None => "%".to_owned(),
+        };
+        other.push_str(&spec);
+    }
+    other
 }
 
 fn empty_roster() -> FileDigest {
