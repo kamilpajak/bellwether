@@ -245,11 +245,13 @@ const CNW_MINUTES: [&str; 3] = [
     "2026-11-16T06:33:00Z",
 ];
 /// Daylight time's offset, UTC's, and an evening whose UTC day is the next (13 of 246 keys on
-/// 2026-11-16): each is the instant its own offset names.
-const CNW_OTHER_OFFSETS: [(&str, &str); 3] = [
+/// 2026-11-16): each is the instant its own offset names. The unpadded day was never observed and
+/// is read as `01` is, the only value that reaches the offset branch of the day-width reading.
+const CNW_OTHER_OFFSETS: [(&str, &str); 4] = [
     ("2026-07-16T03:22:00-04:00", "2026-07-16T07:22:00Z"),
     ("2026-11-16T07:22:00+00:00", "2026-11-16T07:22:00Z"),
     ("2026-11-16T20:30:00-05:00", "2026-11-17T01:30:00Z"),
+    ("2026-12-1T00:08:00-05:00", "2026-12-01T05:08:00Z"),
 ];
 /// A second inside the minute, `Z` for the offset, no seconds field, a two-digit year.
 const CNW_NOT_A_MINUTE: [&str; 4] = [
@@ -2255,7 +2257,8 @@ fn the_canada_newswire_index_is_its_news_sitemap_and_an_rss_answer_is_permanent(
 
 /// Section 11.1: every observed CNW value ends `:00` and an offset (2,600 of 2,600, 2026-11-16),
 /// so it is a minute at that offset. Mutations 2026-11-17: the offset dropped from `minute_of`,
-/// red (02:22 read as 02:22Z); the round trip removed, red.
+/// red (02:22 read as 02:22Z); the round trip removed, red. Mutation 2026-12-01: the offset branch
+/// reprinting the rule's `%d` alone, red on `2026-12-1T00:08:00-05:00`.
 #[test]
 fn a_canada_newswire_publication_date_is_a_minute_at_its_own_offset_and_never_an_instant() -> Outcome
 {
