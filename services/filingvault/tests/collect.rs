@@ -1884,3 +1884,17 @@ fn a_dry_run_under_a_lag_other_than_the_previous_runs_is_refused_the_same_way() 
     );
     Ok(())
 }
+
+/// A run's report states its deadline, as the dry run's does.
+#[test]
+fn a_runs_report_states_its_deadline() -> TestResult {
+    let temp = TempDir::new()?;
+    let mut asked = ask(temp.path());
+    asked.deadline = Some("2026-11-12T08:10:00Z".parse()?);
+    let report = run_ask(&asked, &Stub::sec(), RUN)??;
+    assert_eq!(
+        report.value["deadline"].clone(),
+        serde_json::json!("2026-11-12T08:10:00.000000Z")
+    );
+    Ok(())
+}

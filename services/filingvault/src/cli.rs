@@ -14,7 +14,10 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
+use crate::pack::{self, PACK_SCHEMA};
 use crate::show::{self, FILINGS_SCHEMA};
+use crate::snapshot::{self, SNAPSHOT_SCHEMA};
+use crate::verify::{self, VERIFY_SCHEMA};
 use crate::{holidays, lag, rules};
 
 pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
@@ -49,6 +52,13 @@ pub enum Command {
         #[command(subcommand)]
         action: LedgerAction,
     },
+    /// One consistent copy of filings.sqlite3, taken under the store's lease, for the backup.
+    Snapshot(SnapshotArgs),
+    /// Read or copy the blob tree.
+    Blobs {
+        #[command(subcommand)]
+        action: BlobsAction,
+    },
     /// The command tree, its outputs, exits and error codes.
     Schema {
         #[arg(long, value_enum, default_value_t = Format::Json)]
@@ -70,6 +80,71 @@ pub enum LedgerAction {
     Check(CheckArgs),
 }
 
+#[derive(Subcommand, Debug)]
+pub enum BlobsAction {
+    /// Every blob read back to its digest, and the log's rows compared with the tree.
+    Verify(VerifyArgs),
+    /// The blobs a log names that no pack of the backup folder holds, as one tar and its manifest.
+    Pack(PackArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct PackArgs {
+    /// The store directory the blobs are read from.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The log whose blobs rows are packed: the backup's snapshot of filings.sqlite3.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// `<pack> <bytes> <sha256>` per line: every pack the backup folder holds.
+    #[arg(long)]
+    pub have: PathBuf,
+    /// A directory holding the folder's manifests under their own names.
+    #[arg(long)]
+    pub manifests: PathBuf,
+    /// The tar to write, never replaced; its manifest is written beside it.
+    #[arg(long, required_unless_present = "dry_run", conflicts_with = "dry_run")]
+    pub out: Option<PathBuf>,
+    /// Plan and write nothing: exit 1 while a member is left to pack.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+#[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    /// The store directory.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The file the copy is written to; never replaced, its directory must exist.
+    #[arg(long)]
+    pub out: PathBuf,
+    /// Check the inputs and the lease, read the source's version and size, write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The store directory: filings.sqlite3 and blobs/.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The failures listed; `failed` counts them all.
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
+    pub limit: usize,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
 #[derive(Args, Debug)]
 pub struct CollectArgs {
     /// The store directory: LOCK, filings.sqlite3 and blobs/.
@@ -84,8 +159,11 @@ pub struct CollectArgs {
     #[arg(long)]
     pub lag_policy: PathBuf,
     /// No request is reserved after this RFC 3339 instant; without it, no deadline.
-    #[arg(long, value_parser = instant)]
+    #[arg(long, value_parser = instant, conflicts_with = "deadline_after")]
     pub deadline: Option<DateTime<Utc>>,
+    /// No request is reserved after this many seconds from the command's start: the unit's form.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub deadline_after: Option<u32>,
     /// Plan from the store and ask nothing; creates nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -113,8 +191,8 @@ pub struct CheckArgs {
     /// The open filings listed, oldest first; the count covers them all.
     #[arg(long, default_value_t = DEFAULT_LIMIT)]
     pub limit: usize,
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    pub format: Format,
+    #[arg(long, value_enum, default_value_t = CheckFormat::Human)]
+    pub format: CheckFormat,
 }
 
 #[derive(Args, Debug)]
@@ -156,21 +234,58 @@ pub enum Format {
     Json,
 }
 
-/// `filings show` alone streams: one line per record, then a summary.
+/// `ledger check` alone has a node-exporter rendering: the gauges of `ledger::GAUGES`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShowFormat {
+pub enum CheckFormat {
+    Human,
+    Json,
+    Prometheus,
+}
+
+/// How a result is written: each command's `--format` maps into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rendering {
     Human,
     Json,
     Ndjson,
+    Prometheus,
 }
 
-impl From<Format> for ShowFormat {
+impl From<Format> for Rendering {
     fn from(format: Format) -> Self {
         match format {
             Format::Human => Self::Human,
             Format::Json => Self::Json,
         }
     }
+}
+
+impl From<ShowFormat> for Rendering {
+    fn from(format: ShowFormat) -> Self {
+        match format {
+            ShowFormat::Human => Self::Human,
+            ShowFormat::Json => Self::Json,
+            ShowFormat::Ndjson => Self::Ndjson,
+        }
+    }
+}
+
+impl From<CheckFormat> for Rendering {
+    fn from(format: CheckFormat) -> Self {
+        match format {
+            CheckFormat::Human => Self::Human,
+            CheckFormat::Json => Self::Json,
+            CheckFormat::Prometheus => Self::Prometheus,
+        }
+    }
+}
+
+/// `filings show` alone streams: one line per record, then a summary.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowFormat {
+    Human,
+    Json,
+    Ndjson,
 }
 
 fn instant(text: &str) -> Result<DateTime<Utc>, String> {
@@ -180,7 +295,7 @@ fn instant(text: &str) -> Result<DateTime<Utc>, String> {
 }
 
 /// Each command's exits, the one table `schema` prints.
-const EXITS: [(&str, &[(u8, &str)]); 4] = [
+const EXITS: &[(&str, &[(u8, &str)])] = &[
     (
         "filings collect",
         &[
@@ -212,13 +327,45 @@ const EXITS: [(&str, &[(u8, &str)]); 4] = [
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
+    (
+        "snapshot",
+        &[
+            (0, "the copy is written, or a dry run found every input"),
+            (2, "invalid_argument (--out exists), input_unparseable (the copy fails quick_check), io_failed"),
+            (4, "input_absent: no filings.sqlite3, or no directory for --out"),
+            (7, "lease_held: a writer holds the lease, or a connection outside it kept the log locked past the busy wait; retryable"),
+        ],
+    ),
+    (
+        "blobs verify",
+        &[
+            (0, "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length; staging leftovers and digests held as both files are counted and do not change the exit"),
+            (1, "the answer is no: a blob failed, a directory could not be listed, or a row names a blob absent or of another length"),
+            (2, "input_schema_mismatch, io_failed"),
+            (4, "input_absent: no filings.sqlite3"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
+        ],
+    ),
+    (
+        "blobs pack",
+        &[
+            (0, "every blob the log names is in a pack that counts, and the folder is whole"),
+            (1, "the answer is no: a dry run with blobs left to pack"),
+            (2, "invalid_argument (--out exists), input_unparseable (a pack listing line), input_schema_mismatch (the log's user_version), io_failed"),
+            (4, "input_absent: the log, the pack listing or the manifest directory"),
+            (8, "the pack is written, and a pack is lost or unrecorded, or a blob the log names is absent or does not read back: tried again next night"),
+        ],
+    ),
     ("schema", &[(0, "the schema")]),
 ];
 
-const OUTPUTS: [(&str, &str); 4] = [
+const OUTPUTS: &[(&str, &str)] = &[
     ("filings collect", COLLECT_SCHEMA),
     ("filings show", FILINGS_SCHEMA),
     ("ledger check", LEDGER_SCHEMA),
+    ("snapshot", SNAPSHOT_SCHEMA),
+    ("blobs verify", VERIFY_SCHEMA),
+    ("blobs pack", PACK_SCHEMA),
     ("schema", SCHEMA_SCHEMA),
 ];
 
@@ -306,11 +453,12 @@ fn collect(args: &CollectArgs) -> Result<(Value, u8), FilingsError> {
     let rules = rules::read(&args.rules)?;
     let lag = lag::read(&args.lag_policy)?;
     let pace_root = args.pace.resolve(&args.store)?;
+    let after = |seconds: u32| SystemClock.now() + chrono::TimeDelta::seconds(seconds.into());
     let ask = collect::Ask {
         store: args.store.clone(),
         rules,
         lag,
-        deadline: args.deadline,
+        deadline: args.deadline.or_else(|| args.deadline_after.map(after)),
         dry_run: args.dry_run,
     };
     let wire = collect::wire_for(&contact, &pace_root);
@@ -328,6 +476,15 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
     };
     let checked = ledger::check(&asked, SystemClock.now())?;
     Ok((checked.report, checked.exit))
+}
+
+fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), FilingsError> {
+    let ask = snapshot::Ask {
+        store: args.store.clone(),
+        out: args.out.clone(),
+        dry_run: args.dry_run,
+    };
+    Ok((snapshot::run(&ask)?, 0))
 }
 
 /// Reads the inputs, then the store; builds no `Wire` and reads no contact.
@@ -355,27 +512,46 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
     let (answered, format) = match &cli.command {
         Command::Filings {
             action: FilingsAction::Collect(args),
-        } => (collect(args), args.format.into()),
+        } => (collect(args), Rendering::from(args.format)),
         Command::Filings {
             action: FilingsAction::Show(args),
-        } => (show(args), args.format),
+        } => (show(args), args.format.into()),
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.format.into()),
+        Command::Snapshot(args) => (snapshot(args), args.format.into()),
+        Command::Blobs {
+            action: BlobsAction::Verify(args),
+        } => (verify::run(&args.store, args.limit), args.format.into()),
+        Command::Blobs {
+            action: BlobsAction::Pack(args),
+        } => (
+            pack::run(&pack::Ask {
+                store: args.store.clone(),
+                log: args.log.clone(),
+                have: args.have.clone(),
+                manifests: args.manifests.clone(),
+                out: args.out.clone(),
+            }),
+            args.format.into(),
+        ),
         Command::Schema { format } => (Ok((schema(), 0)), (*format).into()),
     };
     let written = match &answered {
         Ok((value, _)) => match format {
-            ShowFormat::Json => writeln!(out, "{value}"),
-            ShowFormat::Ndjson => render_ndjson(value, out),
-            ShowFormat::Human if value["schema"] == FILINGS_SCHEMA => render_records(value, out),
-            ShowFormat::Human => render_human(value, out),
+            Rendering::Json => writeln!(out, "{value}"),
+            Rendering::Ndjson => render_ndjson(value, out),
+            Rendering::Prometheus => ledger::prometheus(value, out),
+            Rendering::Human if value["schema"] == FILINGS_SCHEMA => render_records(value, out),
+            Rendering::Human => render_human(value, out),
         },
         Err(why) => {
             let object = why.object(argv);
             match format {
-                ShowFormat::Json | ShowFormat::Ndjson => writeln!(err, "{object}"),
-                ShowFormat::Human => writeln!(
+                Rendering::Json | Rendering::Ndjson | Rendering::Prometheus => {
+                    writeln!(err, "{object}")
+                }
+                Rendering::Human => writeln!(
                     err,
                     "error: {} (retryable {}): {}",
                     why.code().name(),
@@ -399,7 +575,7 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
 /// is `invalid_argument`, an object on stderr when argv asks for `--format json`, else clap's text.
 pub fn refused(why: &clap::Error, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     use clap::error::ErrorKind;
-    let machine = |format: &str| format == "json" || format == "ndjson";
+    let machine = |format: &str| matches!(format, "json" | "ndjson" | "prometheus");
     let json = argv
         .windows(2)
         .any(|pair| pair[0] == "--format" && machine(&pair[1]))

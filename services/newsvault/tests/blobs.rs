@@ -1744,9 +1744,9 @@ fn pack_refuses_a_version_it_cannot_read_and_a_dictionary_table_below_16() -> Te
     Ok(())
 }
 
-/// Each refusal exits by its code with stdout empty: no `--out` outside a dry run, an input that
-/// is absent, a listing line that is not three words, and an `--out` or its manifest that
-/// exists, which is left as it was.
+/// Each refusal exits by its code with stdout empty: no `--out` outside a dry run (`usage_exit`'s
+/// object since owner decision 2026-11-30; before, text), an input that is absent, a listing line
+/// that is not three words, and an `--out` or its manifest that exists, which is left as it was.
 #[test]
 fn each_pack_refusal_exits_by_its_code_with_stdout_empty() -> TestResult {
     const KEPT: &str = "a manifest that was there";
@@ -1799,7 +1799,7 @@ fn each_pack_refusal_exits_by_its_code_with_stdout_empty() -> TestResult {
         ),
         (
             vec![
-                (Some(2), true, None),
+                coded(2, "invalid_argument"),
                 coded(4, "input_absent"),
                 coded(4, "input_absent"),
                 coded(2, "invalid_argument"),
@@ -1861,5 +1861,43 @@ fn every_option_the_blob_parsers_take_is_in_the_machine_readable_schema() -> Tes
         }
     }
     assert_eq!(missing, Vec::<String>::new());
+    Ok(())
+}
+
+/// Section 12.8, step 17: the bytes of a pack and its manifest, recorded from `newsvault blobs
+/// pack` before its folder reading and tar writing moved to `vault_core::pack`, and held equal
+/// after. The legacy store's raw files are the fixture pages, so the tar's bytes are fixed. What
+/// may change `vectors/blob_pack.json`: a change to the pack's format, which the backup folder's
+/// packs in production (478,431,744 B on 2026-12-01) would then read as lost.
+#[test]
+fn a_pack_of_the_legacy_store_is_the_recorded_bytes() -> TestResult {
+    let vector: Value = serde_json::from_str(include_str!("vectors/blob_pack.json"))?;
+    let (root, _) = legacy_store()?;
+    let out = TempDir::new()?;
+    let facts = folder_facts(out.path(), out.path())?;
+    let tar = out.path().join(PACK_1);
+    let log = root.path().join(COMMIT_LOG);
+    let packed = pack(
+        root.path(),
+        &log,
+        &facts,
+        &["--out", &tar.display().to_string()],
+    )?;
+    let bytes = std::fs::read(&tar)?;
+    let manifest = std::fs::read(out.path().join(format!("{PACK_1}.manifest")))?;
+    let manifest_text = String::from_utf8(manifest.clone())?;
+    assert_eq!(
+        (
+            packed.status.code(),
+            serde_json::json!({
+                "pack_bytes": bytes.len(),
+                "pack_sha256": sha256(&bytes),
+                "manifest_sha256": sha256(&manifest),
+                "manifest_first_line": manifest_text.lines().next(),
+                "manifest_last_line": manifest_text.lines().last(),
+            }),
+        ),
+        (Some(0), vector)
+    );
     Ok(())
 }

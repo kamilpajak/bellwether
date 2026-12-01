@@ -130,6 +130,19 @@ pub struct Verified {
     pub failures: Vec<Failure>,
 }
 
+impl Verified {
+    /// Every blob read back to its digest, the whole tree was walked, and every row matches it:
+    /// the meaning of exit 0 against 1 for each store's `blobs verify` (section 12.8, step 17).
+    #[must_use]
+    pub fn is_sound(&self) -> bool {
+        self.failed == 0
+            && self.listing_failed == 0
+            && self
+                .indexed
+                .is_none_or(|indexed| indexed.absent == 0 && indexed.length_differs == 0)
+    }
+}
+
 /// Reads every blob back through [`BlobStore::stream`]; writes nothing and takes no lease. A copy
 /// removed mid-walk is read again from the copy left. A walk failure naming no file is reported
 /// under `store`. Each copy read asks `rows` for its length, then `each_digest` runs once.

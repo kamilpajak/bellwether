@@ -8,7 +8,8 @@ use serde::Serialize;
 use vault_core::log_copy::{LogCopy, BUSY_WAIT};
 use vault_core::CopyError;
 
-use crate::store::{COMMIT_LOG, LOCK_FILE};
+use crate::error_code;
+use crate::store::{is_busy, lease_details, COMMIT_LOG, LOCK_FILE};
 
 pub const SCHEMA: &str = "newsvault.snapshot/1";
 
@@ -54,30 +55,42 @@ pub enum SnapshotError {
 }
 
 impl SnapshotError {
-    /// The section 5.1 registry code.
+    /// The section 5.1 registry code. A dry run meets a log another connection keeps locked as a
+    /// bare SQLite error: `lease_held` by `store::is_busy`, as `StoreError::code` names it.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::StoreAbsent(_) | Self::OutputDirectoryAbsent(_) => "input_absent",
             Self::OutputExists(_) => "invalid_argument",
             Self::LeaseHeld(_) | Self::SourceBusy => "lease_held",
+            Self::Sqlite(failure) if is_busy(failure) => "lease_held",
             Self::CopyMalformed(_) => "input_unparseable",
             Self::Sqlite(_) | Self::Io(_) => "io_failed",
         }
     }
 
     #[must_use]
-    pub const fn exit(&self) -> u8 {
-        match self {
-            Self::StoreAbsent(_) | Self::OutputDirectoryAbsent(_) => 4,
-            Self::LeaseHeld(_) | Self::SourceBusy => 7,
-            _ => 2,
-        }
+    pub fn exit(&self) -> u8 {
+        error_code::registered(self.code()).exit
     }
 
     #[must_use]
-    pub const fn retryable(&self) -> bool {
-        matches!(self, Self::LeaseHeld(_) | Self::SourceBusy)
+    pub fn retryable(&self) -> bool {
+        error_code::registered(self.code()).retryable
+    }
+
+    /// `lease_held`'s `details` as the store writes them: the held lock file, or `{}` for a wait
+    /// on the log; `{store, out}` for every other code.
+    #[must_use]
+    pub fn details(&self, ask: &Ask) -> serde_json::Value {
+        match self {
+            Self::LeaseHeld(lock) => lease_details(lock),
+            _ if self.code() == "lease_held" => serde_json::json!({}),
+            _ => serde_json::json!({
+                "store": ask.store.display().to_string(),
+                "out": ask.out.display().to_string(),
+            }),
+        }
     }
 }
 
@@ -144,5 +157,37 @@ mod tests {
             let kept = SnapshotError::from(failure);
             assert_eq!((format!("{kept:?}"), kept.to_string()), (shown, text));
         }
+    }
+
+    /// Each code, exit and `retryable` from `error_code::ALL`; a busy SQLite error, which a dry
+    /// run meets, is `lease_held` as `StoreError::code` names it (before: `io_failed`, exit 2).
+    #[test]
+    fn each_failure_reads_its_exit_and_retryable_from_the_registry_by_its_code() {
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        );
+        let failures = [
+            SnapshotError::StoreAbsent(PathBuf::from("a")),
+            SnapshotError::OutputExists(PathBuf::from("a")),
+            SnapshotError::LeaseHeld(PathBuf::from("a")),
+            SnapshotError::SourceBusy,
+            SnapshotError::Sqlite(busy),
+            SnapshotError::Sqlite(rusqlite::Error::QueryReturnedNoRows),
+            SnapshotError::CopyMalformed("page 2".to_owned()),
+        ]
+        .map(|failure| (failure.code(), failure.exit(), failure.retryable()));
+        assert_eq!(
+            failures,
+            [
+                ("input_absent", 4, false),
+                ("invalid_argument", 2, false),
+                ("lease_held", 7, true),
+                ("lease_held", 7, true),
+                ("lease_held", 7, true),
+                ("io_failed", 2, false),
+                ("input_unparseable", 2, false),
+            ]
+        );
     }
 }

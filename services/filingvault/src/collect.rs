@@ -743,6 +743,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         "run_id": run_id,
         "at": store::stamp(started),
         "dry_run": false,
+        "deadline": ask.deadline.map(store::stamp),
         "swept": {"attempts": swept_attempts, "runs": swept_runs},
         "robots": driver.robots,
         "listings": driver.listings,
@@ -837,6 +838,7 @@ fn planned(ask: &Ask, run_id: &str, started: DateTime<Utc>) -> Result<Report, Fi
         "run_id": run_id,
         "at": store::stamp(started),
         "dry_run": true,
+        "deadline": ask.deadline.map(store::stamp),
         "store": store,
         "planned": {
             "listings": quarters.iter().map(|quarter| quarter.label()).collect::<Vec<String>>(),

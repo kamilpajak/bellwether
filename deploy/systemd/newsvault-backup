@@ -2,7 +2,9 @@
 # The daily copy of one store into Nextcloud (architecture.md section 10, N1). No argument, run by
 # newsvault-backup.service under the store lock: `newsvault snapshot` of the commit log, then
 # `newsvault blobs pack` of the blobs no pack in the folder holds, then one .tar.gz of the snapshot
-# and every other store entry but `blobs`. `modelgate`, run by modelgate-backup.service:
+# and every other store entry but the live log, `LOCK` and `blobs`. `filingvault`, run by
+# filingvault-backup.service under the filings lock: the same with `filingvault snapshot` and
+# `filingvault blobs pack` of filings.sqlite3 (section 12.2). `modelgate`, run by modelgate-backup.service:
 # `modelgate snapshot` under the shadow lock, `modelgate verify` of the copy, one .tar.gz of it.
 # Each file is written into the data directory through the AIO container as www-data and renamed,
 # the folder registered with `occ files:scan`, each file found by `occ info:file`, then all but the
@@ -26,14 +28,34 @@ lock_wait=760
 snapshot_bound=150
 snapshot_kill=20
 packs=''
+# The words before and after the image that run this store's binary, and its log's name; each
+# word is a fixed literal of this file, split on purpose where it is used.
+entry=''
+binary=''
 case $#:${1-} in
     0:)
         what=vault
         base=bellwether-vault-log
         packs=bellwether-vault-blobs
+        packs_metric=newsvault_backup_packs_bytes
         prom=newsvault-backup.prom
         stamp=newsvault_backup_last_success_timestamp_seconds
         size=newsvault_backup_last_success_bytes
+        log=commit.sqlite3
+        runner=newsvault-backup
+        ;;
+    1:filingvault)
+        what=filingvault
+        base=bellwether-filingvault-log
+        packs=bellwether-filingvault-blobs
+        packs_metric=filingvault_backup_packs_bytes
+        prom=filingvault-backup.prom
+        stamp=filingvault_backup_last_success_timestamp_seconds
+        size=filingvault_backup_last_success_bytes
+        log=filings.sqlite3
+        runner=filingvault-backup
+        entry='--entrypoint /usr/bin/tini'
+        binary='-- /usr/local/bin/filingvault'
         ;;
     1:modelgate)
         what=modelgate
@@ -43,7 +65,7 @@ case $#:${1-} in
         size=modelgate_backup_last_success_bytes
         : "${XDG_RUNTIME_DIR:?not set: run as the unit does, or from a login session}"
         ;;
-    *) echo "usage: newsvault-backup [modelgate]" >&2; exit 2 ;;
+    *) echo "usage: newsvault-backup [modelgate | filingvault]" >&2; exit 2 ;;
 esac
 store="$HOME/.bellwether/$what"
 stamped='-[0-9]\{8\}T[0-9]\{6\}Z\.tar'
@@ -142,13 +164,18 @@ if [ "$what" = modelgate ]; then
     tar -czf "$work/$name" -C "$work/store" gate.sqlite blobs || exit 2
     folder
 else
-    set -- --rm --name newsvault-backup --pull never \
+    set -- --rm --name "$runner" --pull never \
         --user "$(id -u):$(id -g)" --read-only --network none \
         --cap-drop ALL --security-opt no-new-privileges \
-        --mount "type=bind,src=$store,dst=/vault,readonly" \
+        --mount "type=bind,src=$store,dst=/$what,readonly" \
         --mount "type=bind,src=$work,dst=/out"
-    docker run "$@" "$NEWSVAULT_IMAGE" \
-        snapshot --out /out/commit.sqlite3 --non-interactive --format json || exit
+    # newsvault reads its store from the image's BELLWETHER_VAULT=/vault; filingvault is told.
+    named=''
+    [ "$what" = vault ] || named="--store /$what"
+    # $entry, $binary and $named are fixed words of this file, split on purpose.
+    # shellcheck disable=SC2086
+    docker run "$@" $entry "$NEWSVAULT_IMAGE" $binary \
+        snapshot $named --out "/out/$log" --non-interactive --format json || exit
     folder
     # What the folder holds, for `blobs pack` to judge: each pack's length and sha256, then every
     # manifest under its own name. Only www-data reads the data directory, so the container's
@@ -163,27 +190,28 @@ else
         exit 7
     fi
     while read -r _ length _; do held=$((held + length)); done <"$work/have"
-    docker run "$@" "$NEWSVAULT_IMAGE" \
-        blobs pack --log /out/commit.sqlite3 --have /out/have --manifests /out/manifests \
+    # shellcheck disable=SC2086
+    docker run "$@" $entry "$NEWSVAULT_IMAGE" $binary \
+        blobs pack $named --log "/out/$log" --have /out/have --manifests /out/manifests \
         --out "/out/$pack" --non-interactive --format json
     packed=$?
     case $packed in 0 | 8) ;; *) exit "$packed" ;; esac
 
-    # The live log and its lock stay out, the snapshot is the archive's commit.sqlite3, and the
-    # blob tree is in the packs.
+    # The live log, its journal or WAL and its lock stay out, the snapshot is the archive's log,
+    # and the blob tree is in the packs.
     cd "$store" || exit 4
     set --
     for entry in * .[!.]* ..?*; do
         [ -e "$entry" ] || continue
         case $entry in
-            commit.sqlite3 | commit.sqlite3-* | LOCK | blobs) ;;
+            "$log" | "$log"-* | LOCK | blobs) ;;
             *) set -- "$@" "$entry" ;;
         esac
     done
     # A store of the log and the blob tree alone leaves no entry: GNU tar 1.35 exits 2 on a `-C`
     # no member follows (CI, 2026-11-24).
     [ "$#" -eq 0 ] || set -- -C "$store" "$@"
-    tar -czf "$work/$name" -C "$work" commit.sqlite3 "$@" || exit 2
+    tar -czf "$work/$name" -C "$work" "$log" "$@" || exit 2
 fi
 
 # Every file is staged before any is renamed, a pack before its manifest and both before the
@@ -220,8 +248,8 @@ if ! {
     echo "# TYPE $size gauge"
     echo "$size $bytes"
     if [ -n "$packs" ]; then
-        echo "# TYPE newsvault_backup_packs_bytes gauge"
-        echo "newsvault_backup_packs_bytes $held"
+        echo "# TYPE $packs_metric gauge"
+        echo "$packs_metric $held"
     fi
 } >"$tmp" || ! mv -f "$tmp" "$NEWSVAULT_TEXTFILE_DIR/$prom"; then
     rm -f "$tmp"

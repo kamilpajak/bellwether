@@ -109,6 +109,9 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 serde_json::json!(["filings", "collect"]),
                 serde_json::json!(["filings", "show"]),
                 serde_json::json!(["ledger", "check"]),
+                serde_json::json!(["snapshot"]),
+                serde_json::json!(["blobs", "verify"]),
+                serde_json::json!(["blobs", "pack"]),
                 serde_json::json!(["schema"]),
             ],
             Some(serde_json::json!(true)),
@@ -851,6 +854,148 @@ fn a_refused_argument_under_ndjson_is_an_error_object() -> TestResult {
     let object: Value = serde_json::from_slice(&out.stderr)?;
     assert_eq!(
         (out.status.code(), out.stdout.len(), object["code"].clone()),
+        (Some(2), 0, serde_json::json!("invalid_argument"))
+    );
+    Ok(())
+}
+
+/// The unit's `--deadline-after 7080` is the command's start plus 7,080 s, printed as `deadline`
+/// beside the run's `at`, which is read after it and printed in whole seconds; with `--deadline`
+/// it is refused as usage. Mutation 2026-12-01, `--deadline-after` not mapped to the
+/// run's deadline: red here.
+#[test]
+fn deadline_after_is_the_runs_start_plus_the_seconds_and_excludes_deadline() -> TestResult {
+    let temp = TempDir::new()?;
+    let root = TempDir::new()?;
+    let store = temp.path().join("store");
+    let args = |extra: &[&'static str]| -> Vec<String> {
+        let mut args: Vec<String> = [
+            "filings",
+            "collect",
+            "--store",
+            text(&store),
+            "--pace-root",
+            text(root.path()),
+            "--rules",
+            RULES,
+            "--lag-policy",
+            LAG_POLICY,
+            "--dry-run",
+            "--format",
+            "json",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+        args
+    };
+    let run = |extra: &[&'static str]| -> Result<Output, std::io::Error> {
+        let args = args(extra);
+        filingvault(&args.iter().map(String::as_str).collect::<Vec<&str>>())
+    };
+    let out = run(&["--deadline-after", "7080"])?;
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let at = chrono::DateTime::parse_from_rfc3339(report["at"].as_str().unwrap_or_default())?;
+    let deadline =
+        chrono::DateTime::parse_from_rfc3339(report["deadline"].as_str().unwrap_or_default())?;
+    let both = run(&[
+        "--deadline-after",
+        "7080",
+        "--deadline",
+        "2026-12-01T08:10:00Z",
+    ])?;
+    let zero = run(&["--deadline-after", "0"])?;
+    assert_eq!(
+        (
+            out.status.code(),
+            (7_079..=7_080).contains(&(deadline - at).num_seconds()),
+            both.status.code(),
+            zero.status.code(),
+        ),
+        (Some(0), true, Some(2), Some(2))
+    );
+    Ok(())
+}
+
+/// `ledger check --format prometheus` writes the gauges on stdout for exits 0 and 1 (before the
+/// first run), and an error as the JSON object on stderr with stdout empty.
+#[test]
+fn ledger_check_writes_prometheus_gauges_for_exits_0_and_1_and_an_object_for_an_error() -> TestResult
+{
+    let store = TempDir::new()?;
+    support::run(store.path(), &support::Stub::sec(), support::RUN)??;
+    let holidays = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/holidays.json");
+    let check = |store: &Path, at: &str| {
+        filingvault(&[
+            "ledger",
+            "check",
+            "--at",
+            at,
+            "--store",
+            text(store),
+            "--rules",
+            RULES,
+            "--holidays",
+            holidays,
+            "--format",
+            "prometheus",
+        ])
+    };
+    let gauges = |out: &Output| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.starts_with("filingvault_"))
+            .count()
+    };
+    let before = check(store.path(), "2026-11-12T06:00:00Z")?;
+    let read = check(store.path(), "2026-11-12T12:00:00Z")?;
+    let absent = check(&store.path().join("absent"), "2026-11-12T12:00:00Z")?;
+    let error: Value = serde_json::from_slice(&absent.stderr)?;
+    assert_eq!(
+        (
+            before.status.code(),
+            gauges(&before),
+            read.status.code(),
+            gauges(&read),
+            absent.status.code(),
+            absent.stdout.is_empty(),
+            error["code"].clone(),
+        ),
+        (
+            Some(1),
+            1 + filingvault::ledger::GAUGES.len(),
+            Some(0),
+            1 + filingvault::ledger::GAUGES.len(),
+            Some(4),
+            true,
+            serde_json::json!("input_absent")
+        )
+    );
+    Ok(())
+}
+
+/// A parser refusal under `--format prometheus` is the error object on stderr, as under `json`.
+#[test]
+fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
+    let refused = filingvault(&[
+        "ledger",
+        "check",
+        "--at",
+        "notadate",
+        "--store",
+        "s",
+        "--rules",
+        "r",
+        "--format",
+        "prometheus",
+    ])?;
+    let object: Value = serde_json::from_slice(&refused.stderr).unwrap_or_default();
+    assert_eq!(
+        (
+            refused.status.code(),
+            refused.stdout.len(),
+            object["code"].clone()
+        ),
         (Some(2), 0, serde_json::json!("invalid_argument"))
     );
     Ok(())

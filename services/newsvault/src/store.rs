@@ -764,7 +764,7 @@ impl StoreError {
     #[must_use]
     pub fn refusal_details(&self) -> serde_json::Value {
         match self {
-            Self::LeaseHeld(lock) => serde_json::json!({"lock": lock.display().to_string()}),
+            Self::LeaseHeld(lock) => lease_details(lock),
             Self::SchemaVersion { found, expected } => {
                 serde_json::json!({"user_version": found, "expected": expected})
             }
@@ -780,6 +780,12 @@ impl StoreError {
             _ => serde_json::json!({}),
         }
     }
+}
+
+/// `lease_held`'s `details` for a held lock file, in every command that names one.
+#[must_use]
+pub fn lease_details(lock: &Path) -> serde_json::Value {
+    serde_json::json!({"lock": lock.display().to_string()})
 }
 
 /// Another connection held the log past this connection's busy timeout.
