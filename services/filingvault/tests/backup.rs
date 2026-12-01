@@ -14,6 +14,16 @@ use vault_core::lease::Lease;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+/// A child one test spawns holds, until its exec, a copy of each descriptor open here, a store's
+/// locked `LOCK` among them: the reason of `services/modelgate/tests/backup.rs`'s `ONE_AT_A_TIME`.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn filingvault(args: &[&str]) -> Result<Output, std::io::Error> {
     Command::new(env!("CARGO_BIN_EXE_filingvault"))
         .args(args)
@@ -71,6 +81,7 @@ fn verify(store: &Path) -> Result<Output, std::io::Error> {
 /// source's version. Mutation 2026-12-01, the dry run writing the copy: red here.
 #[test]
 fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> TestResult {
+    let _alone = alone();
     let store = collected()?;
     let out = TempDir::new()?;
     let copy = out.path().join(LOG);
@@ -107,6 +118,7 @@ fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> 
 /// news store's commit log. Mutation 2026-12-01, `CopyError::LeaseHeld` read as `io_failed`: red.
 #[test]
 fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
+    let _alone = alone();
     let store = collected()?;
     let out = TempDir::new()?;
     let exists = out.path().join("exists.sqlite3");
@@ -145,6 +157,7 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
 /// rows; `recorded_length` reading `stored_bytes`.
 #[test]
 fn blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage() -> TestResult {
+    let _alone = alone();
     let whole = collected()?;
     let read = |out: &Output| {
         let report = json(out);
@@ -369,6 +382,7 @@ fn restore(folder: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
 /// `blobs pack`; its skip list naming `commit.sqlite3`.
 #[test]
 fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
+    let _alone = alone();
     let store = collected()?;
     let work = backup_bench(store.path())?;
     let folder = work.path().join(FOLDER);
@@ -425,6 +439,7 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
 /// Mutation 2026-12-01, the log's version not checked: red here.
 #[test]
 fn blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version() -> TestResult {
+    let _alone = alone();
     let store = collected()?;
     let out = TempDir::new()?;
     let (have, manifests) = (out.path().join("have"), out.path().join("manifests"));
