@@ -230,3 +230,63 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage() -> T
     );
     Ok(())
 }
+
+/// `blobs pack`'s own answers: a dry run over an empty folder is exit 1 with every blob to pack;
+/// an existing `--out` is refused, as is an absent pack listing and a log of another version.
+/// Mutation 2026-12-01, the log's version not checked: red here.
+#[test]
+fn blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version() -> TestResult {
+    let store = collected()?;
+    let out = TempDir::new()?;
+    let (have, manifests) = (out.path().join("have"), out.path().join("manifests"));
+    std::fs::write(&have, "")?;
+    std::fs::create_dir(&manifests)?;
+    let copy = out.path().join(LOG);
+    snapshot(store.path(), &copy, &[])?;
+    let taken = out.path().join("taken.tar");
+    std::fs::write(&taken, "")?;
+    let pack = |log: &Path, have: &Path, extra: &[&str]| {
+        let mut args = vec![
+            "blobs",
+            "pack",
+            "--store",
+            text(store.path()),
+            "--log",
+            text(log),
+            "--have",
+            text(have),
+            "--manifests",
+            text(&manifests),
+            "--format",
+            "json",
+        ];
+        args.extend_from_slice(extra);
+        filingvault(&args)
+    };
+    let planned = pack(&copy, &have, &["--dry-run"])?;
+    let replaced = pack(&copy, &have, &["--out", text(&taken)])?;
+    let unlisted = pack(&copy, &out.path().join("absent"), &["--dry-run"])?;
+    rusqlite::Connection::open(&copy)?.execute_batch("PRAGMA user_version = 1")?;
+    let older = pack(&copy, &have, &["--dry-run"])?;
+    let rows = support::rows(store.path(), "SELECT count(*) FROM blobs")?.join("");
+    let read = |out: &Output| (out.status.code(), error_code(out));
+    assert_eq!(
+        (
+            planned.status.code(),
+            json(&planned)["packed"].to_string(),
+            json(&planned)["named"].to_string(),
+            read(&replaced),
+            read(&unlisted),
+            read(&older),
+        ),
+        (
+            Some(1),
+            rows.clone(),
+            rows,
+            (Some(2), serde_json::json!("invalid_argument")),
+            (Some(4), serde_json::json!("input_absent")),
+            (Some(2), serde_json::json!("input_schema_mismatch")),
+        )
+    );
+    Ok(())
+}

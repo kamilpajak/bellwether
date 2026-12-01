@@ -11,6 +11,7 @@ pub mod holidays;
 pub mod lag;
 pub mod ledger;
 pub mod pace_option;
+pub mod pack;
 pub mod rules;
 pub mod show;
 pub mod snapshot;

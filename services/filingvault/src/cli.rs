@@ -14,6 +14,7 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
+use crate::pack::{self, PACK_SCHEMA};
 use crate::show::{self, FILINGS_SCHEMA};
 use crate::snapshot::{self, SNAPSHOT_SCHEMA};
 use crate::verify::{self, VERIFY_SCHEMA};
@@ -83,6 +84,35 @@ pub enum LedgerAction {
 pub enum BlobsAction {
     /// Every blob read back to its digest, and the log's rows compared with the tree.
     Verify(VerifyArgs),
+    /// The blobs a log names that no pack of the backup folder holds, as one tar and its manifest.
+    Pack(PackArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct PackArgs {
+    /// The store directory the blobs are read from.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The log whose blobs rows are packed: the backup's snapshot of filings.sqlite3.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// `<pack> <bytes> <sha256>` per line: every pack the backup folder holds.
+    #[arg(long)]
+    pub have: PathBuf,
+    /// A directory holding the folder's manifests under their own names.
+    #[arg(long)]
+    pub manifests: PathBuf,
+    /// The tar to write, never replaced; its manifest is written beside it.
+    #[arg(long, required_unless_present = "dry_run", conflicts_with = "dry_run")]
+    pub out: Option<PathBuf>,
+    /// Plan and write nothing: exit 1 while a member is left to pack.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
 }
 
 #[derive(Args, Debug)]
@@ -316,6 +346,16 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
+    (
+        "blobs pack",
+        &[
+            (0, "every blob the log names is in a pack that counts, and the folder is whole"),
+            (1, "the answer is no: a dry run with blobs left to pack"),
+            (2, "invalid_argument (--out exists), input_unparseable (a pack listing line), input_schema_mismatch (the log's user_version), io_failed"),
+            (4, "input_absent: the log, the pack listing or the manifest directory"),
+            (8, "the pack is written, and a pack is lost or unrecorded, or a blob the log names is absent or does not read back: tried again next night"),
+        ],
+    ),
     ("schema", &[(0, "the schema")]),
 ];
 
@@ -325,6 +365,7 @@ const OUTPUTS: &[(&str, &str)] = &[
     ("ledger check", LEDGER_SCHEMA),
     ("snapshot", SNAPSHOT_SCHEMA),
     ("blobs verify", VERIFY_SCHEMA),
+    ("blobs pack", PACK_SCHEMA),
     ("schema", SCHEMA_SCHEMA),
 ];
 
@@ -482,6 +523,18 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Blobs {
             action: BlobsAction::Verify(args),
         } => (verify::run(&args.store, args.limit), args.format.into()),
+        Command::Blobs {
+            action: BlobsAction::Pack(args),
+        } => (
+            pack::run(&pack::Ask {
+                store: args.store.clone(),
+                log: args.log.clone(),
+                have: args.have.clone(),
+                manifests: args.manifests.clone(),
+                out: args.out.clone(),
+            }),
+            args.format.into(),
+        ),
         Command::Schema { format } => (Ok((schema(), 0)), (*format).into()),
     };
     let written = match &answered {
