@@ -299,16 +299,21 @@ pub fn check_pool(ask: &Check, clock: &dyn Clock) -> Result<(Value, u8), Filings
         ) else {
             return Err(unread("a cut row", "a cut with no span"));
         };
-        let [start, end, words, document] =
-            [start, end, words, document].map(|value| usize::try_from(value).unwrap_or_default());
+        let [Ok(start), Ok(end), Ok(words), Ok(document)] =
+            [start, end, words, document].map(usize::try_from)
+        else {
+            return Err(unread("a cut row", "a negative span or count"));
+        };
         let rule = rules
             .rule_for(&filed.form)
             .ok_or_else(|| unread("a cut row", format!("no rule for {}", filed.form)))?;
         let bytes = store::read_blob(&blobs, &filed.raw_blob)?;
-        let both = section::methods(&bytes, &filed.form, &rules).unwrap_or(Methods {
-            contents_anchor: None,
-            heading: None,
-        });
+        let both = section::methods(&bytes, &filed.form, &rules).map_err(|refusal| {
+            unread(
+                "a cut row",
+                format!("its document is refused now: {}", refusal.name()),
+            )
+        })?;
         let checked = check(&bytes, start, end, rule, &both);
         for (tally, passed) in entry.checks.iter_mut().zip([
             Some(checked.c1),

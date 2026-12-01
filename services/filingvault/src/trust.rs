@@ -43,9 +43,11 @@ impl Trust {
             let row = row
                 .as_object()
                 .ok_or_else(|| unread("a row is not an object"))?;
-            let keyed = row["extract_version"].is_string()
-                && row["form"].is_string()
-                && (row["method"].is_string() || row["method"].is_null())
+            let keyed = row.get("extract_version").is_some_and(Value::is_string)
+                && row.get("form").is_some_and(Value::is_string)
+                && row
+                    .get("method")
+                    .is_some_and(|method| method.is_string() || method.is_null())
                 && row.get("structural").is_some_and(Value::is_object);
             if !keyed {
                 return Err(unread(
@@ -54,7 +56,7 @@ impl Trust {
             }
             if kept
                 .iter()
-                .any(|other| KEY.iter().all(|key| other[*key] == row[*key]))
+                .any(|other| KEY.iter().all(|key| other.get(*key) == row.get(*key)))
             {
                 return Err(unread("two rows share one key"));
             }

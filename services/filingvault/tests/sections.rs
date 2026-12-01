@@ -863,3 +863,40 @@ fn review_a_line_after_an_undecodable_byte_starts_at_its_raw_byte() {
         .collect();
     assert_eq!(starts, vec![3, 14]);
 }
+
+// review s15-rev-0 finding 1: a row lacking a key field is refused by name, never a panic
+#[test]
+fn a_trust_row_lacking_its_method_or_version_is_refused_by_name() {
+    let lacking = |key: &str| {
+        let mut row =
+            json!({"extract_version": "v", "form": "10-K", "method": null, "structural": {}});
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove(key);
+        }
+        let text = json!({"schema": "filing-contract.cut-trust/1", "rows": [row]}).to_string();
+        Trust::parse(&text).err().map(|why| why.code().name())
+    };
+    assert_eq!(
+        ["method", "extract_version", "form"].map(lacking),
+        [Some("input_unparseable"); 3]
+    );
+}
+
+// review s15-rev-0 findings 4 and 5: a comment's markup is no line, and a `<` before no letter
+// is text, as in the cut's tokenizer
+#[test]
+fn the_renderer_skips_a_comment_and_reads_a_lone_less_than_sign_as_text() {
+    let bytes =
+        b"<p>Margins < 5% of revenue</p><!-- <p>Item 7. Old</p> --><p>Item 1A. Risk Factors</p>";
+    let texts: Vec<String> = filingvault::render::lines(bytes)
+        .into_iter()
+        .map(|line| line.text)
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "Margins < 5% of revenue".to_owned(),
+            "Item 1A. Risk Factors".to_owned()
+        ]
+    );
+}

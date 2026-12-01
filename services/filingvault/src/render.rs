@@ -26,6 +26,8 @@ const BREAKS: [&str; 16] = [
 const SPACES: [&str; 3] = ["td", "th", "br"];
 /// Tags whose content is skipped.
 const SKIPPED: [&str; 2] = ["script", "style"];
+const COMMENT: &str = "<!--";
+const COMMENT_END: &str = "-->";
 /// A heading line holds at most this many words.
 pub const HEADING_WORDS: usize = 15;
 
@@ -66,7 +68,8 @@ fn decoded(entity: &str) -> Option<char> {
     }
 }
 
-/// The document's lines, in order. A tag with no `>` ends the reading: what follows is not text.
+/// The document's lines, in order. A tag with no `>`, or a comment with no `-->`, ends the reading:
+/// what follows is not text. A `<` before no letter, `/`, `!` or `?` is text.
 #[must_use]
 pub fn lines(bytes: &[u8]) -> Vec<Line> {
     let (text, starts) = decoded_text(bytes);
@@ -76,7 +79,22 @@ pub fn lines(bytes: &[u8]) -> Vec<Line> {
     let mut chars = text.char_indices().peekable();
     let mut skipping: Option<String> = None;
     while let Some((at, character)) = chars.next() {
-        if character == '<' {
+        let markup = character == '<'
+            && text[at + 1..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_ascii_alphabetic() || "/!?".contains(next));
+        if character == '<' && text[at..].starts_with(COMMENT) {
+            let Some(close) = text[at..].find(COMMENT_END) else {
+                break;
+            };
+            let last = at + close + COMMENT_END.len() - 1;
+            while chars.peek().is_some_and(|(next, _)| *next <= last) {
+                chars.next();
+            }
+            continue;
+        }
+        if markup {
             let Some(close) = text[at..].find('>') else {
                 break;
             };
