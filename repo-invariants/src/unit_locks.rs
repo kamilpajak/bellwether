@@ -73,19 +73,32 @@ pub fn news_lock_in_filings_units(root: &Path) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
-/// Each of [`WRITERS`] whose `ExecStart` does not begin with [`FILINGS_LOCK`].
+/// Each of [`WRITERS`] with no `ExecStart`, or with one that does not begin with
+/// [`FILINGS_LOCK`]; every `ExecStart` line is read, continuations joined.
 pub fn writers_without_the_filings_lock(root: &Path) -> Result<Vec<String>, String> {
     let dir = root.join(UNIT_DIR);
+    let locked = format!("ExecStart={FILINGS_LOCK} ");
     let mut unlocked = Vec::new();
     for name in WRITERS {
-        let text = read(&dir.join(name))?;
-        let start: String = text
-            .lines()
-            .skip_while(|line| !line.starts_with("ExecStart="))
-            .map(|line| line.trim_end_matches('\\').trim())
-            .collect::<Vec<&str>>()
-            .join(" ");
-        if !start.starts_with(&format!("ExecStart={FILINGS_LOCK} ")) {
+        let mut starts = Vec::new();
+        let mut open: Option<String> = None;
+        for line in read(&dir.join(name))?.lines() {
+            let continued = line.ends_with('\\');
+            let words = line.trim_end_matches('\\').trim();
+            match open.as_mut() {
+                Some(start) => {
+                    start.push(' ');
+                    start.push_str(words);
+                }
+                None if words.starts_with("ExecStart=") => open = Some(words.to_owned()),
+                None => continue,
+            }
+            if !continued {
+                starts.extend(open.take());
+            }
+        }
+        starts.extend(open);
+        if starts.is_empty() || starts.iter().any(|start| !start.starts_with(&locked)) {
             unlocked.push(name.to_owned());
         }
     }
@@ -105,7 +118,8 @@ mod tests {
 
     /// Section 8 row FV8. Mutations 2026-12-01, each red here: `%t/bellwether-store.lock` given
     /// to `filingvault-collect.service`; the filings lock dropped from `filingvault-backup.service`;
-    /// `flock … bellwether-store.lock` written into the filingvault case of `newsvault-backup`.
+    /// `flock … bellwether-store.lock` written into the filingvault case of `newsvault-backup`; a
+    /// second `ExecStart` without the filings lock in `filingvault-collect.service`.
     #[test]
     fn no_filingvault_unit_takes_the_news_stores_lock() {
         let root = here();
@@ -131,8 +145,8 @@ mod tests {
         );
     }
 
-    /// The control: a planted unit taking the news lock, a script it starts naming it, and a
-    /// writer without the filings lock are each named; a comment is not read.
+    /// The control: a planted unit taking the news lock, a script it starts naming it, a writer
+    /// without the filings lock and a writer whose second `ExecStart` lacks it are each named.
     #[test]
     fn a_planted_news_lock_or_a_writer_without_its_lock_is_named() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -144,7 +158,11 @@ mod tests {
                  --conflict-exit-code 7 %t/{lock} \\\n    {SCRIPT_DIR}starter\n"
             )
         };
-        std::fs::write(dir.join(WRITERS[0]), unit("bellwether-filingvault.lock")).unwrap();
+        let second_start = format!(
+            "{}ExecStart=/usr/bin/docker run filingvault\n",
+            unit("bellwether-filingvault.lock")
+        );
+        std::fs::write(dir.join(WRITERS[0]), second_start).unwrap();
         std::fs::write(dir.join(WRITERS[1]), unit(NEWS_LOCK)).unwrap();
         std::fs::write(
             dir.join("starter"),
@@ -158,7 +176,7 @@ mod tests {
             ),
             (
                 vec![format!("{}:2", WRITERS[1]), "starter:2".to_owned()],
-                vec![WRITERS[1].to_owned()],
+                vec![WRITERS[0].to_owned(), WRITERS[1].to_owned()],
             )
         );
     }
