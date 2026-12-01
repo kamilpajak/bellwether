@@ -24,9 +24,11 @@ pub const SENDING_COMMANDS: [(&str, &[&str]); 4] = [
     ("newsvault", &["roster", "fetch"]),
     ("filingvault", &["filings", "collect"]),
 ];
-/// The image's entrypoint runs `newsvault`; a unit that runs another binary passes
-/// `--entrypoint /usr/bin/tini` and, after the image, `--` and the binary's path in this directory.
+/// The image's entrypoint runs `newsvault`; a unit runs another binary either as
+/// `--entrypoint /usr/bin/tini` with `--` and the binary's path after the image, or as an
+/// `--entrypoint` in this directory.
 const DEFAULT_BINARY: &str = "newsvault";
+const ENTRYPOINT: &str = "--entrypoint";
 const BINARY_DIR: &str = "/usr/local/bin/";
 const UNIT_DIR: &str = "deploy/systemd";
 /// The word naming the image in a unit's `ExecStart`; the words after it are the command.
@@ -148,8 +150,19 @@ pub fn senders(text: &str) -> Vec<(String, Vec<String>)> {
         };
         let (container, command) = words.split_at(image);
         let after = command.get(1..).unwrap_or_default();
-        let (binary, words_of) = match after {
-            [separator, path, rest @ ..] if separator == "--" => {
+        let entrypoint = container
+            .windows(2)
+            .find(|pair| pair[0] == ENTRYPOINT)
+            .map(|pair| pair[1].as_str())
+            .or_else(|| {
+                container
+                    .iter()
+                    .find_map(|word| word.strip_prefix(ENTRYPOINT)?.strip_prefix('='))
+            });
+        let named = entrypoint.and_then(|path| path.strip_prefix(BINARY_DIR));
+        let (binary, words_of) = match (named, after) {
+            (Some(binary), _) => (binary, after),
+            (None, [separator, path, rest @ ..]) if separator == "--" => {
                 (path.strip_prefix(BINARY_DIR).unwrap_or(path), rest)
             }
             _ => (DEFAULT_BINARY, after),
@@ -358,6 +371,38 @@ mod tests {
                 ),
                 ("filings collect".to_owned(), vec![MOUNT.join(" ")]),
             ]
+        );
+    }
+
+    /// The binary named by `--entrypoint` itself, with no tini and no `--`, is still a sender.
+    #[test]
+    fn a_sender_named_by_its_entrypoint_is_read() {
+        let unit = concat!(
+            "ExecStart=docker run --entrypoint /usr/local/bin/filingvault ${NEWSVAULT_IMAGE} \\\n",
+            "    filings collect --store /filingvault\n",
+        );
+        assert_eq!(
+            senders(unit),
+            vec![(
+                "filings collect".to_owned(),
+                vec![MOUNT.join(" "), OPTION.join(" ")]
+            )]
+        );
+    }
+
+    /// `--entrypoint=<path>` names the sender as the two-word form does.
+    #[test]
+    fn a_sender_named_by_an_entrypoint_with_an_equals_sign_is_read() {
+        let unit = concat!(
+            "ExecStart=docker run --entrypoint=/usr/local/bin/filingvault ${NEWSVAULT_IMAGE} \\\n",
+            "    filings collect --store /filingvault\n",
+        );
+        assert_eq!(
+            senders(unit),
+            vec![(
+                "filings collect".to_owned(),
+                vec![MOUNT.join(" "), OPTION.join(" ")]
+            )]
         );
     }
 }
