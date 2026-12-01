@@ -327,6 +327,57 @@ fn a_row_of_another_extract_version_is_never_shown() -> TestResult {
     Ok(())
 }
 
+/// §8 row FV5's form clause: the cut depends on the form, so a row cut under another form is not
+/// this filing's. Mutation 2026-12-02, the form left out of `store::section_of`: survived every
+/// other test of the crate, red here.
+#[test]
+fn a_row_of_another_form_is_never_shown() -> TestResult {
+    let temp = TempDir::new()?;
+    mixed(temp.path())?;
+    extracted(temp.path(), None, false)?;
+    let verdict = || -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(
+            record(&shown(&asked(temp.path(), LATE)?)?, BITMINE)["latest"]["business"]["verdict"]
+                .clone(),
+        )
+    };
+    let own = verdict()?;
+    rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?
+        .execute("UPDATE sections SET form = 'X-' || form", [])?;
+    assert_eq!((own, verdict()?), (json!("cut"), json!("not_extracted")));
+    Ok(())
+}
+
+/// One blob stored by two usable attempts, one of them truncated, is one row cut as truncated:
+/// the same bytes are a prefix of a longer body. Mutation 2026-12-02, `primaries_to_cut` back to
+/// one candidate per (blob, form, truncated): the second insert fails on the key, red here.
+#[test]
+fn one_blob_stored_truncated_once_is_one_row_cut_as_truncated() -> TestResult {
+    let temp = TempDir::new()?;
+    store_with(temp.path(), |accession| match accession {
+        "0001193125-26-455474" | "0001260221-26-000077" => ten_k("same").into_bytes(),
+        _ => ten_k(accession).into_bytes(),
+    })?;
+    rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?.execute(
+        "UPDATE attempts SET truncated = 1
+          WHERE seq = (SELECT d.seq FROM documents d
+                        WHERE d.accession = '0001260221-26-000077' AND d.type LIKE '10-K%')",
+        [],
+    )?;
+    let report = extracted(temp.path(), None, false)?;
+    let shared = count(
+        temp.path(),
+        "SELECT s.verdict, s.refusal, count(*) FROM sections s
+          WHERE s.raw_blob IN (SELECT a.raw_blob FROM attempts a WHERE a.truncated = 1)
+          GROUP BY 1, 2",
+    )?;
+    assert_eq!(
+        (report["planned"].clone(), shared),
+        (json!(9), vec!["refused|document_truncated|1".to_owned()])
+    );
+    Ok(())
+}
+
 /// Owner decision 2026-12-01: a row is read by its document, never by when it was cut, as the
 /// cut is a function of the document's stored bytes and the version read. A read at an `--at`
 /// before the extract, made after it, shows what the later read shows. Red on 2026-12-01 at

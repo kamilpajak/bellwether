@@ -1005,3 +1005,38 @@ fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
     );
     Ok(())
 }
+
+/// The extract unit's `--deadline-after 780` is the command's start plus 780 s, printed as
+/// `deadline`. Mutations 2026-12-02, each survived every other test of the crate and is red here:
+/// the option not mapped to the run's deadline; its seconds read as minutes.
+#[test]
+fn extract_deadline_after_is_the_commands_start_plus_the_seconds() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    let before = chrono::Utc::now();
+    let out = filingvault(&[
+        "sections",
+        "extract",
+        "--store",
+        text(&store),
+        "--deadline-after",
+        "780",
+        "--format",
+        "json",
+    ])?;
+    let after = chrono::Utc::now();
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let deadline =
+        chrono::DateTime::parse_from_rfc3339(report["deadline"].as_str().unwrap_or_default())?;
+    let from_before = (deadline.to_utc() - before).num_seconds();
+    let from_after = (deadline.to_utc() - after).num_seconds();
+    assert_eq!(
+        (
+            out.status.code(),
+            (779..=781).contains(&from_before),
+            (778..=780).contains(&from_after)
+        ),
+        (Some(0), true, true)
+    );
+    Ok(())
+}

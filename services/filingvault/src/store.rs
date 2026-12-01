@@ -1593,19 +1593,21 @@ pub struct ToCut {
 }
 
 /// Every primary document (the `documents` row typed as its filing's form) closed `usable`, with
-/// no `business` row under `extract_version`, by blob.
+/// no `business` row under `extract_version`, once per (blob, form): truncated when any attempt
+/// stored the blob truncated, as the key holds no `truncated`.
 pub fn primaries_to_cut(
     db: &Connection,
     extract_version: &str,
 ) -> Result<Vec<ToCut>, FilingsError> {
     let mut statement = db.prepare(
-        "SELECT DISTINCT a.raw_blob, f.form, coalesce(a.truncated, 0)
+        "SELECT a.raw_blob, f.form, max(coalesce(a.truncated, 0))
            FROM documents d JOIN filings f ON f.accession = d.accession AND d.type = f.form
            JOIN attempts a ON a.seq = d.seq
           WHERE a.verdict = 'usable' AND a.raw_blob IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM sections s
                              WHERE s.raw_blob = a.raw_blob AND s.form = f.form
                                AND s.extract_version = ?1 AND s.section = 'business')
+          GROUP BY a.raw_blob, f.form
           ORDER BY a.raw_blob, f.form",
     )?;
     let rows = statement
