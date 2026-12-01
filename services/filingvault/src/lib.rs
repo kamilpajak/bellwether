@@ -13,4 +13,6 @@ pub mod ledger;
 pub mod pace_option;
 pub mod rules;
 pub mod show;
+pub mod snapshot;
 pub mod store;
+pub mod verify;

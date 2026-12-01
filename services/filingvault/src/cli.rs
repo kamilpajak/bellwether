@@ -15,6 +15,8 @@ use crate::error::{ErrorCode, FilingsError};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 use crate::show::{self, FILINGS_SCHEMA};
+use crate::snapshot::{self, SNAPSHOT_SCHEMA};
+use crate::verify::{self, VERIFY_SCHEMA};
 use crate::{holidays, lag, rules};
 
 pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
@@ -49,6 +51,13 @@ pub enum Command {
         #[command(subcommand)]
         action: LedgerAction,
     },
+    /// One consistent copy of filings.sqlite3, taken under the store's lease, for the backup.
+    Snapshot(SnapshotArgs),
+    /// Read or copy the blob tree.
+    Blobs {
+        #[command(subcommand)]
+        action: BlobsAction,
+    },
     /// The command tree, its outputs, exits and error codes.
     Schema {
         #[arg(long, value_enum, default_value_t = Format::Json)]
@@ -68,6 +77,42 @@ pub enum FilingsAction {
 pub enum LedgerAction {
     /// Which listed index days were asked and which filings are open, as of --at.
     Check(CheckArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BlobsAction {
+    /// Every blob read back to its digest, and the log's rows compared with the tree.
+    Verify(VerifyArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    /// The store directory.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The file the copy is written to; never replaced, its directory must exist.
+    #[arg(long)]
+    pub out: PathBuf,
+    /// Check the inputs and the lease, read the source's version and size, write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The store directory: filings.sqlite3 and blobs/.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The failures listed; `failed` counts them all.
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
+    pub limit: usize,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
 }
 
 #[derive(Args, Debug)]
@@ -220,7 +265,7 @@ fn instant(text: &str) -> Result<DateTime<Utc>, String> {
 }
 
 /// Each command's exits, the one table `schema` prints.
-const EXITS: [(&str, &[(u8, &str)]); 4] = [
+const EXITS: &[(&str, &[(u8, &str)])] = &[
     (
         "filings collect",
         &[
@@ -252,13 +297,34 @@ const EXITS: [(&str, &[(u8, &str)]); 4] = [
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
+    (
+        "snapshot",
+        &[
+            (0, "the copy is written, or a dry run found every input"),
+            (2, "invalid_argument (--out exists), input_unparseable (the copy fails quick_check), io_failed"),
+            (4, "input_absent: no filings.sqlite3, or no directory for --out"),
+            (7, "lease_held: a writer holds the lease, or a connection outside it kept the log locked past the busy wait; retryable"),
+        ],
+    ),
+    (
+        "blobs verify",
+        &[
+            (0, "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length"),
+            (1, "the answer is no: a blob failed, a directory could not be listed, or a row names a blob absent or of another length"),
+            (2, "input_schema_mismatch, io_failed"),
+            (4, "input_absent: no filings.sqlite3"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
+        ],
+    ),
     ("schema", &[(0, "the schema")]),
 ];
 
-const OUTPUTS: [(&str, &str); 4] = [
+const OUTPUTS: &[(&str, &str)] = &[
     ("filings collect", COLLECT_SCHEMA),
     ("filings show", FILINGS_SCHEMA),
     ("ledger check", LEDGER_SCHEMA),
+    ("snapshot", SNAPSHOT_SCHEMA),
+    ("blobs verify", VERIFY_SCHEMA),
     ("schema", SCHEMA_SCHEMA),
 ];
 
@@ -371,6 +437,15 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
     Ok((checked.report, checked.exit))
 }
 
+fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), FilingsError> {
+    let ask = snapshot::Ask {
+        store: args.store.clone(),
+        out: args.out.clone(),
+        dry_run: args.dry_run,
+    };
+    Ok((snapshot::run(&ask)?, 0))
+}
+
 /// Reads the inputs, then the store; builds no `Wire` and reads no contact.
 fn show(args: &ShowArgs) -> Result<(Value, u8), FilingsError> {
     let (lag, lag_version) = lag::read_versioned(&args.lag_policy)?;
@@ -403,6 +478,10 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.format.into()),
+        Command::Snapshot(args) => (snapshot(args), args.format.into()),
+        Command::Blobs {
+            action: BlobsAction::Verify(args),
+        } => (verify::run(&args.store, args.limit), args.format.into()),
         Command::Schema { format } => (Ok((schema(), 0)), (*format).into()),
     };
     let written = match &answered {

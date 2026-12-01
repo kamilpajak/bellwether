@@ -109,6 +109,8 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 serde_json::json!(["filings", "collect"]),
                 serde_json::json!(["filings", "show"]),
                 serde_json::json!(["ledger", "check"]),
+                serde_json::json!(["snapshot"]),
+                serde_json::json!(["blobs", "verify"]),
                 serde_json::json!(["schema"]),
             ],
             Some(serde_json::json!(true)),
