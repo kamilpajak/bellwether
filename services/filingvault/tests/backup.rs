@@ -247,8 +247,9 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage() -> T
 const NIGHTS: [&str; 2] = ["20261202T091000Z", "20261203T091000Z"];
 const FOLDER: &str = "stub/ncdata/ncuser/files/Backups/bellwether";
 /// Stands in for docker under the backup script. `run`: this build's binary on the words after
-/// `--` and its path, with `/filingvault` and `/out` mapped to their mounts. `exec`: the Nextcloud
-/// container as a shell over `$STUB_DIR/ncdata`; `occ` exits 0.
+/// `--` and its path, with `/filingvault` and `/out` mapped to their mounts; after a `snapshot`
+/// that exits 0, `$STUB_AFTER`, when set, replaces the live log. `exec`: the Nextcloud container as
+/// a shell over `$STUB_DIR/ncdata`; `occ` exits 0.
 const BACKUP_DOCKER: &str = r#"#!/bin/sh
 if [ "$1" = run ]; then
     for arg; do
@@ -268,7 +269,9 @@ if [ "$1" = run ]; then
         set -- "$@" "$arg"
     done
     shift "$n"
-    exec "$STUB_FILINGVAULT" "$@"
+    [ "$1" = snapshot ] && [ -n "${STUB_AFTER-}" ] || exec "$STUB_FILINGVAULT" "$@"
+    "$STUB_FILINGVAULT" "$@" || exit
+    exec cp "$STUB_AFTER" "$store/filings.sqlite3"
 fi
 shift
 while :; do
@@ -311,9 +314,11 @@ fn backup_bench(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
     Ok(work)
 }
 
-/// One run of `deploy/systemd/newsvault-backup filingvault` under the unit's shell.
-fn night(work: &Path, stamp: &str) -> Result<Output, std::io::Error> {
-    Command::new("/bin/dash")
+/// One run of `deploy/systemd/newsvault-backup filingvault` under the unit's shell; `after`, when
+/// given, is the live log from the snapshot on.
+fn night(work: &Path, stamp: &str, after: Option<&Path>) -> Result<Output, std::io::Error> {
+    let mut script = Command::new("/bin/dash");
+    script
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/systemd/newsvault-backup"))
         .arg("filingvault")
         .current_dir(work)
@@ -333,8 +338,11 @@ fn night(work: &Path, stamp: &str) -> Result<Output, std::io::Error> {
         .env("STUB_DIR", work.join("stub"))
         .env("STUB_FILINGVAULT", env!("CARGO_BIN_EXE_filingvault"))
         .env("STUB_STAMP", stamp)
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null());
+    if let Some(after) = after {
+        script.env("STUB_AFTER", after);
+    }
+    script.output()
 }
 
 fn names(dir: &Path) -> Result<Vec<String>, std::io::Error> {
@@ -376,19 +384,25 @@ fn restore(folder: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
 }
 
 /// Section 8 row FV9. The first night packs every blob the snapshot names, the second, with no
-/// blob added, writes no pack; no log archive holds a blob or the live log's WAL. The newest
-/// archive and every pack, unpacked, are a store `filingvault blobs verify` accepts with every
-/// row's blob present. Mutations 2026-12-01, each red here: the filingvault case not running
-/// `blobs pack`; its skip list naming `commit.sqlite3`.
+/// blob added, writes no pack; no log archive holds a blob or the live log's WAL, and the second
+/// night's log is its snapshot, not the live log a writer changed after it. The newest archive and
+/// every pack, unpacked, are a store `filingvault blobs verify` accepts with every row's blob
+/// present. Mutations 2026-12-01, each red here: the filingvault case not running `blobs pack`;
+/// its skip list naming `commit.sqlite3`; its tar taking the log from the store.
 #[test]
 fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
     let _alone = alone();
     let store = collected()?;
     let work = backup_bench(store.path())?;
     let folder = work.path().join(FOLDER);
+    let after = work.path().join("stub/after");
+    std::fs::create_dir(&after)?;
+    std::fs::copy(store.path().join(LOG), after.join(LOG))?;
+    rusqlite::Connection::open(after.join(LOG))?
+        .execute_batch("CREATE TABLE written_after_the_snapshot (x)")?;
     let mut exits = Vec::new();
-    for stamp in NIGHTS {
-        let ran = night(work.path(), stamp)?;
+    for (stamp, after) in NIGHTS.into_iter().zip([None, Some(after.join(LOG))]) {
+        let ran = night(work.path(), stamp, after.as_deref())?;
         exits.push((
             ran.status.code(),
             String::from_utf8_lossy(&ran.stderr).into_owned(),
@@ -403,6 +417,9 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
     )))?;
     let prom = std::fs::read_to_string(work.path().join("textfile/filingvault-backup.prom"))?;
     let restored_names = names(restored.path())?;
+    let late = "SELECT count(*) FROM sqlite_master WHERE name = 'written_after_the_snapshot'";
+    let restored_late = support::rows(restored.path(), late)?;
+    let live_late = support::rows(store.path(), late)?;
     assert_eq!(
         (
             exits.iter().map(|(exit, _)| *exit).collect::<Vec<_>>(),
@@ -413,6 +430,8 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
             json(&verified)["indexed"]["rows"].to_string(),
             json(&verified)["indexed"]["absent"].clone(),
             prom.contains("filingvault_backup_packs_bytes "),
+            restored_late,
+            live_late,
         ),
         (
             vec![Some(0), Some(0)],
@@ -428,6 +447,8 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
             rows,
             serde_json::json!(0),
             true,
+            vec!["0".to_owned()],
+            vec!["1".to_owned()],
         ),
         "{exits:?}"
     );
