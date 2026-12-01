@@ -80,9 +80,10 @@ const IMAGE_IDENTITY: &str =
     "docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}'";
 const IMAGE_IDENTITY_EXPECTED: &str =
     "| grep -Fx '10001 [\"/usr/bin/tini\",\"--\",\"/usr/local/bin/newsvault\"]'";
-const SERVICES: [&str; 9] = [
+const SERVICES: [&str; 10] = [
     "filingvault-backup.service",
     "filingvault-collect.service",
+    "filingvault-extract.service",
     "modelgate-backup.service",
     "modelgate-shadow.service",
     "newsvault-collect.service",
@@ -555,6 +556,7 @@ fn no_unit_or_script_mounts_a_host_path_with_volume() -> TestResult {
         "deploy/systemd/modelgate-shadow",
         "deploy/systemd/filingvault-collect.service",
         "deploy/systemd/filingvault-backup.service",
+        "deploy/systemd/filingvault-extract.service",
         "deploy/systemd/filingvault-coverage",
     ] {
         let text = read(file)?;
@@ -777,6 +779,7 @@ fn each_timer_starts_its_own_service() -> TestResult {
         "modelgate-backup.timer",
         "filingvault-collect.timer",
         "filingvault-backup.timer",
+        "filingvault-extract.timer",
     ] {
         let unit = read(&format!("deploy/systemd/{timer}"))?;
         started.push((timer, unit_values(&unit, "Unit")));
@@ -815,6 +818,10 @@ fn each_timer_starts_its_own_service() -> TestResult {
             (
                 "filingvault-backup.timer",
                 vec!["filingvault-backup.service".to_owned()]
+            ),
+            (
+                "filingvault-extract.timer",
+                vec!["filingvault-extract.service".to_owned()]
             ),
         ]
     );
@@ -3135,6 +3142,144 @@ fn the_filings_backup_takes_the_filings_lock_without_waiting_and_records_its_res
     Ok(())
 }
 
+const FILINGS_EXTRACT: &str = "deploy/systemd/filingvault-extract.service";
+const FILINGS_EXTRACT_TIMER: &str = "deploy/systemd/filingvault-extract.timer";
+
+/// The filings extract: the filings lock, its own container name, the store alone mounted, no
+/// network, no pace root and no contact, filingvault behind `--entrypoint`, exit 8 (the deadline)
+/// a success, no restart, and the result written first. Mutations 2026-12-01, each red here:
+/// `--network none` dropped; the result line's label `filingsextract` written `filings`.
+#[test]
+fn the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root() -> TestResult
+{
+    let unit = read(FILINGS_EXTRACT)?;
+    let (shape, name) = container_shape(&unit);
+    let expected = format!(
+        "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
+         --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
+         --network none --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --entrypoint /usr/bin/tini"
+    );
+    assert_eq!(
+        (
+            shape.join(" "),
+            name.clone(),
+            container_args(&unit).join(" "),
+            unit_values(&unit, "ExecStartPre"),
+            unit_values(&unit, "ExecStopPost"),
+            unit_values(&unit, "SuccessExitStatus"),
+            unit_values(&unit, "Restart").len(),
+        ),
+        (
+            expected,
+            Some("filingvault-extract".to_owned()),
+            "-- /usr/local/bin/filingvault sections extract --store /filingvault \
+             --deadline-after 780 --non-interactive --format json"
+                .to_owned(),
+            Vec::<String>::new(),
+            vec![
+                result_line("filingsextract"),
+                format!("-{}", removal("filingvault-extract")),
+            ],
+            vec!["8".to_owned()],
+            0,
+        )
+    );
+    Ok(())
+}
+
+/// A daily unit's busy spans, `(start, end)` in seconds after 00:00 UTC: each firing to its start
+/// bound plus its stop bound (`TimeoutStopSec`, else systemd's default).
+fn busy(timer: &str, service: &str) -> Result<Vec<(i64, i64)>, Box<dyn Error>> {
+    let (timer, service) = (read(timer)?, read(service)?);
+    let bound = only(&service, "TimeoutStartSec").unwrap_or_default()
+        + only(&service, "TimeoutStopSec").unwrap_or(DEFAULT_TIMEOUT_STOP_S);
+    Ok(daily_times(&timer)
+        .into_iter()
+        .flatten()
+        .map(|start| (start, start + bound))
+        .collect())
+}
+
+/// Owner decision 2026-12-01: the extract meets no filings collect or backup, no news collect
+/// slot or backup, no modelgate backup and no roster fetch (the other caller of SEC's shared
+/// bucket), each span read from its own units, a day before and after included; it fires once a
+/// day, never late, and its deadline is `TIMEOUT_MARGIN` inside its bound. Mutation 2026-12-01,
+/// the timer moved to 08:20 UTC, inside the 08:00 news slot's span: red here.
+#[test]
+fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
+    let extract = busy(FILINGS_EXTRACT_TIMER, FILINGS_EXTRACT)?;
+    let unit = read(FILINGS_EXTRACT)?;
+    let timer = read(FILINGS_EXTRACT_TIMER)?;
+    let mut others: Vec<(&str, (i64, i64))> = Vec::new();
+    for (name, timer, service) in [
+        (
+            "filingvault-collect",
+            "deploy/systemd/filingvault-collect.timer",
+            FILINGS_COLLECT,
+        ),
+        (
+            "filingvault-backup",
+            "deploy/systemd/filingvault-backup.timer",
+            FILINGS_BACKUP,
+        ),
+        (
+            "newsvault-collect",
+            "deploy/systemd/newsvault-collect.timer",
+            "deploy/systemd/newsvault-collect.service",
+        ),
+        (
+            "newsvault-backup",
+            "deploy/systemd/newsvault-backup.timer",
+            "deploy/systemd/newsvault-backup.service",
+        ),
+        (
+            "modelgate-backup",
+            "deploy/systemd/modelgate-backup.timer",
+            "deploy/systemd/modelgate-backup.service",
+        ),
+        (
+            "newsvault-roster",
+            "deploy/systemd/newsvault-roster.timer",
+            "deploy/systemd/newsvault-roster.service",
+        ),
+    ] {
+        others.extend(busy(timer, service)?.into_iter().map(|span| (name, span)));
+    }
+    let met: Vec<&str> = others
+        .iter()
+        .filter(|(_, (start, end))| {
+            extract.iter().any(|(from, to)| {
+                [-DAY_S, 0, DAY_S]
+                    .iter()
+                    .any(|shift| *from < end + shift && start + shift < *to)
+            })
+        })
+        .map(|(name, _)| *name)
+        .collect();
+    let start = only(&unit, "TimeoutStartSec").unwrap_or_default();
+    let deadline = option_value(&container_args(&unit), "--deadline-after").unwrap_or_default();
+    assert_eq!(
+        (
+            extract.len(),
+            others.len(),
+            met,
+            start - deadline,
+            unit_values(&timer, "Persistent").len(),
+            unit_values(&timer, "AccuracySec"),
+        ),
+        (
+            1,
+            36,
+            Vec::<&str>::new(),
+            TIMEOUT_MARGIN.num_seconds(),
+            0,
+            vec!["1s".to_owned()],
+        )
+    );
+    Ok(())
+}
+
 /// One run of `deploy/systemd/filingvault-coverage`, docker and `timeout` replaced by stubs: the
 /// exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
 /// The exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
@@ -3259,6 +3404,7 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "CoverageStale",
         "BackupStale",
         "BackupFailed",
+        "ExtractFailed",
     ]
     .iter()
     .map(|alert| ((*alert).to_owned(), true, true))
