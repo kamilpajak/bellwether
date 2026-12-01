@@ -3233,6 +3233,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - Incident 2026-12-01: under `%d`'s exact reprint every PRN RSS row dated 1 Dec was `NoParseableValidTime`/`IndexRow` (`Tue, 1 Dec 2026 00:08:00 +0000`). `attempts.listing_unusable` per run, the store read-only at 09:46Z: 7 at 00:30Z, 13 at 02:00Z, 20 in each of 03:30Z, 05:00Z, 06:30Z, 08:00Z and 09:30Z. PRN was admitted 2026-11-16, so this was its first day 1-9 under collection; not a v0.10.0 regression.
       - Cost, same read: 120 document fetches over 87 distinct stories, each fetched again by every poll that listed it (the held table below); 67 committed through a PRN sitemap follow-up (`prn_sitemap`, dated by `news:publication_date`); 20 not committed, all first listed by the 09:30Z run.
       - What v0.10.1 does to them, read from the code: nothing stored is re-keyed, refetched or re-extracted (P5 below). The 67 are held through their item, so their RSS listing is at most a `relisted` row (§8 row R15). The 20 are not held (`listing_unusable` > 0), so the first poll on v0.10.1 whose RSS or sitemap still lists one fetches it and commits it once, observed at that run; PRN's RSS holds 20 items, so one no index lists any more is not asked again: `carry` re-asks cut bodies and deferred rows only.
+      - After the deploy the 67's RSS rows parse, so `relisted_compared` rises; a `relisted` row is written only where the RSS minute differs from the sitemap's, and `relisted_disputed` gates nothing (`cmd_ledger.rs`), so a non-zero value is no alarm.
     - Every rule against every index value the store held, measured 2026-12-01 over the 1,859 index blobs with a `payloads` row (2026-11-19 to 2026-12-01; each `<pubDate>`, channel included, and each `news:publication_date`, digits and names reduced to a shape). Hours, month names and weekdays had one spelling each: two-digit hour, `Jan`…`Dec`, `Mon`…`Sun`.
 
       | rule | format's day | values (every occurrence in every blob) | one-digit day | before 2026-12-01's fix | since |
@@ -3243,9 +3244,10 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | `cnw` | `%d` (ISO) | 100, 2026-11-19 only (a candidate since) | 0 | read | read |
       | `fed` | `%-d` | 7,340 | 2,457 | read; `09` refused, never observed | read; `09` also read |
       | `yahoo` | `%d` (ISO) | 370,000 | 0 | read | read |
-      | `gnw` `page_valid` | `%d` (ISO, `%S`) | page values, not in an index blob: not measured | not measured | read | read |
+      | `gnw` `page_valid` | `%d` (ISO, `%S`) | page values, not in an index blob: not measured | not measured | read | read; `1` also read, the same minute (temporary test, 2026-12-01) |
 
       - Since 2026-12-01 an ISO value with a one-digit day (`2026-12-1T…`) is day 1 under the four ISO formats; 0 observed above. `%e`, a space-padded day, is in no rule and is not swapped.
+      - Only `prn_sitemap` and `cnw` (`%:z`) reach `read_exactly`'s offset branch; `2026-12-1T00:08:00-05:00` in `a_canada_newswire_publication_date_is_a_minute_at_its_own_offset_and_never_an_instant` holds it.
     - Tests: `a_pr_newswire_pubdate_on_a_day_before_the_10th_is_a_minute_padded_or_not` (fixture `prn/rss_day_1_3_items.xml`: items 5, 7 and 8 of the 20 in the feed the 00:30Z run stored, blob `d31691b7…`, byte for byte; red on f98d7ac), `a_globenewswire_day_before_the_10th_is_a_minute_padded_or_not`, `a_federal_reserve_pubdate_is_a_minute_with_either_day_width_and_never_an_instant`. Mutations 2026-12-01, `cargo test --offline --locked -p open-web-feed --no-fail-fast`, each with the golden test red as well:
 
       | mutation | named tests red |
@@ -3253,6 +3255,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       | the swapped spelling dropped | the PRN, GNW and Fed day tests |
       | the `%-d` → `%d` arm dropped | the Fed day test |
       | the `%d` → `%-d` arm dropped | the PRN and GNW day tests |
+      | the offset branch reprinting the format alone | the CNW minute test (before its `2026-12-1` value: the golden test alone) |
       | the round trip removed | the PRN and GNW day tests, and the GNW, PRN, CNW, Fed and Yahoo minute tests |
       | the `fed` rule's `%-d` written `%d` (`-p open-web-feed -p newsvault`) | none but the golden test: the two spellings now read alike |
     - Built 2026-11-16, PRN: `:00` and `+0000` are literals of the format, so a `pubDate` with a non-zero second or another offset is `NoParseableValidTime`/`IndexRow`, never truncated to its minute and never an instant. Cost: that story is not held and is fetched by every poll while listed (the listing-unusable row of the held table below); observed 0 of 40.
