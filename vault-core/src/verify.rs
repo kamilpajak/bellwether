@@ -130,9 +130,6 @@ pub struct Verified {
     pub failures: Vec<Failure>,
 }
 
-/// Reads every blob back through [`BlobStore::stream`]; writes nothing and takes no lease. A copy
-/// removed mid-walk is read again from the copy left. A walk failure naming no file is reported
-/// under `store`. Each copy read asks `rows` for its length, then `each_digest` runs once.
 impl Verified {
     /// Every blob read back to its digest, the whole tree was walked, and every row matches it:
     /// the meaning of exit 0 against 1 for each store's `blobs verify` (section 12.8, step 17).
@@ -146,6 +143,9 @@ impl Verified {
     }
 }
 
+/// Reads every blob back through [`BlobStore::stream`]; writes nothing and takes no lease. A copy
+/// removed mid-walk is read again from the copy left. A walk failure naming no file is reported
+/// under `store`. Each copy read asks `rows` for its length, then `each_digest` runs once.
 pub fn verify<R: BlobRows>(
     blobs: &BlobStore,
     rows: Option<&R>,
