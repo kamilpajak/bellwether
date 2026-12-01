@@ -1,0 +1,14 @@
+# Daily at 09:10 UTC: after the collect run's hard bound (06:10 + 7,200 s + 300 s stop, 08:15),
+# which services/newsvault/tests/deploy.rs derives. No Persistent=: FilingvaultBackupStale names a
+# miss.
+[Unit]
+Description=filingvault backup, daily (UTC)
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Timer]
+OnCalendar=*-*-* 09:10:00 UTC
+AccuracySec=1s
+Unit=filingvault-backup.service
+
+[Install]
+WantedBy=timers.target

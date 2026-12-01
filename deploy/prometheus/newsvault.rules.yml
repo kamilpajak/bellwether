@@ -1,6 +1,7 @@
 # Readers of the textfiles deploy/systemd/ writes: the hourly watchdog's newsvault.prom/1, the units'
-# results, the backup's last copy and the shadow run's spend (the Modelgate* alerts; one group, as
-# newsvault-monitoring-check reads one). A per-day count is aggregated without days_ago, so one day's
+# results, the backup's last copy, the shadow run's spend (the Modelgate* alerts) and the filings
+# ledger and copy (the Filingvault* alerts, section 12.2); one group, as
+# newsvault-monitoring-check reads one. A per-day count is aggregated without days_ago, so one day's
 # alert keeps its labels (run_date) across UTC midnight. Thresholds: architecture.md S7-D8 and N1.
 groups:
   - name: newsvault
@@ -211,3 +212,61 @@ groups:
           severity: warning
         annotations:
           summary: the last modelgate backup run failed; at exit 7 a run held the shadow lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted.
+
+      # The filings collect unit's last ExecStopPost (section 12.2): a failed unit, or an exit other
+      # than 0 and 8, at the next evaluation.
+      - alert: FilingvaultCollectFailed
+        expr: |
+          max by (unit) (newsvault_unit_result_success{unit="filings"} == 0)
+          or max by (unit) (newsvault_unit_exit_status{unit="filings"} != 0 and newsvault_unit_exit_status{unit="filings"} != 8)
+        labels:
+          severity: critical
+        annotations:
+          summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+
+      # One daily interval plus one run's bound (86,400 s + TimeoutStartSec 7,200 s + TimeoutStopSec
+      # 300 s): the stamp is written when a run ends, so a run that ends late stays quiet.
+      - alert: FilingvaultCollectMissed
+        expr: |
+          (time() - max(newsvault_unit_result_timestamp_seconds{unit="filings"})) > 93900
+          or absent(newsvault_unit_result_timestamp_seconds{unit="filings"})
+        labels:
+          severity: critical
+        annotations:
+          summary: no filingvault collect run has ended for over a day, or none ever.
+
+      # An owed forward index day not complete: unasked, unlisted, rewritten or open (section 12.2).
+      - alert: FilingvaultCoverageOpen
+        expr: max(filingvault_forward_days_not_complete) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault holds {{ $value }} forward index days that are not complete; ledger check names them.
+
+      # The ledger read the collect unit writes after each run; the threshold is
+      # FilingvaultCollectMissed's, as the read follows the run's end.
+      - alert: FilingvaultCoverageStale
+        expr: |
+          (time() - max(filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"})) > 93900
+          or absent(filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"})
+        labels:
+          severity: critical
+        annotations:
+          summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+
+      # NewsvaultBackupStale's threshold (2 x 86,400 s + TimeoutStartSec 1,800 s + 90 s stop timeout).
+      - alert: FilingvaultBackupStale
+        expr: |
+          (time() - max(filingvault_backup_last_success_timestamp_seconds)) > 174690
+          or absent(filingvault_backup_last_success_timestamp_seconds)
+        labels:
+          severity: critical
+        annotations:
+          summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+
+      - alert: FilingvaultBackupFailed
+        expr: max by (unit) (newsvault_unit_result_success{unit="filingsbackup"} == 0)
+        labels:
+          severity: warning
+        annotations:
+          summary: the last filingvault backup run failed; at exit 7 a filings run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.

@@ -590,3 +590,155 @@ tests:
               severity: critical
             exp_annotations:
               summary: no copy of the modelgate store has reached Nextcloud for over 2 days, or none ever.
+
+  # The filings collect unit: a failed run alerts by its own unit label, and so does an exit other
+  # than 0 and 8 written as a success; exit 8 is quiet, and the news collect's alert stays quiet.
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_unit_result_success{unit="filings"}'
+        values: '1 0 1 1'
+      - series: 'newsvault_unit_exit_status{unit="filings"}'
+        values: '0 7 8 2'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0+3600x3'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: FilingvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit: filings
+            exp_annotations:
+              summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+      - eval_time: 2h
+        alertname: FilingvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: FilingvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit: filings
+            exp_annotations:
+              summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+      - eval_time: 1h
+        alertname: NewsvaultCollectFailed
+        exp_alerts: []
+
+  # One run that ended at t=0: quiet at 93,600 s, missed at 94,200 s, either side of 93,900.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: FilingvaultCollectMissed
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: FilingvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault collect run has ended for over a day, or none ever.
+
+  # No filings run and no ledger read ever: missed and stale, not silent; the open-days alert has
+  # no series to read and stays quiet.
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
+        values: '0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: FilingvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault collect run has ended for over a day, or none ever.
+      - eval_time: 0m
+        alertname: FilingvaultCoverageStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+      - eval_time: 0m
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: FilingvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+
+  # A ledger read at t=0 with no day open, then one at 1 h with two: open from 1 h; the read is
+  # fresh at 93,600 s and stale at 94,200 s.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_forward_days_not_complete'
+        values: '0x11 2x400'
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultCoverageOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault holds 2 forward index days that are not complete; ledger check names them.
+      - eval_time: 26h
+        alertname: FilingvaultCoverageStale
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: FilingvaultCoverageStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+
+  # A copy of the filings store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
+  # alerts by its own unit label and the vault backup's alert stays quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_backup_last_success_timestamp_seconds'
+        values: '0x720'
+      - series: 'newsvault_unit_result_success{unit="filingsbackup"}'
+        values: '1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="backup"}'
+        values: '1x23'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: FilingvaultBackupStale
+        exp_alerts: []
+      - eval_time: 48h35m
+        alertname: FilingvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 55m
+        alertname: FilingvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsbackup
+            exp_annotations:
+              summary: the last filingvault backup run failed; at exit 7 a filings run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+      - eval_time: 1h
+        alertname: NewsvaultBackupFailed
+        exp_alerts: []

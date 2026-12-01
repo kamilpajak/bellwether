@@ -55,7 +55,7 @@ const VALIDATORS: [(&str, &str); 9] = [
         "systemd-units",
         "run: shellcheck deploy/systemd/newsvault-watchdog deploy/systemd/newsvault-backup \
          deploy/systemd/newsvault-unit-result deploy/systemd/modelgate-shadow \
-         deploy/monitoring/newsvault-monitoring-check",
+         deploy/systemd/filingvault-coverage deploy/monitoring/newsvault-monitoring-check",
     ),
     (
         "systemd-units",
@@ -80,7 +80,9 @@ const IMAGE_IDENTITY: &str =
     "docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}'";
 const IMAGE_IDENTITY_EXPECTED: &str =
     "| grep -Fx '10001 [\"/usr/bin/tini\",\"--\",\"/usr/local/bin/newsvault\"]'";
-const SERVICES: [&str; 7] = [
+const SERVICES: [&str; 9] = [
+    "filingvault-backup.service",
+    "filingvault-collect.service",
     "modelgate-backup.service",
     "modelgate-shadow.service",
     "newsvault-collect.service",
@@ -137,11 +139,34 @@ const MODELGATE_SMOKE: (&str, &str) = (
     "run: docker run --rm --read-only --network none --user 1000:1000 --entrypoint /usr/bin/tini ",
     "--dry-run --format json | jq -e '.dry_run and .question_document == \"ripple-shadow/3\"'",
 );
-/// Written for a person reading the textfile or a dashboard; no alert reads them.
-const UNREAD_FAMILIES: [&str; 3] = [
+/// `filingvault ledger check --format prometheus`'s (`filingvault::ledger::GAUGES` and the read's
+/// instant), through `deploy/systemd/filingvault-coverage`; `filingvault`'s own test holds the two.
+const COVERAGE_FAMILIES: [&str; 6] = [
+    "filingvault_ledger_at_timestamp_seconds",
+    "filingvault_forward_days_not_complete",
+    "filingvault_forward_closed",
+    "filingvault_backfill_days_not_complete",
+    "filingvault_blob_raw_bytes",
+    "filingvault_blob_stored_bytes",
+];
+/// `deploy/systemd/newsvault-backup filingvault`'s.
+const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
+    "filingvault_backup_last_success_timestamp_seconds",
+    "filingvault_backup_last_success_bytes",
+    "filingvault_backup_packs_bytes",
+];
+/// Written for a person reading the textfile or a dashboard; no alert reads them. The filings
+/// fill's open days page nobody (section 12.2).
+const UNREAD_FAMILIES: [&str; 9] = [
     "newsvault_backup_last_success_bytes",
     "newsvault_backup_packs_bytes",
     "modelgate_backup_last_success_bytes",
+    "filingvault_forward_closed",
+    "filingvault_backfill_days_not_complete",
+    "filingvault_blob_raw_bytes",
+    "filingvault_blob_stored_bytes",
+    "filingvault_backup_last_success_bytes",
+    "filingvault_backup_packs_bytes",
 ];
 /// The roster fetch's requests: one robots.txt and one file (`cmd_roster::FILES`).
 const ROSTER_REQUESTS: i32 = 2;
@@ -342,11 +367,14 @@ fn the_kubernetes_cron_lines_cover_exactly_the_slots_and_share_one_job() -> Test
     Ok(())
 }
 
-/// Every `newsvault_` and `modelgate_` name an alert rule's `expr` reads.
+/// Every `newsvault_`, `modelgate_` and `filingvault_` name an alert rule's `expr` reads.
 fn read_families(rules: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for word in rules.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-        if word.starts_with("newsvault_") || word.starts_with("modelgate_") {
+        if ["newsvault_", "modelgate_", "filingvault_"]
+            .iter()
+            .any(|prefix| word.starts_with(prefix))
+        {
             found.insert(word.to_owned());
         }
     }
@@ -372,6 +400,8 @@ fn every_metric_written_has_an_alert_rule_and_no_rule_reads_another() -> TestRes
         .chain(&BACKUP_FAMILIES)
         .chain(&GATE_BACKUP_FAMILIES)
         .chain(&SHADOW_FAMILIES)
+        .chain(&COVERAGE_FAMILIES)
+        .chain(&FILINGS_BACKUP_FAMILIES)
         .filter(|family| !UNREAD_FAMILIES.contains(family))
         .map(|family| (*family).to_owned())
         .collect();
@@ -385,7 +415,14 @@ fn every_metric_written_has_an_alert_rule_and_no_rule_reads_another() -> TestRes
         (
             read_by_rules,
             owned(&UNIT_RESULT_FAMILIES),
-            owned(&[&BACKUP_FAMILIES[..], &GATE_BACKUP_FAMILIES[..]].concat()),
+            owned(
+                &[
+                    &BACKUP_FAMILIES[..],
+                    &GATE_BACKUP_FAMILIES[..],
+                    &FILINGS_BACKUP_FAMILIES[..]
+                ]
+                .concat()
+            ),
             owned(&SHADOW_FAMILIES)
         )
     );
@@ -516,6 +553,9 @@ fn no_unit_or_script_mounts_a_host_path_with_volume() -> TestResult {
         "deploy/systemd/newsvault-watchdog",
         "deploy/systemd/newsvault-backup",
         "deploy/systemd/modelgate-shadow",
+        "deploy/systemd/filingvault-collect.service",
+        "deploy/systemd/filingvault-backup.service",
+        "deploy/systemd/filingvault-coverage",
     ] {
         let text = read(file)?;
         volumes.extend(
@@ -735,6 +775,8 @@ fn each_timer_starts_its_own_service() -> TestResult {
         "newsvault-roster.timer",
         "modelgate-shadow.timer",
         "modelgate-backup.timer",
+        "filingvault-collect.timer",
+        "filingvault-backup.timer",
     ] {
         let unit = read(&format!("deploy/systemd/{timer}"))?;
         started.push((timer, unit_values(&unit, "Unit")));
@@ -765,6 +807,14 @@ fn each_timer_starts_its_own_service() -> TestResult {
             (
                 "modelgate-backup.timer",
                 vec!["modelgate-backup.service".to_owned()]
+            ),
+            (
+                "filingvault-collect.timer",
+                vec!["filingvault-collect.service".to_owned()]
+            ),
+            (
+                "filingvault-backup.timer",
+                vec!["filingvault-backup.service".to_owned()]
             ),
         ]
     );
@@ -1315,12 +1365,13 @@ if [ "$1" = run ]; then
         case $arg in
             type=bind,src=*,dst=/out) out=${arg#type=bind,src=}; out=${out%,dst=/out} ;;
             /out/bellwether-*) pack=${arg#/out/} ;;
+            /out/*.sqlite3) log=${arg#/out/} ;;
         esac
     done
     case " $* " in
         *" snapshot "*)
             [ "${STUB_DOCKER_EXIT:-0}" = 0 ] || exit "$STUB_DOCKER_EXIT"
-            printf 'the snapshot' >"$out/commit.sqlite3"
+            printf 'the snapshot' >"$out/$log"
             echo '{"schema": "newsvault.snapshot/1"}' ;;
         *)
             cp -R "$out/have" "$out/manifests" "$STUB_DIR/"
@@ -1411,6 +1462,16 @@ struct Trouble {
     /// `STALE_PARTS`.
     copies: Option<usize>,
     folder_absent: bool,
+    /// The script's argument: `None` the news store, `Some("filingvault")` the filings store.
+    store: Option<&'static str>,
+}
+
+/// The store directory, its log's name and the metric file of a run for `trouble`.
+fn backed_store(trouble: Trouble) -> (&'static str, &'static str, &'static str) {
+    match trouble.store {
+        Some(store) => (store, "filings.sqlite3", "filingvault-backup.prom"),
+        None => ("vault", "commit.sqlite3", BACKUP_PROM),
+    }
 }
 
 /// One run of `deploy/systemd/newsvault-backup` against a stub docker and mv.
@@ -1524,7 +1585,8 @@ fn backup(trouble: Trouble) -> Result<Backed, Box<dyn Error>> {
         work.path().join("stub"),
         work.path().join("textfile"),
     );
-    let vault = home.join(".bellwether/vault");
+    let (store, log, prom) = backed_store(trouble);
+    let vault = home.join(".bellwether").join(store);
     let folder = stub.join("ncdata/ncuser/files/Backups/bellwether");
     for dir in [
         vault.join("blobs/sha256/ab"),
@@ -1536,12 +1598,13 @@ fn backup(trouble: Trouble) -> Result<Backed, Box<dyn Error>> {
         std::fs::create_dir_all(dir)?;
     }
     for (file, text) in [
-        ("commit.sqlite3", "the live log"),
-        ("commit.sqlite3-journal", "a journal"),
-        ("LOCK", ""),
-        ("blobs/sha256/ab/abcd", "a blob"),
-        ("runs/20261118T225500Z.json", "a run file"),
-        (".kept", "a hidden file"),
+        (log.to_owned(), "the live log"),
+        (format!("{log}-journal"), "a journal"),
+        (format!("{log}-wal"), "a write-ahead log"),
+        ("LOCK".to_owned(), ""),
+        ("blobs/sha256/ab/abcd".to_owned(), "a blob"),
+        ("runs/20261118T225500Z.json".to_owned(), "a run file"),
+        (".kept".to_owned(), "a hidden file"),
     ] {
         std::fs::write(vault.join(file), text)?;
     }
@@ -1562,8 +1625,8 @@ fn backup(trouble: Trouble) -> Result<Backed, Box<dyn Error>> {
         std::fs::create_dir_all(home.join(".cache/bellwether").join(left).join("store"))?;
     }
     std::fs::write(stub.join("listed"), seeded(trouble).join("\n") + "\n")?;
-    std::fs::write(textfile.join(BACKUP_PROM), OLD_BACKUP_METRICS)?;
-    std::fs::hard_link(textfile.join(BACKUP_PROM), work.path().join("old-link"))?;
+    std::fs::write(textfile.join(prom), OLD_BACKUP_METRICS)?;
+    std::fs::hard_link(textfile.join(prom), work.path().join("old-link"))?;
     executable(&stub.join("bin/docker"), BACKUP_DOCKER_STUB)?;
     executable(&stub.join("bin/mv"), MV_STUB)?;
     executable(&stub.join("bin/tar"), TAR_STUB)?;
@@ -1574,6 +1637,7 @@ fn backup(trouble: Trouble) -> Result<Backed, Box<dyn Error>> {
     let mut command = Command::new(UNIT_SHELL);
     command
         .arg(repo().join("deploy/systemd/newsvault-backup"))
+        .args(trouble.store)
         .current_dir(&cwd)
         .env_clear()
         .env("HOME", &home)
@@ -1654,7 +1718,7 @@ fn backup(trouble: Trouble) -> Result<Backed, Box<dyn Error>> {
         handed,
         mv_args: lines_of(&stub.join("mv-args")),
         folder: sorted_names(&folder).unwrap_or_default(),
-        metric: read_or_empty(&textfile.join(BACKUP_PROM)),
+        metric: read_or_empty(&textfile.join(prom)),
         old_link: read_or_empty(&work.path().join("old-link")),
         textfile: sorted_names(&textfile)?,
         staging: sorted_names(&home.join(".cache/bellwether")).unwrap_or_default(),
@@ -2887,10 +2951,10 @@ fn the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs
         .collect();
     assert_eq!(
         (
-            held("RUN cargo build --locked --release -p newsvault -p modelgate"),
+            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault"),
             held(
                 "COPY --from=build /src/target/release/newsvault \
-                 /src/target/release/modelgate /usr/local/bin/"
+                 /src/target/release/modelgate /src/target/release/filingvault /usr/local/bin/"
             ),
             held(
                 "COPY services/modelgate/questions/ripple-shadow-3.json \
@@ -2906,6 +2970,415 @@ fn the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs
             vec![true, true],
             vec!["/usr/share/bellwether/questions/ripple-shadow-3.json"]
         )
+    );
+    Ok(())
+}
+
+const FILINGS_COLLECT: &str = "deploy/systemd/filingvault-collect.service";
+const FILINGS_BACKUP: &str = "deploy/systemd/filingvault-backup.service";
+const FILINGS_COVERAGE: &str = "deploy/systemd/filingvault-coverage";
+/// The filings units' host lock (architecture.md section 12.2), never `STORE_LOCK`.
+const FILINGS_LOCK: &str =
+    "/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock";
+const FILINGS_SHARED: &str = "/usr/share/bellwether/filingvault";
+const FILINGS_PROM: &str = "filingvault.prom";
+
+/// One integer value of `key` in a unit, or `None` unless there is exactly one.
+fn only(unit: &str, key: &str) -> Option<i64> {
+    match integers(&unit_values(unit, key)).as_slice() {
+        [value] => Some(*value),
+        _ => None,
+    }
+}
+
+/// The value after `option` among a unit's container words.
+fn option_value(words: &[String], option: &str) -> Option<i64> {
+    words
+        .iter()
+        .skip_while(|word| *word != option)
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+}
+
+/// The filings collect: the filings lock and its own container name, the store and the pace root
+/// mounted as the news collect mounts them, filingvault behind `--entrypoint`, a synced clock,
+/// exit 8 a success, no restart, and the result written first. Mutations 2026-12-01, each red
+/// here: the NTP check dropped; the unit given `STORE_LOCK`.
+#[test]
+fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -> TestResult {
+    let unit = read(FILINGS_COLLECT)?;
+    let (shape, name) = container_shape(&unit);
+    let expected = format!(
+        "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
+         --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
+         --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --mount type=bind,src=%h/.bellwether/shared,dst=/shared {CONTACT_MOUNT} \
+         --env BELLWETHER_FEED_CONTACT_FILE=/run/secrets/feed-contact \
+         --entrypoint /usr/bin/tini"
+    );
+    let args = format!(
+        "-- /usr/local/bin/filingvault filings collect --store /filingvault --pace-root /shared \
+         --rules {FILINGS_SHARED}/filingvault.rules.json \
+         --lag-policy {FILINGS_SHARED}/observation-lag.json \
+         --deadline-after 7080 --non-interactive --format json"
+    );
+    assert_eq!(
+        (
+            shape.join(" "),
+            name.clone(),
+            container_args(&unit).join(" "),
+            unit_values(&unit, "ExecStartPre"),
+            unit_values(&unit, "ExecStopPost"),
+            unit_values(&unit, "SuccessExitStatus"),
+            unit_values(&unit, "Restart").len(),
+        ),
+        (
+            expected,
+            Some("filingvault-collect".to_owned()),
+            args,
+            vec![NTP_CHECK.to_owned()],
+            vec![
+                result_line("filings"),
+                removal("filingvault-collect"),
+                format!("-{SCRIPTS}/filingvault-coverage"),
+            ],
+            vec!["8".to_owned()],
+            0,
+        )
+    );
+    Ok(())
+}
+
+/// FV-Q8's slot and bound: one firing at 06:10 UTC with no `Persistent=`; `--deadline-after`
+/// stops issuing `TIMEOUT_MARGIN` before `TimeoutStartSec`; the coverage script's bound and
+/// kill grace end inside `TimeoutStopSec`. The missed and stale thresholds are one day plus the
+/// run's start and stop bounds; the backup's stale threshold is two days plus its run's bound and
+/// systemd's stop timeout. The backup fires after the collect's hard bound.
+#[test]
+fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestResult {
+    let (collect, timer) = (
+        read(FILINGS_COLLECT)?,
+        read("deploy/systemd/filingvault-collect.timer")?,
+    );
+    let (backup, backup_timer) = (
+        read(FILINGS_BACKUP)?,
+        read("deploy/systemd/filingvault-backup.timer")?,
+    );
+    let (rules, coverage) = (
+        read("deploy/prometheus/newsvault.rules.yml")?,
+        read(FILINGS_COVERAGE)?,
+    );
+    let start = only(&collect, "TimeoutStartSec").unwrap_or_default();
+    let stop = only(&collect, "TimeoutStopSec").unwrap_or_default();
+    let deadline = option_value(&container_args(&collect), "--deadline-after").unwrap_or_default();
+    let fires = daily_times(&timer);
+    let collect_end = fires.first().copied().flatten().unwrap_or_default() + start + stop;
+    let backup_start = daily_times(&backup_timer).first().copied().flatten();
+    let script_bound = script_constant(&coverage, "bound").unwrap_or_default()
+        + script_constant(&coverage, "kill_after").unwrap_or_default();
+    let missed = DAY_S + start + stop;
+    let backup_stale =
+        2 * DAY_S + only(&backup, "TimeoutStartSec").unwrap_or_default() + DEFAULT_TIMEOUT_STOP_S;
+    assert_eq!(
+        (
+            fires,
+            unit_values(&timer, "Persistent").len(),
+            unit_values(&backup_timer, "Persistent").len(),
+            (start, start - deadline),
+            script_bound < stop,
+            backup_start.is_some_and(|backup| backup > collect_end),
+            threshold(&rules, "FilingvaultCollectMissed"),
+            threshold(&rules, "FilingvaultCoverageStale"),
+            threshold(&rules, "FilingvaultBackupStale"),
+        ),
+        (
+            vec![Some(6 * 3_600 + 10 * 60)],
+            0,
+            0,
+            (7_200, TIMEOUT_MARGIN.num_seconds()),
+            true,
+            true,
+            Some(missed),
+            Some(missed),
+            Some(backup_stale),
+        )
+    );
+    Ok(())
+}
+
+/// The filings backup takes the filings lock without waiting, as the news backup takes the
+/// store's, so a second run or a collect run is exit 7, and names its own container on a
+/// timeout. Mutation 2026-12-01, the lock dropped from `ExecStart`: red here.
+#[test]
+fn the_filings_backup_takes_the_filings_lock_without_waiting_and_records_its_result() -> TestResult
+{
+    let unit = read(FILINGS_BACKUP)?;
+    assert_eq!(
+        (
+            unit_values(&unit, "ExecStart"),
+            unit_values(&unit, "ExecStopPost"),
+            unit_values(&unit, "Restart").len(),
+            unit_values(&unit, "SuccessExitStatus").len(),
+        ),
+        (
+            vec![format!(
+                "{FILINGS_LOCK} {SCRIPTS}/newsvault-backup filingvault"
+            )],
+            vec![
+                result_line("filingsbackup"),
+                format!("-{}", removal("filingvault-backup"))
+            ],
+            0,
+            0
+        )
+    );
+    Ok(())
+}
+
+/// One run of `deploy/systemd/filingvault-coverage`, docker and `timeout` replaced by stubs: the
+/// exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
+/// The exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
+type Covered = (Option<i32>, Vec<String>, String, String);
+
+fn coverage(status: i32) -> Result<Covered, Box<dyn Error>> {
+    let work = tempfile::TempDir::new()?;
+    let (textfile, bin) = (work.path().join("textfile"), work.path().join("bin"));
+    std::fs::create_dir(&textfile)?;
+    std::fs::create_dir(&bin)?;
+    std::fs::write(textfile.join(FILINGS_PROM), OLD_METRICS)?;
+    let (stub, calls, script) = (
+        work.path().join("docker"),
+        work.path().join("calls"),
+        work.path().join("coverage"),
+    );
+    std::fs::write(
+        &stub,
+        "echo \"$*\" >>\"$STUB_CALLS\"\n[ \"$1\" = rm ] && exit 0\n\
+         printf 'filingvault_stub{exit=\"%s\"} 1\\n' \"$STUB_EXIT\"\nexit \"$STUB_EXIT\"\n",
+    )?;
+    executable(&bin.join("timeout"), "#!/bin/sh\nshift 3\nexec \"$@\"\n")?;
+    let text = read(FILINGS_COVERAGE)?;
+    std::fs::write(
+        &script,
+        text.replace("/usr/bin/docker", &format!("/bin/sh '{}'", stub.display())),
+    )?;
+    let output = Command::new(UNIT_SHELL)
+        .arg(&script)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", work.path())
+        .env("NEWSVAULT_IMAGE", "newsvault:test")
+        .env("NEWSVAULT_TEXTFILE_DIR", &textfile)
+        .env("STUB_EXIT", status.to_string())
+        .env("STUB_CALLS", &calls)
+        .stdin(Stdio::null())
+        .output()?;
+    Ok((
+        output.status.code(),
+        sorted_names(&textfile)?,
+        read_or_empty(&textfile.join(FILINGS_PROM)),
+        read_or_empty(&calls),
+    ))
+}
+
+/// The ledger's 0 and 1 replace `filingvault.prom` with what it printed; an error keeps the last
+/// file and writes no 0 in its place (section 8 row R6), and a run past its bound is exit 7 with
+/// its container removed. The read is `ledger check` over the store read-only with no network.
+/// Mutation 2026-12-01, the file renamed for every exit: red here.
+#[test]
+fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -> TestResult {
+    let mut got = Vec::new();
+    for status in [0, 1, 2, 124] {
+        let (exit, names, prom, calls) = coverage(status)?;
+        got.push((
+            status,
+            exit,
+            names,
+            prom,
+            calls.contains("rm --force filingvault-coverage"),
+        ));
+    }
+    let (_, _, _, calls) = coverage(0)?;
+    let fresh = |status: i32| format!("filingvault_stub{{exit=\"{status}\"}} 1\n");
+    let kept = vec![FILINGS_PROM.to_owned()];
+    assert_eq!(
+        (
+            got,
+            calls.contains("--network none")
+                && calls.contains("dst=/filingvault,readonly")
+                && calls.contains("ledger check --at ")
+                && calls.contains(&format!("--holidays {FILINGS_SHARED}/holidays.json"))
+                && calls.contains("--format prometheus"),
+        ),
+        (
+            vec![
+                (0, Some(0), kept.clone(), fresh(0), false),
+                (1, Some(0), kept.clone(), fresh(1), false),
+                (2, Some(2), kept.clone(), OLD_METRICS.to_owned(), false),
+                (124, Some(7), kept, OLD_METRICS.to_owned(), true),
+            ],
+            true
+        )
+    );
+    Ok(())
+}
+
+/// `promtool` counts no case, so a removed one is red here: each filings alert keeps a case
+/// that expects it quiet and one that expects it firing.
+#[test]
+fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
+    let rules = read("deploy/prometheus/newsvault.rules.yml")?;
+    let cases = trimmed(&read("deploy/prometheus/newsvault.rules.test.yml")?);
+    let mut seen = Vec::new();
+    for alert in rules
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- alert: Filingvault"))
+    {
+        let named = format!("alertname: Filingvault{alert}");
+        let expectations = |quiet: bool| {
+            cases
+                .windows(2)
+                .filter(|pair| {
+                    matches!(pair, [name, expected]
+                        if *name == named
+                            && expected.starts_with("exp_alerts:")
+                            && (expected == "exp_alerts: []") == quiet)
+                })
+                .count()
+        };
+        seen.push((
+            alert.to_owned(),
+            expectations(true) > 0,
+            expectations(false) > 0,
+        ));
+    }
+    let expected: Vec<_> = [
+        "CollectFailed",
+        "CollectMissed",
+        "CoverageOpen",
+        "CoverageStale",
+        "BackupStale",
+        "BackupFailed",
+    ]
+    .iter()
+    .map(|alert| ((*alert).to_owned(), true, true))
+    .collect();
+    assert_eq!(seen, expected);
+    Ok(())
+}
+
+/// The filings copy: filingvault's snapshot and pack behind `--entrypoint`, under the filings
+/// container's own name with the filings store mounted read-only, an archive of the snapshot as
+/// `filings.sqlite3` and every other store entry but the live log, its journal and WAL, `LOCK`
+/// and the blob tree, and its own metric file and families. Mutations 2026-12-01, each red here:
+/// the skip list naming `commit.sqlite3`; the container named `newsvault-backup`; the packs'
+/// gauge named `newsvault_backup_packs_bytes`.
+#[test]
+fn the_filings_backup_copies_its_own_log_under_its_own_names() -> TestResult {
+    let backed = backup(Trouble {
+        store: Some("filingvault"),
+        copies: Some(0),
+        ..Trouble::default()
+    })?;
+    let (names, log) = members(&backed.archive)?;
+    let image = "newsvault:test -- /usr/local/bin/filingvault";
+    let runs = &backed.docker_runs;
+    let ran = |words: &str| runs.iter().any(|run| run.contains(words));
+    let families: Vec<&str> = backed
+        .metric
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        (
+            backed.exit,
+            names,
+            log.is_empty(),
+            runs.len(),
+            runs.iter()
+                .all(|run| run.contains("--name filingvault-backup")
+                    && run.contains("dst=/filingvault,readonly")
+                    && run.contains(&format!("--entrypoint /usr/bin/tini {image}"))),
+            ran(&format!(
+                "{image} snapshot --store /filingvault --out /out/filings.sqlite3"
+            )),
+            ran(&format!(
+                "{image} blobs pack --store /filingvault --log /out/filings.sqlite3"
+            )),
+            backed.name.starts_with("bellwether-filingvault-log-"),
+            backed.pack.starts_with("bellwether-filingvault-blobs-"),
+            families,
+        ),
+        (
+            Some(0),
+            sorted(&[".kept", "filings.sqlite3", "runs/20261118T225500Z.json"]),
+            true,
+            2,
+            true,
+            true,
+            true,
+            true,
+            true,
+            FILINGS_BACKUP_FAMILIES.to_vec(),
+        )
+    );
+    Ok(())
+}
+
+/// The image builds and ships filingvault and its three files under their own directory, and
+/// each image job runs it on them: a collect dry run over the rules and the lag policy, and a
+/// ledger check that reads the holiday list before it finds no store. Mutation 2026-12-01, the
+/// holiday list left out of the `COPY`: red here.
+#[test]
+fn the_image_carries_filingvault_and_its_files_and_each_image_job_runs_it_on_them() -> TestResult {
+    let dockerfile: Vec<String> = read("Dockerfile")?
+        .replace("\\\n", " ")
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<&str>>().join(" "))
+        .collect();
+    let image = read(".github/workflows/image.yml")?;
+    let held = |line: &str| dockerfile.contains(&line.to_owned());
+    let smoked: Vec<(bool, bool)> = ["build", "publish"]
+        .iter()
+        .map(|name| {
+            let lines = job(&image, name);
+            let runs = |words: &[&str]| {
+                lines
+                    .iter()
+                    .any(|line| words.iter().all(|word| line.contains(word)))
+            };
+            (
+                runs(&[
+                    "-- /usr/local/bin/filingvault filings collect",
+                    &format!("--rules {FILINGS_SHARED}/filingvault.rules.json"),
+                    &format!("--lag-policy {FILINGS_SHARED}/observation-lag.json"),
+                    "--dry-run --format json | jq -e '.dry_run and .lag.seconds == 86741'",
+                ]),
+                runs(&[
+                    "-- /usr/local/bin/filingvault ledger check",
+                    &format!("--holidays {FILINGS_SHARED}/holidays.json"),
+                    "jq -e '.code == \"input_absent\" and .message == \"/none/filings.sqlite3 does not exist\"'",
+                ]),
+            )
+        })
+        .collect();
+    assert_eq!(
+        (
+            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault"),
+            held(
+                "COPY --from=build /src/target/release/newsvault /src/target/release/modelgate \
+                 /src/target/release/filingvault /usr/local/bin/"
+            ),
+            held(
+                "COPY services/filingvault/rules/filingvault.rules.json \
+                 services/filingvault/rules/holidays.json \
+                 services/filingvault/policy/observation-lag.json \
+                 /usr/share/bellwether/filingvault/"
+            ),
+            smoked,
+        ),
+        (true, true, true, vec![(true, true), (true, true)])
     );
     Ok(())
 }

@@ -1,0 +1,41 @@
+# One filings collect run a night (architecture.md section 12.2, "Schedule and run accounting").
+# services/newsvault/tests/deploy.rs reads TimeoutStartSec, TimeoutStopSec, SuccessExitStatus,
+# --deadline-after, the lock and the container shape; repo-invariants reads the lock and the mount.
+[Unit]
+Description=filingvault collect, the nightly run of the annual-report archive
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/bellwether/newsvault.env
+# A filing's observed_at is the host's clock, as a news item's is (section 8 row FV2).
+ExecStartPre=/bin/sh -c 'test "$$(timedatectl show --property=NTPSynchronized --value)" = yes || { echo "the clock is not NTP-synchronised" >&2; exit 1; }'
+# The filings lock, never the news store's (section 8 row FV8): held by another filings unit, the
+# run exits 7 as lease_held does. /shared is the deployable's pace root (section 12.2).
+# --deadline-after 7080: no request is reserved past 120 s before TimeoutStartSec.
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock \
+    /usr/bin/docker run --rm --name filingvault-collect --pull never \
+    --user %U:%G --read-only --tmpfs /tmp:rw,size=16m \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+    --mount type=bind,src=%h/.bellwether/shared,dst=/shared \
+    --mount type=bind,src=%h/.config/bellwether/feed-contact,dst=/run/secrets/feed-contact,readonly \
+    --env BELLWETHER_FEED_CONTACT_FILE=/run/secrets/feed-contact \
+    --entrypoint /usr/bin/tini \
+    ${NEWSVAULT_IMAGE} \
+    -- /usr/local/bin/filingvault filings collect --store /filingvault --pace-root /shared \
+    --rules /usr/share/bellwether/filingvault/filingvault.rules.json \
+    --lag-policy /usr/share/bellwether/filingvault/observation-lag.json \
+    --deadline-after 7080 --non-interactive --format json
+# FilingvaultCollectFailed's and FilingvaultCollectMissed's input; first, and `-`.
+ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result filings
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force filingvault-collect; fi'
+# The ledger's gauges after every run, whatever its result; bounded by the script inside
+# TimeoutStopSec, and `-`, so a gauge never changes the unit's result.
+ExecStopPost=-%h/.local/lib/bellwether/filingvault-coverage
+# Exit 8 is a partial run: the budget, the deadline or a failed request (section 12.2).
+SuccessExitStatus=8
+# FV-Q8 (owner decision 2026-11-25): the 2 h bound; no Restart= and no Persistent= on the timer.
+TimeoutStartSec=7200
+# The coverage script's own bound (240 s plus 20 s to kill) fits inside it.
+TimeoutStopSec=300
