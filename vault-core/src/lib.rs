@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub mod blobs;
 pub mod lease;
 pub mod log_copy;
+pub mod pack;
 pub mod sqlite;
 pub mod verify;
 

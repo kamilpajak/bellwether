@@ -1,31 +1,24 @@
 //! `newsvault blobs pack`: the blobs and dictionaries a commit log names that no pack of the
 //! backup holds, as one tar of store-relative paths and its manifest (architecture.md section
-//! 10, N1, "Packs"). The caller states what the backup folder holds; nothing here reads it.
+//! 10, N1, "Packs"). The caller states what the backup folder holds; nothing here reads it. The
+//! folder's judging and the tar's writing are `vault_core::pack`'s since section 12.8 step 17.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, File};
-use std::io::{Read as _, Write as _};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 use vault_core::blobs::BlobStore;
+use vault_core::pack::{self, Folder, FolderError};
 use vault_core::BlobError;
 
 use crate::store::{self, StoreError};
 
 pub const SCHEMA: &str = "newsvault.blobs.pack/1";
-/// A manifest is named by its pack's file name plus this.
-pub const MANIFEST_SUFFIX: &str = ".manifest";
-const PACK: &str = "pack";
 const DICTIONARY: &str = "dictionary";
 const BLOB: &str = "blob";
-const END: &str = "end";
 const ABSENT: &str = "absent";
 const DIGEST_MISMATCH: &str = "digest_mismatch";
 const DRY_RUN: &str = "dry_run";
-const MEMBER_MODE: u32 = 0o644;
-const HASH_CHUNK: usize = 1 << 16;
 
 #[derive(Debug, Clone)]
 pub struct Ask {
@@ -162,85 +155,25 @@ impl PackError {
     }
 }
 
-/// A pack as the folder or a manifest states it: its length and its sha256.
-type Stated = (u64, String);
-
-fn text_of(path: &Path, what: &'static str) -> Result<String, PackError> {
-    match fs::read_to_string(path) {
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
-            Err(PackError::InputAbsent {
-                what,
-                path: path.to_path_buf(),
-            })
+impl From<FolderError> for PackError {
+    fn from(failure: FolderError) -> Self {
+        match failure {
+            FolderError::InputAbsent { what, path } => Self::InputAbsent { what, path },
+            FolderError::OutputExists(path) => Self::OutputExists(path),
+            FolderError::Unreadable {
+                file,
+                line,
+                expected,
+                text,
+            } => Self::Unreadable {
+                file,
+                line,
+                expected,
+                text,
+            },
+            FolderError::Io(failure) => Self::Io(failure),
         }
-        read => Ok(read?),
     }
-}
-
-fn packs_held(path: &Path) -> Result<BTreeMap<String, Stated>, PackError> {
-    let mut held = BTreeMap::new();
-    for (index, line) in text_of(path, "pack listing")?.lines().enumerate() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words.as_slice() {
-            [name, bytes, digest] if bytes.parse::<u64>().is_ok() => held.insert(
-                (*name).to_owned(),
-                (bytes.parse().unwrap_or_default(), (*digest).to_owned()),
-            ),
-            _ => {
-                return Err(PackError::Unreadable {
-                    file: path.to_path_buf(),
-                    line: index + 1,
-                    expected: "`<pack> <bytes> <sha256>`",
-                    text: line.to_owned(),
-                })
-            }
-        };
-    }
-    Ok(held)
-}
-
-/// `pack <name> <bytes> <sha256>`, the entry lines, `end <entries>`: what the manifest states of
-/// its pack, and its entries. `None` for any other text.
-fn manifest_in<'text>(pack: &str, text: &'text str) -> Option<(Stated, Vec<&'text str>)> {
-    let mut lines = text.lines();
-    let first: Vec<&str> = lines.next()?.split(' ').collect();
-    let last: Vec<&str> = lines.next_back()?.split(' ').collect();
-    let entries: Vec<&str> = lines.collect();
-    let whole = entries.iter().all(
-        |line| matches!(line.split_once(' '), Some((DICTIONARY | BLOB, hex)) if !hex.contains(' ')),
-    );
-    match (first.as_slice(), last.as_slice()) {
-        ([PACK, name, bytes, digest], [END, count])
-            if *name == pack && whole && count.parse() == Ok(entries.len()) =>
-        {
-            Some(((bytes.parse().ok()?, (*digest).to_owned()), entries))
-        }
-        _ => None,
-    }
-}
-
-/// Each file of the directory by the pack its name states, with its text when that is UTF-8.
-fn manifests_in(dir: &Path) -> Result<BTreeMap<String, Option<String>>, PackError> {
-    let listed = match fs::read_dir(dir) {
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
-            return Err(PackError::InputAbsent {
-                what: "manifest directory",
-                path: dir.to_path_buf(),
-            })
-        }
-        listed => listed?,
-    };
-    let mut found = BTreeMap::new();
-    for entry in listed {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let pack = name.strip_suffix(MANIFEST_SUFFIX).unwrap_or(&name);
-        found.insert(
-            pack.to_owned(),
-            String::from_utf8(fs::read(entry.path())?).ok(),
-        );
-    }
-    Ok(found)
 }
 
 /// `dictionary <digest>` then `blob <digest>` lines, each kind in digest order; no dictionary
@@ -271,26 +204,16 @@ fn named_by(log: &Path) -> Result<Vec<String>, PackError> {
 /// that is not in the store, or does not read back to its digest, is left out and named in
 /// `not_packed`; with no member left neither file is written.
 pub fn run(ask: &Ask) -> Result<Report, PackError> {
-    let have = packs_held(&ask.have)?;
-    let manifests = manifests_in(&ask.manifests)?;
+    let Folder {
+        held,
+        lost,
+        unrecorded,
+    } = pack::folder(&ask.have, &ask.manifests, &[DICTIONARY, BLOB])?;
     let named = named_by(&ask.log)?;
-    let mut held: HashSet<&str> = HashSet::new();
-    let mut lost = Vec::new();
-    for (pack, text) in &manifests {
-        match text.as_deref().and_then(|text| manifest_in(pack, text)) {
-            Some((stated, entries)) if have.get(pack) == Some(&stated) => held.extend(entries),
-            _ => lost.push(pack.clone()),
-        }
-    }
-    let unrecorded = have
-        .keys()
-        .filter(|pack| !manifests.contains_key(*pack))
-        .cloned()
-        .collect();
     let pending: Vec<&str> = named
         .iter()
         .map(String::as_str)
-        .filter(|line| !held.contains(line))
+        .filter(|line| !held.contains(*line))
         .collect();
     let count = |lines: usize| u64::try_from(lines).unwrap_or(u64::MAX);
     let mut report = Report {
@@ -315,13 +238,8 @@ pub fn run(ask: &Ask) -> Result<Report, PackError> {
         }
         return Ok(report);
     };
-    let manifest = manifest_of(out);
-    for path in [out, &manifest] {
-        if fs::symlink_metadata(path).is_ok() {
-            return Err(PackError::OutputExists(path.clone()));
-        }
-    }
-    match write(ask, out, &manifest, &pending, &held) {
+    let writer = pack::Writer::create(out, &ask.store)?;
+    match write(ask, writer, out, &pending, &held) {
         Ok((bytes, members, not_packed)) => {
             if members > 0 {
                 report.pack = out.file_name().map(|name| name.to_string_lossy().into());
@@ -333,23 +251,10 @@ pub fn run(ask: &Ask) -> Result<Report, PackError> {
             Ok(report)
         }
         Err(failure) => {
-            for path in [out, &manifest] {
-                #[allow(
-                    clippy::let_underscore_must_use,
-                    reason = "the write's own failure is the one reported, and the caller's work \
-                              directory is removed with whatever is left in it"
-                )]
-                let _ = fs::remove_file(path);
-            }
+            pack::remove_partial(out);
             Err(failure)
         }
     }
-}
-
-fn manifest_of(pack: &Path) -> PathBuf {
-    let mut name = pack.as_os_str().to_owned();
-    name.push(MANIFEST_SUFFIX);
-    PathBuf::from(name)
 }
 
 /// The store's refusal of one member as `not_packed` carries it; any other failure ends the run.
@@ -368,72 +273,47 @@ fn left_out(line: &str, failure: PackError) -> Result<NotPacked, PackError> {
     Ok(NotPacked::of(line, reason, failure.to_string()))
 }
 
-/// The tar of every member the store gives, fsynced, then the manifest that states its length
-/// and sha256: `(bytes, members, the members left out)`. No member: neither file.
+/// Every member the store gives, then [`pack::Writer::finish`]: `(bytes, members, the members
+/// left out)`. No member: neither file.
 fn write(
     ask: &Ask,
+    mut tar: pack::Writer,
     out: &Path,
-    manifest: &Path,
     pending: &[&str],
-    held: &HashSet<&str>,
+    held: &HashSet<String>,
 ) -> Result<(u64, usize, Vec<NotPacked>), PackError> {
     let blobs = store::blob_store(&ask.store);
-    let mut tar = tar::Builder::new(File::create_new(out)?);
-    let mut entries: Vec<String> = Vec::new();
     let mut dictionaries: BTreeSet<String> = BTreeSet::new();
     let mut not_packed = Vec::new();
     for line in pending {
         let (kind, hex) = line.split_once(' ').unwrap_or_default();
         let appended = if kind == DICTIONARY {
-            append_dictionary(&mut tar, ask, &blobs, hex).map(|()| {
+            append_dictionary(&mut tar, &blobs, hex).map(|()| {
                 dictionaries.insert((*line).to_owned());
             })
         } else {
-            append_blob(&mut tar, ask, &blobs, hex, held, &mut dictionaries).map(|dictionary| {
-                entries.extend(dictionary);
+            append_blob(&mut tar, &blobs, hex, held, &mut dictionaries).map(|dictionary| {
+                if let Some(dictionary) = dictionary {
+                    tar.entry(dictionary);
+                }
             })
         };
         match appended {
-            Ok(()) => entries.push((*line).to_owned()),
+            Ok(()) => tar.entry((*line).to_owned()),
             Err(failure) => not_packed.push(left_out(line, failure)?),
         }
     }
-    let file = tar.into_inner()?;
-    if entries.is_empty() {
-        fs::remove_file(out)?;
-        return Ok((0, 0, not_packed));
-    }
-    file.sync_all()?;
-    let bytes = file.metadata()?.len();
-    let (mut digest, mut read, mut chunk) = (Sha256::new(), File::open(out)?, [0; HASH_CHUNK]);
-    loop {
-        match read.read(&mut chunk)? {
-            0 => break,
-            filled => digest.update(chunk.get(..filled).unwrap_or_default()),
-        }
-    }
-    let name = out.file_name().unwrap_or_default().to_string_lossy();
-    let digest = const_hex::encode(digest.finalize());
-    let mut text = format!("{PACK} {name} {bytes} {digest}\n");
-    for entry in &entries {
-        text.push_str(entry);
-        text.push('\n');
-    }
-    text.push_str(&format!("{END} {}\n", entries.len()));
-    let mut written = File::create_new(manifest)?;
-    written.write_all(text.as_bytes())?;
-    written.sync_all()?;
-    Ok((bytes, entries.len(), not_packed))
+    let (bytes, members) = tar.finish(out)?;
+    Ok((bytes, members, not_packed))
 }
 
 /// One blob's file, after the dictionary it names when no pack holds that: the dictionary's
 /// entry line when it was appended here.
 fn append_blob(
-    tar: &mut tar::Builder<File>,
-    ask: &Ask,
+    tar: &mut pack::Writer,
     blobs: &BlobStore,
     hex: &str,
-    held: &HashSet<&str>,
+    held: &HashSet<String>,
     dictionaries: &mut BTreeSet<String>,
 ) -> Result<Option<String>, PackError> {
     let absent = || StoreError::BlobAbsent {
@@ -444,40 +324,22 @@ fn append_blob(
         .dictionary
         .as_ref()
         .map(|needed| (needed, format!("{DICTIONARY} {needed}")))
-        .filter(|(_, line)| !held.contains(line.as_str()) && !dictionaries.contains(line));
+        .filter(|(_, line)| !held.contains(line) && !dictionaries.contains(line));
     let mut appended = None;
     if let Some((needed, line)) = needed {
-        append_dictionary(tar, ask, blobs, needed)?;
+        append_dictionary(tar, blobs, needed)?;
         dictionaries.insert(line.clone());
         appended = Some(line);
     }
-    append(tar, ask, &stored.path, &stored.bytes)?;
+    tar.append(&stored.path, &stored.bytes)?;
     Ok(appended)
 }
 
 fn append_dictionary(
-    tar: &mut tar::Builder<File>,
-    ask: &Ask,
+    tar: &mut pack::Writer,
     blobs: &BlobStore,
     hex: &str,
 ) -> Result<(), PackError> {
     let dictionary = blobs.load_dictionary(hex)?;
-    append(tar, ask, &blobs.dictionary_path(hex), dictionary.bytes())
-}
-
-/// One member under its path relative to the store, so a pack unpacks into a store directory.
-fn append(
-    tar: &mut tar::Builder<File>,
-    ask: &Ask,
-    path: &Path,
-    bytes: &[u8],
-) -> Result<(), PackError> {
-    let member = path
-        .strip_prefix(&ask.store)
-        .map_err(std::io::Error::other)?;
-    let mut header = tar::Header::new_ustar();
-    header.set_size(u64::try_from(bytes.len()).map_err(std::io::Error::other)?);
-    header.set_mode(MEMBER_MODE);
-    tar.append_data(&mut header, member, bytes)?;
-    Ok(())
+    Ok(tar.append(&blobs.dictionary_path(hex), dictionary.bytes())?)
 }
