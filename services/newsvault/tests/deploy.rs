@@ -3039,7 +3039,7 @@ fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -
             vec![NTP_CHECK.to_owned()],
             vec![
                 result_line("filings"),
-                removal("filingvault-collect"),
+                format!("-{}", removal("filingvault-collect")),
                 format!("-{SCRIPTS}/filingvault-coverage"),
             ],
             vec!["8".to_owned()],
