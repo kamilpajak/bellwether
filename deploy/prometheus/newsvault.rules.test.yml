@@ -924,6 +924,23 @@ tests:
         alertname: FilingvaultExtractWindowMissed
         exp_alerts: []
 
+  # Day 1's run missed while the filings backup ended at 09:10 that day: the extract's own series
+  # fires. Review 2026-12-02: the unit matcher dropped passed every other case.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x420'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0x398 119400x21'
+    alert_rule_test:
+      - eval_time: 33h20m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+
   # The day 1 run ended at 08:55: quiet at 09:10.
   - interval: 5m
     input_series:
