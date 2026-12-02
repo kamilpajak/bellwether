@@ -142,13 +142,14 @@ const MODELGATE_SMOKE: (&str, &str) = (
 );
 /// `filingvault ledger check --format prometheus`'s (`filingvault::ledger::GAUGES` and the read's
 /// instant), through `deploy/systemd/filingvault-coverage`; `filingvault`'s own test holds the two.
-const COVERAGE_FAMILIES: [&str; 6] = [
+const COVERAGE_FAMILIES: [&str; 7] = [
     "filingvault_ledger_at_timestamp_seconds",
     "filingvault_forward_days_not_complete",
     "filingvault_forward_closed",
     "filingvault_backfill_days_not_complete",
     "filingvault_blob_raw_bytes",
     "filingvault_blob_stored_bytes",
+    "filingvault_sections_cut_through_timestamp_seconds",
 ];
 /// `deploy/systemd/newsvault-backup filingvault`'s.
 const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
@@ -3018,7 +3019,7 @@ fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -
     let expected = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
-         --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --cgroupns private --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
          --mount type=bind,src=%h/.bellwether/shared,dst=/shared {CONTACT_MOUNT} \
          --env BELLWETHER_FEED_CONTACT_FILE=/run/secrets/feed-contact \
          --entrypoint /usr/bin/tini"
@@ -3157,7 +3158,8 @@ fn the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_r
     let expected = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
-         --network none --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --cgroupns private --network none \
+         --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
          --entrypoint /usr/bin/tini"
     );
     assert_eq!(
@@ -3322,6 +3324,42 @@ fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bou
             daily_times(&read(FILINGS_EXTRACT_TIMER)?).len(),
         ),
         (bound, vec![bound, bound, bound], 0, 1)
+    );
+    Ok(())
+}
+
+/// The extract's window opens when its timer fires and closes at that firing plus
+/// `TimeoutStartSec` plus systemd's stop timeout; `FilingvaultExtractWindowMissed` reads both from
+/// the unit against `time()`, and `FilingvaultSectionsWaiting` against the ledger read's instant.
+/// Mutations 2026-12-02, each red here: the bound written 32,700; the waiting bound written 31,800.
+#[test]
+fn the_extract_window_and_the_waiting_opening_derive_from_the_timer_and_the_unit() -> TestResult {
+    let rules = read("deploy/prometheus/newsvault.rules.yml")?;
+    let unit = read(FILINGS_EXTRACT)?;
+    let fires = daily_times(&read(FILINGS_EXTRACT_TIMER)?);
+    let length = only(&unit, "TimeoutStartSec").unwrap_or_default()
+        + only(&unit, "TimeoutStopSec").unwrap_or(DEFAULT_TIMEOUT_STOP_S);
+    let opening = fires.first().copied().flatten().unwrap_or_default();
+    let bound = opening + length;
+    let expr = |alert: &str| {
+        rules
+            .split(&format!("- alert: {alert}\n"))
+            .nth(1)
+            .and_then(|rule| rule.split("labels:").next())
+            .map(|expr| expr.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
+    let window = format!("< (time() - (time() - {bound}) % {DAY_S} - {length})");
+    let read_at = "max(filingvault_ledger_at_timestamp_seconds)";
+    let waiting = format!("< ({read_at} - ({read_at} - {bound}) % {DAY_S} - {length})");
+    assert_eq!(
+        (
+            fires.len(),
+            (opening, bound, length),
+            expr("FilingvaultExtractWindowMissed").contains(&window),
+            expr("FilingvaultSectionsWaiting").contains(&waiting),
+        ),
+        (1, (31_800, 32_790, 990), true, true)
     );
     Ok(())
 }
@@ -3512,6 +3550,8 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "ExtractFailed",
         "ExtractMissed",
         "ExtractBacklog",
+        "ExtractWindowMissed",
+        "SectionsWaiting",
     ]
     .iter()
     .map(|alert| ((*alert).to_owned(), true, true))

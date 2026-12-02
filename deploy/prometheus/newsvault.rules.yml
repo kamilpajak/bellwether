@@ -307,3 +307,28 @@ groups:
           severity: warning
         annotations:
           summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+
+      # The timer's window, from its firing (08:50:00 UTC, 31,800 s into the day) to its bound
+      # (TimeoutStartSec 900 + systemd's 90 s stop timeout, 09:06:30, 32,790 s): once a bound has
+      # passed, no run ended since that window opened. A failed run is FilingvaultExtractFailed's.
+      - alert: FilingvaultExtractWindowMissed
+        expr: |
+          max(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})
+            < (time() - (time() - 32790) % 86400 - 990)
+        labels:
+          severity: warning
+        annotations:
+          summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+
+      # The opening (08:50:00 UTC) of the last extract window whose bound (09:06:30, 32,790 s) is at
+      # or before the ledger read: a read inside a window cannot tell a run still cutting from one
+      # that left a primary. Read by filingvault-coverage; FilingvaultCoverageStale covers its age.
+      - alert: FilingvaultSectionsWaiting
+        expr: |
+          max(filingvault_sections_cut_through_timestamp_seconds)
+            < (max(filingvault_ledger_at_timestamp_seconds)
+               - (max(filingvault_ledger_at_timestamp_seconds) - 32790) % 86400 - 990)
+        labels:
+          severity: warning
+        annotations:
+          summary: a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting.

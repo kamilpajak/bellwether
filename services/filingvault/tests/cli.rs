@@ -1062,6 +1062,68 @@ fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
     Ok(())
 }
 
+/// cgroup v2's `cpu.stat` of the reader's own cgroup under a private cgroup namespace, written out
+/// rather than read from `filingvault::cpu::CPU_STAT`: review 2026-12-02, a typo in that constant
+/// survived every test on macOS, where the file is absent either way.
+const CGROUP_CPU_STAT: &str = "/sys/fs/cgroup/cpu.stat";
+
+/// `cpu` in a counter's shape: the three counters, or `unread` and no counter; `source` either way.
+fn cpu_shape(cpu: &Value) -> Option<bool> {
+    let counted = ["usage_usec", "user_usec", "system_usec"].map(|name| cpu[name].is_u64());
+    match (cpu["source"].as_str(), cpu["unread"].is_string(), counted) {
+        (Some(CGROUP_CPU_STAT), false, [true, true, true]) => Some(true),
+        (Some(CGROUP_CPU_STAT), true, [false, false, false]) => Some(false),
+        _ => None,
+    }
+}
+
+/// The collect's and the extract's results carry `cpu`, the run's cgroup counters (section 12.2,
+/// "CPU time"): counters on Linux under cgroup v2, `unread` with its reason elsewhere.
+/// Mutation 2026-12-02, `with_cpu` returning the value unchanged: red here.
+#[test]
+fn the_collect_and_the_extract_report_their_cgroups_cpu_time_or_why_not() -> TestResult {
+    let (temp, root) = (TempDir::new()?, TempDir::new()?);
+    let store = temp.path().join("store");
+    let collect = filingvault(&[
+        "filings",
+        "collect",
+        "--store",
+        text(&store),
+        "--pace-root",
+        text(root.path()),
+        "--rules",
+        RULES,
+        "--lag-policy",
+        LAG_POLICY,
+        "--dry-run",
+        "--format",
+        "json",
+    ])?;
+    let extract = filingvault(&[
+        "sections",
+        "extract",
+        "--store",
+        text(&store),
+        "--format",
+        "json",
+    ])?;
+    let (collected, extracted): (Value, Value) = (
+        serde_json::from_slice(&collect.stdout)?,
+        serde_json::from_slice(&extract.stdout)?,
+    );
+    let read_here = Path::new(CGROUP_CPU_STAT).is_file();
+    assert_eq!(
+        (
+            collect.status.code(),
+            cpu_shape(&collected["cpu"]),
+            extract.status.code(),
+            cpu_shape(&extracted["cpu"]),
+        ),
+        (Some(0), Some(read_here), Some(0), Some(read_here))
+    );
+    Ok(())
+}
+
 /// The extract unit's `--deadline-after 780` is the command's start plus 780 s, printed as
 /// `deadline`. Mutations 2026-12-02, each survived every other test of the crate and is red here:
 /// the option not mapped to the run's deadline; its seconds read as minutes.

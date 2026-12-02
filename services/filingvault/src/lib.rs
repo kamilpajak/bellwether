@@ -5,6 +5,7 @@
 
 pub mod cli;
 pub mod collect;
+pub mod cpu;
 pub mod discover;
 pub mod error;
 pub mod holidays;

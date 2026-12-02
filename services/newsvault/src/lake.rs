@@ -180,13 +180,6 @@ impl LakeReader {
         Self { root: root.into() }
     }
 
-    /// Default location beside the Python current view.
-    #[must_use]
-    pub fn default_root() -> PathBuf {
-        let home = std::env::var_os("HOME").map_or_else(PathBuf::new, PathBuf::from);
-        home.join(".alphalens").join("thematic_news_lake")
-    }
-
     pub fn day(&self, date: NaiveDate) -> Result<Day, LakeError> {
         if !self.root.exists() {
             return Err(LakeError::MissingRoot(self.root.clone()));

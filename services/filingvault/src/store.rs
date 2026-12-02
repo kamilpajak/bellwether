@@ -1592,6 +1592,15 @@ pub struct ToCut {
     pub truncated: bool,
 }
 
+/// The usable attempts of primary documents with no `business` row under `?1`, the extract's plan.
+const PRIMARIES_WAITING: &str = "
+           FROM documents d JOIN filings f ON f.accession = d.accession AND d.type = f.form
+           JOIN attempts a ON a.seq = d.seq
+          WHERE a.verdict = 'usable' AND a.raw_blob IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM sections s
+                             WHERE s.raw_blob = a.raw_blob AND s.form = f.form
+                               AND s.extract_version = ?1 AND s.section = 'business')";
+
 /// Every primary document (the `documents` row typed as its filing's form) closed `usable`, with
 /// no `business` row under `extract_version`, once per (blob, form): truncated when any attempt
 /// stored the blob truncated, as the key holds no `truncated`.
@@ -1599,17 +1608,11 @@ pub fn primaries_to_cut(
     db: &Connection,
     extract_version: &str,
 ) -> Result<Vec<ToCut>, FilingsError> {
-    let mut statement = db.prepare(
-        "SELECT a.raw_blob, f.form, max(coalesce(a.truncated, 0))
-           FROM documents d JOIN filings f ON f.accession = d.accession AND d.type = f.form
-           JOIN attempts a ON a.seq = d.seq
-          WHERE a.verdict = 'usable' AND a.raw_blob IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM sections s
-                             WHERE s.raw_blob = a.raw_blob AND s.form = f.form
-                               AND s.extract_version = ?1 AND s.section = 'business')
+    let mut statement = db.prepare(&format!(
+        "SELECT a.raw_blob, f.form, max(coalesce(a.truncated, 0)) {PRIMARIES_WAITING}
           GROUP BY a.raw_blob, f.form
-          ORDER BY a.raw_blob, f.form",
-    )?;
+          ORDER BY a.raw_blob, f.form"
+    ))?;
     let rows = statement
         .query_map([extract_version], |row| {
             Ok(ToCut {
@@ -1620,6 +1623,19 @@ pub fn primaries_to_cut(
         })?
         .collect::<Result<Vec<ToCut>, _>>()?;
     Ok(rows)
+}
+
+/// The `closed_at` of the earliest usable attempt among [`primaries_to_cut`]'s, or `None` when
+/// nothing waits.
+pub fn first_waiting_closed_at(
+    db: &Connection,
+    extract_version: &str,
+) -> Result<Option<String>, FilingsError> {
+    Ok(db.query_row(
+        &format!("SELECT min(a.closed_at) {PRIMARIES_WAITING}"),
+        [extract_version],
+        |row| row.get(0),
+    )?)
 }
 
 /// One `sections` row; the span's columns are `None` for a refusal.
