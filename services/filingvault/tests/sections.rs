@@ -253,6 +253,45 @@ fn ledger_check_counts_the_primaries_waiting_for_this_versions_cut() -> TestResu
     Ok(())
 }
 
+/// `ledger check`'s `sections_cut_through_timestamp_seconds`, the gauge `FilingvaultSectionsWaiting`
+/// reads: before an extract the first primary's `closed_at`, whole seconds; after it the read's
+/// instant, since nothing closed earlier waits.
+#[test]
+fn ledger_check_cuts_through_the_first_waiting_primary_or_its_own_instant() -> TestResult {
+    let temp = TempDir::new()?;
+    mixed(temp.path())?;
+    let through = || -> Result<Value, Box<dyn std::error::Error>> {
+        let asked = filingvault::ledger::Asked {
+            at: NOW.parse()?,
+            store: temp.path().to_path_buf(),
+            rules: rules(10),
+            holidays: holidays()?,
+            limit: 0,
+        };
+        Ok(filingvault::ledger::check(&asked, NOW.parse()?)?.report
+            ["sections_cut_through_timestamp_seconds"]
+            .clone())
+    };
+    let first: String = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?
+        .query_row(
+            "SELECT min(a.closed_at) FROM documents d
+               JOIN filings f ON f.accession = d.accession AND d.type = f.form
+               JOIN attempts a ON a.seq = d.seq WHERE a.verdict = 'usable'",
+            [],
+            |row| row.get(0),
+        )?;
+    let before = through()?;
+    extracted(temp.path(), None, false)?;
+    assert_eq!(
+        (before, through()?),
+        (
+            json!(chrono::DateTime::parse_from_rfc3339(&first)?.timestamp()),
+            json!(chrono::DateTime::parse_from_rfc3339(NOW)?.timestamp()),
+        )
+    );
+    Ok(())
+}
+
 /// The unit's bound: no document is cut at or after the deadline, the rest is `left` and the
 /// exit is 8; the next run cuts them. The clock ticks 1 s per read: the start, then one read
 /// before each document. Mutation 2026-12-01, the deadline check dropped: red here.

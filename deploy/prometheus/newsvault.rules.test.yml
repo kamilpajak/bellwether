@@ -924,8 +924,8 @@ tests:
         alertname: FilingvaultExtractWindowMissed
         exp_alerts: []
 
-  # Day 1's run missed while the filings backup ended at 09:10 that day: the extract's own series
-  # fires. Review 2026-12-02: the unit matcher dropped passed every other case.
+  # Day 1's run missed while a filings collect by hand ended at 09:10 that day: the extract's own
+  # series fires. Review 2026-12-02: the unit matcher dropped passed every other case.
   - interval: 5m
     input_series:
       - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
@@ -951,19 +951,71 @@ tests:
         alertname: FilingvaultExtractWindowMissed
         exp_alerts: []
 
-  # 1,800 primaries waiting, then 1,801 from 1 h: quiet at the budget, firing above it.
+  # The ledger read and the first waiting primary's close, in seconds from day 0's 00:00 UTC.
+  # Read day 1 06:30; a primary closed day 0 07:00, before day 0's window: firing.
   - interval: 5m
     input_series:
-      - series: 'filingvault_sections_waiting'
-        values: '1800x11 1801x12'
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '25200x3'
     alert_rule_test:
-      - eval_time: 55m
-        alertname: FilingvaultSectionsWaiting
-        exp_alerts: []
-      - eval_time: 1h
+      - eval_time: 10m
         alertname: FilingvaultSectionsWaiting
         exp_alerts:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: '1801 primary documents wait for a sections cut at the last collect''s ledger read, more than the 1,800 one collect run adds, so an earlier night''s are uncut.'
+              summary: "a primary document closed before the last 08:50 UTC extract window opened still waits for its sections cut at the last collect's ledger read; ledger check's sections_waiting counts the documents waiting."
+
+  # Read day 1 06:30; the first waiting closed day 0 10:00, after that window (a collect by hand): quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '36000x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 06:30; nothing waits, so the gauge is the read's instant: quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '109800x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 09:00, after day 1's run; a primary closed day 1 08:00 waits: firing.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '118800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '115200x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "a primary document closed before the last 08:50 UTC extract window opened still waits for its sections cut at the last collect's ledger read; ledger check's sections_waiting counts the documents waiting."
+
+  # Read day 1 09:00; the first waiting closed at day 1's opening, 08:50:00: quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '118800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '118200x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []

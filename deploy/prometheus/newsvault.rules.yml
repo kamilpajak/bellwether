@@ -320,12 +320,15 @@ groups:
         annotations:
           summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
 
-      # One collect run adds at most filing_budget primaries (1,800, filingvault.rules.json; night 1,
-      # 2026-12-02: 1,800 closed, 1,798 to cut), so more wait only when an earlier night's are uncut.
+      # The opening of the last extract window at or before the ledger read (08:50:00 UTC, 31,800 s
+      # into the day): a primary closed before it and still uncut is one that window's run left.
       # Read after each collect run by filingvault-coverage; FilingvaultCoverageStale covers its age.
       - alert: FilingvaultSectionsWaiting
-        expr: max(filingvault_sections_waiting) > 1800
+        expr: |
+          max(filingvault_sections_cut_through_timestamp_seconds)
+            < (max(filingvault_ledger_at_timestamp_seconds)
+               - (max(filingvault_ledger_at_timestamp_seconds) - 31800) % 86400)
         labels:
           severity: warning
         annotations:
-          summary: '{{ $value }} primary documents wait for a sections cut at the last collect''s ledger read, more than the 1,800 one collect run adds, so an earlier night''s are uncut.'
+          summary: a primary document closed before the last 08:50 UTC extract window opened still waits for its sections cut at the last collect's ledger read; ledger check's sections_waiting counts the documents waiting.

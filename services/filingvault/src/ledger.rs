@@ -31,7 +31,7 @@ pub const GAUGES: [&str; 6] = [
     "backfill_days_not_complete",
     "blob_raw_bytes",
     "blob_stored_bytes",
-    "sections_waiting",
+    "sections_cut_through_timestamp_seconds",
 ];
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
 pub const FORWARD_GRACE_DAYS: u64 = 3;
@@ -375,9 +375,13 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         0
     };
     let window = days.known();
-    // Sections rows carry no time, so this is the store as read, not as of `--at`.
+    // Sections rows carry no time, so both are the store as read, not as of `--at`.
     let (extract_version, _) = crate::sections::version_and_rules()?;
     let sections_waiting = store::primaries_to_cut(&db, &extract_version)?.len();
+    let cut_through = cut_through(
+        store::first_waiting_closed_at(&db, &extract_version)?.as_deref(),
+        asked.at.timestamp(),
+    )?;
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,
@@ -404,11 +408,25 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "blob_raw_bytes": raw.unwrap_or(0),
         "blob_stored_bytes": stored.unwrap_or(0),
         "sections_waiting": sections_waiting,
+        "sections_cut_through_timestamp_seconds": cut_through,
         "last_run": last_run,
         "open_filings": {"count": open.len(), "limit": asked.limit, "filings": listed_open},
         "exit": exit,
     });
     Ok(Checked { report, exit })
+}
+
+/// The instant every primary closed before it has its cut: the first waiting primary's
+/// `closed_at`, or `until` when none closed earlier waits; whole seconds, rounded down.
+fn cut_through(first_waiting: Option<&str>, until: i64) -> Result<i64, FilingsError> {
+    let Some(closed) = first_waiting else {
+        return Ok(until);
+    };
+    let closed = DateTime::parse_from_rfc3339(closed).map_err(|why| FilingsError::Unparseable {
+        what: format!("closed_at {closed:?}"),
+        why: why.to_string(),
+    })?;
+    Ok(closed.timestamp().min(until))
 }
 
 /// `checked` when its report holds a fill start, or `NoFillStart`: before the store's first collect

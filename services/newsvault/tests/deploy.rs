@@ -149,7 +149,7 @@ const COVERAGE_FAMILIES: [&str; 7] = [
     "filingvault_backfill_days_not_complete",
     "filingvault_blob_raw_bytes",
     "filingvault_blob_stored_bytes",
-    "filingvault_sections_waiting",
+    "filingvault_sections_cut_through_timestamp_seconds",
 ];
 /// `deploy/systemd/newsvault-backup filingvault`'s.
 const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
@@ -2989,8 +2989,6 @@ const FILINGS_COVERAGE: &str = "deploy/systemd/filingvault-coverage";
 const FILINGS_LOCK: &str =
     "/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock";
 const FILINGS_SHARED: &str = "/usr/share/bellwether/filingvault";
-/// The filings rules file, whose `filing_budget` bounds the primaries one collect run adds.
-const FILINGS_RULES: &str = "services/filingvault/rules/filingvault.rules.json";
 const FILINGS_PROM: &str = "filingvault.prom";
 
 /// One integer value of `key` in a unit, or `None` unless there is exactly one.
@@ -3331,33 +3329,37 @@ fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bou
 }
 
 /// The extract's window opens when its timer fires and closes at that firing plus
-/// `TimeoutStartSec` plus systemd's stop timeout; the rule reads both from the unit, and the
-/// waiting threshold is the most primaries one collect run adds, the rules file's `filing_budget`.
-/// Mutations 2026-12-02, each red here: the bound written 32,700; the threshold written 1,799.
+/// `TimeoutStartSec` plus systemd's stop timeout; `FilingvaultExtractWindowMissed` reads both from
+/// the unit, and `FilingvaultSectionsWaiting` the opening, against the ledger read's instant.
+/// Mutations 2026-12-02, each red here: the bound written 32,700; the opening written 32,790.
 #[test]
-fn the_extract_window_and_the_waiting_threshold_derive_from_the_units_and_the_budget() -> TestResult
-{
+fn the_extract_window_and_the_waiting_opening_derive_from_the_timer_and_the_unit() -> TestResult {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
     let unit = read(FILINGS_EXTRACT)?;
     let fires = daily_times(&read(FILINGS_EXTRACT_TIMER)?);
     let length = only(&unit, "TimeoutStartSec").unwrap_or_default()
         + only(&unit, "TimeoutStopSec").unwrap_or(DEFAULT_TIMEOUT_STOP_S);
-    let bound = fires.first().copied().flatten().unwrap_or_default() + length;
-    let budget: serde_json::Value = serde_json::from_str(&read(FILINGS_RULES)?)?;
+    let opening = fires.first().copied().flatten().unwrap_or_default();
+    let bound = opening + length;
+    let expr = |alert: &str| {
+        rules
+            .split(&format!("- alert: {alert}\n"))
+            .nth(1)
+            .and_then(|rule| rule.split("labels:").next())
+            .map(|expr| expr.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
     let window = format!("< (time() - (time() - {bound}) % {DAY_S} - {length})");
-    let expr = rules
-        .split("- alert: FilingvaultExtractWindowMissed\n")
-        .nth(1)
-        .and_then(|rule| rule.split("labels:").next())
-        .unwrap_or_default();
+    let read_at = "max(filingvault_ledger_at_timestamp_seconds)";
+    let waiting = format!("< ({read_at} - ({read_at} - {opening}) % {DAY_S})");
     assert_eq!(
         (
             fires.len(),
-            (bound, length),
-            expr.contains(&window),
-            threshold(&rules, "FilingvaultSectionsWaiting"),
+            (opening, bound, length),
+            expr("FilingvaultExtractWindowMissed").contains(&window),
+            expr("FilingvaultSectionsWaiting").contains(&waiting),
         ),
-        (1, (32_790, 990), true, budget["filing_budget"].as_i64(),)
+        (1, (31_800, 32_790, 990), true, true)
     );
     Ok(())
 }
