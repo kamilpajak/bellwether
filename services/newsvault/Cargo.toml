@@ -2,7 +2,7 @@
 name = "newsvault"
 version = "0.1.0"
 edition = "2021"
-description = "Point-in-time news archive for AlphaLens: complete, append-only, honestly timestamped."
+description = "Point-in-time news archive: complete, append-only, honestly timestamped."
 publish = false
 
 [dependencies]

@@ -3167,7 +3167,6 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 - AlphaLens does not run on the VPS since 2026-12-02: its units were stopped and disabled between 11:25Z and 12:56Z; its containers, images, volume, network, user units, repository checkout, `/etc/alphalens`, Prometheus rules and Alertmanager route were deleted by 14:23Z. A read-only check from 14:25 to 14:45Z found none of them, no cron line and no process.
 - The VPS's monitoring stack `~/monitoring` was set up by AlphaLens in May 2025 and is shared with other projects; bellwether's three touchpoints in it are `deploy/monitoring/` and the rules (§11.5 step 7, "Alerting"); the rest of its config is not in this repository.
 - Left of AlphaLens in that stack, kept on purpose: `telegram.tmpl` defines one template, `alphalens.telegram.message`, and the loaded Alertmanager config names it in one `message` line, under the one receiver, `telegram`, which bellwether's alerts reach (read 2026-12-02).
-- `services/newsvault/Cargo.toml` and `lib.rs` describe the crate as "for AlphaLens".
 - AlphaLens's SEC callers on the VPS, `form4-incremental` (02:30 UTC) and `edgar-detect`, are deleted since 2026-12-02; until then they shared SEC's per-IP budget with bellwether. `newsvault`'s pace files still do not see another process's calls (§8 row R19), and nothing checks that no other process on the VPS calls SEC.
 
 ---
@@ -4826,6 +4825,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
          - Not bellwether's: the top route (receiver `telegram`, `group_by` `[alertname, job]`, `group_wait` 30 s, `group_interval` 5 min, `repeat_interval` 24 h), the one receiver `telegram`, `telegram.tmpl`, the other rule file (`alert.rules`: 9 gunbot rules and 5 shared host rules, read 2026-12-02).
          - Every Newsvault alert the run_date route does not match, and each of the four Modelgate alerts, goes to the top route's receiver; no route reads `severity`.
          - AlphaLens's child route (`alertname=~"Alphalens.*"` to the receiver `blackhole`, added 2026-11-22) and that receiver were deleted 2026-12-02; the loaded config names neither, and the run_date route is still there (read 2026-12-02 14:25 to 14:45Z).
+           - The repository's stacks match it since 2026-12-02: `services/newsvault/tests/monitoring.rs`'s `config show` and the `monitoring-check` job's config name one receiver, `telegram`, and no AlphaLens route; the stub's other rule file is `alert.rules`. The check still reports drift for an alert routed to a receiver named `blackhole` (row A1).
          - Install or update, as the deploy user from a checkout of the commit to install; back up each file first; never print `alertmanager.yml`, which names the chat:
            1. Rules: `install -m 0644 deploy/prometheus/newsvault.rules.yml ~/monitoring/prometheus/newsvault.rules`.
            2. First install only: the list item of `deploy/monitoring/prometheus.rule_files.yml` under `rule_files:` of `~/monitoring/prometheus/prometheus.yml`.

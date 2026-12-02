@@ -70,7 +70,7 @@ jobs:
           mkdir -p "$stack/prometheus" "$stack/alertmanager"
           cp deploy/prometheus/newsvault.rules.yml "$stack/prometheus/newsvault.rules"
           { printf 'global:\n  evaluation_interval: 1s\n'; cat deploy/monitoring/prometheus.rule_files.yml; } >"$stack/prometheus/prometheus.yml"
-          receivers='receivers:\n  - name: telegram\n    webhook_configs:\n      - url: http://127.0.0.1:9/\n  - name: blackhole\n'
+          receivers='receivers:\n  - name: telegram\n    webhook_configs:\n      - url: http://127.0.0.1:9/\n'
           { printf 'route:\n  receiver: telegram\n  routes:\n'; sed 's/^/    /' deploy/monitoring/alertmanager.route.yml; printf "$receivers"; } >"$stack/alertmanager/alertmanager.yml"
           { printf 'route:\n  receiver: telegram\n'; printf "$receivers"; } >"$stack/alertmanager/unrouted.yml"
           docker run -d --name prometheus --network host --volume "$stack/prometheus:/etc/prometheus:ro" "$PROMETHEUS"

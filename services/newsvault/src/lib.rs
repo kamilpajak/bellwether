@@ -1,6 +1,6 @@
-//! Point-in-time news archive for AlphaLens.
+//! Point-in-time news archive.
 //!
-//! See `README.md` for why this exists beside the Python `thematic_news` store.
+//! See `README.md` for what it does that the predecessor's Python `thematic_news` store did not.
 
 pub mod cmd_blobs;
 pub mod cmd_collect;
