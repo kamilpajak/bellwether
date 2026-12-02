@@ -400,6 +400,9 @@ below are at commit `a8af4753`, under `apps/alphalens-pipeline/alphalens_pipelin
   2026-05-19 → 2026-11-13. The Postgres table `briefs_brief` mirrors them with 101 columns
   (`information_schema.columns`), against 69 to 181 in the parquet files (pyarrow schema per file),
   so a copy takes the parquet files and not the mirror.
+- On 2026-12-02 the predecessor was removed from its host. Its `~/.alphalens`, the briefs and the
+  lake included, and a dump of its Postgres database exist only in the archive that architecture §10 names
+  ("Optional projects, outside `vault`").
 - Its history is rewritten in place. Every brief file for 2026-05-19 → 2026-10-29 has mtime
   2026-10-30 14:10–14:13 UTC, and no copy from before that rewrite was kept; the only backup,
   `_backup_pre_pr185/` from 2026-05-22, holds one day. In `population_ladders/`, 86 of 179 per-date
