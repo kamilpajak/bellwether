@@ -110,6 +110,10 @@ pub enum FilingsError {
         first_year: i32,
         last_year: i32,
     },
+    /// `ledger check --format prometheus` with no collect run by `--at`: the fill has no start, so
+    /// `backfill_days_not_complete` has no value to write (section 8 row R6).
+    #[error("no collect run had started by {at}, so the fill has no start and backfill_days_not_complete has no value")]
+    NoFillStart { at: Value },
     /// The fill window `fill_days` names cannot be walked back by quarter.
     #[error("the fill window cannot be planned: {0}")]
     FillWindow(String),
@@ -218,7 +222,7 @@ impl FilingsError {
             | Self::Refused { .. }
             | Self::OutputExists(_)
             | Self::UnmeasuredCut { .. } => ErrorCode::InvalidArgument,
-            Self::Absent(_) => ErrorCode::InputAbsent,
+            Self::Absent(_) | Self::NoFillStart { .. } => ErrorCode::InputAbsent,
             Self::Unparseable { .. } | Self::FillWindow(_) => ErrorCode::InputUnparseable,
             Self::SchemaMismatch { .. } | Self::LagMismatch { .. } | Self::LagChanged { .. } => {
                 ErrorCode::InputSchemaMismatch

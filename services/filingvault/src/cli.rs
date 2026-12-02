@@ -381,9 +381,9 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
         "ledger check",
         &[
             (0, "no forward index day is unasked, unlisted, rewritten since it was read, or open"),
-            (1, "the answer is no: a forward day is unasked, or rewritten since it was read and not read again, or open with a filing not closed, or no listing held by --at could name it yet, or no collect run had started by --at, or --at holds no usable listing"),
+            (1, "the answer is no: a forward day is unasked, or rewritten since it was read and not read again, or open with a filing not closed, or no listing held by --at could name it yet, or no collect run had started by --at (exit 4 under --format prometheus), or --at holds no usable listing"),
             (2, "invalid_argument, input_unparseable, input_schema_mismatch, holidays_uncovered, io_failed"),
-            (4, "input_absent: no store, rules file or holiday list"),
+            (4, "input_absent: no store, rules file or holiday list; under --format prometheus, no collect run by --at, so the fill has no start"),
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
     ),
@@ -556,7 +556,10 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
         holidays: holidays::read(&args.holidays)?,
         limit: args.limit,
     };
-    let checked = ledger::check(&asked, SystemClock.now())?;
+    let mut checked = ledger::check(&asked, SystemClock.now())?;
+    if args.format == CheckFormat::Prometheus {
+        checked = ledger::gauged(checked)?;
+    }
     Ok((checked.report, checked.exit))
 }
 
