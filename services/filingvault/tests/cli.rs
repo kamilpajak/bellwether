@@ -1062,12 +1062,17 @@ fn a_parser_refusal_under_prometheus_is_an_error_object() -> TestResult {
     Ok(())
 }
 
+/// cgroup v2's `cpu.stat` of the reader's own cgroup under a private cgroup namespace, written out
+/// rather than read from `filingvault::cpu::CPU_STAT`: review 2026-12-02, a typo in that constant
+/// survived every test on macOS, where the file is absent either way.
+const CGROUP_CPU_STAT: &str = "/sys/fs/cgroup/cpu.stat";
+
 /// `cpu` in a counter's shape: the three counters, or `unread` and no counter; `source` either way.
 fn cpu_shape(cpu: &Value) -> Option<bool> {
     let counted = ["usage_usec", "user_usec", "system_usec"].map(|name| cpu[name].is_u64());
     match (cpu["source"].as_str(), cpu["unread"].is_string(), counted) {
-        (Some(filingvault::cpu::CPU_STAT), false, [true, true, true]) => Some(true),
-        (Some(filingvault::cpu::CPU_STAT), true, [false, false, false]) => Some(false),
+        (Some(CGROUP_CPU_STAT), false, [true, true, true]) => Some(true),
+        (Some(CGROUP_CPU_STAT), true, [false, false, false]) => Some(false),
         _ => None,
     }
 }
@@ -1106,7 +1111,7 @@ fn the_collect_and_the_extract_report_their_cgroups_cpu_time_or_why_not() -> Tes
         serde_json::from_slice(&collect.stdout)?,
         serde_json::from_slice(&extract.stdout)?,
     );
-    let read_here = Path::new(filingvault::cpu::CPU_STAT).is_file();
+    let read_here = Path::new(CGROUP_CPU_STAT).is_file();
     assert_eq!(
         (
             collect.status.code(),
