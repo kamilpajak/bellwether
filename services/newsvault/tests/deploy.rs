@@ -3307,8 +3307,8 @@ fn ranges(rules: &str, alert: &str) -> Vec<Option<i64>> {
 }
 
 /// The extract's stamp is written when a run ends, so the longest stretch between two run ends is
-/// a day plus `TimeoutStartSec` plus systemd's stop timeout: the missed threshold, and both ranges
-/// of the backlog rule, which then holds from the second exit 8 until the next run ends.
+/// a day plus `TimeoutStartSec` plus systemd's stop timeout: the missed threshold, and all three
+/// ranges of the backlog rule, which then holds from the second exit 8 until the next run ends.
 #[test]
 fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bound() -> TestResult {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
@@ -3321,7 +3321,7 @@ fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bou
             unit_values(&unit, "TimeoutStopSec").len(),
             daily_times(&read(FILINGS_EXTRACT_TIMER)?).len(),
         ),
-        (bound, vec![bound, bound], 0, 1)
+        (bound, vec![bound, bound, bound], 0, 1)
     );
     Ok(())
 }

@@ -295,10 +295,13 @@ groups:
 
       # Exit 8 is the deadline with a document left, and one is by design: the next run cuts the
       # rest. Two consecutive runs ended 8; the range is FilingvaultExtractMissed's threshold, the
-      # longest stretch between two run ends, so the alert holds until the next run ends.
+      # longest stretch between two run ends. min alone also reads 8 beside an exit 125, 101 or 137.
       - alert: FilingvaultExtractBacklog
         expr: |
-          max by (unit) (min_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8)
+          max by (unit) (
+            min_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8
+            and max_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8
+          )
           and on(unit) max by (unit) (changes(newsvault_unit_result_timestamp_seconds{unit="filingsextract"}[87390s]) >= 1)
         labels:
           severity: warning
