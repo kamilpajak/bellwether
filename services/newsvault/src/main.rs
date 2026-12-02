@@ -62,7 +62,7 @@ enum Command {
         /// Lake root. Required: there is no default root, and a missing one is
         /// `invalid_argument` (2) with the argv to run again as its suggestion.
         #[arg(long)]
-        lake: Option<PathBuf>,
+        lake: PathBuf,
         /// Keep only items visible at this instant (RFC 3339). Both the publication
         /// and the observation must be at or before it.
         #[arg(long)]
@@ -448,6 +448,7 @@ impl Story {
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
+        Err(refused) if only_lake_missing(&refused) => lake_missing(),
         Err(refused) if refused.use_stderr() && asks_for_json(&argv()) => {
             usage_exit(clap_message(&refused))
         }
@@ -867,7 +868,6 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
             at,
             format,
         } => {
-            let Some(lake) = lake else { lake_missing() };
             let date: NaiveDate = date
                 .parse()
                 .map_err(|_| usage(format!("date {date:?} is not YYYY-MM-DD")))?;
@@ -1613,12 +1613,30 @@ fn usage_object_with(
     })
 }
 
+/// Whether clap refused the argv for `--lake` alone, the one required argument missing.
+fn only_lake_missing(refused: &clap::Error) -> bool {
+    refused.kind() == clap::error::ErrorKind::MissingRequiredArgument
+        && matches!(
+            refused.get(clap::error::ContextKind::InvalidArg),
+            Some(clap::error::ContextValue::Strings(missing))
+                if missing.len() == 1 && missing[0].starts_with(LAKE_OPTION)
+        )
+}
+
 /// `day` without `--lake`: `invalid_argument` (2), never a default root (section 8 row R6). The
-/// suggestion is this argv with `--lake` and a placeholder for the root.
+/// suggestion is this argv with `--lake` and a placeholder for the root, before any `--`, after
+/// which clap reads every word as the date.
 fn lake_missing() -> ! {
     let message = "--lake is required: `day` reads no lake root unless one is named";
     let mut again = argv();
-    again.extend([LAKE_OPTION.to_owned(), LAKE_PLACEHOLDER.to_owned()]);
+    let at = again
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(again.len());
+    again.splice(
+        at..at,
+        [LAKE_OPTION.to_owned(), LAKE_PLACEHOLDER.to_owned()],
+    );
     #[allow(
         clippy::let_underscore_must_use,
         reason = "reporting a usage error must not fail on a closed stderr; EXIT_USAGE is the verdict"
