@@ -3148,7 +3148,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   | `alphalens-archive-20261202-db-repo/` | 7 files: the Postgres dump (14 tables, data of 9; no rows of `auth_user`, `auth_user_groups`, `auth_user_user_permissions`, `django_session`, `django_admin_log`), the roles without passwords, a `git bundle --all` of the repository (main `43dd277e`), a tar of its 8 untracked files, a README, a manifest, `SHA256SUMS` | 2026-12-02 14:25 to 14:45Z: all 7 read through Nextcloud, `sha256sum -c` 6× OK; `pg_restore --list` holds no `TABLE DATA` of those 5 tables |
 
 - A copy of the predecessor's outputs (parquet files only, never its Postgres mirror): optional; not started; its source is the first folder above.
-- An import of the predecessor's lake as `bulk_dataset`: optional; its source is `thematic_news_lake/` in the first folder above (2.0G by `du -h`, 2026-12-02); a separate project with these open problems:
+- An import of the predecessor's lake as `bulk_dataset`: optional; its source is `thematic_news_lake/` in the first folder above (2.0G by `du -sh`, 2026-12-02); a separate project with these open problems:
 
   | problem | fact |
   |---|---|
@@ -3162,7 +3162,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
 - AlphaLens does not run on the VPS since 2026-12-02: its units were stopped and disabled between 11:25Z and 12:56Z; its containers, images, volume, network, user units, repository checkout, `/etc/alphalens`, Prometheus rules and Alertmanager route were deleted by 14:23Z. A read-only check from 14:25 to 14:45Z found none of them, no cron line and no process.
 - The VPS's monitoring stack `~/monitoring` was set up by AlphaLens in May 2025 and is shared with other projects; bellwether's three touchpoints in it are `deploy/monitoring/` and the rules (§11.5 step 7, "Alerting"); the rest of its config is not in this repository.
-- Left of AlphaLens in that stack, kept on purpose: `telegram.tmpl` defines one template, `alphalens.telegram.message`, and the one receiver, `telegram`, formats every alert with it, bellwether's included (read 2026-12-02).
+- Left of AlphaLens in that stack, kept on purpose: `telegram.tmpl` defines one template, `alphalens.telegram.message`, and the loaded Alertmanager config names it in one `message` line, under the one receiver, `telegram`, which bellwether's alerts reach (read 2026-12-02).
 - `newsvault day` defaults its lake root to `~/.alphalens/thematic_news_lake` (`lake.rs`, `main.rs`). That path exists neither on the VPS (deleted 2026-12-02) nor on the development Mac (checked 2026-12-02), so a run without `--lake` exits 4, `LakeError::MissingRoot`.
 - `services/newsvault/Cargo.toml` and `lib.rs` describe the crate as "for AlphaLens".
 - AlphaLens's SEC callers on the VPS, `form4-incremental` (02:30 UTC) and `edgar-detect`, are deleted since 2026-12-02; until then they shared SEC's per-IP budget with bellwether. `newsvault`'s pace files still do not see another process's calls (§8 row R19), and nothing checks that no other process on the VPS calls SEC.
