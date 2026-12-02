@@ -922,6 +922,44 @@ fn deadline_after_is_the_runs_start_plus_the_seconds_and_excludes_deadline() -> 
     Ok(())
 }
 
+/// Only `--format prometheus` refuses a read with no collect run by `--at`: JSON and human answer
+/// no, exit 1, and JSON writes the backfill count as null (section 8 row R6). Mutation
+/// 2026-12-02, `ledger::gauged` called under every format: red here.
+#[test]
+fn ledger_check_before_the_first_run_answers_no_in_json_and_human() -> TestResult {
+    let store = TempDir::new()?;
+    support::run(store.path(), &support::Stub::sec(), support::RUN)??;
+    let holidays = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/holidays.json");
+    let check = |format: &str| {
+        filingvault(&[
+            "ledger",
+            "check",
+            "--at",
+            "2026-11-12T06:00:00Z",
+            "--store",
+            text(store.path()),
+            "--rules",
+            RULES,
+            "--holidays",
+            holidays,
+            "--format",
+            format,
+        ])
+    };
+    let json = check("json")?;
+    let human = check("human")?;
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap_or_default();
+    assert_eq!(
+        (
+            json.status.code(),
+            report["backfill_days_not_complete"].clone(),
+            human.status.code(),
+        ),
+        (Some(1), Value::Null, Some(1))
+    );
+    Ok(())
+}
+
 /// `ledger check --format prometheus` writes the gauges on stdout for exits 0 and 1 (forward days
 /// 11-12 to 11-16 unlisted), and an error as the JSON object on stderr with stdout empty: an
 /// absent store, and no collect run by `--at`, where the fill has no start (section 8 row R6).

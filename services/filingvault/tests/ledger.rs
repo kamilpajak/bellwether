@@ -1760,9 +1760,10 @@ fn a_closure_on_a_quarters_last_weekday_is_closed_and_not_unlisted() -> TestResu
 
 /// `forward_days_not_complete` counts each owed day once, whatever makes it so: 11-12 is both
 /// rewritten and open here, so the four counts it is in sum above it. `backfill_days_not_complete`
-/// counts the days from the fill start to the first run that are not complete. Mutations 2026-12-01, each red
-/// here: the gauge as the sum of the four counts; the open clause dropped from it; the backfill
-/// count taken over every listed day.
+/// equals the days before the first run that are not complete: the fill start, 11-02, is before
+/// every listed day, and the next tests hold that bound. Mutations 2026-12-01, each red here: the
+/// gauge as the sum of the four counts; the open clause dropped from it; the backfill count taken
+/// over every listed day.
 #[test]
 fn the_forward_gauge_counts_each_day_not_complete_once() -> TestResult {
     let temp = TempDir::new()?;
@@ -1889,6 +1890,51 @@ fn the_backfill_gauge_counts_the_fill_start_and_not_the_day_before() -> TestResu
             serde_json::json!(false),
             serde_json::json!(4)
         )
+    );
+    Ok(())
+}
+
+/// A complete day in the fill window is not counted: 11-10 failed and every other listed day was
+/// read, so the count is 1. Mutation 2026-12-02, the `!complete` clause dropped: red here, 5 for 1.
+#[test]
+fn the_backfill_gauge_counts_no_complete_day() -> TestResult {
+    let temp = TempDir::new()?;
+    let failing = listing_of(&FIRST).replacing(&index_url("2026-11-10"), Reply::Transport);
+    drop(run(temp.path(), &failing, RUN)?);
+    let read = checked(temp.path(), "2026-11-12T12:00:00Z")?;
+    let complete = |day: &str| per_day(&read, day)["complete"].clone();
+    assert_eq!(
+        (
+            complete("2026-11-09"),
+            complete("2026-11-10"),
+            read.report["backfill_days_not_complete"].clone()
+        ),
+        (
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::json!(1)
+        )
+    );
+    Ok(())
+}
+
+/// A fill day whose index body passed the limit stays `truncated` and counted: no run under the
+/// same limit asks it again (`discover::days_to_ask`), so the gauge reaches 0 only after a run
+/// under a higher limit reads it.
+#[test]
+fn a_truncated_fill_day_holds_the_backfill_gauge_under_the_same_limit() -> TestResult {
+    let temp = TempDir::new()?;
+    let cut =
+        listing_of(&FIRST).replacing(&index_url("2026-11-09"), Reply::OverLimit(b"cut".to_vec()));
+    run(temp.path(), &cut, RUN)??;
+    run(temp.path(), &listing_of(&FIRST), NEXT_RUN)??;
+    let read = checked(temp.path(), "2026-11-13T12:00:00Z")?;
+    assert_eq!(
+        (
+            per_day(&read, "2026-11-09")["state"].clone(),
+            read.report["backfill_days_not_complete"].clone()
+        ),
+        (serde_json::json!("truncated"), serde_json::json!(1))
     );
     Ok(())
 }
