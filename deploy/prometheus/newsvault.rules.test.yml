@@ -966,7 +966,7 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "a primary document closed before the last 08:50 UTC extract window opened still waits for its sections cut at the last collect's ledger read; ledger check's sections_waiting counts the documents waiting."
+              summary: "a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting."
 
   # Read day 1 06:30; the first waiting closed day 0 10:00, after that window (a collect by hand): quiet.
   - interval: 5m
@@ -992,13 +992,13 @@ tests:
         alertname: FilingvaultSectionsWaiting
         exp_alerts: []
 
-  # Read day 1 09:00, after day 1's run; a primary closed day 1 08:00 waits: firing.
+  # Read day 1 09:06:30, at day 1's bound; a primary closed day 1 08:49:59 waits: firing.
   - interval: 5m
     input_series:
       - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
-        values: '118800x3'
+        values: '119190x3'
       - series: 'filingvault_sections_cut_through_timestamp_seconds'
-        values: '115200x3'
+        values: '118199x3'
     alert_rule_test:
       - eval_time: 10m
         alertname: FilingvaultSectionsWaiting
@@ -1006,13 +1006,27 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "a primary document closed before the last 08:50 UTC extract window opened still waits for its sections cut at the last collect's ledger read; ledger check's sections_waiting counts the documents waiting."
+              summary: "a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting."
 
-  # Read day 1 09:00; the first waiting closed at day 1's opening, 08:50:00: quiet.
+  # Read day 1 09:06:29, inside day 1's window (a collect by hand exiting 7 on the extract's lock);
+  # a primary closed day 1 06:30 waits for that run: quiet. Review of PR #128, 2026-12-02: an
+  # opening of 08:50 fired here, and the file holds until the next collect, about 22 h.
   - interval: 5m
     input_series:
       - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
-        values: '118800x3'
+        values: '119189x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '109800x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 09:06:30; the first waiting closed at day 1's opening, 08:50:00: quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '119190x3'
       - series: 'filingvault_sections_cut_through_timestamp_seconds'
         values: '118200x3'
     alert_rule_test:

@@ -3330,8 +3330,8 @@ fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bou
 
 /// The extract's window opens when its timer fires and closes at that firing plus
 /// `TimeoutStartSec` plus systemd's stop timeout; `FilingvaultExtractWindowMissed` reads both from
-/// the unit, and `FilingvaultSectionsWaiting` the opening, against the ledger read's instant.
-/// Mutations 2026-12-02, each red here: the bound written 32,700; the opening written 32,790.
+/// the unit against `time()`, and `FilingvaultSectionsWaiting` against the ledger read's instant.
+/// Mutations 2026-12-02, each red here: the bound written 32,700; the waiting bound written 31,800.
 #[test]
 fn the_extract_window_and_the_waiting_opening_derive_from_the_timer_and_the_unit() -> TestResult {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
@@ -3351,7 +3351,7 @@ fn the_extract_window_and_the_waiting_opening_derive_from_the_timer_and_the_unit
     };
     let window = format!("< (time() - (time() - {bound}) % {DAY_S} - {length})");
     let read_at = "max(filingvault_ledger_at_timestamp_seconds)";
-    let waiting = format!("< ({read_at} - ({read_at} - {opening}) % {DAY_S})");
+    let waiting = format!("< ({read_at} - ({read_at} - {bound}) % {DAY_S} - {length})");
     assert_eq!(
         (
             fires.len(),
