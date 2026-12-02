@@ -1208,6 +1208,57 @@ fn a_day_whose_parquet_cannot_be_read_exits_two_and_never_one() -> TestResult {
     Ok(())
 }
 
+/// `day` reads no default lake root (section 8 row R6): without `--lake` it is `invalid_argument`,
+/// exit 2, stdout empty, and the suggestion is the same argv with `--lake` and a placeholder.
+/// `HOME` holds the predecessor's old default path, so a default read there would exit 4.
+#[test]
+fn a_day_without_lake_is_invalid_argument_suggesting_the_argv_with_lake() -> TestResult {
+    let home = TempDir::new()?;
+    fs::create_dir_all(home.path().join(".alphalens/thematic_news_lake"))?;
+    let binary = env!("CARGO_BIN_EXE_newsvault");
+    let run = |format: &str| {
+        Command::new(binary)
+            .args(["day", FIRST_DAY, "--format", format])
+            .env("HOME", home.path())
+            .output()
+    };
+    let (json, human) = (run("json")?, run("human")?);
+    let refused: Value = serde_json::from_slice(&json.stderr)?;
+    let said = String::from_utf8_lossy(&human.stderr).into_owned();
+    let again = [
+        binary,
+        "day",
+        FIRST_DAY,
+        "--format",
+        "json",
+        "--lake",
+        "<lake root>",
+    ];
+    assert_eq!(
+        (
+            json.status.code(),
+            json.stdout.is_empty(),
+            refused["code"].as_str(),
+            refused["details"]["option"].as_str(),
+            refused["suggestions"].clone(),
+            human.status.code(),
+            human.stdout.is_empty(),
+            said.starts_with("usage error: --lake is required"),
+        ),
+        (
+            Some(EXIT_USAGE),
+            true,
+            Some("invalid_argument"),
+            Some("--lake"),
+            serde_json::json!([again]),
+            Some(EXIT_USAGE),
+            true,
+            true,
+        )
+    );
+    Ok(())
+}
+
 #[test]
 fn a_ledger_without_at_is_a_usage_error() -> TestResult {
     let root = fixture()?;

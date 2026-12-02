@@ -39,6 +39,8 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_NOT_FOUND: u8 = 4;
 const EXIT_INCOMPLETE: u8 = 8;
 const INVALID_ARGUMENT: &str = "invalid_argument";
+const LAKE_OPTION: &str = "--lake";
+const LAKE_PLACEHOLDER: &str = "<lake root>";
 
 #[derive(Parser)]
 #[command(
@@ -57,7 +59,8 @@ enum Command {
     Day {
         /// UTC day, as YYYY-MM-DD.
         date: String,
-        /// Lake root. Defaults to ~/.alphalens/thematic_news_lake.
+        /// Lake root. Required: there is no default root, and a missing one is
+        /// `invalid_argument` (2) with the argv to run again as its suggestion.
         #[arg(long)]
         lake: Option<PathBuf>,
         /// Keep only items visible at this instant (RFC 3339). Both the publication
@@ -864,6 +867,7 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
             at,
             format,
         } => {
+            let Some(lake) = lake else { lake_missing() };
             let date: NaiveDate = date
                 .parse()
                 .map_err(|_| usage(format!("date {date:?} is not YYYY-MM-DD")))?;
@@ -875,7 +879,7 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
                     })?))
                 }
             };
-            let reader = LakeReader::new(lake.unwrap_or_else(LakeReader::default_root));
+            let reader = LakeReader::new(lake);
             let mut day = reader.day(date)?;
             let before = day.items.len();
             if let Some(cutoff) = cutoff {
@@ -1590,15 +1594,53 @@ fn usage_exit(message: String) -> ! {
 }
 
 fn usage_object(message: &str) -> serde_json::Value {
+    usage_object_with(message, &serde_json::json!({}), &[])
+}
+
+fn usage_object_with(
+    message: &str,
+    details: &serde_json::Value,
+    suggestions: &[Vec<String>],
+) -> serde_json::Value {
     let registered = error_code::registered(INVALID_ARGUMENT);
     serde_json::json!({
         "schema": "newsvault.error/1",
         "code": registered.code,
         "message": message,
         "retryable": registered.retryable,
-        "details": {},
-        "suggestions": Vec::<Vec<String>>::new(),
+        "details": details,
+        "suggestions": suggestions,
     })
+}
+
+/// `day` without `--lake`: `invalid_argument` (2), never a default root (section 8 row R6). The
+/// suggestion is this argv with `--lake` and a placeholder for the root.
+fn lake_missing() -> ! {
+    let message = "--lake is required: `day` reads no lake root unless one is named";
+    let mut again = argv();
+    again.extend([LAKE_OPTION.to_owned(), LAKE_PLACEHOLDER.to_owned()]);
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "reporting a usage error must not fail on a closed stderr; EXIT_USAGE is the verdict"
+    )]
+    let _ = if asks_for_json(&argv()) {
+        writeln!(
+            std::io::stderr(),
+            "{}",
+            usage_object_with(
+                message,
+                &serde_json::json!({"option": LAKE_OPTION}),
+                &[again]
+            )
+        )
+    } else {
+        writeln!(
+            std::io::stderr(),
+            "usage error: {message}; try: {}",
+            again.join(" ")
+        )
+    };
+    std::process::exit(i32::from(EXIT_USAGE));
 }
 
 fn argv() -> Vec<String> {
@@ -1721,7 +1763,8 @@ fn print_schema(format: Format) {
                 "summary": "Every item the archive holds for one UTC day.",
                 "args": [{"name": "date", "type": "date", "required": true}],
                 "options": [
-                    {"name": "lake", "type": "path"},
+                    {"name": "lake", "type": "path", "required": true,
+                     "doc": "the lake root; no default: absent is invalid_argument (2), its suggestion this argv with --lake"},
                     {"name": "at", "type": "rfc3339",
                      "doc": "keep only items visible at this instant (publication AND observation)"},
                     {"name": "format", "type": "enum", "values": ["human", "json"]}
