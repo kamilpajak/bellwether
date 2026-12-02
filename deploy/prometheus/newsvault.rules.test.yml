@@ -672,6 +672,17 @@ tests:
         alertname: FilingvaultCoverageOpen
         exp_alerts: []
       - eval_time: 0m
+        alertname: FilingvaultExtractMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+      - eval_time: 0m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 0m
         alertname: FilingvaultBackupStale
         exp_alerts:
           - exp_labels:
@@ -788,3 +799,106 @@ tests:
       - eval_time: 1h
         alertname: FilingvaultCollectFailed
         exp_alerts: []
+
+  # One extract run that ended at t=0: quiet at 87,300 s, missed at 87,600 s, either side of 87,390.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x300'
+    alert_rule_test:
+      - eval_time: 24h15m
+        alertname: FilingvaultExtractMissed
+        exp_alerts: []
+      - eval_time: 24h20m
+        alertname: FilingvaultExtractMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+
+  # Daily extract runs ending at 0, 24, 48, 72 and 96 h with exits 8, 0, 8, 8, 0. The first run's
+  # 8 alone is quiet, and so is an 8 after a 0; the second 8 in a row fires once the 0's last
+  # sample (47h55m) leaves the 87,390 s range, after 72h11m30s, and holds until the next run ends 0.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '8x287 0x287 8x287 8x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287 345600x287'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 72h15m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+      - eval_time: 95h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+      - eval_time: 96h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 95h
+        alertname: FilingvaultExtractMissed
+        exp_alerts: []
+
+  # Daily extract runs with exits 0, 125, 8, 0 (docker: image missing), then 0, 8, 137, 0 (killed):
+  # one 8 beside an exit above 8 is not two 8s in a row, though min_over_time alone reads 8.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '0x287 125x287 8x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '0x287 8x287 137x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+
+  # A new series: two hand starts ending 8 at 0 and 1 h. No earlier sample holds the alert back,
+  # so it fires at the second one's end.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '8x11 8x60'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x11 3600x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 1h5m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.

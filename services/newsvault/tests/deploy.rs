@@ -3290,6 +3290,42 @@ fn the_filings_extract_meets_no_other_writer_or_sec_caller() -> TestResult {
     Ok(())
 }
 
+/// Each `[<n>s]` range of one alert's `expr`, in seconds.
+fn ranges(rules: &str, alert: &str) -> Vec<Option<i64>> {
+    let expr = rules
+        .split(&format!("- alert: {alert}\n"))
+        .nth(1)
+        .and_then(|rule| rule.split("labels:").next())
+        .unwrap_or_default();
+    expr.split('[')
+        .skip(1)
+        .map(|rest| {
+            rest.split_once("s]")
+                .and_then(|(seconds, _)| seconds.parse().ok())
+        })
+        .collect()
+}
+
+/// The extract's stamp is written when a run ends, so the longest stretch between two run ends is
+/// a day plus `TimeoutStartSec` plus systemd's stop timeout: the missed threshold, and all three
+/// ranges of the backlog rule, which then holds from the second exit 8 until the next run ends.
+#[test]
+fn the_extract_missed_threshold_and_backlog_ranges_are_one_day_plus_one_runs_bound() -> TestResult {
+    let rules = read("deploy/prometheus/newsvault.rules.yml")?;
+    let unit = read(FILINGS_EXTRACT)?;
+    let bound = only(&unit, "TimeoutStartSec").map(|start| DAY_S + start + DEFAULT_TIMEOUT_STOP_S);
+    assert_eq!(
+        (
+            threshold(&rules, "FilingvaultExtractMissed"),
+            ranges(&rules, "FilingvaultExtractBacklog"),
+            unit_values(&unit, "TimeoutStopSec").len(),
+            daily_times(&read(FILINGS_EXTRACT_TIMER)?).len(),
+        ),
+        (bound, vec![bound, bound, bound], 0, 1)
+    );
+    Ok(())
+}
+
 /// The UTC start windows, both ends included, that step 3 of the step 15 runbook names for a start
 /// of the extract by hand (architecture.md section 12.2): each start whose span meets no span of
 /// [`extract_neighbours`] nor the extract's own 08:50 run, a day before and after included.
@@ -3474,6 +3510,8 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "BackupStale",
         "BackupFailed",
         "ExtractFailed",
+        "ExtractMissed",
+        "ExtractBacklog",
     ]
     .iter()
     .map(|alert| ((*alert).to_owned(), true, true))
