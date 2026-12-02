@@ -20,7 +20,7 @@ use crate::show::{self, FILINGS_SCHEMA};
 use crate::snapshot::{self, SNAPSHOT_SCHEMA};
 use crate::trust::{Trust, TRUST_SCHEMA};
 use crate::verify::{self, VERIFY_SCHEMA};
-use crate::{holidays, lag, rules};
+use crate::{cpu, holidays, lag, rules};
 
 pub const SCHEMA_SCHEMA: &str = "filingvault.schema/1";
 /// The contact every SEC request carries: the feed's, which the roster reads too (section 12.2).
@@ -545,7 +545,18 @@ fn collect(args: &CollectArgs) -> Result<(Value, u8), FilingsError> {
     };
     let wire = collect::wire_for(&contact, &pace_root);
     let report = collect::run(&ask, &wire, &SystemClock)?;
-    Ok((report.value, report.exit))
+    Ok((with_cpu(report.value), report.exit))
+}
+
+/// The result with `cpu`, the run's own cgroup counters, read last (section 12.2, "CPU time").
+fn with_cpu(mut value: Value) -> Value {
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(
+            "cpu".to_owned(),
+            cpu::read(std::path::Path::new(cpu::CPU_STAT)),
+        );
+    }
+    value
 }
 
 fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
@@ -603,7 +614,8 @@ fn extract(args: &ExtractArgs) -> Result<(Value, u8), FilingsError> {
         deadline: args.deadline_after.map(after),
         dry_run: args.dry_run,
     };
-    sections::extract(&ask, &SystemClock)
+    let (value, exit) = sections::extract(&ask, &SystemClock)?;
+    Ok((with_cpu(value), exit))
 }
 
 /// The trust file and the registration are read whole before the store.

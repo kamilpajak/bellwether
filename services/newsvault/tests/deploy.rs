@@ -3018,7 +3018,7 @@ fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -
     let expected = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
-         --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --cgroupns private --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
          --mount type=bind,src=%h/.bellwether/shared,dst=/shared {CONTACT_MOUNT} \
          --env BELLWETHER_FEED_CONTACT_FILE=/run/secrets/feed-contact \
          --entrypoint /usr/bin/tini"
@@ -3157,7 +3157,8 @@ fn the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_r
     let expected = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
-         --network none --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+         --cgroupns private --network none \
+         --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
          --entrypoint /usr/bin/tini"
     );
     assert_eq!(

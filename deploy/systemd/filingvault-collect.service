@@ -13,10 +13,11 @@ ExecStartPre=/bin/sh -c 'test "$$(timedatectl show --property=NTPSynchronized --
 # The filings lock, never the news store's (section 8 row FV8): held by another filings unit, the
 # run exits 7 as lease_held does. /shared is the deployable's pace root (section 12.2).
 # --deadline-after 7080: no request is reserved past 120 s before TimeoutStartSec.
+# --cgroupns private: the cpu.stat the envelope reads is the container's own (section 12.2).
 ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock \
     /usr/bin/docker run --rm --name filingvault-collect --pull never \
     --user %U:%G --read-only --tmpfs /tmp:rw,size=16m \
-    --cap-drop ALL --security-opt no-new-privileges \
+    --cap-drop ALL --security-opt no-new-privileges --cgroupns private \
     --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
     --mount type=bind,src=%h/.bellwether/shared,dst=/shared \
     --mount type=bind,src=%h/.config/bellwether/feed-contact,dst=/run/secrets/feed-contact,readonly \

@@ -12,10 +12,11 @@ EnvironmentFile=%h/.config/bellwether/newsvault.env
 # The filings lock, as every filings writer takes it (section 8 row FV8). No pace root, no
 # contact and --network none: the cut reads stored blobs and sends nothing.
 # --deadline-after 780: no document is cut past 120 s before TimeoutStartSec.
+# --cgroupns private: the cpu.stat the envelope reads is the container's own (section 12.2).
 ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock \
     /usr/bin/docker run --rm --name filingvault-extract --pull never \
     --user %U:%G --read-only --tmpfs /tmp:rw,size=16m \
-    --cap-drop ALL --security-opt no-new-privileges --network none \
+    --cap-drop ALL --security-opt no-new-privileges --cgroupns private --network none \
     --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
     --entrypoint /usr/bin/tini \
     ${NEWSVAULT_IMAGE} \
