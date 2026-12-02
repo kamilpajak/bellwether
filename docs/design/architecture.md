@@ -2571,7 +2571,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   | whole-store archives | 10: the store, 7 kept, the work copy and the hidden copy during a run | 10 | 66 MB (397 / 6) × 10 = 660 MB | 50 |
   | packs | 2: the store and one pack; that night's new blobs twice more during a run | 10 | 61.5 MB (369 / 6) × 2 + 4.7 MB (28 / 6) × 10 = 170 MB | 194 |
 
-- The planned archive of annual reports is a store of its own, `filingvault` (§12), about 4.26 GB for its initial fill (an estimate, §12.9; its primary documents alone 1.96 GB at 19.7× on 43 documents): the whole-store shape would keep 8 copies of it in the folder, and its fill waits for packs (§12.9). How that store's blobs are copied is not designed (§12).
+- The planned archive of annual reports is a store of its own, `filingvault` (§12), about 4.26 GB for its initial fill by the estimate of 2026-11-24 (its primary documents alone 1.96 GB at 19.7× on 43 documents), 1.60 GB at night 1's bytes (§12.9): the whole-store shape would keep 8 copies of it in the folder, and its fill waits for packs (§12.9). How that store's blobs are copied is not designed (§12).
 - The unit of copy is one pack a night. Rejected:
 
   | alternative | the symptom that killed it |
@@ -2650,7 +2650,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 - The lock: the unit's `flock --nonblock` on the store lock for the whole run and `TimeoutStartSec=1800`, both unchanged, so the run's bound stays 23:26:30, before the 23:30 slot (§11.5 step 7 PR 7). `blobs pack` takes no `LOCK` lease: it reads files that never change, named by a snapshot already taken.
   - The first run after the install packs the whole store: one pack, 315,852,800 B on 2026-11-25 (the first-run table below; at most 369 MB by the 2026-11-24 arithmetic). It reads every blob and writes that many bytes through `docker exec`, which every nightly run did before, without gzip and with one read-back of each blob (`blobs verify`: 9,093 blobs in 3 s on the VPS, 2026-11-22). From the second night on a run reads every pack once more for its sha256. The first run's seconds: the first-run table below. Not measured: the second night's.
   - Killed at the bound: systemd's SIGTERM runs the trap, nothing is recorded, `NewsvaultBackupFailed` fires and the next run packs the whole store again. A store whose first pack cannot be written in 1,800 s fails every night; no flag splits a pack.
-  - The annual-report fill is not this store's (§12): about 4.26 GB over about 6 nights (§12.9), and no pack of it is designed or measured against the bound.
+  - The annual-report fill is not this store's (§12): about 1.60 GB at night 1's bytes over about 6 nights (§12.9); its own backup packs it since step 17, the first pack 287,332,352 B in a 24.5 s run (2026-12-02, §12.9).
 - Metrics, `newsvault-backup.prom`:
 
   | series | before 2026-11-24 | now |
@@ -3106,7 +3106,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   - The alert is the VPS's shared host rule `LowDiskSpace` in `~/monitoring/prometheus/alert.rules`: `node_filesystem_avail_bytes / node_filesystem_size_bytes * 100 < 15` for 5m, routed to the same Telegram receiver; read on the VPS 2026-11-22.
   - Not in this repository: the rule belongs to the shared monitoring stack (§11.5 step 7, "Alerting"); none of the 24 rules in `deploy/prometheus/newsvault.rules.yml` (17 before the shadow's four of 2026-11-23, the gate copy's two of 2026-11-24 and `NewsvaultGateRefused` of 2026-11-26) reads disk, and `newsvault-monitoring-check` does not check the shared rule.
   - The store's growth: N1's "Packs" table, six days read 2026-11-24; not a measured trend.
-  - Design, no code: the filings store's initial fill is about 4.26 GB in one copy (an estimate, §12.9), and waits for the backup change because 9 copies of it do not fit (§12.9).
+  - The filings store's initial fill is about 1.60 GB in one copy at night 1's bytes (§12.9); its backup packs blobs since step 17, chosen because 9 whole copies at the estimate of 2026-11-24, 4.26 GB, did not fit (§12.9).
 - A missed `collect` day is mostly recovered late with a later `observed_at`, so it gives no cutoff inside that day: the PRN sitemap walk reads back to its last basis (sitemap depth about 70.5 h, measured 2026-11-17) and the GNW id walk to the highest id of the previous RSS read (§11.2). Lost as `live_ingest`: items of RSS-only hosts (the Fed, CNW) and of any outage longer than a host's list depth. Not tested on a real outage.
 
 | id | criterion | check | state on 2026-11-22, with evidence | threshold | remaining work |
@@ -5373,7 +5373,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
 ## 12. `filingvault` — the annual-report archive as the filings context (owner decisions 2026-11-24 and 2026-11-25; design; of §12.8, steps 2, 3, 3a, 4, 5, 6, 7, 9, 9a, 9b, 10, 11a, 11b, 12, 13, 14, 15, 16 and 17 are built and step 8 is done)
 
-- Status of every line of §12: design, no code, except §12.8 step 2 (tests only, built 2026-11-25, §8 row B4), step 3 (`vault-core` holds the blob store, built 2026-11-25, §8 row FV1's `vault-core` clause), step 3a (the blob store has one path, built 2026-11-25, no §8 row), step 4 (`vault-core` holds the opener, the lease and the log copy, built 2026-11-25, §8 rows T1 and FV1's socket clause), step 5 (`news-provider` holds the robots parser and the contact reader, built 2026-11-25, no new §8 row; rows R4 and G2 name what the move put under them), step 6 (`providers/sec-edgar` holds SEC's shared facts and `pit::datedness` the archive bound, built 2026-11-25, no new §8 row; rows R4, R11, R19, G1 and FV1 name what the extraction put under them; its review added `pit` to row R4's clock scan and the store clause to row FV1), step 7 (`newsvault` names the deployable's pace root, built 2026-11-25 and not deployed: §12.2's runbook; §8 row R19's hole 2, §5.1's `pace_root_split`) step 8 (the lag for annual forms, measured by a probe run 2026-11-25, §12.3; no workspace code, no §8 row) and step 9 (`vault-core`'s blob store takes its write policy from its caller, built 2026-11-26, §8 rows B1, B4 and R1; the plain policy has no caller outside `vault-core`'s tests until step 10, §12.6), step 9a (`news-provider`'s send gate keeps its locks through its wait, built 2026-11-26, §8 row R19) and step 9b (what a refusal at that gate is to the ledger, a run and its deadline, built 2026-11-26, §3.2, §5.1, §8 rows R19, R4, R16 and M1; step 10 unblocked by the owner's decision of 2026-11-26 on rules L1 and L2 of §12.6's rule L5 rerun, whose rules L3 and L4 were not met on Linux) and step 10 (`services/filingvault`: the store, the ledgered conversation with SEC, discovery by the daily index and `ledger check`, built 2026-11-27, §8 rows FV1's context clause, R4, R19, G1 and T1; §12.8, step 10 as built) and step 11a (`filingvault`'s filing budget over index days and its stop after 3 traffic 403 answers, built 2026-11-28, no §8 row; §12.8, step 11a as built) and step 11b (`filing-contract`'s manifest parser and `filingvault`'s manifest level, built 2026-11-28, §8 rows FV1's `filing-contract` clause and FV2; §12.8, step 11b as built) and step 12 (`filingvault`'s document level and closing, built 2026-11-28, §8 row FV3; §12.8, step 12 as built) and step 13 (`filingvault filings show`, built 2026-11-29, §8 rows FV4 and FV5's `--through-seq` clause; §12.8, step 13 as built) and step 16 (`vault-core` holds the walk of `blobs verify` behind the row reader `BlobRows`, built 2026-11-29 and not deployed, §8 rows B1, R6 and FV1's SQL clause; §12.8, step 16 as built) and step 17 (the deploy: `snapshot`, `blobs verify`, `blobs pack` over `vault_core::pack`, the closure list and `forward_closed`, `ledger check --format prometheus`, the image, the units, the rules and the runbook, built 2026-12-01 and not deployed, §8 rows FV8, FV9, R19's hole 2 for the filings unit, R6, FV3 and B3; §12.8, step 17 as built) and step 15 (`filing-contract`'s section cut, `sections extract`, the cut in `filings show`, the trust file and `sections check`, built 2026-12-01 and not deployed, §8 rows FV5's `extract_version` clause, FV6, FV7 and FV10; §12.8, step 15 as built). No other §8 row is claimed from them; §12.7 lists the gates planned.
+- Status of every line of §12: design, no code, except §12.8 step 2 (tests only, built 2026-11-25, §8 row B4), step 3 (`vault-core` holds the blob store, built 2026-11-25, §8 row FV1's `vault-core` clause), step 3a (the blob store has one path, built 2026-11-25, no §8 row), step 4 (`vault-core` holds the opener, the lease and the log copy, built 2026-11-25, §8 rows T1 and FV1's socket clause), step 5 (`news-provider` holds the robots parser and the contact reader, built 2026-11-25, no new §8 row; rows R4 and G2 name what the move put under them), step 6 (`providers/sec-edgar` holds SEC's shared facts and `pit::datedness` the archive bound, built 2026-11-25, no new §8 row; rows R4, R11, R19, G1 and FV1 name what the extraction put under them; its review added `pit` to row R4's clock scan and the store clause to row FV1), step 7 (`newsvault` names the deployable's pace root, built 2026-11-25 and not deployed: §12.2's runbook; §8 row R19's hole 2, §5.1's `pace_root_split`) step 8 (the lag for annual forms, measured by a probe run 2026-11-25, §12.3; no workspace code, no §8 row) and step 9 (`vault-core`'s blob store takes its write policy from its caller, built 2026-11-26, §8 rows B1, B4 and R1; the plain policy has no caller outside `vault-core`'s tests until step 10, §12.6), step 9a (`news-provider`'s send gate keeps its locks through its wait, built 2026-11-26, §8 row R19) and step 9b (what a refusal at that gate is to the ledger, a run and its deadline, built 2026-11-26, §3.2, §5.1, §8 rows R19, R4, R16 and M1; step 10 unblocked by the owner's decision of 2026-11-26 on rules L1 and L2 of §12.6's rule L5 rerun, whose rules L3 and L4 were not met on Linux) and step 10 (`services/filingvault`: the store, the ledgered conversation with SEC, discovery by the daily index and `ledger check`, built 2026-11-27, §8 rows FV1's context clause, R4, R19, G1 and T1; §12.8, step 10 as built) and step 11a (`filingvault`'s filing budget over index days and its stop after 3 traffic 403 answers, built 2026-11-28, no §8 row; §12.8, step 11a as built) and step 11b (`filing-contract`'s manifest parser and `filingvault`'s manifest level, built 2026-11-28, §8 rows FV1's `filing-contract` clause and FV2; §12.8, step 11b as built) and step 12 (`filingvault`'s document level and closing, built 2026-11-28, §8 row FV3; §12.8, step 12 as built) and step 13 (`filingvault filings show`, built 2026-11-29, §8 rows FV4 and FV5's `--through-seq` clause; §12.8, step 13 as built) and step 16 (`vault-core` holds the walk of `blobs verify` behind the row reader `BlobRows`, built 2026-11-29 and not deployed, §8 rows B1, R6 and FV1's SQL clause; §12.8, step 16 as built) and step 17 (the deploy: `snapshot`, `blobs verify`, `blobs pack` over `vault_core::pack`, the closure list and `forward_closed`, `ledger check --format prometheus`, the image, the units, the rules and the runbook, built 2026-12-01, deployed as v0.11.0 with night 1 on 2026-12-02 (§12.9), §8 rows FV8, FV9, R19's hole 2 for the filings unit, R6, FV3 and B3; §12.8, step 17 as built) and step 15 (`filing-contract`'s section cut, `sections extract`, the cut in `filings show`, the trust file and `sections check`, built 2026-12-01, deployed as v0.12.0 on 2026-12-02, §8 rows FV5's `extract_version` clause, FV6, FV7 and FV10; §12.8, step 15 as built). No other §8 row is claimed from them; §12.7 lists the gates planned.
 - Owner decision 2026-11-24 (layout B): the archive of annual reports is the memo's `filingvault` context (memo §3). It gets its own crate and its own store (lock, schema version, backup, coverage ledger, timers) inside the `vault` deployable and image. The mechanics every archive needs sit in a shared crate and reach it by PRs that move code with no behaviour change. `newsvault` keeps the news context (sources, lanes, the 31-run schedule, the cut for `derive`). The roster stays in `newsvault` until `marketvault` is built.
 - Owner rule 2026-11-24: code goes in the component that owns the responsibility; every piece has exactly one home, with the reason (§12.1).
 - Accepted by the owner 2026-11-24: the whole report is the header page, the whole primary document and the listed text exhibits, with no graphics and no XBRL; free public sources only; one nightly run; pace 500 ms; a stop after 3 consecutive traffic 403 answers; a 64 MiB document limit; one contact for every SEC request; collection by form, never by a roster filter; "newest" ordered by period first.
@@ -5502,9 +5502,10 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 - Each table arrives in the PR that gives it a producer and a reader (§12.8).
 - Rows for selected files only: the manifest is stored whole as a blob, so an unselected file is on record by name and type. A row per listed file would be about 1.42 million rows for the initial fill (10,433 filings × 136 entries, §12.9, §12.10).
 - Indexes are declared with the tables they serve, and one test asserts the query plan of each ledger read (§12.8 step 10).
-- The version at the deploy step's tag is the shape the first store starts from. Before it no store exists outside a test (step 17 built 2026-12-01 and not deployed), so no migration is written; the code is "create, or refuse another version", as `modelgate`'s store does.
+- Step 17's tag, v0.11.0, is the shape the first store started from: the VPS store, `user_version` 2 after night 1 (`sqlite3 -readonly`, 2026-12-02 06:51Z, §12.9). No migration engine is written; the code is "create, bring 2 to 3, or refuse another version" (`store::create_or_refuse`).
   - Version 1: steps 10 to 13 added their tables and columns under it.
-  - Version 2, since 2026-11-29 (owner decision 2026-11-29): `runs.lag_probe_id` and `runs.lag_seconds`. A store at 1 or 3 is refused, `input_schema_mismatch`, exit 2, by the writer and by the readers: `store::tests::a_store_is_created_once_and_another_version_is_refused` (mutation 2026-11-29, `SCHEMA_VERSION` left at 1: red in it alone).
+  - Version 2, since 2026-11-29 (owner decision 2026-11-29): `runs.lag_probe_id` and `runs.lag_seconds`. The VPS store's version from night 1 to the first extract.
+  - Version 3, since step 15 (2026-12-01): version 2 plus `sections` (the schema heading above). The VPS store's version since the first extract, 2026-12-02 10:18:23Z to 10:19:18Z (step 15 as built, §12.8). A store at any other version is refused, `input_schema_mismatch`, exit 2, by the writer and by the readers, and a reader also refuses 2: `store::tests::a_store_is_created_once_and_another_version_is_refused` (sets 1 and 4; mutation 2026-11-29, `SCHEMA_VERSION` left at 1: red in it alone).
 - The first change after that tag is the next version. Its PR first moves `newsvault`'s migration engine into `vault-core` behind a parameter carrying the schema, the steps and the version, as a move with no behaviour change.
 
 **What "complete" means.**
@@ -5704,13 +5705,13 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       - Outcome, by the registered rule: **(2)**. Request 3, one of the six, answered 403 with `<Code>AccessDenied</Code>`; (2) is read first, so requests 4 to 8 could not move the result to (1). Asking `form.<day>.idx` cannot tell "SEC has not written this file" from "SEC refused the request". N1 stays as documented (§12.6).
       - Still not observed: requests 4 to 8 (the holiday, the closure, the two future days, the malformed name); 5, 7 and 8 are also outside the 2026-11-12 measurement above. Seeing them needs a client that decodes gzip and an owner decision to send more after this stop; under the registered rule they cannot change the outcome.
       - Not verified: the 2026-11-12 sizes (212, 216, 219 B) may be gzip lengths. Request 3's body is 214 B as sent and 243 B decoded.
-  - The fill window: the rules file's `fill_days`, 456 (§12.9's 15 months), before the UTC date of the store's first collect run. Every listed day of it that is not `asked` or `truncated` is asked, newest first, until the deadline or the filing budget (below). Construction: about 314 index days and 6 listings once (§12.9), about 3 minutes at 500 ms.
+  - The fill window: the rules file's `fill_days`, 456 (§12.9's 15 months), before the UTC date of the store's first collect run. Every listed day of it that is not `asked` or `truncated` is asked, newest first, until the deadline or the filing budget (below). Construction: 310 index days and 6 listings once (§12.9, night 1), about 3 minutes at 500 ms.
   - A forward day: a listed day on or after the UTC date of the first collect run started by `--at`, whose date plus 3 days is before `--at`'s UTC date. No collect run by `--at`: no forward window, and `ledger check` exits 1.
     - Every weekday of that window is also checked against the listings: one that is `unlisted` (the table above) counts in `forward_unlisted`, and `ledger check` exits 1 while there is one.
     - Rejected: counting only the days a held listing names, as built first. Symptom: a listing failing night after night left the newest days invisible, and `ledger check` exited 0 with `forward_unasked` 0 (review 2026-11-27, PIT-1, a stub run).
 - The initial 15-month fill is the same unit over about 6 nights (§12.9). It does not start before the filings backup copies blobs, which `filingvault blobs pack` does since step 17 (§12.9, disk); the runbook below enables `filingvault-backup.timer` after night 1 ends and before 09:10 UTC that day.
 - Every run that opens the store, a failed night 1 included, fixes the store's first run date: `forward_from` and the end of the fill window are that run's UTC date for good, and nothing changes them but deleting the store (critique of step 17's plan, point 17).
-- Filing budget: 1,800 filings a run, `filing_budget` of the rules file (`filingvault.rules/3` since step 14; a `/1` or `/2` file is refused `input_unparseable`; owner decision 2026-11-28, step 11's plan Q9). Construction: 7,200 s less 120 s to stop issuing is 7,080 s; at 3.48 s a filing (§12.9) that is 2,034 filings; 1,800 × 3.48 s = 6,264 s leaves 816 s for index requests and slow transfers. 3.48 s rests on a laptop's transfer time.
+- Filing budget: 1,800 filings a run, `filing_budget` of the rules file (`filingvault.rules/3` since step 14; a `/1` or `/2` file is refused `input_unparseable`; owner decision 2026-11-28, step 11's plan Q9). Construction: 7,200 s less 120 s to stop issuing is 7,080 s; at 3.48 s a filing (§12.9) that is 2,034 filings; 1,800 × 3.48 s = 6,264 s leaves 816 s for index requests and slow transfers. 3.48 s rests on a laptop's transfer time; night 1 took 1.33 s a filing on the VPS (2,391.2 s for 1,800, 2026-12-02, §12.9), and the budget is unchanged until a release sets one from it (runbook step 12).
   - Who sets it (step 17's plan Q2, owner decision 2026-12-01; it changes `FV-Q8`'s wording, §12.11): a dry run sends nothing, and on an empty store it plans no index day and no manifest, only quarter listings (`collect::planned`), so it cannot time a transfer. Night 1 runs at 1,800 under `--deadline-after 7080`; the budget is then set from night 1's seconds per filing (each filing's document attempts, `requested_at` to `closed_at`). A new budget is a rules-file change and so an image release; nights before it run at 1,800.
   - Built 2026-11-28 (§12.8, steps 11a and 11b as built):
 
@@ -5915,7 +5916,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - The alerts of step 9b, in the same window: 24 rules installed; the Alertmanager route's matcher gained `GateRefused`; `amtool check-config` exit 0; both reloads exit 0; `newsvault-monitoring-check` no drift, 24 rules healthy, `NewsvaultGateRefused` on the run-date route.
   - Before the run: the dry run of step 7 was run on the development Mac without docker, over an empty store and an empty root: exit 0, `"dry_run": true`, nothing written; over a store holding `pace/www.sec.gov.hold`: exit 2, `pace_root_split` (2026-11-25). Walked by the review on a scratch home with a stub `docker` that ran the built binary (2026-11-25): a repeated step 5 nested the directory and step 7 exited 0, and step 7 exited 0 over a root of mode 0500; both are why step 5 has `-T`, the binary refuses a nested directory and step 7 has the write probe.
   - Not run: the rollback R1 to R4, "Both directories hold files", and step 2's stop of the reader timers, added after the run; step 1a, added 2026-11-29.
-- Deploy runbook for step 17 (written 2026-12-01 in the build, not run; owner decision 2026-12-01: deployed after PR #121 is merged, night 1 on the next business day). The operator's, as the VPS user, from a checkout of the tagged commit. Every `sqlite3` read is `-readonly` and only while `systemctl --user is-active filingvault-collect.service filingvault-backup.service newsvault-collect.service newsvault-roster.service newsvault-robots-refresh.service newsvault-backup.service newsvault-watchdog.service` prints no `active` and no `activating` line (critique point 16).
+- Deploy runbook for step 17 (written 2026-12-01 in the build; owner decision 2026-12-01: deployed after PR #121 is merged, night 1 on the next business day). Run with v0.11.0: steps 0 to 5 on 2026-12-01, 6 to 11 on 2026-12-02, night 1 at 06:10Z (§12.9); no rollback. The operator's, as the VPS user, from a checkout of the tagged commit. Every `sqlite3` read is `-readonly` and only while `systemctl --user is-active filingvault-collect.service filingvault-backup.service newsvault-collect.service newsvault-roster.service newsvault-robots-refresh.service newsvault-backup.service newsvault-watchdog.service` prints no `active` and no `activating` line (critique point 16).
 
   | step | what | go on when |
   |---|---|---|
@@ -5945,7 +5946,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     | R4 | — | the 22:55 news backup exits 0 |
 
     - Kept: `~/.bellwether/filingvault` and the folder's filings files; nothing is deleted.
-- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge; not run). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
+- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
 
   | step | what | go on when |
   |---|---|---|
@@ -6655,11 +6656,13 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | a closure by executive order (2024-12-24, 2025-01-09, 2025-12-24, 2025-12-26 carry no `form.*.idx`, §12.2's holiday cross-check; the orders in §12.2's closure list) | not in the holiday list, which is rebuilt from 5 U.S.C. 6103 by its test. Such a closure on a quarter's last weekday reads `unlisted`, and `ledger check` exits 1 until a later weekday of that quarter is listed, which never comes. Mid-quarter it reads `unlisted` until a later weekday is listed: the 2025 calendar (12-24 and 12-26 closed, 12-25 a holiday) gave exit 1 at 05:00 UTC on 12-28, 12-29 and 12-30, and 0 on 12-27 and 12-31 (review N8, a stub run, 2026-11-27). Planned, built at step 17 (owner decision 2026-11-27): §12.2, the closure list below the holiday table. Not built: the gap rule (row below), an owner option at the same step |
 | a quarter's day SEC first writes after the one re-ask of its listing (§12.2, "Which quarter listings") | never asked. Counted `unlisted`, exit 1, only after the newest day a held listing names; before it, read 0 for good (review N1). A rewrite of a complete quarter's day is neither asked nor counted. No later re-ask of a listing repairs this (§12.2, QS-3 "Caps the result"). Rejected: a second re-ask at day 7, and a weekly re-ask of every past quarter. Symptom: with the listing frozen as measured, each still reads 0 for good when 12-30 is first written on 01-06: 43 false-0 nights of 76, as the built rule, at 83 listing requests against 77 (review 2026-11-27, a stub run: a check at 12:00Z on each day 2025-12-01 to 2026-02-14, a collect run at 06:10Z nightly). Not built: counting an unnamed weekday before the newest named day `unlisted` (the gap rule). It turns those 43 nights into exit 1 that nothing can repair (0 false-0 nights, 77 listing requests), and without a closure list each mid-quarter closure becomes exit 1 for good (6 false exit-1 nights); an owner option together with that list at step 17. Rejected with it: a nightly re-ask while a quarter has an unnamed weekday; run only with the gap rule, it answered as the gap rule alone on every night of the 12-30 case and cost 120 listing requests against 77. A nightly re-ask without the gap rule was not run. Only asking `form.<day>.idx` itself can see a day-file write after the quarter's end, and it cannot tell an unwritten day file from a refusal: the absent-index probe (§12.2, "Which quarter listings", run 2026-11-27) gave outcome (2). A Sunday's `form.20261122.idx` answered 403 with S3's `<Code>AccessDenied</Code>`, which `body_of_200` reads `permanent_failure`, the verdict of S3's `AccessDenied`, which AWS gives for a refused key as well as a missing one. So a per-day ask is no repair for N1, and N1 stays open as stated |
 | a day SEC first writes after later days of its quarter are listed | reads 0, not `unlisted`, until a listing names it; the next run asks it. `form.20250102.idx`, written 2025-01-08 21:39 New York, would have read 0 for about 3.25 days; whether that was its first write is unknown (review N1b, 2026-11-27) |
-| `filingvault`'s binary against SEC | never run: every test drives a stub `Exchange` or `Wire::reserve`, which opens no socket; the CLI tests stop before the first request (2026-11-27) |
+| `filingvault`'s binary against SEC | run on the VPS since night 1, 2026-12-02: 4,575 attempts, every one status 200 (§12.9). Every test drives a stub `Exchange` or `Wire::reserve`, which opens no socket; the CLI tests stop before the first request (2026-11-27) |
 | `blobs.stored_bytes` against the file that holds a blob | not compared by `filingvault blobs verify`, which reads `bytes` only (step 17's plan Q7, rejected in the build: a `stored_bytes` count in `vault_core::verify::Indexed` changes the bytes of `newsvault blobs verify`'s report, a news change in a filings step) |
 | `vault_core::pack` under `cargo test -p vault-core` alone | no test of its own: it is held by `newsvault`'s byte vector and B3 tests and by `filingvault`'s row FV9 test, and every gate runs workspace-wide |
-| `filingvault-coverage` and the store's log on a read-only mount on the VPS | not run: `ledger check` over a read-only bind mount is run in tests on a local directory only. The watchdog reads the news log the same way in production (§11.5 step 7) |
-| the filings backup's time | unmeasured: the script hashes every pack in the folder each night (`sha256sum`), about 4.26 GB after the fill (§12.9), inside `TimeoutStartSec=1800`; the runbook reads night 1's length |
+| `filingvault-coverage` and the store's log on a read-only mount on the VPS | run 2026-12-02: the unit's `filingvault-coverage` wrote `filingvault.prom` at 06:49:52Z, and `ledger check` over a read-only mount of the store exited 0 at 06:54:40Z and 06:58:32Z. In tests, only on a local directory |
+| the filings backup's time | measured once: 24.5 s on 2026-12-02 over one pack of 287,332,352 B (§12.9). Unmeasured after the fill: the script hashes every pack in the folder each night (`sha256sum`), about 1.60 GB at night 1's bytes (§12.9), inside `TimeoutStartSec=1800` |
+| a unit's CPU time | not recorded for `filingvault-collect` on night 1 nor for the first `filingvault-extract`, 2026-12-02: for both, no `Consumed … CPU time` line in the journal and an empty `ExecMainStartTimestamp` once the unit was inactive; for the collect, `CPUUsageNSec=[not set]`. The backup's run that day recorded 2.537 s. Why is unknown; step 17's plan Q13 reads it, so that read is open |
+| `filingvault_backfill_days_not_complete` after the fill | reads 43, not 0: `ledger check` counts every listed day of the fill's oldest quarter from 2025-07-01, and `discover::days_to_ask` asks none before 2025-09-02, 456 days before the first run. Read 2026-12-02 from `ledger check`'s `per_day` at 06:54:40Z, 43 days 2025-07-01 to 2025-08-29 `unasked`, and from the code; no run has reached it |
 | `ledger check`'s time on a filled store | unmeasured; `filingvault-coverage` bounds it at 240 s, and a run past that keeps the last gauges and makes `FilingvaultCoverageStale` fire a day later |
 | a hot `filings.sqlite3-journal` a killed collect left | a read-only connection cannot roll it back: `filingvault-coverage` exits 2 `io_failed` "attempt to write a readonly database" and keeps the last `filingvault.prom`, and `filingvault snapshot` exits 2 the same way, so the backup fails (`FilingvaultBackupFailed`, then `FilingvaultCoverageStale`). Measured 2026-12-01, Mac, a copy of a store one stub run wrote, a writer killed by SIGKILL inside a transaction of 400 inserts at `cache_size=1` (journal 10,752 B), files mode 444 and directories 555 (review of PR #121, store lens; re-run by its fix). How it arises: `filingvault` has no SIGTERM handler, and the timeout path sends SIGTERM, then `docker rm --force`'s SIGKILL. A read-write open rolls it back: a plain `sqlite3` connection did, and `snapshot` then exited 0; the next collect's open is not run. Unguarded: no test, and not run on a docker `readonly` mount. The news log has the same case (§11.5's `snapshot` exit table) |
 | staging leftovers and digests held as both files under `filingvault blobs verify` | counted (`staging_leftovers`, `both_copies`) and not in the exit: a `.tmp-` file in `blobs/sha256/` gave exit 0 with `staging_leftovers` 1 (2026-12-01, the same store copy). `Verified::is_sound` reads neither, as for `newsvault`; the exit table says so since the review of PR #121. A staging file in a digest's leaf directory names no digest and is `listing_failed`, exit 1 (same run) |
@@ -6714,7 +6717,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | 17 | new, and an extract | built 2026-12-01 (step 17 as built, below; §8 rows FV8, FV9, R19's hole 2, R6, FV3 and B3). `snapshot`, `blobs verify`, `blobs pack` over `vault_core::pack` (the extract: the pack's folder judging and tar writing out of `newsvault`), the Dockerfile line, units, timers, `filingvault-coverage`, the filings rules, the backup argument, the unit-file gates for the filings units, the runbook; the holiday list's in-image path passed to `--holidays`, and the closure list with `forward_closed` (§12.2, below the holiday table); `--deadline-after` and `ledger check --format prometheus` | about 250, plus shell, without the closure list and the extract; +864 by the size count below, about 66 lines of shell | the archive can fill nightly once the runbook is run |
 
 - Order constraints: 2 before 3; 3 before 3a; 3 to 6 and 9 before 10; 8 before the first production run; 7 and 16 before 17; the filings backup's timer enabled after night 1 and before that day's 09:10 UTC, so before the rest of the fill; step 15b's trial after the fill.
-- After step 17, in order (§12.2, "Deploy runbook for step 17"): a dry run from the VPS, which proves the inputs and sets no budget; the first night, read before the second (bytes raw and stored, verdict counts, seconds per filing, which set the budget); the rest of the fill; step 15's `sections extract` and `sections check`; step 15b. Step 15's image, deployed after a version 2 store exists, leaves every reader at `input_schema_mismatch` until a writer has run: §12.2's "Deploy runbook for step 15" makes the extract that writer, at once. The share of filings from CIKs in no roster copy is not read by a query yet: the roster copies are blobs, not rows (step 17's plan Q11, open).
+- After step 17, in order (§12.2, "Deploy runbook for step 17"): a dry run from the VPS, which proves the inputs and sets no budget; the first night, read before the second (bytes raw and stored, verdict counts, seconds per filing, which set the budget); the rest of the fill; step 15's `sections extract` and `sections check`; step 15b. Step 15's image, deployed after a version 2 store exists, leaves every reader at `input_schema_mismatch` until a writer has run: §12.2's "Deploy runbook for step 15" makes the extract that writer, at once. The share of filings from CIKs in no roster copy is read by hand, not by a query: 10.3% on night 1 (§12.9); the roster copies are blobs, not rows (step 17's plan Q11, open).
 - Step 2's vectors (built 2026-11-25; their tests, mutations and what stays unguarded: §8 row B4):
 
   | vector file, under `services/newsvault/tests/vectors/` | pins | test file |
@@ -7895,7 +7898,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
     - Not shown by this step: a 10-K with an `EX-13` (0 of 34 in probe 2), a `40-F` filing stored through a run (its selection is shown on the page only), a `40-F/A` or `20-F/A` page; any request to SEC.
 
-  - Step 15 as built, 2026-12-01. "Before" is `2500987` (main with PRs #120, #121 and #122). Its plan, a critique of it and the plan's revision were written before any code; the owner took the revision's recommendations on 2026-12-01 (option C here, option A as step 15b, §12.4). Each choice below the plan did not name is marked "decided in the build, open to the owner". Not deployed.
+  - Step 15 as built, 2026-12-01. "Before" is `2500987` (main with PRs #120, #121 and #122). Its plan, a critique of it and the plan's revision were written before any code; the owner took the revision's recommendations on 2026-12-01 (option C here, option A as step 15b, §12.4). Each choice below the plan did not name is marked "decided in the build, open to the owner". Deployed 2026-12-02 as v0.12.0 by §12.2's "Deploy runbook for step 15", steps 1 to 4, inside the 10:18Z to 10:43Z start window.
 
     | check | result |
     |---|---|
@@ -7971,7 +7974,56 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       - Tests: 1,811 pass at the fix (`cargo test --offline --locked --no-fail-fast`, offline sandbox, 2026-12-02).
       - Size: source 44,335 → 44,337 and tests 71,906 → 72,061, CI's size step run locally at `ae88b15` and at the fix, 1.6219× → 1.6253×.
 
-    - Not shown by this step: a cut of a real filing (every test document is synthetic), the cut's error rate, `sections check` over a stored filing, any run on the VPS; any request to SEC or to a model vendor.
+    - The first extract, on the VPS, 2026-12-02 (runbook step 3, started by hand), `extract_version` `bb23901178d649dc53cba049f68735a451ccd275680a088c4ebd43e7b11f812c`. Construction: the envelope from the unit's journal; `sqlite3 -readonly` over `filings.sqlite3` at 10:19:55Z with no filings unit active.
+
+      | quantity | value |
+      |---|---|
+      | run | 10:18:23Z to 10:19:18Z by the journal, about 55 s; bound `TimeoutStartSec` 900 s |
+      | exit | 0, `stopped_by` null; planned 1,798, written 1,798, left 0 |
+      | the store | user_version 2 → 3; `filings.sqlite3` 6,049,792 → 6,811,648 B; `pragma quick_check` ok |
+      | CPU time | not recorded, as for night 1: no `Consumed … CPU time` line in the journal (§12.6) |
+
+      | verdict | method | rows |
+      |---|---|---|
+      | cut | `contents_anchor` | 682 |
+      | cut | `heading` | 581 |
+      | refused | none | 511 |
+      | refused | `contents_anchor` | 3 |
+      | refused | `heading` | 21 |
+
+      | refusal | rows |
+      |---|---|
+      | `heading_not_found` | 481 |
+      | `no_rule_for_form` | 26 |
+      | `too_short` | 22 |
+      | `overrun` | 2 |
+      | `ambiguous_start` | 1 |
+      | `end_not_found` | 1 |
+      | `malformed_document` | 1 |
+      | `not_html` | 1 |
+
+      | method | cuts | words, min | mean | max | mean share of the document's words |
+      |---|---|---|---|---|---|
+      | `contents_anchor` | 682 | 215 | 11,094 | 67,915 | 14% |
+      | `heading` | 581 | 267 | 8,973 | 79,143 | 12% |
+
+      - By form, beside §12.4's thresholds (written 2026-11-24, accepted by the owner 2026-11-25, `FV-Q5`):
+
+        | form | rows | cut | refused | refused share | §12.4's refused threshold |
+        |---|---|---|---|---|---|
+        | 10-K | 868 | 755 | 113 | 13.0% | at most 18 of 120 (15.0%) |
+        | 20-F | 455 | 415 | 40 | 8.8% | at most 12 of 40 (30.0%) |
+        | 10-K/A | 365 | 61 | 304 | 83.3% | none: amendments are outside the test set |
+        | 20-F/A | 78 | 27 | 51 | 65.4% | none: amendments are outside the test set |
+        | 10-KT | 5 | 5 | 0 | 0% | none: not in the test set |
+        | 10-KT/A | 1 | 0 | 1 | 100% | none: amendments are outside the test set |
+        | 40-F | 18 | 0 | 18 | 100%, `no_rule_for_form` | none: no rule for the form |
+        | 40-F/A | 8 | 0 | 8 | 100%, `no_rule_for_form` | none: no rule for the form |
+        | all | 1,798 | 1,263 | 535 | 29.8% | — |
+
+      - This measures nothing against the thresholds. No cut is labelled, so wrong cuts are unknown; the rows are night 1's primary documents, one row per (blob, form): 1,798 rows for 1,799 primary documents, the one fewer not explained (the envelope carries no blob digests); not step 15b's seeded test set (outside the working pool, the probe CIKs excluded); and amendments are in no threshold row. `cut_trust` stays `unmeasured`.
+      - `sections check` was not run over the store (2026-12-02 11:11Z), so `cut-trust.json` holds no row.
+    - Not shown by this step: the cut's error rate; `sections check` over a stored filing; any request to a model vendor. The extract sends nothing: `--network none`.
 
   - Step 16 as built, 2026-11-29. "Before" is `8267d26`. Its build plan was written the same day before any code; each owner question it names took the plan's recommendation and is marked "decided in the build, open to the owner" (the decisions table below). Not deployed: `newsvault` v0.9.0 on the VPS runs the code before this step.
 
@@ -8027,7 +8079,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       - Not changed, from before this PR, each the same in both binaries: `verify` reads a log at `user_version` 17 and exits 1, while `store::SCHEMA_VERSION`'s comment called 18 the only version a reader accepts (`refuse_an_unreadable_version` accepts `0..=18` of the right shape; the comment states that since owner decision 2026-11-29, §3.1); `recorded_dictionaries` read a log with no `dictionaries` table as no dictionary, by its comment, and exit 1 follows (row R6's question for the owner; since owner decision 2026-11-29 a log at 16 or above without the table is `input_schema_mismatch`, exit 2, §8 row R6; measured that day before the change at 18: `verify`, the `train` dry run and both `compress` runs exited 0, and `compress --allow-no-dictionary` rewrote the raw files); a mode-000 leaf also counts its rows as `absent`; the last two of these were changed by owner decision 2026-11-30 (§12.2, "newsvault pre-release backlog"): `dictionary train` reports an altered raw blob as `blob_altered` (`io_failed` before), and `cmd_collect::read_blob` takes `failure_code`'s codes (`blob_absent` and `store_unreadable` before).
     - Mutations: §8 rows B1, R6, FV1 and T1. The three that only the golden turns red (`limit + 1` shown, the walk failure's name, `staging_leftovers` as 0) were in no test before it.
     - Answered in step 17's build (2026-12-01, decided in the build, open to the owner): Q3, `filingvault` has its `BlobRows` impl with `filingvault blobs verify`; Q6, `is_sound` moved to `vault_core::verify::Verified` with that second reader; Q7 stands, `BlobRows` reads no `stored_bytes` (§12.6) (§12.8, step 17 as built).
-  - Step 17 as built, 2026-12-01. "Before" is `0362a5f` (main at v0.10.1, deployed 2026-12-01). PR #121, merged into `main` by owner decision 2026-12-01. Its build plan and a critique of it were written before any code; each plan point the critique did not overturn took the plan's recommendation and is marked "decided in the build, open to the owner" in the row that carries it. Not deployed: §12.2's "Deploy runbook for step 17" is not run.
+  - Step 17 as built, 2026-12-01. "Before" is `0362a5f` (main at v0.10.1, deployed 2026-12-01). PR #121, merged into `main` by owner decision 2026-12-01. Its build plan and a critique of it were written before any code; each plan point the critique did not overturn took the plan's recommendation and is marked "decided in the build, open to the owner" in the row that carries it. Deployed as v0.11.0 by §12.2's "Deploy runbook for step 17", night 1 on 2026-12-02 (§12.9).
 
     | piece | home | as built |
     |---|---|---|
@@ -8152,39 +8204,108 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | annual filers, 2023 | 8,351: 7,243 on 10-K, 953 on 20-F, 155 on 40-F; 6,118 with a listed security | SEC's registrant counts for 2023 (`dera-registrant-count-2504.pdf`) |
 | 15-month fill | 10,433 filings = 8,351 × 456 / 365; a constant filer count, amendments ignored | arithmetic |
 | busiest day | 652 annual reports, 2022-03-31 | a vendor blog nobody reproduced |
-| index days in 456 days | about 314 (326 weekdays less about 12 holidays), over 6 quarters | arithmetic |
-| per filing | §12.10 | probe 2 |
-| disk | 63 GB free of 193 GB; the host alert fires below 15% (28.95 GB), so 34.05 GB usable, shared with news | §10, the disk criterion (read 2026-11-22) |
+| index days in the fill | 310: the listed days from 2025-09-02 (456 days before the first run's date, 2026-12-02) to 2026-12-01, over 6 quarter listings; about 314 by arithmetic before night 1 (326 weekdays less about 12 holidays) | `ledger check`'s `per_day` (353 listed days from 2025-07-01) less its 43 days before 2025-09-02, read 2026-12-02 06:54:40Z |
+| per filing | night 1 (below); before it, probe 2 (§12.10) | night 1, 2026-12-02 |
+| disk | 63,931,039,744 B free of 206,900,281,344 B; the host alert fires below 15% (31,035,042,202 B), so 32,895,997,542 B usable, shared with news | `df -B1` 2026-12-02 06:51Z after night 1, the size read 2026-12-01; §10, the disk criterion |
+
+**Night 1, 2026-12-02.** Construction: the run `filings-20261202T061000.581872Z`, v0.11.0, started by hand at 06:10:00Z (§12.2's "Deploy runbook for step 17", step 7). Read only, 06:50Z to 06:59Z (its step 9): the envelope rebuilt from the unit's journal; `sqlite3 -readonly` over `filings.sqlite3` with no writer unit active; `ledger check` and `blobs verify` in a container with the store mounted read-only; `filingvault.prom`.
+
+| quantity | value |
+|---|---|
+| run | 06:10:00.581872Z to 06:49:51.776107Z: 2,391.2 s by the `runs` row, 2,392.5 s by the unit's journal; bound 7,200 s |
+| exit | 8, `partial_collect`, `stopped_by` `budget`: 1,800 of 1,856 filings to ask, 1,800 closed, 56 left open, all of index day 2026-04-28 |
+| index days asked | 149, 2026-04-28 to 2026-12-01; 1,862 listed rows, 1,856 accessions, 1,703 CIKs |
+| store rows | 1,799 filings, all closed; 1,805 filer rows, 1,651 CIKs |
+| blobs | 4,564; `blobs verify` exit 0 in 9.3 s, 0 failed; byte sums equal to `filingvault.prom`'s gauges |
+| the log | `filings.sqlite3` 6,049,792 B, no `-wal` or `-shm` left |
+| largest document | 31,666,956 B, under the 64 MiB body limit |
+| CPU time | not recorded: no `Consumed … CPU time` line in the journal, `CPUUsageNSec=[not set]` (§12.6) |
+
+- Attempts, 4,575, every one status 200, none open, none truncated, no traffic page:
+
+  | kind | `usable` | other |
+  |---|---|---|
+  | document | 2,619 | — |
+  | manifest | 1,799 | 1 `permanent_failure`, `primary_document_ambiguous` |
+  | index | 148 | 1 `empty`, 2026-10-05 |
+  | listing | 6 | — |
+  | robots | 1 | — |
+
+- Seconds from `requested_at` to `closed_at`:
+
+  | kind | n | min | mean | max | sum |
+  |---|---|---|---|---|---|
+  | document | 2,619 | 0.017 | 0.125 | 5.436 | 327.0 |
+  | manifest | 1,800 | 0.016 | 0.104 | 5.288 | 186.5 |
+  | index | 149 | 0.084 | 0.36 | 5.251 | 53.6 |
+  | listing | 6 | 0.035 | 0.425 | 0.972 | 2.6 |
+  | robots | 1 | 0.222 | 0.222 | 0.222 | 0.2 |
+
+  - The pace sets the run's length: 4,575 requests × 0.5 s is 2,287.5 s, 95.7% of 2,391.2 s.
+- Bytes by kind, the `blobs` table:
+
+  | kind | raw B | stored B | raw ÷ stored |
+  |---|---|---|---|
+  | document, 2,608 distinct blobs | 4,660,783,459 | 267,267,766 | 17.44× |
+  | primary documents (sequence 1), 1,799, summed per document | 4,566,711,825 | 261,129,330 | 17.49× |
+  | other documents, 820, summed per document | 97,924,260 | 6,466,384 | 15.14× |
+  | index | 152,533,438 | 12,137,225 | 12.57× |
+  | manifest | 41,568,501 | 4,401,286 | 9.44× |
+  | listing | 236,420 | 18,484 | 12.79× |
+  | robots | 2,736 | 928 | 2.95× |
+  | all | 4,855,124,554 | 283,825,689 | 17.11× |
+
+  - The two per-document rows sum over 2,619 documents, 4,664,636,085 / 267,595,714 B; the document row sums over 2,608 distinct blobs. The difference is the 11 documents whose blob another document also names.
+- Documents a filing, 2,619 over 1,799 filings (1.456):
+
+  | documents | filings |
+  |---|---|
+  | 1 | 1,236 |
+  | 2 | 532 |
+  | 3 or more, at most 44 | 31 |
+
+- Filings with no filer CIK in any roster copy: 185 of 1,799 (10.3%); 187 (10.4%) by `lowest_cik`; 190 against the newest copy alone.
+  - Construction: the news store's 10 roster attempts of 2026-11-23 to 2026-12-02, 3 distinct blobs, decompressed with the store's dictionary, each output's sha256 equal to its digest; 8,005 CIKs in their union, joined to `filers`. By hand, read only, 2026-12-02 about 06:55Z; no query does it (step 17's plan Q11, open).
+  - Caveat: the oldest copy is of 2026-11-23, so a filer that left the roster before it counts as in none.
+
+  | form | filings with no CIK in any copy |
+  |---|---|
+  | 10-K | 114 |
+  | 10-K/A | 57 |
+  | 20-F | 10 |
+  | 20-F/A | 2 |
+  | 10-KT | 1 |
+  | 10-KT/A | 1 |
+  | 40-F | 0 |
 
 **Disk, the 15-month fill, one copy.**
 
-| what | per filing | 10,433 filings | measured? |
+| what | a filing, night 1 | 10,433 filings | before night 1 (probe 2, 2026-11-24) |
 |---|---|---|---|
-| primary documents, zstd -9 | 188,336 B | 1.96 GB | yes, 43 documents |
-| manifests, raw | 31,075 B | 0.32 GB | size yes, compression no |
-| listed exhibits, raw | 150,124 B | 1.57 GB | size yes, compression no |
-| index payloads, raw | — | 0.41 GB (314 × 1.29 MB, the mean of 1,057,192 B and 1,520,327 B, the daily indexes of 2026-11-10 and 2026-11-12: §10, the roster's body limit; `probes/observation_lag/PREREGISTRATION.md`) | compression no |
-| estimate, raw where compression is unmeasured | | 4.26 GB | |
+| primary documents, stored | 145,152 B (261,129,330 / 1,799) | 1.51 GB | 188,336 B at zstd -9, 43 documents |
+| other documents, stored | 3,594 B (6,466,384 / 1,799; 0.456 a filing) | 0.04 GB | 150,124 B raw, 0.98 a filing |
+| manifests, stored | 2,445 B (4,401,286 / 1,800) | 0.03 GB | 31,075 B raw |
+| index payloads, stored | 81,458 B a day (12,137,225 / 149 index attempts; raw 1,023,714 B) | 0.03 GB (310 days) | 1.29 MB a day raw |
+| estimate | | 1.60 GB | 4.26 GB, raw where compression was unmeasured |
 
-- Errs high, measured: the 8 hand-picked companies are 6.61 MB a primary document against 3.06 MB for the 35 seeded names (165,469 B compressed each, 1.73 GB for the fill); two of the 8, at 24,864,731 B and 10,355,932 B, carry that mean, and four are below the seeded mean. Manifests, exhibits and indexes are counted raw.
-- Errs low, by an unmeasured amount: failure bodies, amendments (fetched as new filings, §12.3, and left out of the 10,433), the SQLite log, index days asked more than once whose bytes differ.
-- Unmeasured in either direction: the documents of the 2,233 filers with no listed security.
-- So 4.26 GB is an estimate, not a bound. The index row sizes the fill; steady state adds a day's index only when its bytes change.
-- At the 9 copies that share the disk today (the store, a staging copy and 7 backups, §10's disk criterion) the estimate is 38.4 GB against 34.05 GB usable. So the fill waits for the backup change; at 2 copies it is 8.5 GB.
-- Read 2026-12-01 about 12:10Z by `df -B1` (step 17's plan): 206,900,281,344 B, 64,775,303,168 B free, the 15% alert at 31,035,042,202 B, so 33,740,260,966 B usable before it.
-- With packs (step 17), at the fill's peak: the store, the night's pack staged twice (work directory and `.part`, about 0.74 GB = 4.26 / 5.8) and the packs, about 10.0 GB, plus 7 log archives of unmeasured size. The 23 GB left and the 3 years of steady state it would last (about 3.41 GB a year a copy: 8,351 × 369,535 B + 250 × 1.29 MB) are an upper bound, not an estimate: not counted are old images kept for rollback, the log's WAL during the fill, a quarter listing whose bytes change nightly, and the news store's growth (critique of step 17's plan, point 21).
+- Night 1's filings are those of 2026-04-28 to 2026-12-01. The days still to ask, 2025-09-02 to 2026-04-27, hold the 10-K peak of February to April, so the mix differs; 452 of the 1,798 rows the first extract wrote (25.1%) are amendments (step 15 as built, §12.8), which 10,433 leaves out.
+- Errs low, by an unmeasured amount: failure bodies, amendments (fetched as new filings, §12.3), the log (6,049,792 B after night 1), index days asked more than once whose bytes differ.
+- So 1.60 GB is an estimate, not a bound. The index row sizes the fill; steady state adds a day's index only when its bytes change.
+- Packs (step 17) were chosen on the estimate before night 1: at the 9 copies that shared the disk (the store, a staging copy and 7 backups, §10's disk criterion), 4.26 GB was 38.4 GB against 34.05 GB usable (`df -h` 2026-11-22).
+- The first filings backup, 2026-12-02 09:10:00.296Z to 09:10:24.760Z, 24.5 s by the journal, 2.537 s CPU, under runbook step 8's 900 s: one pack of 287,332,352 B holding all 4,564 blobs, its manifest of 319,619 B, and a log archive of 1,769,309 B (`filings.sqlite3`, 6,049,792 B).
+- At the fill's peak, at night 1's bytes: the store and the packs, about 1.60 GB each; the night's pack staged twice (work directory and `.part`), about 0.55 GB (2 × 1.60 / 5.8); 7 log archives of unmeasured size. About 29.4 GB is left: 32.90 GB usable after night 1, whose store (283,825,689 B stored) was already on disk, less 1.32 GB more of store, 1.60 GB of packs and 0.55 GB staged; a year of steady state is about 1.28 GB a copy (8,351 × 151,191 B + 250 × 81,458 B). Both are upper bounds, not estimates: not counted are old images kept for rollback, the log's WAL during the fill, a quarter listing whose bytes change nightly, and the news store's growth (critique of step 17's plan, point 21).
 
 **Requests and time.**
 
-| quantity | value | construction |
-|---|---|---|
-| requests a filing | 2.98 | manifest + primary + 42 listed exhibit files over 43 filings; pooled, so it errs high (40-F is 2 of 43 in the sample and 155 of 8,351 filers) |
-| time a filing | 3.48 s | 0.5 s manifest + 2.0 s primary (0.5 s pace + probe 1's 1.29 s median transfer from a laptop, rounded up) + 0.98 exhibits × 1.0 s |
-| busiest day | 652 filings: 38 min, inside one run | 652 × 3.48 s |
-| the fill | 10.1 h; 31,376 requests; 6 nights | 10,433 × 3.48 s; 10,433 × (2 + 42/43) + 314 + 6; 10,433 / 1,800 = 5.8 |
-| attempts a year in steady state | about 26,700 | 8,351 × 2.98 + 365 runs × 5 (robots.txt, a quarter listing, 3 index days); amendments ignored |
+| quantity | night 1 | construction | before night 1 |
+|---|---|---|---|
+| requests a filing | 2.455 | (1,800 manifests + 2,619 documents) / 1,800 | 2.98: manifest + primary + 42 listed exhibit files over 43 filings |
+| time a filing | 1.33 s | 2,391.2 s / 1,800; the run's 149 index, 6 listing and 1 robots requests included | 3.48 s: 0.5 s manifest + 2.0 s primary (0.5 s pace + probe 1's 1.29 s median transfer from a laptop, rounded up) + 0.98 exhibits × 1.0 s |
+| busiest day | 652 filings, about 14 min | 652 × 1.33 s | 38 min |
+| the fill | about 3.9 h; about 25,900 requests; 5.8 nights at 1,800 | 10,433 × 1.33 s; 10,433 × 2.455 + 310 + 6; 10,433 / 1,800 | 10.1 h; 31,376 requests |
+| attempts a year in steady state | about 22,300 | 8,351 × 2.455 + 365 runs × 5 (robots.txt, a quarter listing, 3 index days); amendments ignored | about 26,700 at 2.98 |
 
-- Unmeasured: the VPS's transfer time; night 1 sets the budget (§12.2, "Filing budget").
+- The budget, 1,800, rests on 3.48 s (§12.2, "Filing budget"). It stays until a release carries a budget set from night 1 (runbook step 12); none is chosen here.
 
 ### 12.10 Evidence, 2026-11-24
 
