@@ -25,12 +25,13 @@ pub const LEDGER_SCHEMA: &str = "filingvault.ledger/2";
 /// `ledger check --format prometheus`: the gauges node-exporter reads (section 12.2's alerts).
 pub const PROM_SCHEMA: &str = "filingvault.prom/1";
 /// Each gauge is the report field of the same name, prefixed `filingvault_`.
-pub const GAUGES: [&str; 5] = [
+pub const GAUGES: [&str; 6] = [
     "forward_days_not_complete",
     "forward_closed",
     "backfill_days_not_complete",
     "blob_raw_bytes",
     "blob_stored_bytes",
+    "sections_waiting",
 ];
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
 pub const FORWARD_GRACE_DAYS: u64 = 3;
@@ -374,6 +375,9 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         0
     };
     let window = days.known();
+    // Sections rows carry no time, so this is the store as read, not as of `--at`.
+    let (extract_version, _) = crate::sections::version_and_rules()?;
+    let sections_waiting = store::primaries_to_cut(&db, &extract_version)?.len();
     let report = json!({
         "schema": LEDGER_SCHEMA,
         "at": until,
@@ -399,6 +403,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "per_day": day_rows,
         "blob_raw_bytes": raw.unwrap_or(0),
         "blob_stored_bytes": stored.unwrap_or(0),
+        "sections_waiting": sections_waiting,
         "last_run": last_run,
         "open_filings": {"count": open.len(), "limit": asked.limit, "filings": listed_open},
         "exit": exit,

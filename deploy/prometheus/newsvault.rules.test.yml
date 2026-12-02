@@ -902,3 +902,51 @@ tests:
               unit: filingsextract
             exp_annotations:
               summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+
+  # The extract ran on day 0 at 08:55 and not on day 1's 08:50 firing; a hand start ended at day
+  # 1's 10:00. Quiet just before the bound (09:06), firing after it (09:10), quiet after the hand run.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x407 122400x40'
+    alert_rule_test:
+      - eval_time: 33h6m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+      - eval_time: 33h10m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+      - eval_time: 34h5m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+
+  # The day 1 run ended at 08:55: quiet at 09:10.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x394 118500x20'
+    alert_rule_test:
+      - eval_time: 33h10m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+
+  # 1,800 primaries waiting, then 1,801 from 1 h: quiet at the budget, firing above it.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_sections_waiting'
+        values: '1800x11 1801x12'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: '1801 primary documents wait for a sections cut at the last collect''s ledger read, more than the 1,800 one collect run adds, so an earlier night''s are uncut.'
