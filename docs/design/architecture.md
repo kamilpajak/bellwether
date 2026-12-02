@@ -3140,12 +3140,16 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
 **Optional projects, outside `vault` (owner rule 2026-11-22: `bellwether` is independent of AlphaLens, the predecessor; no commits to AlphaLens; its data is optional input and never a threshold).**
 
-- The predecessor's data is not on the VPS since 2026-12-02 13:29Z: `~/.alphalens` (35,919 files, 8,885,199,747 B by `du -sb`) was archived to Nextcloud, read back, then deleted. Its only copies are two folders under `Backups/`:
+- On 2026-12-02 by 13:29Z, `~/.alphalens` on the VPS (35,919 files, 8,885,199,747 B by `du -sb`) was moved into Nextcloud's data directory on the same VPS: archived, read back, then deleted from its own path. On the VPS the archive is two folders under `Backups/`:
 
   | folder | holds | read back |
   |---|---|---|
   | `alphalens-archive-20261202/` | `~/.alphalens` without `saxo_auth/` and `saxo_auth_live/` (OAuth token stores): 35,915 files, 8,885,198,178 B uncompressed, in one `tar.zst` of 4,354,107,376 B (sha256 `2888948d…00fd`); a manifest of path, size and sha256 per file; a README | 2026-12-02 13:17 to 13:25Z: sha256 equal, `zstd` and `tar` exit 0, all 35,915 files equal to the manifest |
   | `alphalens-archive-20261202-db-repo/` | 7 files: the Postgres dump (14 tables, data of 9; no rows of `auth_user`, `auth_user_groups`, `auth_user_user_permissions`, `django_session`, `django_admin_log`), the roles without passwords, a `git bundle --all` of the repository (main `43dd277e`), a tar of its 8 untracked files, a README, a manifest, `SHA256SUMS` | 2026-12-02 14:25 to 14:45Z: all 7 read through Nextcloud, `sha256sum -c` 6× OK; `pg_restore --list` holds no `TABLE DATA` of those 5 tables |
+
+  - No copy on a second host is known: Nextcloud's data directory and its borg backup target are both directories on the VPS (container mounts, read 2026-12-02). Whether Nextcloud syncs to another device is unknown.
+  - The development Mac holds an older, partial `~/.alphalens`: 14G by `du -sh`, 67 entries by `ls -A`, `thematic_briefs/` up to 2026-09-04, no `thematic_news_lake/` (read 2026-12-02). So the lake's only known copy is the first folder.
+  - The repository is on GitHub and in a checkout on the development Mac; the `git bundle` is one more copy of it.
 
 - A copy of the predecessor's outputs (parquet files only, never its Postgres mirror): optional; not started; its source is the first folder above.
 - An import of the predecessor's lake as `bulk_dataset`: optional; its source is `thematic_news_lake/` in the first folder above (2.0G by `du -sh`, 2026-12-02); a separate project with these open problems:
