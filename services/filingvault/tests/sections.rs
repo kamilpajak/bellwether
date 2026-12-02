@@ -261,6 +261,31 @@ fn a_deadline_stops_the_extract_with_exit_8_and_the_next_run_cuts_the_rest() -> 
     Ok(())
 }
 
+/// Exit 8 means a document left, which `FilingvaultExtractBacklog` reads: the clock reads the
+/// deadline before the tenth and last document, which is left, and with one second more, after
+/// the run has cut all ten, which exits 0.
+#[test]
+fn the_extract_exits_8_only_with_a_document_left() -> TestResult {
+    let mut seen = Vec::new();
+    for deadline in ["2026-11-13T00:00:10Z", "2026-11-13T00:00:11Z"] {
+        let temp = TempDir::new()?;
+        mixed(temp.path())?;
+        let ask = Extract {
+            store: temp.path().to_path_buf(),
+            limit: None,
+            deadline: Some(deadline.parse()?),
+            dry_run: false,
+        };
+        let (report, exit) = extract(&ask, &Tick::at(EXTRACTED)?)?;
+        seen.push((exit, report["left"].clone(), report["stopped_by"].clone()));
+    }
+    assert_eq!(
+        seen,
+        vec![(8, json!(1), json!("deadline")), (0, json!(0), Value::Null),]
+    );
+    Ok(())
+}
+
 /// The record's cut, the filing it describes and its trust: `unmeasured`, with no structural row
 /// in the committed file.
 #[test]

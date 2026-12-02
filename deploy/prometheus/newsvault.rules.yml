@@ -281,3 +281,26 @@ groups:
           severity: warning
         annotations:
           summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+
+      # One daily interval plus one run's bound (86,400 s + TimeoutStartSec 900 s + 90 s stop
+      # timeout): the stamp is written when a run ends, so a run that ends late stays quiet.
+      - alert: FilingvaultExtractMissed
+        expr: |
+          (time() - max(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})) > 87390
+          or absent(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})
+        labels:
+          severity: warning
+        annotations:
+          summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+
+      # Exit 8 is the deadline with a document left, and one is by design: the next run cuts the
+      # rest. Two consecutive runs ended 8; the range is FilingvaultExtractMissed's threshold, the
+      # longest stretch between two run ends, so the alert holds until the next run ends.
+      - alert: FilingvaultExtractBacklog
+        expr: |
+          max by (unit) (min_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8)
+          and on(unit) max by (unit) (changes(newsvault_unit_result_timestamp_seconds{unit="filingsextract"}[87390s]) >= 1)
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
