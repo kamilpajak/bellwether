@@ -20,7 +20,8 @@ use crate::holidays::Holidays;
 use crate::rules::Rules;
 use crate::store::{self, Known};
 
-pub const LEDGER_SCHEMA: &str = "filingvault.ledger/1";
+/// `/2` since 2026-12-02: `backfill_days_not_complete` is null with no collect run by `--at`.
+pub const LEDGER_SCHEMA: &str = "filingvault.ledger/2";
 /// `ledger check --format prometheus`: the gauges node-exporter reads (section 12.2's alerts).
 pub const PROM_SCHEMA: &str = "filingvault.prom/1";
 /// Each gauge is the report field of the same name, prefixed `filingvault_`.

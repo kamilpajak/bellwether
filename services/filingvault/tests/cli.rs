@@ -923,7 +923,8 @@ fn deadline_after_is_the_runs_start_plus_the_seconds_and_excludes_deadline() -> 
 }
 
 /// Only `--format prometheus` refuses a read with no collect run by `--at`: JSON and human answer
-/// no, exit 1, and JSON writes the backfill count as null (section 8 row R6). Mutation
+/// no, exit 1, and JSON writes the backfill count as null under `filingvault.ledger/2`, the
+/// version that made it nullable (section 8 row R6). Mutation
 /// 2026-12-02, `ledger::gauged` called under every format: red here.
 #[test]
 fn ledger_check_before_the_first_run_answers_no_in_json_and_human() -> TestResult {
@@ -952,10 +953,16 @@ fn ledger_check_before_the_first_run_answers_no_in_json_and_human() -> TestResul
     assert_eq!(
         (
             json.status.code(),
+            report["schema"].clone(),
             report["backfill_days_not_complete"].clone(),
             human.status.code(),
         ),
-        (Some(1), Value::Null, Some(1))
+        (
+            Some(1),
+            serde_json::json!("filingvault.ledger/2"),
+            Value::Null,
+            Some(1)
+        )
     );
     Ok(())
 }
