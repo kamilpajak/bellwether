@@ -556,7 +556,10 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), FilingsError> {
         holidays: holidays::read(&args.holidays)?,
         limit: args.limit,
     };
-    let checked = ledger::check(&asked, SystemClock.now())?;
+    let mut checked = ledger::check(&asked, SystemClock.now())?;
+    if args.format == CheckFormat::Prometheus {
+        checked = ledger::gauged(checked)?;
+    }
     Ok((checked.report, checked.exit))
 }
 

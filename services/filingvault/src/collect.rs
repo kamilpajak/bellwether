@@ -604,7 +604,7 @@ fn plan(
 }
 
 /// `fill_days` before `first`, or the error naming a window the calendar does not hold.
-fn fill_start(first: NaiveDate, fill_days: u32) -> Result<NaiveDate, FilingsError> {
+pub(crate) fn fill_start(first: NaiveDate, fill_days: u32) -> Result<NaiveDate, FilingsError> {
     first
         .checked_sub_days(Days::new(u64::from(fill_days)))
         .ok_or_else(|| FilingsError::FillWindow(format!("{fill_days} days before {first}")))

@@ -13,7 +13,7 @@ use sec_edgar::{listed_writes, Quarter};
 use serde_json::{json, Value};
 use vault_core::blobs::BlobStore;
 
-use crate::collect::{instant, merge, Writes};
+use crate::collect::{fill_start, instant, merge, Writes};
 use crate::discover::{day_states, first_complete_reads, rewritten_days, DayState, BODY_LIMIT};
 use crate::error::FilingsError;
 use crate::holidays::Holidays;
@@ -219,6 +219,9 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         Some(started) => Some(instant(started)?.date_naive()),
         None => None,
     };
+    let fill_start = forward_from
+        .map(|from| fill_start(from, asked.rules.fill_days))
+        .transpose()?;
     let days = Listed::read(
         &db,
         &blobs,
@@ -265,7 +268,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
             }
         }
     }
-    let mut backfill_not_complete = 0_u32;
+    let mut backfill_not_complete = fill_start.map(|_| 0_u32);
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     let mut forward_unasked = 0_u32;
     let mut forward_rewritten = 0_u32;
@@ -293,8 +296,10 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         if forward && (state != DayState::Asked || rewritten.contains(day) || is_open) {
             not_complete.insert(*day);
         }
-        if !complete && forward_from.is_none_or(|from| *day < from) {
-            backfill_not_complete += 1;
+        if let (Some(count), Some(start), Some(from)) =
+            (backfill_not_complete.as_mut(), fill_start, forward_from)
+        {
+            *count += u32::from(!complete && start <= *day && *day < from);
         }
         let of_day: Vec<&store::IndexAttempt> = attempts
             .iter()
@@ -373,6 +378,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "at": until,
         "forms": asked.rules.forms,
         "forward_from": forward_from.map(store::day_text),
+        "fill_start": fill_start.map(store::day_text),
         "days": by_state,
         "forward_unasked": forward_unasked,
         "forward_unlisted": forward_unlisted,
@@ -397,6 +403,17 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "exit": exit,
     });
     Ok(Checked { report, exit })
+}
+
+/// `checked` when its report holds a fill start, or `NoFillStart`: before the store's first collect
+/// run the backfill gauge has no value, and a gauge is never written as a 0 (section 8 row R6).
+pub fn gauged(checked: Checked) -> Result<Checked, FilingsError> {
+    if checked.report["fill_start"].is_null() {
+        return Err(FilingsError::NoFillStart {
+            at: checked.report["at"].clone(),
+        });
+    }
+    Ok(checked)
 }
 
 /// The report as node-exporter textfile gauges: the instant it answers as of, then [`GAUGES`].

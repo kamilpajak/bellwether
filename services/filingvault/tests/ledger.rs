@@ -1760,7 +1760,7 @@ fn a_closure_on_a_quarters_last_weekday_is_closed_and_not_unlisted() -> TestResu
 
 /// `forward_days_not_complete` counts each owed day once, whatever makes it so: 11-12 is both
 /// rewritten and open here, so the four counts it is in sum above it. `backfill_days_not_complete`
-/// counts the days before the first run that are not complete. Mutations 2026-12-01, each red
+/// counts the days from the fill start to the first run that are not complete. Mutations 2026-12-01, each red
 /// here: the gauge as the sum of the four counts; the open clause dropped from it; the backfill
 /// count taken over every listed day.
 #[test]
@@ -1831,6 +1831,88 @@ fn the_forward_gauge_counts_each_day_not_complete_once() -> TestResult {
             u64::try_from(backfill_not_complete)?,
             true,
         )
+    );
+    Ok(())
+}
+
+/// A store whose five listed days, 11-05 to 11-11, each failed: none is complete. Its first
+/// collect run is on 11-12, so `fill_days` 6 starts the fill on 11-06, a listed day.
+fn none_complete(fill_days: u32) -> Result<Checked, Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    let failing = FIRST.iter().fold(listing_of(&FIRST), |stub, text| {
+        stub.replacing(&index_url(text), Reply::Transport)
+    });
+    drop(run(temp.path(), &failing, RUN)?);
+    let asked = Asked {
+        at: "2026-11-12T12:00:00Z".parse()?,
+        store: temp.path().to_path_buf(),
+        rules: rules(fill_days),
+        holidays: holidays()?,
+        limit: filingvault::cli::DEFAULT_LIMIT,
+    };
+    Ok(check(&asked, NOW.parse::<DateTime<Utc>>()?)?)
+}
+
+/// `backfill_days_not_complete` counts no day before the fill start: `discover::days_to_ask`
+/// never asks one, so counting it holds the gauge above 0 for good (43 days on the VPS,
+/// 2026-12-02). Mutation 2026-12-02, the `start <= day` clause dropped: red here, 5 for 3.
+#[test]
+fn the_backfill_gauge_counts_no_day_before_the_fill_start() -> TestResult {
+    let read = none_complete(3)?;
+    assert_eq!(
+        (
+            read.report["fill_start"].clone(),
+            read.report["backfill_days_not_complete"].clone()
+        ),
+        (serde_json::json!("2026-11-09"), serde_json::json!(3))
+    );
+    Ok(())
+}
+
+/// The fill start itself is counted and the day before it is not: 11-06 starts the fill, so of
+/// the five days not complete 11-05 alone is left out. Mutations 2026-12-02, each red here:
+/// `start < day` (3); the start taken one day earlier (5).
+#[test]
+fn the_backfill_gauge_counts_the_fill_start_and_not_the_day_before() -> TestResult {
+    let read = none_complete(6)?;
+    let complete = |day: &str| per_day(&read, day)["complete"].clone();
+    assert_eq!(
+        (
+            read.report["fill_start"].clone(),
+            complete("2026-11-05"),
+            complete("2026-11-06"),
+            read.report["backfill_days_not_complete"].clone()
+        ),
+        (
+            serde_json::json!("2026-11-06"),
+            serde_json::json!(false),
+            serde_json::json!(false),
+            serde_json::json!(4)
+        )
+    );
+    Ok(())
+}
+
+/// No collect run by `--at`: no fill start, so the backfill count is null, never a 0, and
+/// `ledger::gauged` refuses the report by name (section 8 row R6). Mutation 2026-12-02, the
+/// refusal dropped: red here.
+#[test]
+fn with_no_collect_run_the_backfill_count_is_null_and_the_gauges_are_refused() -> TestResult {
+    let temp = TempDir::new()?;
+    run(temp.path(), &listing_of(&FIRST), RUN)??;
+    let before = checked(temp.path(), "2026-11-12T06:00:00Z")?;
+    let report = before.report.clone();
+    let refused = matches!(
+        filingvault::ledger::gauged(before),
+        Err(filingvault::error::FilingsError::NoFillStart { .. })
+    );
+    assert_eq!(
+        (
+            report["fill_start"].clone(),
+            report["backfill_days_not_complete"].clone(),
+            refused
+        ),
+        (serde_json::Value::Null, serde_json::Value::Null, true)
     );
     Ok(())
 }
