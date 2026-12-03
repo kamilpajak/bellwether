@@ -3124,7 +3124,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
 - Construction of V5's 7: one full cycle of the weekly news volume, fixed 2026-11-22 before any v0.5.1 day was observed; the 21-day limit was fixed the same day. The window likely includes Thanksgiving, 2026-11-26 and 27.
 - What `--check` counts was changed on 2026-11-24, after day 1 was observed (owner decision that day: "410 should not count as an error"): a document answered 410 is counted `gone` and no longer raises `holds_a_failure` (§8 row R24). The 7 and the 21-day limit to 2026-12-13 are unchanged.
-  - Reason: a 410 on a GNW release id is a release the vendor removed or never made public; §11.2 already never asks it again.
+  - Reason: a 410 on a GNW release id is the vendor's answer that the release is not public when asked: removed, or not yet public (next bullet); §11.2 already never asks it again. Which of the two each observed 410 is, is not measured (unguarded, §8 row R24).
   - A 410 is also the answer for an id asked before its release was public (§11.2, PR #49 review F1); that release is never asked again and since 2026-11-24 raises no finding. `gone` and `walk.gone` are the live counts the 2026-11-17 decision on asking a 410 id again waits for.
   - 2026-11-23, the first full weekday, as reported from the production ledger on 2026-11-24 (not re-read for this change): 31 of 31 runs, 2,347 attempts, 2,134 new items, 12 failed attempts.
 
@@ -3141,25 +3141,28 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
   - Recorded per day from 2026-11-24, with no pass condition, beside the criterion's counts: the source row's `gone` and `walk.gone`.
   - The rule is in the reader and the store is unchanged, so the exit depends on the build that reads the day. V5's exit is read with a build that holds §8 row R24: none is released by 2026-12-03, and v0.14.0, the image deployed that day, and every earlier image exit 1 on a day whose only failure is a 410. The watchdog reads with the deployed image, so its `newsvault_check_findings` keeps the 2026-11-22 rule until that image is replaced.
   - A day can be read again later by such a build with the same `--at <D+1 00:30Z>`, within row R4's `held` gap (§8 row R24).
-  - Not decided by the owner: whether the deploy that ships this reader is a new deploy day that restarts the 7.
+  - Not decided by the owner: whether a deploy day restarts the 7, both for the deploy that ships this reader and for the deploys already inside the window.
+    - 9 images, v0.7.1 to v0.14.0, were built from 2026-11-24 to 2026-12-03 and are on the VPS (`docker image ls` creation time, read 2026-12-03); a build date is not a deploy date.
+    - Which image collected each day is not recorded: a run envelope holds `schema`, `run_id`, `run_date`, `source`, `expected_runs`, `started_at`, `finished_at`, `wall_s`, `busy` and no build (read 2026-12-03 on `open_web-20261202T120001Z.json`).
   - Measured 2026-12-03, read-only on the VPS, for each day D from 2026-11-24 to 2026-12-02:
     - exit and `failed`: the deployed image v0.14.0 (`sha256:017ddde7…`), `ledger --source open_web_wires --at <D+1>T00:30:00Z --from D --to D --expected-runs 31 --check --format json`, under the watchdog's `docker run` flags (read-only store mount, no network); every day 31 of 31 runs, 0 `interrupted`, 0 `not_sent`, `holds_a_failure` the only finding
     - `gone`: `sqlite3 -readonly` on the store, row R24's predicate (`outcome` `failed`, a `story_id`, `transport_status` 410) over the `open_web_wires` attempts of the day's runs (run id date); every `failed` count equals the ledger's, and no attempt of these runs opened after its `--at`
     - exit under row R24 is computed (no released build holds it): 0 when `failed` − `gone` + `interrupted` = 0 and no other finding
 
-    | day | attempts | `failed` | `gone` | the other failures | exit, v0.14.0 | exit under row R24 |
-    |---|---|---|---|---|---|---|
-    | 2026-11-24 | 2,375 | 2 | 1 | 1 GNW document 301 | 1 | 1 |
-    | 2026-11-25 | 1,581 | 1 | 1 | none | 1 | 0 |
-    | 2026-11-26 | 1,022 | 1 | 0 | 1 `www.federalreserve.gov` index 404 | 1 | 1 |
-    | 2026-11-27 | 1,051 | 2 | 2 | none | 1 | 0 |
-    | 2026-11-28 | 265 | 0 | 0 | none | 0 | 0 |
-    | 2026-11-29 | 239 | 0 | 0 | none | 0 | 0 |
-    | 2026-11-30 | 2,103 | 4 | 3 | 1 `www.federalreserve.gov` index 404 | 1 | 1 |
-    | 2026-12-01 | 3,158 | 1 | 1 | none (`listing_unusable` 120, §11.1's incident of that day, which `--check` does not see) | 1 | 0 |
-    | 2026-12-02 | 2,582 | 38 | 2 | GNW documents: 4 answered 301, 3 503, 1 500, 28 with no status and no payload in 2 runs | 1 | 1 |
+    | day | attempts | `failed` | `gone` | the other failures | continuity, not `complete` | `walk_unread` | `listing_unusable` | exit, v0.14.0 | exit under row R24 |
+    |---|---|---|---|---|---|---|---|---|---|
+    | 2026-11-24 | 2,375 | 2 | 1 | 1 GNW document 301 | 0 | 0 | 0 | 1 | 1 |
+    | 2026-11-25 | 1,581 | 1 | 1 | none | 0 | 0 | 0 | 1 | 0 |
+    | 2026-11-26 | 1,022 | 1 | 0 | 1 `www.federalreserve.gov` index 404 | 0 | 0 | 0 | 1 | 1 |
+    | 2026-11-27 | 1,051 | 2 | 2 | none | 0 | 0 | 0 | 1 | 0 |
+    | 2026-11-28 | 265 | 0 | 0 | none | 0 | 0 | 0 | 0 | 0 |
+    | 2026-11-29 | 239 | 0 | 0 | none | 0 | 0 | 0 | 0 | 0 |
+    | 2026-11-30 | 2,103 | 4 | 3 | 1 `www.federalreserve.gov` index 404 | 0 | 0 | 0 | 1 | 1 |
+    | 2026-12-01 | 3,158 | 1 | 1 | none | 2: `boundary_no_shared_key` 1, `next_page_unread` 1 | 12 | 120, §11.1's incident of that day | 1 | 0 |
+    | 2026-12-02 | 2,582 | 38 | 2 | GNW documents: 4 answered 301, 3 503, 1 500, 28 with no status and no payload in 2 runs | 0 | 93 | 0 | 1 | 1 |
 
     - Every 410 is a `rss.globenewswire.com` document; on every day `gone` equals the ledger's `walk.gone`.
+    - continuity, `walk_unread` and `listing_unusable`: the same `--format json` output; V5 sets no pass condition on them, so they change no exit in the table.
 - `--check` does not see continuity gaps, `listing_unusable`, a host that lists 0 rows, empty bodies, or since 2026-11-24 a wave of documents answered 410; V5's daily counts record the first two and the last.
 - `--check` does not count a `not_sent` attempt or a `gate_refused` row (§12.8 step 9b, 2026-11-26): each is a local condition with no call made. A `gate_refused` document the carry gives up on after 24 h is `deferred_expired`, which any other exit than 0 resets the count for.
 - A day on which the gate refused every send exits 0 under `--check`: all four host gates held, 0 requests, 4 `not_sent`, 5 `gate_refused`, `findings` empty (review of step 9b, 2026-11-26). Its reader is `NewsvaultGateRefused` (§11.5 step 7, "Alerting").
