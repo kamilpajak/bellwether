@@ -6463,6 +6463,34 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     | 2.0 | 3,657,980 | 1.648 | 1.660 |
     | 2.5 | 4,561,225 | 2.055 | 2.305, with every output at 4,000 tokens |
 
+- Step 15b's trial, run 2026-12-03 from 17:43:19Z to 17:51:19Z on the VPS. Verdict `option_b`: R1 passes, R2, R3 and R4 fail. Option B (owner decision 2026-12-01); `cut_trust` stays `unmeasured`.
+  - Construction: an image built from PR #132's head `23c5dd4` for the trial only; `filingvault sections label-states` over the filings store mounted read-only, under the filings lock; `modelgate label run` with caps 4/4/4 USD into a new label store in the cache directory; `modelgate label export`; `filingvault sections score-labels`. No production store, unit, timer or image setting changed. Raw outputs kept outside the tree.
+  - The states: 30 documents, 13,161,827 bytes, largest 1,146,203; none over 2,800,000. The dry run before it: both routes passed the list check; it counts every send at its worst case, 6.286 USD in all, and planned 20 of 60 refused by the cap. The live run counts each answered send at its `usage.cost`, and the cap refused none.
+  - The run: 60 sends, 60 `ok`, no retry, no `failed`, no refusal, no stop; the run's `ended` event recorded with `stopped_by` null; exit 0. Providers OpenRouter routed to: OpenAI 30 of 30 for the OpenAI labeller; Baidu 20 and Wafer 10 for the DeepSeek labeller.
+
+  | per model | OpenAI `gpt-4.1-mini-2025-04-14` | DeepSeek `deepseek-v4.1-flash-20260910` |
+  |---|---|---|
+  | usable, of 30 | 24 (5 `end_not_after_start`, 1 `unknown_line`; 3 of the 6 are 20-F) | 30 |
+  | `failed` | 0 | 0 |
+  | cost, the vendor's `usage.cost`, USD: total / mean per document / max | 1.214217 / 0.040473 / 0.106326 | 0.154999 / 0.005166 / 0.013703 |
+  | prompt tokens, total (the responses' `usage`) | 3,031,198 | 3,075,911 |
+  | completion tokens, total / max | 1,079 / 39 | 1,193 / 53 |
+  | latency, ms: median / max | 10,485 / 28,779 | 3,361 / 6,780 |
+
+  | rule | measured | bar | passes |
+  |---|---|---|---|
+  | R1 complete | 60 of 60 answered; no stop; the run ended | 60, no stop | yes |
+  | R2 usable | OpenAI 24, DeepSeek 30 | each ≥ 28 | no |
+  | R3 consensus | 17 of 30; 14 of 20 10-K; 3 of 10 20-F | ≥ 24; ≥ 15; ≥ 7 | no |
+  | R4 not a contents list | 3 consensus starts inside a contents cluster | ≤ 1 | no |
+
+  - Disagreement rate: 1 − 17 ÷ 30 = 0.433. No pair was `both_absent`.
+  - Agreement per element, over the 24 pairs both usable: presence, pointer flag and start 24 of 24; end 17 of 24 (10-K 14 of 17, 20-F 3 of 7).
+  - The 7 usable pairs without consensus all agree on the start and differ on the end. Read 2026-12-03 from the export and the maps, not scored: 4 end one line apart (228 to 419 bytes); 3 end 71, 107 and 351 lines apart (44,833 to 218,875 bytes).
+  - Consensus against the cut, reported only: 15 agree; 2 are documents the cut refused.
+  - Cost: 1.369216 USD in total, the sum of `usage.cost` over the 60 answers, none missing; 0.080543 per consensus document. The 200-document run by the registered construction: 0.080543 × 200 = 16.1086 USD. Against the estimate: 1.66 at 2.0 tokens per word.
+  - Tokens per word, measured: prompt tokens ÷ the sample's 1,806,490 words = 1.678 (OpenAI) and 1.703 (DeepSeek). The tokens include the instructions and the line ids; 3 documents' words are estimates (the sample row).
+
 - `probes/section_cut/` is kept: it runs again at every `extract_version`.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
