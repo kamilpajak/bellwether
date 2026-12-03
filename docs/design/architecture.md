@@ -5507,7 +5507,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | `services/modelgate` | exists; unchanged | the only exit to a language model | — | `canon`, `snapshot-contract` |
 | `repo-invariants` | exists; holds gate FV1's `vault-core` test since step 3, its socket scan since step 4, and since step 7 the pace-root scans over the services' sources and the news units (`pace_roots`, §8 row R19); holds FV1's context test since step 10 (2026-11-27), over one walk of the member graph, `clients::reached_from`, which row MG10 reads too; holds FV1's `filing-contract` test since step 11b (2026-11-28), and since step 17 (2026-12-01) holds the filings units under both unit-file gates: the pace-root unit scan reads a start behind `--entrypoint`, and `unit_locks` is §8 row FV8 | invariants that span crates | — | none |
 | `probes/observation_lag/` | exists; second run made 2026-11-25; the annual-forms run registered and made 2026-11-25: 86,741 s (§12.3) | the measured lag per (source, provenance) | — | — |
-| `probes/section_cut/` | since step 15 (2026-12-01): its registration, `PREREGISTRATION.md`; no script, `filingvault sections check` runs it; not run yet. Kept because it runs at every `extract_version` | counts the cut's structural checks over the working pool (§12.4, option C); from step 15b, the labelled run's registration | filing text | — |
+| `probes/section_cut/` | since step 15 (2026-12-01): its registration, `PREREGISTRATION.md`; no script, `filingvault sections check` runs it; not run yet. Kept because it runs at every `extract_version` | counts the cut's structural checks over the working pool (§12.4, option C); step 15b's trial is registered in §12.4 itself (2026-12-03) | filing text | — |
 | `deploy/systemd/filingvault-*` | collect and backup built in step 17 (2026-12-01), each with its timer, and `filingvault-coverage`, the collect unit's gauge writer; extract and its timer built in step 15 (owner decision 2026-12-01, §12.2) | the units and timers of the filings store: collect, backup, and extract once built | the news store's lock file (§8 row FV8) | — |
 | the deployable-level files: `deploy/systemd/newsvault-backup`, `deploy/systemd/newsvault-unit-result`, `deploy/monitoring/*`, `deploy/prometheus/newsvault.rules.yml` | exist; since step 17 (2026-12-01) `newsvault-backup` has a `filingvault` case, `newsvault-unit-result` writes the labels `filings` and `filingsbackup` with no change (and `filingsextract` since step 15), and the rules file holds nine `Filingvault` alerts (`FV-Q11`; `FilingvaultExtractFailed` since step 15, owner decision 2026-12-01; `FilingvaultExtractMissed` and `FilingvaultExtractBacklog` since owner decision 2026-12-02) | what the host does for every store of this repository: the backup, the unit-result metrics, the one rules file and its install check (row A1) | a filings rule reading a `newsvault_` family other than the three the unit-result script writes (§12.2) | — |
 
@@ -6382,28 +6382,86 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 - No person labels the cut: the owner will not hand-label (owner decision 2026-11-30, amending `FV-Q5`).
 - Owner decision 2026-12-01: option C is built in step 15; option A is step 15b, after the fill, with a 30-document trial gated by a pre-registered rule; option B only if that trial fails. Spending caps are set after the text share of the HTML is measured.
+- Owner decision 2026-12-03: run the 30-document trial now, with a hard cap of 4 USD in total.
+- The text share, measured 2026-12-03 for 0 USD: 0.0296 words per byte of HTML for 10-K and 0.0292 for 20-F, the mean of `document_words` ÷ the blob's bytes over the working pool's `cut` rows (306 10-K, 132 20-F) under `extract_version` `bb239011…`; one read-only query of the filings store at 14:30Z.
 
   | option | what it measures | cost | what the trust file holds |
   |---|---|---|---|
-  | A, step 15b | two models of different vendors label 200 documents; the cut is scored against the span both agree on | 6.50 / 13.01 / 26.02 USD for 200 documents at a text share of 5 / 10 / 20%, plus reasoning tokens (unmeasured); 200 × 3,717,048 B mean HTML × share ÷ 4 B a token × 0.70 USD/Mtok for both models (step 15b's plan, 2026-12-01; prices from memory, not from OpenRouter) | `measured_by_model`, with both model ids and the prompt's sha256 (step 15b) |
+  | A, step 15b | two models of different vendors label 200 documents; the cut is scored against the span both agree on | the trial: about 1.66 USD for 30 documents and both models, at most 2.30 at the estimate's high end, cap 4 USD ("Step 15b's trial", below); 200 documents: the trial's cost per consensus document × 200, set after the trial | `measured_by_model`, with both model ids and the prompt's sha256 (step 15b) |
   | C, step 15 | structural checks C1 to C7, no label (`probes/section_cut/PREREGISTRATION.md`) | 0 USD | `unmeasured`; `structural` counts |
   | B | nothing | 0 USD | `unmeasured` |
 
   - Rejected: C alone. Symptom: a cut shifted by a few paragraphs passes every check, and the thresholds of 2026-11-24 ask about exactly that.
   - Rejected: A in step 15. Symptom: A needs `modelgate`'s `generate` kind, which has no code (§3.5).
-- The model ids for A, read 2026-12-01T18:11:07Z by one GET of `https://openrouter.ai/api/v1/models` with no key (owner-approved, no paid call; 470 models; the raw answer is kept outside the tree):
+- The model ids for A, read 2026-12-03T14:31:22Z by one GET of `https://openrouter.ai/api/v1/models` with no key (no paid call; 468 models; the answer's sha256 `bba68fdf4d174a93…`, kept outside the tree):
 
-  | model proposed | listed id | `canonical_slug` | `ModelId::parse` of the id, of the slug |
-  |---|---|---|---|
-  | `google/gemini-2.5-flash` | absent | — | — |
-  | `openai/gpt-4.1-mini` | `openai/gpt-4.1-mini` | `openai/gpt-4.1-mini-2025-04-14` | `Undated`, `Undated` |
-  | `google/gemini-2.5-pro`, the fallback | absent; `google/gemini-2.5-pro-preview` is listed | — | — |
-  | `openai/gpt-4.1`, the fallback | `openai/gpt-4.1` | `openai/gpt-4.1-2025-04-14` | `Undated`, `Undated` |
+  | labeller | listed id, the route | `canonical_slug` | `created` (UTC) | context, tokens | USD per Mtok, input / output | reasoning |
+  |---|---|---|---|---|---|---|
+  | OpenAI | `openai/gpt-4.1-mini` | `openai/gpt-4.1-mini-2025-04-14` | 2025-04-14T17:23:01Z | 1,047,576 | 0.40 / 1.60 | not offered |
+  | DeepSeek | `deepseek/deepseek-v4.1-flash` | `deepseek/deepseek-v4.1-flash-20260910` | 2026-09-10T06:21:25Z | 1,048,576 | 0.0505 / 0.48 | offered; sent disabled |
 
-  - `ModelId` asks for `-YYYYMMDD` at the end; these slugs end `-YYYY-MM-DD`. Of 470 ids, 1 parses (`qwen/qwen3.5-plus-20260420`); of 470 slugs, 294 do.
-  - Whether OpenRouter accepts a `canonical_slug` as a request's `model` is unknown: only a call would tell.
-  - So the blocker holds for all four: step 15b needs another pair, or a dated exception to the `ModelId` rule for this use, from the owner.
-  - Owner decision 2026-12-01: decided at step 15b, not before; the owner leans to accepting `canonical_slug` dates (`-YYYY-MM-DD`).
+  - Of 468 slugs, 294 end `-YYYYMMDD`, 22 end `-YYYY-MM-DD` and 26 are aliases (a leading `~`).
+  - An id is a route, not a build: `deepseek/deepseek-v4.1-flash-1017` is listed beside the DeepSeek labeller with the slug `…-20261017`.
+  - Both labellers take the largest sampled document whole (144,892 words) and both offer `structured_outputs`.
+  - Rejected: `google/gemini-2.5-flash` and `google/gemini-2.5-pro`, proposed 2026-12-01. Symptom: still absent from the list.
+  - Rejected: `google/gemini-3.1-flash-lite-20260507` (0.25 / 1.50) in DeepSeek's place. Symptom: about 2.38 USD of input for the trial beside OpenAI's, against 1.65 with DeepSeek, nearer the cap.
+  - Rejected: `openai/gpt-4.1`, the fallback of 2026-12-01 (2.00 / 8.00). Symptom: about 7.32 USD of input for the trial alone, over the cap.
+- `ModelId` (decided 2026-12-03 in step 15b's planning, after the owner's lean of 2026-12-01; open to the owner; not built):
+  - `ModelId` is the `canonical_slug`. It accepts an end of `-YYYYMMDD` or `-YYYY-MM-DD` with a real date and still refuses an alias and an undated id. Both labellers' slugs parse; neither listed id does.
+  - The request's `model` is the listed id. Before any row or socket, a run reads the list once and refuses when the route's `canonical_slug` differs from the `ModelId`, or when its listed input or output price exceeds the price the cap is given.
+  - Rejected: the slug as the request's `model`. Symptom: whether OpenRouter accepts it is unknown, and only a paid call would tell.
+  - Known limit: the vendor can repoint the route between the read and the call; the response's `model` is stored raw (§3.5, `model_build`).
+- Step 15b's trial, registered 2026-12-03 before any paid request (owner decision 2026-12-03):
+
+  | item | registered |
+  |---|---|
+  | question | do two labellers of different vendors agree on one span per document often enough that their consensus can be scored against the thresholds below as `measured_by_model`? |
+  | sample frame | `sections` rows under `extract_version` `bb239011…` of primary documents whose document attempt `seq` is at most 9,379 (every document held on 2026-12-03; the last closed 06:51:39Z); form exactly `10-K` or `20-F`; lowest CIK in the working pool; every verdict, refusals included: 383 10-K, 142 20-F |
+  | sample rule | each form ordered by the sha256 of `filingvault-15b-trial/1:` followed by the accession, ascending; the first 20 10-K and the first 10 20-F |
+  | the sample | 30 accessions, the sha256 of their sorted list (one per line, each ending `\n`) `a64a55ae7ec601c75837e7c37cddb86c70dfc1ec28084cd34634745e45a1566b`; 27 `cut` (18 10-K, 9 20-F) and 3 `heading_not_found` (2 10-K, 1 20-F); 1,806,490 words, the 3 refused estimated as HTML bytes × 0.0296; largest 144,892. The probe CIKs are not excluded: they are not in the tree |
+  | state | the whole document rendered by `services/filingvault/src/render.rs`, one line per block, each line prefixed by its id; over 2,800,000 bytes it is `state_over_context` and nothing is sent |
+  | prompt | `section-label/1`, hashed like a question document (§3.5 `question_version`); its sha256 enters this row before the first send. It defines the section by the form (10-K Item 1 "Business", ending where the next item starts; 20-F Item 4 "Information on the Company"), not by the cut's rules |
+  | answer | per document: section present or not; the id of its heading line and that line's first words; the id of the first line after it, or none at the document's end; "only points to another document". An unknown id, an end not after the start, or quoted words not on the named line make the answer unusable |
+  | models | the table above; temperature 0; at most 4,000 output tokens |
+  | order | in sample order, OpenAI then DeepSeek per document; one send per (document, model), plus one retry after a transport failure, a 429 or a 5xx |
+  | outputs | a label store of its own: rows, raw request and response bytes, one result JSON; the numbers go into this section; no filing text in the repository |
+  | where | the VPS, a new store in the cache directory; the filings store mounted read-only; no production store opened for writing; not between 06:00Z and 09:30Z (filings collect, extract and backup); no send within 2 minutes of :00 or :30 (a news collect starts then) |
+  | cap | 4 USD: run, day and total caps each 4.000000 USD over the trial store. Before each send, refused when spent + the next request's worst case exceeds 4 USD; worst case = request bytes × listed input price + 4,000 × listed output price (§3.5's premise: one token is at least one byte) |
+
+  | metric | construction |
+  |---|---|
+  | usable answers | per model, of 30 |
+  | consensus | both answers usable, the same presence and pointer flag, and both starts and both ends within 200 bytes of each other, as raw bytes through the renderer's map |
+  | agreement per element | presence, pointer flag, start within 200 bytes, end within 200 bytes; per form |
+  | disagreement rate | 1 − consensus ÷ 30 |
+  | cost | the vendor's `usage.cost` per request; mean and max per document and model; total; total ÷ consensus documents |
+  | latency | received − requested per request; median and max per model |
+  | consensus inside a contents list | consensus starts on a line inside a contents cluster (`PREREGISTRATION.md`, C1's cluster) |
+  | consensus against the cut | reported only, never scored: pool documents, not the test set |
+  | the 200-document run | cost per consensus document × 200 |
+
+  | rule | passes when |
+  |---|---|
+  | R1 complete | all 60 requests closed, no stop condition met |
+  | R2 usable | each model usable on at least 28 of 30 |
+  | R3 consensus | at least 24 of 30, at least 15 of the 20 10-K and at least 7 of the 10 20-F |
+  | R4 not a contents list | at most 1 consensus start inside a contents cluster |
+
+  - R1 to R4 pass: consensus labels are usable as `measured_by_model`; the 200-document run waits for its own registration and a cap the owner sets from the extrapolation.
+  - R1 passes and R2, R3 or R4 fails: not usable; option B (owner decision 2026-12-01).
+  - R1 fails: inconclusive, and the owner decides; a rerun needs a new registration and a new sample.
+  - Cost passes or fails nothing.
+  - Rejected: a consensus bar under 24 of 30. Symptom: at 24 already 1 document in 5 of the 200 would carry no label, and replacing it with another draw favours documents both models find easy.
+  - Stop before any send: a route whose listed slug differs, or whose listed price exceeds the registered one. Stop during the run: `cost_cap_reached`, `cost_estimate_broken`, or 3 `failed` outcomes in a row from one model. No model is replaced without a new registration.
+  - Known limit: two models can agree and both be wrong; R4 catches one kind of that, a start in the contents list.
+  - Cost estimate, 2026-12-03: input tokens per model = 1,806,490 words × tokens per word + 30 × 1,500 prompt tokens (a guess), × (0.40 + 0.0505) USD/Mtok; output 30 × 200 tokens (a guess) × (1.60 + 0.48) USD/Mtok, at most 30 × 4,000 × the same. Tokens per word are unmeasured:
+
+    | tokens per word | input tokens per model | input, USD | total, USD |
+    |---|---|---|---|
+    | 1.5 | 2,754,735 | 1.241 | 1.254 |
+    | 2.0 | 3,657,980 | 1.648 | 1.660 |
+    | 2.5 | 4,561,225 | 2.055 | 2.305, with every output at 4,000 tokens |
+
 - `probes/section_cut/` is kept: it runs again at every `extract_version`.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
@@ -6864,7 +6922,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | 13 | new | built 2026-11-29 (step 13 as built, below; §8 rows FV4 and FV5's `--through-seq` clause); its follow-up the same day (owner decisions 2026-11-29; below): `window.known_at`, the writer's lag in `runs` (user_version 2) and its refusal, two tests owed by step 13; the writer's lag pinned by `filings collect` (owner decision 2026-11-29; below). `filings show` without `business`: the register per filer, `ledger::window` shared with `ledger check` under a knowledge bound, `seq_high_water`, `amends`, `modified_after_acceptance_seconds`, NDJSON; the `wire_for(` scan in `repo-invariants` | about 450; the plan of 2026-11-29 estimated 430 to 540; +1,048 by CI's size step (below) | who filed what, as of an instant |
 | 14 | new | built 2026-11-30 (step 14 as built, below; §8 row FV3's two-file clause). The exhibit list: `filingvault.rules/3` with `exhibits` and `text_extensions`, `discover::selected_exhibits`, one `documents` row per selected file | about 110; amended 2026-11-30 to 130 to 180 (owner decision 2026-11-30); built +138 | a 10-K's EX-21 is stored through a run; a 40-F's description (EX-99.1) is selected on the Agnico Eagle page, not stored through a run |
 | 15 | new | built 2026-12-01 (step 15 as built, below; §8 rows FV5's `extract_version` clause, FV6, FV7 and FV10). The section cut, `sections extract`, the cut in `filings show`, the trust file with trust option C (owner decision 2026-12-01), `sections check`, `probes/section_cut/`; user_version 3; before the merge (owner decision 2026-12-01): the extract unit, its timer, `FilingvaultExtractFailed`, `--deadline-after` and the deploy runbook for step 15 | about 550; +2,054 by CI's size step (below) | a business description, `unmeasured`, with structural counts once `sections check` has run |
-| 15b | new | after the fill (owner decision 2026-12-01): trust option A. `modelgate`'s `generate` kind with a state budget for a whole document, `worst_case` with an output term, the refusal `state_over_context`; a renderer from `filingvault` to `modelgate` with a map from character to raw byte; the text share measured for 0 USD; the pre-registration; a 30-document trial from the working pool gated by its pre-registered rule; then the 200-document run; option B only if the trial fails; spending caps set after the text share is measured. Blocked by `ModelId` for the four models proposed (§12.4) | not estimated | `cut_trust: measured_by_model`, or B |
+| 15b | new | after the fill (owner decision 2026-12-01): trust option A. `modelgate`'s `generate` kind with a state budget for a whole document, `worst_case` with an output term, the refusal `state_over_context`; a renderer from `filingvault` to `modelgate` with a map from character to raw byte; the text share measured for 0 USD; the pre-registration; a 30-document trial from the working pool gated by its pre-registered rule; then the 200-document run; option B only if the trial fails; spending caps set after the text share is measured. Text share measured 2026-12-03; `ModelId` as `canonical_slug` and the trial registered 2026-12-03 (§12.4); before the trial: `ModelId`, the route check, `section-label/1`, the renderer's line map, `generate`'s run with the cap and a label store of its own | not estimated | `cut_trust: measured_by_model`, or B |
 | 16 | extract | built 2026-11-29 (step 16 as built, below; §8 rows B1, R6 and FV1's SQL clause). The walk of `blobs verify` → `vault_core::verify`. New: the row reader `vault_core::verify::BlobRows`, since `cmd_blobs::verify` read `SELECT … FROM blobs` itself; `newsvault` keeps `store::recorded_dictionaries`, the two statements in its `BlobRows` impl, the report and its schema | about 226 estimated; +279 by CI's size step: the extraction +100 (`vault-core/src` +218, `services/newsvault/src` −118) and FV1's SQL clause +179 (below) | a second store can verify its blobs |
 | 17 | new, and an extract | built 2026-12-01 (step 17 as built, below; §8 rows FV8, FV9, R19's hole 2, R6, FV3 and B3). `snapshot`, `blobs verify`, `blobs pack` over `vault_core::pack` (the extract: the pack's folder judging and tar writing out of `newsvault`), the Dockerfile line, units, timers, `filingvault-coverage`, the filings rules, the backup argument, the unit-file gates for the filings units, the runbook; the holiday list's in-image path passed to `--holidays`, and the closure list with `forward_closed` (§12.2, below the holiday table); `--deadline-after` and `ledger check --format prometheus` | about 250, plus shell, without the closure list and the extract; +864 by the size count below, about 66 lines of shell | the archive can fill nightly once the runbook is run |
 
