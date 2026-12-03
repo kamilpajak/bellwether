@@ -6722,7 +6722,8 @@ fn attempts_not_ok(store: &Path) -> Result<Vec<StoredAttempt>, Box<dyn Error>> {
 /// and stored as in a run with no gate held, the refused release's attempt is closed `not_sent`
 /// with nothing requested, its lane is three `deferred` rows `gate_refused`, the exit is 8, and
 /// `ledger --check` counts both and finds no failure. The next run sweeps nothing and asks the
-/// three carried releases once the gate is free.
+/// three carried releases once the gate is free. Mutation 2026-12-03, `not_sent` dropped from
+/// the ledger's `render_human` line: red.
 #[test]
 fn a_host_whose_gate_another_sender_keeps_is_deferred_and_carried_while_the_other_hosts_are_asked(
 ) -> TestResult {
@@ -6832,9 +6833,21 @@ fn a_host_whose_gate_another_sender_keeps_is_deferred_and_carried_while_the_othe
         .iter()
         .map(|finding| finding.code)
         .collect();
+    let mut ledger_human = Vec::new();
+    newsvault::cmd_ledger::render_human(&report, &mut ledger_human)?;
+    let ledger_human = String::from_utf8(ledger_human)?;
+    let ledger_line = ledger_human
+        .lines()
+        .find_map(|line| line.split_once(" interrupted "))
+        .and_then(|(_, rest)| rest.split_once(" vendor_rows"))
+        .map(|(counts, _)| counts.to_owned());
     assert_eq!(
-        (counted, findings),
-        (vec![(1, 3, 0, 0, 0)], Vec::<&str>::new())
+        (counted, findings, ledger_line),
+        (
+            vec![(1, 3, 0, 0, 0)],
+            Vec::<&str>::new(),
+            Some("0 not_sent 1 in-flight 0".to_owned())
+        )
     );
     let later = Ask {
         at: instant(A_LATER_POLL),
