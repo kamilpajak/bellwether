@@ -4772,7 +4772,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
          | `NewsvaultCollectStale` | `newsvault_collect_last_asked_age_seconds > 10800` | critical | 2 × the longest poll period, 5,400 s: more than one slot missed |
          | `NewsvaultNeverAsked` | no request age while a read exists | critical | — |
          | `NewsvaultLedgerIncomplete` | `newsvault_ledger_complete == 0` | warning | ledger exit 8 |
-         | `NewsvaultHostHeld` | `newsvault_deferred_host_held > 0` | critical | S7-D8 |
+         | `NewsvaultHostHeld` | `newsvault_deferred_host_held > 0` | warning (owner decision 2026-12-03; critical before) | S7-D8; a `host_held` row is carried and asked again by a later run, so only `NewsvaultDeferredExpired` reads a loss. 2026-12-02: GNW unreachable 15:30 to 16:14Z, 86 rows deferred `host_held`, all answered by the 16:30Z run (read-only from the production store, 2026-12-03); its summary says so |
          | `NewsvaultGateRefused` (2026-11-26) | `newsvault_deferred_gate_refused > 0` | warning | §12.8 step 9b: another sender kept the send gate from a request of the day's runs; any count, since one process never contends; on the run_date route; tests and mutations: §8 row R4 |
          | `NewsvaultDeferredExpired` | `newsvault_carried_expired > 0` | critical | S7-D8 |
          | `NewsvaultWalkRangeUnreadPersistent` | `newsvault_walk_range_unread_polls >= 2` | critical | a manual poll inside a slot reads one (§11.2's GNW frontier bullets); a changed link shape makes every scheduled poll one |
