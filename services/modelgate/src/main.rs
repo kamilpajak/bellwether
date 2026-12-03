@@ -278,10 +278,11 @@ struct LabelRunArgs {
     /// A directory `filingvault sections label-states` wrote: sample.json and one state per document.
     #[arg(long)]
     states: PathBuf,
-    /// A label document, services/modelgate/labels/section-label-1.json.
+    /// A label document; refused unless its label_version is section 12.4's (section-label-1.json).
     #[arg(long)]
     labels: PathBuf,
-    /// A dated build, the route's canonical_slug. Repeat once per labeller, in send order.
+    /// A dated build, the route's canonical_slug. Repeat once per labeller, in send order;
+    /// the labellers must be section 12.4's, in its order, at its prices.
     #[arg(long, required = true)]
     model: Vec<String>,
     /// The listed id the body names, one per --model, in the same order.
@@ -440,7 +441,7 @@ fn schema_doc() -> Value {
             },
             {
                 "path": ["label", "run"],
-                "summary": "Step 15b's trial: one generate request per (document, labeller) of a states directory, in sample order and labeller order. Before any row or socket: the label document, the states, the closed hours, and one GET of the public model list that refuses a route whose canonical_slug is not --model or whose listed price exceeds the price given. Records the list, raw request and response bytes and an attempt ledger in a label store of its own.",
+                "summary": "Step 15b's trial: one generate request per (document, labeller) of a states directory, in sample order and labeller order. Before any row or socket: the label document and the labellers are section 12.4's (label_version, model, route and prices, in its order; else invalid_argument), the states, the closed hours, and one GET of the public model list that refuses a route whose canonical_slug is not --model or whose listed price exceeds the price given. Each body asks OpenRouter for a provider that takes every parameter sent and charges at most those prices. Records the list, raw request and response bytes and an attempt ledger in a label store of its own.",
                 "options": [
                     {"name": "states", "type": "path", "required": true},
                     {"name": "labels", "type": "path", "required": true},

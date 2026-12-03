@@ -351,6 +351,18 @@ impl Store {
         })
     }
 
+    /// The shadow dry run's door: [`Store::read_only`], a label store refused.
+    pub fn read_only_gate(root: &Path) -> Result<Self, StoreError> {
+        let store = Self::read_only(root)?;
+        if store.flavour != Flavour::Gate {
+            return Err(StoreError::SchemaVersion {
+                path: root.join(DB_FILE),
+                found: LABEL_USER_VERSION,
+            });
+        }
+        Ok(store)
+    }
+
     /// A label dry run's and export's door: an absent store reads as an empty label store held in
     /// memory; a gate store is refused.
     pub fn read_only_labels(root: &Path) -> Result<Self, StoreError> {
@@ -1214,7 +1226,8 @@ mod tests {
 
     /// Section 8 rows MG9 and MG22, the label store. Mutations 2026-12-03, each red: the label
     /// tables' triggers not created (`tables()` returning `TABLES` alone); `open_labels`
-    /// accepting the gate's version.
+    /// accepting the gate's version; `read_only_labels` or `read_only_gate` with its flavour
+    /// check removed. `read_only` opens either: `snapshot` copies a label store too.
     #[test]
     fn a_label_store_is_insert_only_and_neither_door_opens_the_others_store() -> TestResult {
         let (labels, gate) = (TempDir::new()?, TempDir::new()?);
@@ -1273,6 +1286,21 @@ mod tests {
             })
         ));
         assert_eq!(Store::read_only(labels.path())?.flavour(), Flavour::Label);
+        assert!(matches!(
+            Store::read_only_labels(gate.path()),
+            Err(StoreError::SchemaVersion {
+                found: USER_VERSION,
+                ..
+            })
+        ));
+        assert!(matches!(
+            Store::read_only_gate(labels.path()),
+            Err(StoreError::SchemaVersion {
+                found: LABEL_USER_VERSION,
+                ..
+            })
+        ));
+        assert_eq!(Store::read_only_gate(gate.path())?.flavour(), Flavour::Gate);
         Ok(())
     }
 

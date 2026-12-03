@@ -28,6 +28,35 @@ const LINE_SEPARATOR: char = '\t';
 const REASONING: &str = "reasoning";
 /// JSON-schema types a label answer may not hold: a model is never asked for a quantity (MG8).
 const NUMBER_TYPES: [&str; 2] = ["number", "integer"];
+const MICROS_PER_UNIT: i64 = 1_000_000;
+
+/// One labeller of section 12.4's model table, registered 2026-12-03.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegisteredLabeller {
+    pub model: &'static str,
+    pub route: &'static str,
+    pub input_price_per_mtok: &'static str,
+    pub output_price_per_mtok: &'static str,
+}
+
+/// The labellers in the registered order; a label run takes no other (section 8 row MG20).
+pub const REGISTERED_LABELLERS: [RegisteredLabeller; 2] = [
+    RegisteredLabeller {
+        model: "openai/gpt-4.1-mini-2025-04-14",
+        route: "openai/gpt-4.1-mini",
+        input_price_per_mtok: "0.40",
+        output_price_per_mtok: "1.60",
+    },
+    RegisteredLabeller {
+        model: "deepseek/deepseek-v4.1-flash-20260910",
+        route: "deepseek/deepseek-v4.1-flash",
+        input_price_per_mtok: "0.0505",
+        output_price_per_mtok: "0.48",
+    },
+];
+/// Section 12.4, row `prompt`: the `label_version` of `labels/section-label-1.json`.
+pub const REGISTERED_LABEL_VERSION: &str =
+    "34caf21c5db85bdf4b7a4f3bfff8e89a2707461cc11ff6018b297287ecef070d";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LabelError {
@@ -257,12 +286,25 @@ pub struct LabelRequest {
 #[error("the label request has no idempotency key: {0}")]
 pub struct LabelRequestError(String);
 
+/// Micro-USD as a JSON number of USD, `50_500` as `0.0505`.
+fn usd_number(micros: i64) -> Result<Value, LabelRequestError> {
+    let text = format!(
+        "{}.{:06}",
+        micros / MICROS_PER_UNIT,
+        micros % MICROS_PER_UNIT
+    );
+    serde_json::from_str(&text).map_err(|why| LabelRequestError(why.to_string()))
+}
+
 /// The chat-completions body: system = the instructions, user = the state, strict JSON schema,
 /// temperature 0, at most [`MAX_OUTPUT_TOKENS`], and `reasoning` off only where the route lists it.
+/// `provider` routes only to a provider that takes every parameter sent and charges at most
+/// `max_price`, micro-USD per Mtok of input and output (section 12.4, row `models`).
 pub fn build(
     doc: &LabelDoc,
     model: &ModelId,
     listed: &Listed,
+    max_price: (i64, i64),
     state: &str,
 ) -> Result<LabelRequest, LabelRequestError> {
     let mut body = json!({
@@ -277,6 +319,10 @@ pub fn build(
         },
         "temperature": TEMPERATURE,
         "max_tokens": MAX_OUTPUT_TOKENS,
+        "provider": {
+            "require_parameters": true,
+            "max_price": {"prompt": usd_number(max_price.0)?, "completion": usd_number(max_price.1)?},
+        },
     });
     if listed.reasoning {
         body["reasoning"] = json!({"enabled": false});
@@ -398,7 +444,7 @@ pub fn usable(content: &str, state: &str) -> Result<Answer, Unusable> {
 pub(crate) mod tests {
     use super::{
         build, check_route, listed, usable, LabelDoc, LabelError, Listed, RouteError, Unusable,
-        MAX_OUTPUT_TOKENS,
+        MAX_OUTPUT_TOKENS, REGISTERED_LABELLERS, REGISTERED_LABEL_VERSION,
     };
     use crate::model::ModelId;
 
@@ -422,6 +468,9 @@ pub(crate) mod tests {
         ]})
         .to_string()
     }
+
+    /// DeepSeek's registered prices, micro-USD per Mtok.
+    const PRICES: (i64, i64) = (50_500, 480_000);
 
     const STATE: &str = "Form: 10-K\nL000001\tPART I\nL000002\tItem 1.  Business\n\
                          L000003\tWe make things.\nL000004\tItem 1A. Risk Factors\n";
@@ -462,6 +511,16 @@ pub(crate) mod tests {
             doc.version()
         );
         assert!(design.contains(&registered), "{registered}");
+        assert_eq!(doc.version(), REGISTERED_LABEL_VERSION);
+        for labeller in REGISTERED_LABELLERS {
+            let row = format!("| `{}` | `{}` |", labeller.route, labeller.model);
+            let prices = format!(
+                "| {} / {} |",
+                labeller.input_price_per_mtok, labeller.output_price_per_mtok
+            );
+            assert!(design.contains(&row), "{row}");
+            assert!(design.contains(&prices), "{prices}");
+        }
         Ok(())
     }
 
@@ -537,7 +596,7 @@ pub(crate) mod tests {
         let built = |listed: &Listed,
                      slug: &str|
          -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-            let request = build(&doc, &ModelId::parse(slug)?, listed, STATE)?;
+            let request = build(&doc, &ModelId::parse(slug)?, listed, PRICES, STATE)?;
             Ok(serde_json::from_slice(&request.bytes)?)
         };
         let openai_body = built(&openai()?, OPENAI_SLUG)?;
@@ -552,8 +611,25 @@ pub(crate) mod tests {
         );
         assert!(openai_body.get("reasoning").is_none());
         assert_eq!(deepseek_body["reasoning"]["enabled"], false);
-        let one = build(&doc, &ModelId::parse(OPENAI_SLUG)?, &openai()?, STATE)?;
-        let two = build(&doc, &ModelId::parse(DEEPSEEK_SLUG)?, &deepseek, STATE)?;
+        assert_eq!(
+            deepseek_body["provider"],
+            serde_json::json!({"require_parameters": true,
+                               "max_price": {"prompt": 0.0505, "completion": 0.48}})
+        );
+        let one = build(
+            &doc,
+            &ModelId::parse(OPENAI_SLUG)?,
+            &openai()?,
+            PRICES,
+            STATE,
+        )?;
+        let two = build(
+            &doc,
+            &ModelId::parse(DEEPSEEK_SLUG)?,
+            &deepseek,
+            PRICES,
+            STATE,
+        )?;
         assert_ne!(one.idempotency_key, two.idempotency_key);
         assert_eq!(one.state_digest, two.state_digest);
         Ok(())

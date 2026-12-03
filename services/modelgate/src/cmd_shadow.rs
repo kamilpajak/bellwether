@@ -307,7 +307,7 @@ pub fn run(args: &Args, env: &Env) -> Result<Finished, ShadowError> {
     let started = (env.now)();
     let run_id = stamp(started);
     let store = if args.dry_run {
-        Store::read_only(&args.store)?
+        Store::read_only_gate(&args.store)?
     } else {
         Store::open(&args.store)?
     };

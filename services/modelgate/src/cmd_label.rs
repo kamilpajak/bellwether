@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 
 use crate::cap::{parse_usd, refusal, worst_case_with_output, Caps, Spent};
 use crate::cmd_shadow::{invalid, read_input, Finished, ShadowError, EXIT_INCOMPLETE, EXIT_OK};
-use crate::label::{self, LabelDoc, LabelRequest, Listed, MAX_OUTPUT_TOKENS, STATE_CEILING_BYTES};
+use crate::label::{
+    self, LabelDoc, LabelRequest, Listed, MAX_OUTPUT_TOKENS, REGISTERED_LABELLERS,
+    REGISTERED_LABEL_VERSION, STATE_CEILING_BYTES,
+};
 use crate::ledger::{AttemptSlot, Opening};
 use crate::model::ModelId;
 use crate::response::{generated_text, read_generate, Outcome, Reading};
@@ -32,7 +35,8 @@ const RETRY_AFTER_CEILING: Duration = Duration::from_secs(300);
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
 const SUCCESS: std::ops::Range<u16> = 200..300;
-/// `failed` pairs in a row from one model that stop the run (registered 2026-12-03).
+/// `failed` sends in a row from one model that stop the run; a retry is a send (registered
+/// 2026-12-03, amended that day before any paid request).
 pub const FAILED_IN_A_ROW: u32 = 3;
 /// Minutes of each hour with no send: within 2 minutes of :00 and of :30, when a news collect
 /// starts (section 12.4, row `where`).
@@ -215,13 +219,44 @@ struct Run<'a> {
     store_failure: Option<String>,
 }
 
+/// Section 12.4's labellers in its order, at its prices, and nothing else (MG20).
+fn registered(labellers: &[Labeller]) -> Result<(), ShadowError> {
+    let same = |given: &Labeller, registered: &label::RegisteredLabeller| {
+        let price = |text: &str| parse_usd(text).ok();
+        given.model == registered.model
+            && given.route == registered.route
+            && price(&given.input_price_per_mtok) == price(registered.input_price_per_mtok)
+            && price(&given.output_price_per_mtok) == price(registered.output_price_per_mtok)
+    };
+    let matches = labellers.len() == REGISTERED_LABELLERS.len()
+        && labellers
+            .iter()
+            .zip(REGISTERED_LABELLERS.iter())
+            .all(|(given, registered)| same(given, registered));
+    if matches {
+        return Ok(());
+    }
+    let named: Vec<String> = REGISTERED_LABELLERS
+        .iter()
+        .map(|registered| {
+            format!(
+                "--model {} --route {} --input-price-per-mtok {} --output-price-per-mtok {}",
+                registered.model,
+                registered.route,
+                registered.input_price_per_mtok,
+                registered.output_price_per_mtok
+            )
+        })
+        .collect();
+    Err(invalid(format!(
+        "the labellers are not section 12.4's; a label run takes exactly, in this order: {}",
+        named.join(", ")
+    )))
+}
+
 /// The labellers, each route checked against one GET of the list before any row (MG20).
 fn ready_labellers(args: &LabelArgs, env: &LabelEnv) -> Result<(Vec<Ready>, Vec<u8>), ShadowError> {
-    if args.labellers.is_empty() {
-        return Err(invalid(
-            "name at least one --model with its --route and prices",
-        ));
-    }
+    registered(&args.labellers)?;
     let mut parsed = Vec::with_capacity(args.labellers.len());
     for labeller in &args.labellers {
         let model = ModelId::parse(&labeller.model).map_err(invalid)?;
@@ -277,6 +312,12 @@ pub fn run(args: &LabelArgs, env: &LabelEnv) -> Result<Finished, ShadowError> {
     };
     let file = read_input(&args.label_doc)?;
     let doc = LabelDoc::parse(&file).map_err(|why| unparseable(format!("--labels: {why}")))?;
+    if doc.version() != REGISTERED_LABEL_VERSION {
+        return Err(invalid(format!(
+            "--labels has label_version {}, not section 12.4's {REGISTERED_LABEL_VERSION}",
+            doc.version()
+        )));
+    }
     let (docs, index_sha256) = read_states(&args.states)?;
     let started = (env.now)();
     if !args.dry_run && closed_hours(started) {
@@ -367,6 +408,7 @@ impl Run<'_> {
             &self.doc,
             &labeller.model,
             &labeller.listed,
+            (labeller.input_price, labeller.output_price),
             &state_doc.state,
         )
         .map_err(unparseable)?;
@@ -427,23 +469,14 @@ impl Run<'_> {
             }
             return Ok(());
         }
-        match self.send(&request, worst)? {
-            Sent::Answered(outcome) => {
-                self.failed_in_a_row[index] = 0;
-                match outcome {
-                    Outcome::Ok => self.counts.ok += 1,
-                    Outcome::Empty => self.counts.empty += 1,
-                    _ => self.counts.unparseable += 1,
-                }
-            }
+        match self.send(&request, worst, index)? {
+            Sent::Answered(outcome) => match outcome {
+                Outcome::Ok => self.counts.ok += 1,
+                Outcome::Empty => self.counts.empty += 1,
+                _ => self.counts.unparseable += 1,
+            },
             Sent::Refused => self.counts.left += 1,
-            Sent::Failed => {
-                self.counts.failed_pairs += 1;
-                self.failed_in_a_row[index] += 1;
-                if self.failed_in_a_row[index] >= FAILED_IN_A_ROW && self.stopped_by.is_none() {
-                    self.stopped_by = Some("vendor_failing");
-                }
-            }
+            Sent::Failed => self.counts.failed_pairs += 1,
         }
         Ok(())
     }
@@ -460,7 +493,12 @@ impl Run<'_> {
         Some("window_closed")
     }
 
-    fn send(&mut self, request: &LabelRequest, worst: i64) -> Result<Sent, ShadowError> {
+    fn send(
+        &mut self,
+        request: &LabelRequest,
+        worst: i64,
+        index: usize,
+    ) -> Result<Sent, ShadowError> {
         for attempt in 1..=MAX_ATTEMPTS {
             if let Some(why) = self.hold() {
                 self.stopped_by = Some(why);
@@ -511,7 +549,12 @@ impl Run<'_> {
                 }
             }
             if reading.outcome.answered() {
+                self.failed_in_a_row[index] = 0;
                 return Ok(Sent::Answered(reading.outcome));
+            }
+            self.failed_in_a_row[index] += 1;
+            if self.failed_in_a_row[index] >= FAILED_IN_A_ROW && self.stopped_by.is_none() {
+                self.stopped_by = Some("vendor_failing");
             }
             let (retryable, retry_after) = match &exchanged.answer {
                 Err(_) => (true, None),
@@ -633,6 +676,11 @@ pub fn export(root: &Path) -> Result<Value, ShadowError> {
         });
         let mut answer = Value::Null;
         let mut unusable = Value::Null;
+        let mut provider = Value::Null;
+        if let Some(hex) = closing.and_then(|attempt| attempt.response_sha256.as_ref()) {
+            let body: Value = serde_json::from_slice(&store.read_blob(hex)?).unwrap_or_default();
+            provider = body["provider"].clone();
+        }
         if let Some(hex) = closing
             .filter(|attempt| attempt.outcome.as_deref() == Some(Outcome::Ok.name()))
             .and_then(|attempt| attempt.response_sha256.as_ref())
@@ -674,6 +722,7 @@ pub fn export(root: &Path) -> Result<Value, ShadowError> {
             "costless_attempts": costless,
             "latency_ms": latency,
             "model_build": closing.and_then(|attempt| attempt.answering_model.clone()),
+            "provider": provider,
         }));
     }
     let runs: Vec<Value> = store
@@ -740,7 +789,7 @@ mod tests {
     }
 
     fn completion(model: &str, content: &str, cost: f64) -> String {
-        json!({"model": model, "usage": {"cost": cost},
+        json!({"model": model, "provider": "Vendor", "usage": {"cost": cost},
                "choices": [{"message": {"role": "assistant", "content": content}}]})
         .to_string()
     }
@@ -986,37 +1035,35 @@ mod tests {
         assert_eq!(pairs[0]["answer"]["start_line"], "L000002");
         assert_eq!(pairs[0]["cost_micro_usd"], 100);
         assert_eq!(pairs[0]["model_build"], OPENAI_SLUG);
+        assert_eq!(pairs[0]["provider"], "Vendor");
         Ok(())
     }
 
-    /// Section 8 row MG20 over the real `ModelList` against a `127.0.0.1` listener: another slug,
-    /// a listed price above the one given and a route the list lacks are each refused before
-    /// the store exists. Mutation 2026-12-03, the `check_route` call removed from
+    /// Section 8 row MG20 over the real `ModelList` against a `127.0.0.1` listener: a list whose
+    /// route serves another slug, lists a price above the registered one or lacks the route is
+    /// refused before the store exists. Mutation 2026-12-03, the `check_route` call removed from
     /// `ready_labellers`: red (the run sends).
     #[test]
     fn a_wrong_slug_a_higher_price_or_a_missing_route_is_refused_with_no_attempt_row() -> TestResult
     {
-        type Edit = fn(&mut LabelArgs);
-        let cases: [(&str, Edit); 3] = [
-            ("slug", |args| {
-                args.labellers[0].model = "openai/gpt-4.1-mini-2025-04-15".to_owned();
-            }),
-            ("price", |args| {
-                args.labellers[1].output_price_per_mtok = "0.47".to_owned();
-            }),
-            ("missing", |args| {
-                args.labellers[0].route = "openai/gpt-4.1".to_owned();
-            }),
+        let cases = [
+            (
+                "slug",
+                model_list().replace(OPENAI_SLUG, "openai/gpt-4.1-mini-2025-04-15"),
+            ),
+            ("price", model_list().replace("0.00000048", "0.00000049")),
+            (
+                "missing",
+                model_list().replace(&format!("\"{OPENAI_ROUTE}\""), "\"openai/gpt-4.1\""),
+            ),
         ];
-        for (name, edit) in cases {
+        for (name, served_list) in cases {
+            assert_ne!(served_list, model_list(), "{name}");
             let fixture = Fixture::new(&two_docs())?;
-            let served = Loopback::serving(vec![http("200 OK", "", &model_list())])?;
+            let served = Loopback::serving(vec![http("200 OK", "", &served_list)])?;
             let list = ModelList::loopback(served.url.clone());
             let script = Script::new(vec![ok(OPENAI_SLUG); 4]);
-            let mut args = fixture.args("4");
-            edit(&mut args);
-            let refused = labelled(&args, &script, &list, &Clock::at(NOW)?);
-            // Before the join: a run refused ahead of the list leaves the listener waiting.
+            let refused = labelled(&fixture.args("4"), &script, &list, &Clock::at(NOW)?);
             assert!(
                 matches!(&refused, Err(error) if error.code() == "model_route_mismatch" && error.exit() == 2),
                 "{name}: {refused:?}"
@@ -1025,6 +1072,66 @@ mod tests {
             assert_eq!((script.sent().len(), fixture.opened()?), (0, 0), "{name}");
             assert!(!fixture.store().exists(), "{name}");
         }
+        Ok(())
+    }
+
+    /// A list that counts its GETs.
+    struct Counted(Cell<u32>);
+
+    impl RouteList for Counted {
+        fn list(&self) -> Result<HttpAnswer, &'static str> {
+            self.0.set(self.0.get() + 1);
+            List(model_list()).list()
+        }
+    }
+
+    /// Section 8 row MG20, the registration: another build, route, price, order or label
+    /// document is refused before the list is read. Mutations 2026-12-03, each red: the
+    /// `registered` call removed; the `label_version` compare removed.
+    #[test]
+    fn labellers_or_a_label_document_other_than_section_12_4s_are_refused_before_the_list(
+    ) -> TestResult {
+        type Edit = fn(&mut LabelArgs);
+        let cases: [(&str, Edit); 6] = [
+            ("slug", |args| {
+                args.labellers[0].model = "openai/gpt-4.1-mini-2025-04-15".to_owned();
+            }),
+            ("route", |args| {
+                args.labellers[1].route = "deepseek/deepseek-v4.1-flash-1017".to_owned();
+            }),
+            ("price", |args| {
+                args.labellers[1].output_price_per_mtok = "0.49".to_owned();
+            }),
+            ("order", |args| args.labellers.reverse()),
+            ("one labeller", |args| {
+                args.labellers.pop();
+            }),
+            ("label document", |args| {
+                args.label_doc = args.label_doc.with_file_name("other.json");
+            }),
+        ];
+        for (name, edit) in cases {
+            let fixture = Fixture::new(&two_docs())?;
+            let other = String::from_utf8(COMMITTED.to_vec())?.replace("Item 1, ", "Item 1 ");
+            std::fs::write(fixture.root.path().join("other.json"), other)?;
+            let list = Counted(Cell::new(0));
+            let script = Script::new(vec![ok(OPENAI_SLUG); 4]);
+            let mut args = fixture.args("4");
+            edit(&mut args);
+            let refused = labelled(&args, &script, &list, &Clock::at(NOW)?);
+            assert!(
+                matches!(&refused, Err(error) if error.code() == "invalid_argument"),
+                "{name}: {refused:?}"
+            );
+            assert_eq!((list.0.get(), script.sent().len()), (0, 0), "{name}");
+            assert!(!fixture.store().exists(), "{name}");
+        }
+        let fixture = Fixture::new(&two_docs()[..1])?;
+        let mut args = fixture.args("4");
+        args.labellers[0].input_price_per_mtok = "0.4".to_owned();
+        let script = Script::new(vec![ok(OPENAI_SLUG), ok(DEEPSEEK_SLUG)]);
+        labelled(&args, &script, &List(model_list()), &Clock::at(NOW)?)?;
+        assert_eq!(script.sent().len(), 2, "0.4 is the registered 0.40");
         Ok(())
     }
 
@@ -1173,6 +1280,30 @@ mod tests {
         Ok(())
     }
 
+    /// Amended 2026-12-03: failed outcomes count per send, so a 503 and its retry are two.
+    /// Mutation 2026-12-03, the counter moved back to one per failed pair: red (a fifth send).
+    #[test]
+    fn a_failed_send_and_its_retry_count_as_two_of_the_three_that_stop_the_run() -> TestResult {
+        let fixture = Fixture::new(&two_docs())?;
+        let script = Script::new(vec![
+            status(503, None),
+            status(503, None),
+            ok(DEEPSEEK_SLUG),
+            status(503, None),
+            ok(OPENAI_SLUG),
+        ]);
+        let done = labelled(
+            &fixture.args("4"),
+            &script,
+            &List(model_list()),
+            &Clock::at(NOW)?,
+        )?;
+        assert_eq!(done.envelope["stopped_by"], "vendor_failing");
+        assert_eq!(script.sent().len(), 4, "{}", done.envelope);
+        assert_eq!(done.envelope["requests"]["left"], 1);
+        Ok(())
+    }
+
     /// Registered 2026-12-03: no start inside [06:00Z, 09:30Z) and no send in a quiet minute.
     /// Mutations 2026-12-03, each red: `closed_hours` always false; `hold` not called in `send`.
     #[test]
@@ -1236,6 +1367,83 @@ mod tests {
         )?;
         assert_eq!(second.sent().len(), 0);
         assert_eq!(done.envelope["requests"]["already_asked"], 2);
+        Ok(())
+    }
+
+    /// Section 12.4's cap is over the trial store, so a later run reads what an earlier one
+    /// spent: here the day and total caps refuse what the run cap alone would allow.
+    /// Mutation 2026-12-03, `store.spent` replaced by `Spent::default()` in `run`: red.
+    #[test]
+    fn a_later_run_is_refused_by_what_an_earlier_run_spent() -> TestResult {
+        let fixture = Fixture::new(&two_docs()[..1])?;
+        let dearer = Ok(HttpAnswer {
+            status: 200,
+            body: completion(OPENAI_SLUG, ANSWER, 0.006).into_bytes(),
+            retry_after_seconds: None,
+        });
+        let first = Script::new(vec![dearer, ok(DEEPSEEK_SLUG)]);
+        let mut args = fixture.args("0.013");
+        args.run_cap_usd = "4".to_owned();
+        labelled(&args, &first, &List(model_list()), &Clock::at(NOW)?)?;
+        assert_eq!(first.sent().len(), 2);
+        states(&args.states, &two_docs())?;
+        let second = Script::new(vec![ok(OPENAI_SLUG), ok(DEEPSEEK_SLUG)]);
+        let done = labelled(&args, &second, &List(model_list()), &Clock::at(LATER)?)?;
+        assert_eq!(second.sent().len(), 0, "{}", done.envelope);
+        assert_eq!(done.envelope["stopped_by"], "cost_cap_reached");
+        assert_eq!(done.envelope["cost_micro_usd"]["total"], 6_100);
+        Ok(())
+    }
+
+    /// The worst case of the single request of a one-document run to OpenAI.
+    fn first_worst_case(fixture: &Fixture) -> TestResult<i64> {
+        let doc = crate::label::LabelDoc::parse(COMMITTED)?;
+        let listed = crate::label::listed(model_list().as_bytes(), OPENAI_ROUTE)?;
+        let model = crate::model::ModelId::parse(OPENAI_SLUG)?;
+        let text = std::fs::read_to_string(
+            fixture
+                .root
+                .path()
+                .join("states")
+                .join("0000000001-26-000001.state.txt"),
+        )?;
+        let request = crate::label::build(&doc, &model, &listed, (400_000, 1_600_000), &text)?;
+        Ok(crate::cap::worst_case_with_output(
+            request.bytes.len(),
+            400_000,
+            crate::label::MAX_OUTPUT_TOKENS,
+            1_600_000,
+        ))
+    }
+
+    /// The boundary of `cost_estimate_broken`: a cost equal to the worst case does not stop the
+    /// run and one micro-USD more does. Mutation 2026-12-03, `cost > worst + 1`: red.
+    #[test]
+    fn a_cost_equal_to_the_worst_case_runs_on_and_one_micro_usd_more_stops() -> TestResult {
+        for (extra, stopped) in [(0, Value::Null), (1, json!("cost_estimate_broken"))] {
+            let fixture = Fixture::new(&two_docs()[..1])?;
+            let worst = first_worst_case(&fixture)?;
+            let cost = format!("0.{:06}", worst + extra);
+            let body = format!(
+                r#"{{"model":"{OPENAI_SLUG}","usage":{{"cost":{cost}}},"choices":[{{"message":{{"role":"assistant","content":{}}}}}]}}"#,
+                Value::String(ANSWER.to_owned())
+            );
+            let script = Script::new(vec![
+                Ok(HttpAnswer {
+                    status: 200,
+                    body: body.into_bytes(),
+                    retry_after_seconds: None,
+                }),
+                ok(DEEPSEEK_SLUG),
+            ]);
+            let done = labelled(
+                &fixture.args("4"),
+                &script,
+                &List(model_list()),
+                &Clock::at(NOW)?,
+            )?;
+            assert_eq!(done.envelope["stopped_by"], stopped, "{extra}: {worst}");
+        }
         Ok(())
     }
 
