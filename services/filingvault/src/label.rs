@@ -314,8 +314,12 @@ fn map_of(value: &Value, what: &str) -> Result<Map, FilingsError> {
             Some((start, end))
         }
     };
+    let form = value["form"]
+        .as_str()
+        .filter(|form| TRIAL_FORMS.contains(form))
+        .ok_or_else(|| unread(what, "a form other than 10-K or 20-F"))?;
     Ok(Map {
-        form: value["form"].as_str().unwrap_or_default().to_owned(),
+        form: form.to_owned(),
         document_bytes,
         line_starts,
         contents,
@@ -358,6 +362,12 @@ fn pair_of(value: &Value, map: &Map, what: &str) -> Result<Pair, FilingsError> {
     } else {
         None
     };
+    let cost = value["cost_micro_usd"]
+        .as_i64()
+        .ok_or_else(|| unread(what, "no cost_micro_usd"))?;
+    let costless = value["costless_attempts"]
+        .as_u64()
+        .ok_or_else(|| unread(what, "no costless_attempts"))?;
     Ok(Pair {
         closed: value["closed"] == true,
         refused: !value["refusal"].is_null(),
@@ -365,8 +375,8 @@ fn pair_of(value: &Value, map: &Map, what: &str) -> Result<Pair, FilingsError> {
         present,
         pointer: usable && answer["pointer_only"] == true,
         span,
-        cost: value["cost_micro_usd"].as_i64().unwrap_or_default(),
-        costless: value["costless_attempts"].as_u64().unwrap_or_default(),
+        cost,
+        costless,
         latency_ms: value["latency_ms"].as_i64(),
     })
 }

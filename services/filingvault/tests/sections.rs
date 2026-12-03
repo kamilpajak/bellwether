@@ -1402,6 +1402,14 @@ fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incompl
         ),
         (json!(false), json!("inconclusive"))
     );
+    export["runs"][0]["stopped_by"] = Value::Null;
+    if let Some(pair) = export["pairs"][0].as_object_mut() {
+        pair.remove("cost_micro_usd");
+    }
+    assert!(
+        score(&export).is_err(),
+        "a pair with no cost is not a cost of 0"
+    );
     export["runs"][0]["states_index_sha256"] = json!("0".repeat(64));
     assert!(score(&export).is_err());
     Ok(())
