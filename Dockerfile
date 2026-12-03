@@ -1,5 +1,6 @@
-# newsvault and modelgate as one OCI image (S7-D10, option C): docs/design/architecture.md section
-# 11.5 step 7; modelgate is run with `--entrypoint /usr/bin/tini` (deploy/systemd/modelgate-shadow).
+# newsvault, modelgate and filingvault as one OCI image (S7-D10, option C): docs/design/architecture.md
+# section 11.5 step 7 and section 12.1; modelgate and filingvault are run with `--entrypoint
+# /usr/bin/tini` (deploy/systemd/modelgate-shadow, deploy/systemd/filingvault-collect.service).
 # Both stages are Ubuntu 24.04, whose system SQLite (3.45) is the one CI's runner links: no
 # `bundled` SQLite before step 8. The tag is dated and the digest pins it.
 ARG UBUNTU=ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
@@ -29,18 +30,23 @@ WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .
-RUN cargo build --locked --release -p newsvault -p modelgate
+RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault
 
 FROM ${UBUNTU}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libsqlite3-0 tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin newsvault
-COPY --from=build /src/target/release/newsvault /src/target/release/modelgate /usr/local/bin/
+COPY --from=build /src/target/release/newsvault /src/target/release/modelgate /src/target/release/filingvault /usr/local/bin/
 COPY providers/open-web-feed/hosts/open_web_wires.hosts.json \
      providers/open-web-feed/rules/open-web-feed.rules.json \
      /usr/share/bellwether/
-COPY services/modelgate/questions/ripple-shadow-1.json /usr/share/bellwether/questions/
+COPY services/modelgate/questions/ripple-shadow-3.json /usr/share/bellwether/questions/
+# Their own directory, so no file of the news feed's shares a name with one of the filings'.
+COPY services/filingvault/rules/filingvault.rules.json \
+     services/filingvault/rules/holidays.json \
+     services/filingvault/policy/observation-lag.json \
+     /usr/share/bellwether/filingvault/
 ENV BELLWETHER_VAULT=/vault
 USER 10001
 # tini as PID 1, so a SIGTERM from `docker stop` or the kubelet reaches newsvault.

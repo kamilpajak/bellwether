@@ -93,9 +93,37 @@ fn schema_prints_one_json_value_and_one_command_when_asked_for_it() -> TestResul
     Ok(())
 }
 
+/// Section 8 row MG19: what a caller reads before it runs either store command.
 #[test]
-fn help_carries_the_fixed_headings_at_both_levels() -> TestResult {
-    for args in [&["--help"][..], &["shadow", "run", "--help"][..]] {
+fn schema_states_what_snapshot_and_verify_write_and_exit_with() -> TestResult {
+    let mut seen = Vec::new();
+    for command in ["snapshot", "verify"] {
+        let printed = modelgate(&["schema", command], None)?;
+        let one: Value = serde_json::from_slice(&printed.stdout)?;
+        let exits: Vec<String> = one["exits"]
+            .as_object()
+            .map(|exits| exits.keys().cloned().collect())
+            .unwrap_or_default();
+        seen.push((one["mutates"].as_bool(), exits.join(" ")));
+    }
+    assert_eq!(
+        seen,
+        [
+            (Some(true), "0 2 4 7".to_owned()),
+            (Some(false), "0 2 4".to_owned())
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn help_carries_the_fixed_headings_at_every_level() -> TestResult {
+    for args in [
+        &["--help"][..],
+        &["shadow", "run", "--help"][..],
+        &["snapshot", "--help"][..],
+        &["verify", "--help"][..],
+    ] {
         let help = String::from_utf8(modelgate(args, None)?.stdout)?;
         for heading in ["USAGE:", "OPTIONS:", "OUTPUT:", "EXIT CODES:", "EXAMPLES:"] {
             assert!(help.contains(heading), "{args:?} lacks {heading}\n{help}");
@@ -112,7 +140,7 @@ fn a_dry_run_over_the_committed_fixture_plans_two_requests_and_needs_no_key() ->
     let store = dir.path().join("gate");
     let (snapshot, questions) = (
         repo("snapshot-contract/fixtures/snapshot_v1"),
-        repo("services/modelgate/questions/ripple-shadow-1.json"),
+        repo("services/modelgate/questions/ripple-shadow-3.json"),
     );
     let (store_text, snapshot, questions) = (
         store.to_string_lossy(),
@@ -127,7 +155,7 @@ fn a_dry_run_over_the_committed_fixture_plans_two_requests_and_needs_no_key() ->
     assert_eq!(envelope["dry_run"], true);
     assert_eq!(envelope["requests"]["planned"], 2);
     assert_eq!(envelope["stories"]["no_body"], 1);
-    assert_eq!(envelope["question_document"], "ripple-shadow/1");
+    assert_eq!(envelope["question_document"], "ripple-shadow/3");
     assert!(!store.exists());
     Ok(())
 }
@@ -140,7 +168,7 @@ fn each_refusal_before_the_store_has_an_empty_stdout_its_code_and_its_exit() -> 
     let store = dir.path().join("gate").to_string_lossy().into_owned();
     let snapshot = repo("snapshot-contract/fixtures/snapshot_v1");
     let snapshot = snapshot.to_string_lossy();
-    let questions = repo("services/modelgate/questions/ripple-shadow-1.json");
+    let questions = repo("services/modelgate/questions/ripple-shadow-3.json");
     let questions = questions.to_string_lossy();
     let absent = dir.path().join("no-key");
     let sending = || {
@@ -184,7 +212,7 @@ fn leaving_out_a_required_option_is_a_usage_error_object_under_json() -> TestRes
     let store = dir.path().join("gate").to_string_lossy().into_owned();
     let snapshot = repo("snapshot-contract/fixtures/snapshot_v1");
     let snapshot = snapshot.to_string_lossy();
-    let questions = repo("services/modelgate/questions/ripple-shadow-1.json");
+    let questions = repo("services/modelgate/questions/ripple-shadow-3.json");
     let questions = questions.to_string_lossy();
     for option in [
         "--run-cap-usd",

@@ -1,9 +1,9 @@
 {
  "schema": "modelgate.questions/1",
- "name": "ripple-shadow/1",
+ "name": "ripple-shadow/3",
  "questions": [
   {
-   "id": "source_role",
+   "id": "publisher_role",
    "type": "choice",
    "instructions": "Who published the text, and in what role?",
    "options": [
@@ -16,6 +16,10 @@
      "description": "A law firm or agent seeking clients or claimants about another company."
     },
     {
+     "id": "activist_shareholder",
+     "description": "A shareholder campaigning to change a company's board or strategy; not a disclosure of holdings, such as a Form 8.3."
+    },
+    {
      "id": "third_party_research",
      "description": "An analyst, a research seller or a media outlet writing about another company."
     },
@@ -24,8 +28,43 @@
      "description": "A regulator, a central bank, a court or an exchange."
     },
     {
+     "id": "association_or_union",
+     "description": "A trade association, a professional body, a union or an advocacy group."
+    },
+    {
+     "id": "public_or_academic_body",
+     "description": "A public office, a university, a hospital or a charity reporting its own activity."
+    },
+    {
      "id": "not_a_company_event",
      "description": "None of these: no company's event is reported."
+    }
+   ]
+  },
+  {
+   "id": "event_freshness",
+   "type": "choice",
+   "instructions": "Was the main event of the text public before it? A notice repeating an earlier lawsuit, deadline or announcement recalls it.",
+   "options": [
+    {
+     "id": "first_report",
+     "description": "The text first announces it, or reports it as it happens."
+    },
+    {
+     "id": "new_step",
+     "description": "It was public, and the text first announces a new step: a completion, a ruling, a result, a filing."
+    },
+    {
+     "id": "recalls_earlier",
+     "description": "It was public, or the text dates it weeks earlier, and the text reports no new step in it."
+    },
+    {
+     "id": "upcoming",
+     "description": "It has not happened: the text schedules, invites or forecasts."
+    },
+    {
+     "id": "cannot_tell",
+     "description": "The text does not show which."
     }
    ]
   },
@@ -53,21 +92,6 @@
    ]
   },
   {
-   "id": "states_concrete_fact",
-   "type": "noul",
-   "instructions": "Does the text state a specific development with a date, an amount or a named counterparty attached?",
-   "options": [
-    {
-     "id": "true",
-     "description": "It names a dated action, an amount or a counterparty."
-    },
-    {
-     "id": "false",
-     "description": "It is commentary, promotion or a general statement."
-    }
-   ]
-  },
-  {
    "id": "scope",
    "type": "choice",
    "instructions": "Whom does the reported event concern?",
@@ -83,21 +107,6 @@
     {
      "id": "whole_category",
      "description": "A whole category of companies, such as an industry or the users of a technology."
-    }
-   ]
-  },
-  {
-   "id": "names_a_category_of_companies",
-   "type": "noul",
-   "instructions": "Does the text describe a category of companies, other than the company reported on, that the event bears on?",
-   "options": [
-    {
-     "id": "true",
-     "description": "It describes such a category."
-    },
-    {
-     "id": "false",
-     "description": "It describes no such category."
     }
    ]
   },
@@ -253,21 +262,6 @@
    ]
   },
   {
-   "id": "any_listed_event_fits",
-   "type": "noul",
-   "instructions": "Is the main event of the text one of: a financing, a listing or solvency problem, a change of outlook or results, an accounting or misconduct matter, a legal or regulatory action, a change of leadership, a customer, product, trial or deal event, a payout change, or a rating change?",
-   "options": [
-    {
-     "id": "true",
-     "description": "Yes."
-    },
-    {
-     "id": "false",
-     "description": "No."
-    }
-   ]
-  },
-  {
    "id": "ev_equity_offering_dilutive",
    "type": "noul",
    "instructions": "Does the text report this of the company reported on? It sells new shares, warrants or convertibles, or registers them for sale.",
@@ -343,17 +337,17 @@
    ]
   },
   {
-   "id": "ev_restatement_or_nonreliance",
+   "id": "ev_restates_financial_statements",
    "type": "noul",
-   "instructions": "Does the text report this of the company reported on? It will restate past results, or says past statements cannot be relied on.",
+   "instructions": "Does the company reported on itself announce that financial statements it issued earlier will be corrected, or can no longer be relied on? A caution about relying on forward-looking statements, a corrected press release, a revised plan or estimate, and a claim made by a plaintiff or a law firm are not this.",
    "options": [
     {
      "id": "true",
-     "description": "Yes."
+     "description": "The company announces it."
     },
     {
      "id": "false",
-     "description": "No."
+     "description": "No, or only one of the cases set aside."
     }
    ]
   },
@@ -693,21 +687,6 @@
    ]
   },
   {
-   "id": "cx_magnitude_stated",
-   "type": "noul",
-   "instructions": "Does the text state how large the reported event is: an amount, a percentage, a count or a share?",
-   "options": [
-    {
-     "id": "true",
-     "description": "Yes."
-    },
-    {
-     "id": "false",
-     "description": "No."
-    }
-   ]
-  },
-  {
    "id": "cx_magnitude_size",
    "type": "choice",
    "instructions": "If the text states how large the reported event is, how large is it against what it is a part of: the revenue, outlook, workforce, shares, assets or debt the text gives? A stated percentage or share is that ratio.",
@@ -821,6 +800,21 @@
    ]
   },
   {
+   "id": "kp_removed_not_resigned",
+   "type": "noul",
+   "instructions": "About a senior person changing at the company reported on: does the text say the person was removed, dismissed, terminated, suspended or placed on leave by the company, its board or its owners?",
+   "options": [
+    {
+     "id": "true",
+     "description": "It says so."
+    },
+    {
+     "id": "false",
+     "description": "The person resigned, retired or died, or the text does not say, or no person changes."
+    }
+   ]
+  },
+  {
    "id": "kp_is_chief_executive_or_founder",
    "type": "noul",
    "instructions": "About a senior person changing at the company reported on: is the person who changes the chief executive or a founder?",
@@ -839,6 +833,21 @@
    "id": "kp_role_is_cfo",
    "type": "noul",
    "instructions": "About a senior person changing at the company reported on: is the person who changes the chief financial officer?",
+   "options": [
+    {
+     "id": "true",
+     "description": "The person is."
+    },
+    {
+     "id": "false",
+     "description": "The person is not, or no person changes."
+    }
+   ]
+  },
+  {
+   "id": "kp_role_is_chair_or_director",
+   "type": "noul",
+   "instructions": "About a senior person changing at the company reported on: is the person who changes the chair or a member of the board of directors, and not an executive officer?",
    "options": [
     {
      "id": "true",
@@ -926,9 +935,9 @@
    ]
   },
   {
-   "id": "stance_to_category",
+   "id": "category_stance",
    "type": "choice",
-   "instructions": "According to the text, how does the reported event bear on a category of companies other than the company reported on?",
+   "instructions": "According to the text, how does the reported event bear on a category of companies other than the company reported on and its named partners, customers or suppliers? Named rivals belong to the category.",
    "options": [
     {
      "id": "validates",
@@ -955,12 +964,8 @@
      "description": "It states or shows that what those companies sell is far from useful or wanted."
     },
     {
-     "id": "neutral",
-     "description": "It bears on such a category in none of these ways."
-    },
-    {
-     "id": "cannot_tell",
-     "description": "The text names no such category, or does not say enough."
+     "id": "none",
+     "description": "No such category is described, the event bears on it in none of these ways, or the text does not say."
     }
    ]
   },
@@ -1078,21 +1083,6 @@
    ]
   },
   {
-   "id": "as_issuer_described_as_large",
-   "type": "noul",
-   "instructions": "Does the text describe the company reported on as large or as a leader of its field?",
-   "options": [
-    {
-     "id": "true",
-     "description": "Yes."
-    },
-    {
-     "id": "false",
-     "description": "No."
-    }
-   ]
-  },
-  {
    "id": "as_others_small_or_specialised",
    "type": "noul",
    "instructions": "Does the text describe the other companies the event bears on as small, early-stage or specialised in one field?",
@@ -1138,25 +1128,6 @@
    ]
   },
   {
-   "id": "cause_scope",
-   "type": "choice",
-   "instructions": "According to the text, where does the cause of the reported event lie?",
-   "options": [
-    {
-     "id": "issuer_specific",
-     "description": "In the company reported on alone: its management, its accounts, its product, its contract."
-    },
-    {
-     "id": "industry_wide",
-     "description": "In a condition shared by its industry: demand, prices, regulation, a supplier, a technology."
-    },
-    {
-     "id": "cannot_tell",
-     "description": "The text does not say."
-    }
-   ]
-  },
-  {
    "id": "spillover_channel",
    "type": "choice",
    "instructions": "Which of these does the text report about the company reported on? Where several fit, choose the one listed first.",
@@ -1192,7 +1163,7 @@
    ]
   },
   {
-   "id": "spillover_effect",
+   "id": "effect_on_others",
    "type": "choice",
    "instructions": "According to the text, what does the reported event mean for the companies, other than the company reported on, that it affects most?",
    "options": [
@@ -1209,12 +1180,8 @@
      "description": "It clearly improves these for some of them and harms them for others."
     },
     {
-     "id": "neutral",
-     "description": "It changes neither, or it affects no other company."
-    },
-    {
-     "id": "cannot_tell",
-     "description": "It affects other companies, but the text does not say enough to tell how."
+     "id": "none",
+     "description": "It changes neither, it affects no other company, or the text does not say how."
     }
    ]
   }

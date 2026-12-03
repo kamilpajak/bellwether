@@ -41,25 +41,29 @@ pub mod budget;
 pub mod clock;
 pub mod collect;
 pub mod conformance;
+pub mod contact;
 pub mod lag_policy;
 pub mod ledger;
+pub mod pace_root;
 pub mod provider;
 pub mod request;
+pub mod robots;
 pub mod wire;
 
 pub use budget::{host_of, BudgetError, BudgetScope, Hold, HostKey, Pace, RequestBudget, Reserved};
 pub use clock::{Clock, Sleeper, SystemClock, ThreadSleeper};
 pub use collect::{
     collect, Archive, ArchiveError, AttemptRow, Carried, CarryTally, Closing, CollectError,
-    Collected, Committed, DeferReason, Deferred, Exchange, Exit, HostBusy, NotPlannedRow,
-    OpenDeferred, Payload, ReleasedCut, Relisted, Run, SourceTally, Tally, CARRY_LIMIT, EXITS,
-    MAX_TRANSIENT_RETRIES,
+    Collected, Committed, DeferReason, Deferred, Exchange, Exit, FollowedFrom, HostBusy,
+    NotPlannedRow, OpenDeferred, Payload, ReleasedCut, Relisted, Run, SourceTally, Tally,
+    CARRY_LIMIT, EXITS, MAX_TRANSIENT_RETRIES,
 };
 pub use lag_policy::{LagPolicy, LagPolicyError, LAG_POLICY_SCHEMA};
 pub use ledger::{
     abandon, AttemptEvent, AttemptId, AttemptReceipt, AttemptSlot, Baseline, Cost, Counts,
     LedgerError, Outcome, OutcomeKind, SendPermit, Sink, Verdict,
 };
+pub use pace_root::{PaceRoot, PaceRootError};
 pub use provider::{
     listed_sessions, precision_of, probed_lag, stamp_of, BodyState, Cadence, Calendar,
     CalendarError, CollectedItem, DecidedBy, Extracted, ExtractedBody, Listing, NotPlanned, Plan,
@@ -71,8 +75,9 @@ pub use request::{
     TargetWindow,
 };
 pub use wire::{
-    CappedHold, Credentials, Headers, RawResponse, Reservation, SendFailure, Slowed, Timeouts,
-    TransportError, TransportKind, TransportProfile, Unreserved, Wire, HOLD_CEILING,
+    received, CappedHold, Credentials, Headers, RawResponse, Received, Reservation, SendFailure,
+    Slowed, Timeouts, TransportError, TransportKind, TransportProfile, Unreserved, Wire,
+    HOLD_CEILING, LOOPBACK_ONLY_REFUSAL,
 };
 
 #[cfg(test)]

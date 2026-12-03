@@ -83,6 +83,8 @@ tests:
         values: '1 0'
       - series: 'newsvault_deferred_host_held{source="open_web_wires",run_date="2026-11-18",days_ago="0"}'
         values: '0 2'
+      - series: 'newsvault_deferred_gate_refused{source="open_web_wires",run_date="2026-11-18",days_ago="0"}'
+        values: '0 4'
       - series: 'newsvault_carried_expired{source="open_web_wires",run_date="2026-11-17",days_ago="1"}'
         values: '0 3'
       - series: 'newsvault_walk_range_unread_polls{source="open_web_wires",run_date="2026-11-18",days_ago="0"}'
@@ -107,11 +109,23 @@ tests:
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-18"
             exp_annotations:
-              summary: "open_web_wires: 2 request(s) deferred host_held, run date 2026-11-18."
+              summary: "open_web_wires: 2 request(s) deferred host_held, run date 2026-11-18; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
+      - eval_time: 0m
+        alertname: NewsvaultGateRefused
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: NewsvaultGateRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: open_web_wires
+              run_date: "2026-11-18"
+            exp_annotations:
+              summary: "open_web_wires: 4 request(s) deferred gate_refused, run date 2026-11-18."
       - eval_time: 0m
         alertname: NewsvaultDeferredExpired
         exp_alerts: []
@@ -284,7 +298,7 @@ tests:
               severity: warning
               unit: backup
             exp_annotations:
-              summary: the last newsvault backup run failed; at exit 8 the copy is up and old copies were not deleted, otherwise no copy was made.
+              summary: the last newsvault backup run failed; at exit 8 the copy is up and old copies were not deleted or a blob pack is lost, altered or has no whole manifest or the store could not give a blob, otherwise no copy was made.
       - eval_time: 0h
         alertname: NewsvaultCollectFailed
         exp_alerts: []
@@ -361,20 +375,20 @@ tests:
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-17"
             exp_annotations:
-              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17."
+              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
       - eval_time: 90m
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-17"
             exp_annotations:
-              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17."
+              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
 
   # A roster run ending at 24 h, the file re-read each 5 min: quiet through one day and one run's
   # bound, missed after; the next day's failed run alerts as failed. A non-zero stamp, so a rule
@@ -505,4 +519,517 @@ tests:
               summary: no modelgate shadow run has ended at exit 0 for over 86 min, or none ever.
       - eval_time: 0m
         alertname: ModelgateShadowFailed
+        exp_alerts: []
+
+  # A copy of the gate's store at t=0, the file re-read each hour: fresh for 2 days, stale after;
+  # its failed run alerts by its own unit label and the vault backup's alert stays quiet.
+  - interval: 1h
+    input_series:
+      - series: 'modelgate_backup_last_success_timestamp_seconds'
+        values: '0x60'
+      - series: 'newsvault_unit_result_success{unit="gatebackup"}'
+        values: '1 0'
+      - series: 'newsvault_unit_result_success{unit="backup"}'
+        values: '1 1'
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: ModelgateBackupStale
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: ModelgateBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the modelgate store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 0h
+        alertname: ModelgateBackupFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ModelgateBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: gatebackup
+            exp_annotations:
+              summary: the last modelgate backup run failed; at exit 7 a run held the shadow lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted.
+      - eval_time: 1h
+        alertname: NewsvaultBackupFailed
+        exp_alerts: []
+
+  # No copy of the gate's store ever written is stale, not silent, whatever the vault's copy says.
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_backup_last_success_timestamp_seconds'
+        values: '0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: ModelgateBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the modelgate store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 0m
+        alertname: NewsvaultBackupStale
+        exp_alerts: []
+
+  # Two missed days: quiet at 174,600 s, stale at 174,900 s, either side of 174,690.
+  - interval: 5m
+    input_series:
+      - series: 'modelgate_backup_last_success_timestamp_seconds'
+        values: '0x720'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: ModelgateBackupStale
+        exp_alerts: []
+      - eval_time: 48h35m
+        alertname: ModelgateBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the modelgate store has reached Nextcloud for over 2 days, or none ever.
+
+  # The filings collect unit: a failed run alerts by its own unit label, and so does an exit other
+  # than 0 and 8 written as a success; exit 8 is quiet, and the news collect's alert stays quiet.
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_unit_result_success{unit="filings"}'
+        values: '1 0 1 1'
+      - series: 'newsvault_unit_exit_status{unit="filings"}'
+        values: '0 7 8 2'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0+3600x3'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: FilingvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit: filings
+            exp_annotations:
+              summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+      - eval_time: 2h
+        alertname: FilingvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: FilingvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit: filings
+            exp_annotations:
+              summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+      - eval_time: 1h
+        alertname: NewsvaultCollectFailed
+        exp_alerts: []
+
+  # One run that ended at t=0: quiet at 93,600 s, missed at 94,200 s, either side of 93,900.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: FilingvaultCollectMissed
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: FilingvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault collect run has ended for over a day, or none ever.
+
+  # No filings run and no ledger read ever: missed and stale, not silent, each carrying the
+  # matcher `absent` names; the open-days alert has no series to read and stays quiet.
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
+        values: '0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: FilingvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              unit: filings
+            exp_annotations:
+              summary: no filingvault collect run has ended for over a day, or none ever.
+      - eval_time: 0m
+        alertname: FilingvaultCoverageStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              schema: filingvault.prom/1
+            exp_annotations:
+              summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+      - eval_time: 0m
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: FilingvaultExtractMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+      - eval_time: 0m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: FilingvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+
+  # A ledger read at t=0 with no day open, then one at 1 h with two: open from 1 h; the read is
+  # fresh at 93,600 s and stale at 94,200 s.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_forward_days_not_complete'
+        values: '0x11 2x400'
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultCoverageOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault holds 2 forward index days that are not complete; ledger check names them.
+      - eval_time: 26h
+        alertname: FilingvaultCoverageStale
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: FilingvaultCoverageStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+
+  # A copy of the filings store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
+  # alerts by its own unit label and the vault backup's alert stays quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_backup_last_success_timestamp_seconds'
+        values: '0x720'
+      - series: 'newsvault_unit_result_success{unit="filingsbackup"}'
+        values: '1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="backup"}'
+        values: '1x23'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: FilingvaultBackupStale
+        exp_alerts: []
+      - eval_time: 48h35m
+        alertname: FilingvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 55m
+        alertname: FilingvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsbackup
+            exp_annotations:
+              summary: the last filingvault backup run failed; at exit 7 a filings run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+      - eval_time: 1h
+        alertname: NewsvaultBackupFailed
+        exp_alerts: []
+
+  # The filings extract unit: a failed run alerts by its own unit label, and so does an exit other
+  # than 0 and 8 written as a success; exit 8 (the deadline) is quiet, and the collect's alert too;
+  # a failed unit whose exit reads 8 alerts (review 2026-12-02: the first clause had no case).
+  - interval: 1h
+    input_series:
+      - series: 'newsvault_unit_result_success{unit="filingsextract"}'
+        values: '1 0 1 1 0'
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '0 7 8 2 8'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: FilingvaultExtractFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: FilingvaultExtractFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+      - eval_time: 2h
+        alertname: FilingvaultExtractFailed
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: FilingvaultExtractFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+      - eval_time: 4h
+        alertname: FilingvaultExtractFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+      - eval_time: 1h
+        alertname: FilingvaultCollectFailed
+        exp_alerts: []
+
+  # One extract run that ended at t=0: quiet at 87,300 s, missed at 87,600 s, either side of 87,390.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x300'
+    alert_rule_test:
+      - eval_time: 24h15m
+        alertname: FilingvaultExtractMissed
+        exp_alerts: []
+      - eval_time: 24h20m
+        alertname: FilingvaultExtractMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+
+  # Daily extract runs ending at 0, 24, 48, 72 and 96 h with exits 8, 0, 8, 8, 0. The first run's
+  # 8 alone is quiet, and so is an 8 after a 0; the second 8 in a row fires once the 0's last
+  # sample (47h55m) leaves the 87,390 s range, after 72h11m30s, and holds until the next run ends 0.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '8x287 0x287 8x287 8x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287 345600x287'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 72h15m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+      - eval_time: 95h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+      - eval_time: 96h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 95h
+        alertname: FilingvaultExtractMissed
+        exp_alerts: []
+
+  # Daily extract runs with exits 0, 125, 8, 0 (docker: image missing), then 0, 8, 137, 0 (killed):
+  # one 8 beside an exit above 8 is not two 8s in a row, though min_over_time alone reads 8.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '0x287 125x287 8x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '0x287 8x287 137x287 0x287'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x287 86400x287 172800x287 259200x287'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+
+  # A new series: two hand starts ending 8 at 0 and 1 h. No earlier sample holds the alert back,
+  # so it fires at the second one's end.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="filingsextract"}'
+        values: '8x11 8x60'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '0x11 3600x60'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts: []
+      - eval_time: 1h5m
+        alertname: FilingvaultExtractBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: filingsextract
+            exp_annotations:
+              summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+
+  # The extract ran on day 0 at 08:55 and not on day 1's 08:50 firing; a hand start ended at day
+  # 1's 10:00. Quiet just before the bound (09:06), firing after it (09:10), quiet after the hand run.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x407 122400x40'
+    alert_rule_test:
+      - eval_time: 33h6m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+      - eval_time: 33h10m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+      - eval_time: 34h5m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+
+  # Day 1's run missed while a filings collect by hand ended at 09:10 that day: the extract's own
+  # series fires. Review 2026-12-02: the unit matcher dropped passed every other case.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x420'
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filings"}'
+        values: '0x398 119400x21'
+    alert_rule_test:
+      - eval_time: 33h20m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+
+  # The day 1 run ended at 08:55: quiet at 09:10.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="filingsextract"}'
+        values: '32100x394 118500x20'
+    alert_rule_test:
+      - eval_time: 33h10m
+        alertname: FilingvaultExtractWindowMissed
+        exp_alerts: []
+
+  # The ledger read and the first waiting primary's close, in seconds from day 0's 00:00 UTC.
+  # Read day 1 06:30; a primary closed day 0 07:00, before day 0's window: firing.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '25200x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting."
+
+  # Read day 1 06:30; the first waiting closed day 0 10:00, after that window (a collect by hand): quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '36000x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 06:30; nothing waits, so the gauge is the read's instant: quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '109800x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '109800x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 09:06:30, at day 1's bound; a primary closed day 1 08:49:59 waits: firing.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '119190x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '118199x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting."
+
+  # Read day 1 09:06:29, inside day 1's window (a collect by hand exiting 7 on the extract's lock);
+  # a primary closed day 1 06:30 waits for that run: quiet. Review of PR #128, 2026-12-02: an
+  # opening of 08:50 fired here, and the file holds until the next collect, about 22 h.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '119189x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '109800x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
+        exp_alerts: []
+
+  # Read day 1 09:06:30; the first waiting closed at day 1's opening, 08:50:00: quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
+        values: '119190x3'
+      - series: 'filingvault_sections_cut_through_timestamp_seconds'
+        values: '118200x3'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FilingvaultSectionsWaiting
         exp_alerts: []

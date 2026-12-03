@@ -11,28 +11,40 @@ use canon::FileDigest;
 use chrono::{DateTime, Utc};
 use chrono::{SecondsFormat, TimeDelta};
 use news_provider::{
-    BudgetError, Clock, Exchange, Exit, Headers, RawResponse, Request, RunId, SendFailure,
-    SendPermit, TransportError, TransportKind,
+    BudgetError, Clock, Exchange, Exit, Headers, PaceRoot, RawResponse, Request, RunId,
+    SendFailure, SendPermit, TransportError, TransportKind,
 };
-use newsvault::blobs::BlobStore;
 use newsvault::cmd_collect::Registered;
 use newsvault::cmd_ledger;
-use newsvault::cmd_robots::ROBOTS_SOURCE;
+use newsvault::cmd_robots::{RobotsError, ROBOTS_SOURCE};
 use newsvault::cmd_roster::{self, Ask, RosterError, FILES, ROSTER_SOURCE};
-use newsvault::store::{Committer, COMMIT_LOG, RUNS_DIR};
+use newsvault::store::{Committer, StoreError, COMMIT_LOG, RUNS_DIR};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use vault_core::blobs::{BlobStore, WritePolicy};
 
 mod loopback;
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// Row N1: the binary every test spawns refuses any host but the loopback, SEC's included. Only
+/// the guard holds the text.
+#[test]
+fn the_binary_the_tests_spawn_sends_to_loopback_only() -> TestResult {
+    let binary = std::fs::read(env!("CARGO_BIN_EXE_newsvault"))?;
+    let guard = news_provider::LOOPBACK_ONLY_REFUSAL.as_bytes();
+    assert!(binary.windows(guard.len()).any(|bytes| bytes == guard));
+    Ok(())
+}
 
 const CONTACT: &str = "bellwether collector contact@example.test";
 const ROBOTS_URL: &str = "https://www.sec.gov/robots.txt";
 const FILE_URL: &str = "https://www.sec.gov/files/company_tickers_exchange.json";
 const FILE_KEY: &str = "sec_company_tickers_exchange";
 const SEC_HOST: &str = "www.sec.gov";
+const SEC_INTERVAL: std::time::Duration = std::time::Duration::from_millis(110);
+const ROSTER_BODY_LIMIT: u64 = 8 * 1_024 * 1_024;
 /// SEC's robots.txt shape on 2026-11-23: `*` disallows paths, none under `/files/`.
 const ROBOTS_BODY: &[u8] = b"User-agent: *\nDisallow: /cgi-bin\nDisallow: /Archives/bin\n";
 /// Three rows of `company_tickers_exchange.json`'s shape, written for this test.
@@ -239,7 +251,7 @@ fn a_roster_fetch_keeps_the_file_as_received_under_one_attempt_after_its_robots(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let digest = FileDigest::of(ROSTER_BODY);
-    let blobs = BlobStore::new(root.path().join("blobs"));
+    let blobs = BlobStore::new(root.path().join("blobs"), WritePolicy::RawUntilDictionary);
     let kept = blobs
         .named(&raw_blob)
         .map(|named| blobs.read_verified(&named));
@@ -303,7 +315,7 @@ fn a_roster_fetch_keeps_the_file_as_received_under_one_attempt_after_its_robots(
 }
 
 /// robots.txt is honoured before the file: a rule over its path, a Crawl-delay slower than SEC's
-/// 100 ms pace or a body that is no robots.txt asks nothing and opens no roster attempt, and exits
+/// 110 ms pace or a body that is no robots.txt asks nothing and opens no roster attempt, and exits
 /// 8. Mutations 2026-11-23, each red: `allows` not consulted; the Crawl-delay check dropped; a
 /// body `Robots::parse` refuses read as no rules.
 #[test]
@@ -390,7 +402,7 @@ fn a_robots_txt_with_no_answer_asks_no_file_and_a_404_asks_it() -> TestResult {
 
 /// A 200 that is not the file's shape (a challenge page, other or reordered field names) is a
 /// failed fetch kept as received, an empty roster is no roster, 403, 429 and 5xx are transient as
-/// edgar-press reads SEC, and any other status is permanent; none is worked around. Mutations
+/// `sec_edgar::body_of_200` reads SEC, and any other status is permanent; none is worked around. Mutations
 /// 2026-11-23, each red: the shape check dropped (any 200 usable); the field-name check dropped; an
 /// empty `data` usable; `Empty` counted as work done; 5xx permanent; 408 and 429 permanent; any
 /// other status transient.
@@ -511,25 +523,82 @@ fn an_empty_contact_and_a_dry_run_ask_nothing_and_write_nothing() -> TestResult 
     Ok(())
 }
 
+/// Every file under `root` and its bytes.
+fn files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    let mut found = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                found.insert(path.to_string_lossy().into_owned(), std::fs::read(&path)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A log at this build's version without `dictionaries` is refused by the dry run and by the run
+/// before its envelope and lease, so nothing is asked or written (section 8 row R6). Review
+/// 2026-11-29 measured the dry run exiting 0, and the run leaving `LOCK` and an unfinished envelope.
+#[test]
+fn a_current_log_without_a_dictionary_table_is_refused_by_both_runs_and_left_as_found() -> TestResult
+{
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let before = files(root.path())?;
+    let stub = Stub::sec(ROBOTS_BODY, ROSTER_BODY);
+    let mut refused = Vec::new();
+    for dry_run in [true, false] {
+        let run = cmd_roster::run(
+            &Ask {
+                dry_run,
+                ..ask(root.path())
+            },
+            &stub,
+            &Set::at(FIRST_RUN)?,
+        );
+        refused.push(matches!(
+            run,
+            Err(RosterError::Store(StoreError::ShapeDiffers { .. }))
+        ));
+    }
+    assert_eq!(
+        (
+            refused,
+            stub.asked.borrow().len(),
+            files(root.path())? == before
+        ),
+        (vec![true, true], 0, true)
+    );
+    Ok(())
+}
+
 /// Through the real `Wire`: SEC's transport, and SEC's per-IP pace file shared with edgar-press,
 /// never one of the roster's own (section 8 row R19). Mutation 2026-11-23, `wire_for` built with
-/// `ROSTER_SOURCE`: red.
+/// `ROSTER_SOURCE`: red. The files are under the pace root named and none is in the store
+/// (section 12.2).
 #[test]
 fn a_roster_fetch_through_the_wire_pays_into_edgar_press_s_per_ip_pace() -> TestResult {
-    let root = TempDir::new()?;
+    let (root, shared) = (TempDir::new()?, TempDir::new()?);
     let server = loopback::Loopback::redirecting("/never", ROSTER_BODY.to_vec())?;
     let stub = Stub::sec(ROBOTS_BODY, b"");
     let ask = ask(root.path());
+    let pace_root = PaceRoot::resolve(Some(shared.path()), root.path())?;
     let exchange = loopback::Relay {
         stub: &stub,
-        wire: cmd_roster::wire_for(&ask),
+        wire: cmd_roster::wire_for(&ask, &pace_root),
         relayed: BTreeMap::from([(FILE_URL.to_owned(), server.url("/files/roster.json"))]),
         asked: RefCell::new(Vec::new()),
     };
     let answer = cmd_roster::run(&ask, &exchange, &Set::at(FIRST_RUN)?)?;
     let (sent, seen) = (exchange.sent(), server.seen()?);
     server.finish()?;
-    let pace = root.path().join("pace");
+    let pace = shared.path().join("pace");
     assert_eq!(
         (
             answer.exit,
@@ -538,16 +607,184 @@ fn a_roster_fetch_through_the_wire_pays_into_edgar_press_s_per_ip_pace() -> Test
             pace.join(format!("{}.per-ip", edgar_press::SOURCE))
                 .exists(),
             pace.join(format!("{ROSTER_SOURCE}.per-ip")).exists(),
+            root.path().join("pace").exists(),
         ),
         (
             Exit::Ok,
             vec![ROBOTS_URL.to_owned(), FILE_URL.to_owned()],
             vec!["/files/roster.json".to_owned()],
             true,
+            false,
             false
         )
     );
     Ok(())
+}
+
+/// One metadata for the code (section 5.1): the entry `newsvault schema` lists is the code and
+/// the `retryable` of the object a refused run writes and the exit it takes, and both commands'
+/// exit tables name it at 7.
+#[test]
+fn the_schema_lists_gate_refused_with_the_exit_and_retryable_a_refused_run_reports() -> TestResult {
+    let printed = Command::new(env!("CARGO_BIN_EXE_newsvault"))
+        .args(["schema", "--format", "json"])
+        .output()?;
+    let schema: Value = serde_json::from_slice(&printed.stdout)?;
+    let refusal = RosterError::Robots(RobotsError::GateRefused {
+        attempt_id: "an attempt".to_owned(),
+        why: BudgetError::NeverCleared {
+            tries: 8,
+            owed: SEC_INTERVAL,
+        },
+    });
+    let (object, exit) = refusal.ended_at_the_gate(Vec::new()).unwrap_or_default();
+    let listed = json!({
+        "code": object["code"],
+        "exit": exit,
+        "retryable": object["retryable"],
+    });
+    let named_at_seven = |command: &[&str]| {
+        schema["commands"]
+            .as_array()
+            .and_then(|all| all.iter().find(|entry| entry["path"] == json!(command)))
+            .and_then(|entry| entry["exits"]["7"].as_str())
+            .is_some_and(|text| text.contains("gate_refused"))
+    };
+    assert_eq!(
+        (
+            schema["error_codes"]
+                .as_array()
+                .is_some_and(|codes| codes.contains(&listed)),
+            listed,
+            named_at_seven(&["roster", "fetch"]),
+            named_at_seven(&["robots", "refresh"]),
+        ),
+        (
+            true,
+            json!({"code": "gate_refused", "exit": 7, "retryable": true}),
+            true,
+            true
+        )
+    );
+    Ok(())
+}
+
+/// `(source, outcome, requested_at, slots, closed)` of one stored attempt.
+type ClosedAttempt = (String, String, Option<String>, Option<i64>, bool);
+
+/// SEC's per-IP gate file kept locked by a second open file, as another sending process keeps
+/// it: the file's send waits its 32 intervals (3.52 s) and is refused. The run ends there with
+/// `gate_refused`, exit 7, retryable; the attempt is closed `not_sent` with nothing requested,
+/// no payload and no slot spent, none is left open for a sweep, and the server saw no request.
+#[test]
+fn a_roster_fetch_whose_send_the_gate_refuses_ends_retryable_with_its_attempt_closed_not_sent(
+) -> TestResult {
+    let (root, shared) = (TempDir::new()?, TempDir::new()?);
+    let server = loopback::Loopback::redirecting("/never", ROSTER_BODY.to_vec())?;
+    let stub = Stub::sec(ROBOTS_BODY, b"");
+    let ask = ask(root.path());
+    let pace_root = PaceRoot::resolve(Some(shared.path()), root.path())?;
+    let pace = shared.path().join("pace");
+    std::fs::create_dir_all(&pace)?;
+    let gate = pace.join(format!("{}.per-ip.sent", edgar_press::SOURCE));
+    let held = std::fs::File::create(&gate)?;
+    held.lock()?;
+    let exchange = loopback::Relay {
+        stub: &stub,
+        wire: cmd_roster::wire_for(&ask, &pace_root),
+        relayed: BTreeMap::from([(FILE_URL.to_owned(), server.url("/files/roster.json"))]),
+        asked: RefCell::new(Vec::new()),
+    };
+    let refused = cmd_roster::run(&ask, &exchange, &Set::at(FIRST_RUN)?).err();
+    drop(held);
+    let seen = server.seen()?;
+    server.finish()?;
+    let (object, exit) = refused
+        .as_ref()
+        .and_then(|refusal| refusal.ended_at_the_gate(vec!["again".to_owned()]))
+        .unwrap_or_default();
+    let human = newsvault::cmd_robots::human_error(&object);
+    let db = read_only(root.path())?;
+    let attempts: Vec<ClosedAttempt> = db
+        .prepare(
+            "SELECT source, outcome, requested_at, slots, closed_at IS NOT NULL
+               FROM attempts ORDER BY rowid",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    let payloads: i64 = db.query_row(
+        "SELECT COUNT(*) FROM payloads p JOIN attempts a ON a.attempt_id = p.attempt_id
+          WHERE a.source = ?1",
+        [ROSTER_SOURCE],
+        |row| row.get(0),
+    )?;
+    let run_file: Value = serde_json::from_slice(&std::fs::read(
+        root.path()
+            .join(RUNS_DIR)
+            .join("roster-20261123T012000Z.json"),
+    )?)?;
+    assert_eq!(
+        (
+            exit,
+            human.starts_with("error: gate_refused (retryable true): the send gate refused")
+                && human.contains(&gate.display().to_string()),
+            (
+                object["code"].clone(),
+                object["retryable"].clone(),
+                object["suggestions"].clone(),
+                object["details"]["refusal"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&gate.display().to_string())),
+            ),
+            seen,
+            attempts.len(),
+            attempts.last().cloned(),
+            payloads,
+            run_file["finished_at"].is_string(),
+            run_file["refused"].clone(),
+        ),
+        (
+            7,
+            true,
+            (json!("gate_refused"), json!(true), json!([["again"]]), true),
+            Vec::new(),
+            2,
+            Some((
+                ROSTER_SOURCE.to_owned(),
+                "not_sent".to_owned(),
+                None,
+                Some(0),
+                true
+            )),
+            0,
+            true,
+            json!("gate_refused"),
+        )
+    );
+    Ok(())
+}
+
+/// The roster's row of SEC's interval table and the roster's own body limit (section 8 row R19).
+/// Before this test the row at 200 ms was 0 red of 1,307 (2026-11-25).
+#[test]
+fn the_roster_asks_sec_at_most_ten_times_a_second_and_keeps_at_most_eight_mebibytes() {
+    let profile = cmd_roster::transport();
+    assert_eq!(
+        (
+            profile.budget.min_interval,
+            profile.budget.per_host,
+            profile.body_limit
+        ),
+        (Some(SEC_INTERVAL), Some(SEC_INTERVAL), ROSTER_BODY_LIMIT)
+    );
 }
 
 fn shown(store: &Path, at: &str) -> Result<cmd_roster::Shown, Box<dyn Error>> {

@@ -61,8 +61,10 @@ keep passing.
 | `pit/` | the point-in-time contract: two instants that are separate types, and the arm that keeps a publication **date** from being assumed into an instant |
 | `canon/` | the canonical form every identity is hashed over, with the vectors a second reader in another language must reproduce |
 | `news-provider/` | the provider seam: the coverage ledger's write half, the one HTTP client that talks to a news vendor — a send consumes a permit that only a written attempt row hands out — and the driver that opens and closes every slot |
-| `providers/` | one crate per vendor adapter. Each declares no HTTP dependency at all |
+| `providers/` | one crate per vendor adapter, and `sec-edgar`: what is true of SEC's host for every caller. Each declares no HTTP dependency at all |
+| `vault-core/` | store mechanics every archive needs, whatever it stores: the content-addressed blob store and its error type. It depends on no other crate of this repository |
 | `services/newsvault/` | the archive: the commit log, the coverage reader and the segment export, in Rust |
+| `services/filingvault/` | the filings context: which annual reports SEC lists per index day, with an attempt row for every call and `ledger check` over days. It has never sent a request to SEC |
 | `services/modelgate/` | the only exit to a language model: `decide` calls behind an attempt ledger, a cost cap and a pinned build, and the record-only `shadow run`. Nothing has been sent to a model |
 | `snapshot-contract/` | the Snapshot contract `vault` hands `derive`: the column list, the manifest, the visibility predicate every reader of stored times calls, the writer and the validator `newsvault cut` runs before it renames a cut into place |
 | `panel-contract/` | the panel manifest contract: the shape the statistics tier may read, and the validator that refuses a row count that is really a product |
@@ -109,6 +111,9 @@ Three commands fetch from a vendor and write what came back to the store:
   hosts file.
 - `roster fetch`: SEC's daily company file as received, after SEC's robots.txt, under attempt rows
   of its own; no item rows. `roster show --at` names the copy current at an instant.
+- Each takes `--pace-root`, an existing absolute directory whose `pace/` holds the pace files of
+  every command that sends; without it, the store. Where it is mounted and why:
+  `docs/design/architecture.md` §12.2.
 - An open-web `collect`, dry run included, is refused `robots_unverified` (exit 4) until a
   `robots refresh` without `--dry-run` has ledgered a fetch of each admitted host matching its pin.
 

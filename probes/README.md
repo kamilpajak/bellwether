@@ -10,7 +10,7 @@ measures something we do not control — a vendor's volume, our own archive's co
 standard error of a statistic — and could return anything.
 
 **A probe is kept only if it will be run again** (rule 3 of `../CONTRIBUTING.md`). The table below
-is the list, and the count: six scripts and three packages, each with a second run ahead of it.
+is the list, and the count: six scripts and four packages, each with a second run ahead of it.
 Roughly as many measurements from the same work were
 deliberately not kept: their numbers are in `../docs/design/` with the construction that produced
 them, which is what a reader needs. A script that answered its question once is a receipt.
@@ -24,8 +24,9 @@ them, which is what a reader needs. A script that answered its question once is 
 | `matcher_audit.py` | what is the entity precision of the counterparty matcher, and what does the text cap cost? | on every change to the matching rules |
 | `news_gap.py` | how stale may the newest item be before that is an incident? | against `open-web-feed` (architecture §11), because the thresholds it produced are provisional |
 | `vendor_probe/` | four questions about a news vendor (Rust `main.rs`, a standalone crate with its own HTTP client, so no CI step compiles it); **run 2026-11-14**. The one-time 12-month history decision, its three dated amendments and their numbers are in `vendor_probe/PREREGISTRATION.md`: NewsAPI.ai is closed (509.85 USD after its one narrowing, above 300), Webz.io registers no lag until a one-month order is measured. Those amended numbers came from one-off scripts, not from `main.rs`, whose Q4 still uses the first construction | once more at least 7 days later for the stability half, on the Webz.io one-month order, and whenever a vendor's plan changes |
-| `observation_lag/` | how many seconds after a filing's acceptance does EDGAR's daily index carry it, which is the `MeasuredLag` a `vendor_archive` window is refused without (R11); **run 2026-11-13, 27 requests of a registered 30: 94,922 s, band 24 h - 7 d** | the same two days again at least 7 days later, which is what tells a final index file from one that is still being rewritten, and on any change to the daily-index construction |
+| `observation_lag/` | how many seconds after a filing's acceptance does EDGAR's daily index carry it, which is the `MeasuredLag` a `vendor_archive` window is refused without (R11); **run 2026-11-13, 27 requests of a registered 30: 94,922 s, band 24 h - 7 d**; the same two days again on 2026-11-25, 27 requests: 94,922 s again, and neither index file's write instant, size or row count had moved in those 12 days; **the annual forms on the same two days, run 2026-11-25, 26 requests: 86,741 s over 23 lags, band 24 h - 7 d**, which is the lag the filings context is refused without (architecture §12.3) | on any change to the daily-index construction; on another index day or quarter, which the three runs do not cover; for the annual forms on a February or March index day, which two November days do not cover |
 | `newsvault_parity/` | the corpus `newsvault_parity.py` runs over, one partition per shape the archive lacks, plus that probe's pre-registration and its committed output | rebuilt with `--write-corpus` when a shape is added |
+| `section_cut/` | how many of the business-section cuts in the working pool fail each structural check, per form and method (architecture §12.4, option C)? No script of its own: its registration, and `filingvault sections check`, whose output is `filing-contract/cut-trust.json`; **not run yet**, the store holds no filing before step 17's first night | at every `extract_version`, and after the fill |
 
 Three of them take their inputs from the environment and abort with a named error when one is
 absent, which is requirement R6 applied to the measurement scripts themselves: run one with no

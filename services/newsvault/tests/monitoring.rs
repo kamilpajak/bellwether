@@ -448,7 +448,7 @@ fn route_item(receiver: &str, matcher: &str, rest: Vec<(&'static str, Yaml)>) ->
 }
 
 /// The running config as `amtool config show` prints it, secrets included as Alertmanager leaves
-/// them.
+/// them: one receiver, `telegram`, as on the VPS since AlphaLens's route went (read 2026-12-02).
 fn shown(stack: Stack, regex: &str) -> String {
     let mut run_date = Vec::new();
     match stack.repeat {
@@ -466,13 +466,14 @@ fn shown(stack: Stack, regex: &str) -> String {
             )]),
         ));
     }
-    let mut routes = vec![
-        route_item("blackhole", "alertname=~\"Alphalens.*\"", Vec::new()),
-        route_item("telegram", &format!("alertname=~\"{regex}\""), run_date),
-    ];
+    let mut routes = vec![route_item(
+        "telegram",
+        &format!("alertname=~\"{regex}\""),
+        run_date,
+    )];
     if let Some(value) = stack.sibling {
         routes.push(route_item(
-            "blackhole",
+            "telegram",
             "alertname=~\"Other.*\"",
             vec![("repeat_interval", scalar(value))],
         ));
@@ -494,19 +495,16 @@ fn shown(stack: Stack, regex: &str) -> String {
         ),
         (
             "receivers",
-            Yaml::Seq(vec![
-                Yaml::Map(vec![
-                    ("name", scalar("telegram")),
-                    (
-                        "telegram_configs",
-                        Yaml::Seq(vec![Yaml::Map(vec![
-                            ("bot_token_file", scalar(SECRETS[1])),
-                            ("chat_id", scalar(SECRETS[0])),
-                        ])]),
-                    ),
-                ]),
-                Yaml::Map(vec![("name", scalar("blackhole"))]),
-            ]),
+            Yaml::Seq(vec![Yaml::Map(vec![
+                ("name", scalar("telegram")),
+                (
+                    "telegram_configs",
+                    Yaml::Seq(vec![Yaml::Map(vec![
+                        ("bot_token_file", scalar(SECRETS[1])),
+                        ("chat_id", scalar(SECRETS[0])),
+                    ])]),
+                ),
+            ])]),
         ),
     ]);
     let mut text = String::new();
@@ -778,7 +776,7 @@ fn each_drift_exits_1_and_is_named_by_its_own_check() -> TestResult {
         ),
         (
             Stack {
-                other_file: Some("alphalens.rules"),
+                other_file: Some("alert.rules"),
                 ..Stack::default()
             },
             "drift prometheus",

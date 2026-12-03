@@ -16,7 +16,6 @@ use news_provider::{
     Exit, Headers, LedgerError, PlanRefusal, RawResponse, Request, RunId, SendFailure, SendPermit,
     Sink, SourceId, TargetWindow, TransportError,
 };
-use newsvault::blobs;
 use newsvault::cmd_collect::{self, Ask, CollectRunError};
 use newsvault::cmd_items::{self, PerStory};
 use newsvault::store::{Committer, StoreError, COMMIT_LOG, RUNS_DIR, SCHEMA_VERSION};
@@ -25,6 +24,7 @@ use pit::ObservationTime;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 use tempfile::TempDir;
+use vault_core::blobs;
 
 mod loopback;
 mod seed;
@@ -1576,7 +1576,8 @@ fn run_over_a_damaged_feed(damage: Damage) -> Result<DamagedRun, Box<dyn Error>>
 
 /// The cross-check reads after the commit: a direct blob altered or missing on disk is its
 /// `error`, and the run still finishes. Review 2026-11-17: an altered blob failed the run with
-/// `BlobAltered` and left `finished_at` null; a missing one silently added no titles.
+/// `BlobAltered` and left `finished_at` null; a missing one silently added no titles. The codes are
+/// `vault_core::verify::failure_code`'s since owner decision 2026-11-30 (before it `blob_absent`).
 #[test]
 fn a_damaged_direct_blob_is_a_cross_check_error_and_the_run_finishes() -> TestResult {
     let altered: Damage = |file, bytes| Ok(std::fs::write(file, [bytes, b" "].concat())?);
@@ -1605,7 +1606,7 @@ fn a_damaged_direct_blob_is_a_cross_check_error_and_the_run_finishes() -> TestRe
             (
                 1,
                 Exit::PartialCollect,
-                Some("blob_absent".to_owned()),
+                Some("io_failed".to_owned()),
                 true,
                 (3, false)
             ),
@@ -2186,15 +2187,32 @@ fn a_dry_run_refuses_an_unverified_host_too() -> TestResult {
     Ok(())
 }
 
+/// Section 5.1: `robots_unverified` comes before the store check in the run and in the dry run,
+/// here over a log at this build's version without `dictionaries`.
+#[test]
+fn the_robots_check_comes_before_the_store_check_in_both_runs() -> TestResult {
+    let root = TempDir::new()?;
+    drop(Committer::open(root.path(), &RunId::new("the-creator"))?);
+    std::fs::remove_file(root.path().join("LOCK"))?;
+    Connection::open(root.path().join(COMMIT_LOG))?.execute_batch("DROP TABLE dictionaries;")?;
+    let said = [true, false].map(|dry_run| {
+        collected(root.path(), hosts(), dry_run).unwrap_or_else(|error| error.to_string())
+    });
+    assert_eq!(said, ["unverified none", "unverified none"]);
+    Ok(())
+}
+
 /// Section 5.1: `robots_unverified` exits 4 and `robots_refused` 2, each a `newsvault.error/1`
 /// object on stderr; stdout stays empty. The unverified one suggests the refresh as an argv array;
 /// a changed pin suggests nothing, because a refresh records the same change again. Mutations
 /// 2026-11-15, the refusal written as plain `error:` text / the changed pin suggesting the
-/// refresh: each red.
+/// refresh: each red. The suggested refresh names the pace root the collect was given
+/// (section 12.2); without it the refresh would write `pace/` into the store.
 #[test]
 fn a_robots_refusal_names_the_refresh_command_as_an_argv_suggestion() -> TestResult {
     let unverified = TempDir::new()?;
     let refused = TempDir::new()?;
+    let shared = TempDir::new()?;
     seed::refresh(
         refused.path(),
         &hosts(),
@@ -2219,6 +2237,8 @@ fn a_robots_refusal_names_the_refresh_command_as_an_argv_suggestion() -> TestRes
             .arg(hosts())
             .arg("--rules")
             .arg(&rules)
+            .args((store == unverified.path()).then_some("--pace-root"))
+            .args((store == unverified.path()).then_some(shared.path()))
             .env("BELLWETHER_FEED_CONTACT", CONTACT)
             .stdin(Stdio::null())
             .output()?;
@@ -2236,6 +2256,8 @@ fn a_robots_refusal_names_the_refresh_command_as_an_argv_suggestion() -> TestRes
             &shown(&rules),
             "--store",
             &shown(store),
+            "--pace-root",
+            &shown(shared.path()),
         ]
         .map(Value::from);
         let suggested = if store == unverified.path() {
@@ -2314,7 +2336,7 @@ fn pinned_to_index(
 fn robots_fixture(name: &str) -> Result<Vec<u8>, std::io::Error> {
     std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/robots")
+            .join("../../news-provider/tests/fixtures/robots")
             .join(name),
     )
 }
@@ -2963,7 +2985,11 @@ fn polled_twice_through_a_redirect(moved_body: MovedBody) -> Result<TwoPolls, Bo
     };
     let exchange = loopback::Relay {
         stub: &gnw,
-        wire: cmd_collect::wire_for(&ask, &opened),
+        wire: cmd_collect::wire_for(
+            &ask,
+            &opened,
+            &news_provider::PaceRoot::resolve(None, &ask.store)?,
+        ),
         relayed: BTreeMap::from([(redirected.clone(), server.url(&moved))]),
         asked: RefCell::default(),
     };
@@ -3157,7 +3183,11 @@ fn relayed<'stub>(
     let opened = cmd_collect::open_provider(&ask)?;
     Ok(loopback::Relay {
         stub,
-        wire: cmd_collect::wire_for(&ask, &opened),
+        wire: cmd_collect::wire_for(
+            &ask,
+            &opened,
+            &news_provider::PaceRoot::resolve(None, &ask.store)?,
+        ),
         relayed: BTreeMap::from([(release_url(0)?, to)]),
         asked: RefCell::default(),
     })
@@ -5187,6 +5217,437 @@ fn a_second_poll_walks_below_the_previous_frontier_only_and_records_each_answer(
     Ok(())
 }
 
+const FOLLOWED_ID: u64 = 3_404_417;
+/// GNW's same-language 301 as the probe of 2026-12-03 read it: same id, date path and language.
+const OWN_SLUG: &str = "/news-release/2026/11/17/3404417/0/en/Own-Slug.html";
+
+fn own_slug_url() -> String {
+    format!("https://rss.globenewswire.com{OWN_SLUG}")
+}
+
+/// The envelope's attempt rows whose `url` is `url`, in the order attempted.
+fn attempts_at(envelope: &Value, url: &str) -> Vec<Value> {
+    envelope["attempts"]
+        .as_array()
+        .map_or_else(Vec::new, |rows| {
+            rows.iter()
+                .filter(|row| row["url"].as_str() == Some(url))
+                .cloned()
+                .collect()
+        })
+}
+
+/// Owner decision 2026-12-03 (BUILD_FOLLOW, section 11.2): a walked id's 301 to its own slug is
+/// followed once, as its own attempt naming the 301's, dated by its page under the walk url, and
+/// the 301 is held out of the exit; `payloads.url` keeps each url sent.
+#[test]
+fn a_walked_ids_301_to_its_own_slug_is_followed_once_and_committed() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let moved = attempts_at(&second.envelope, &walk_url(FOLLOWED_ID));
+    let followed = attempts_at(&second.envelope, &own_slug_url());
+    let moved_id = moved
+        .first()
+        .and_then(|row| row["attempt_id"].as_str())
+        .ok_or("no 301 attempt")?;
+    let followed_id = followed
+        .first()
+        .and_then(|row| row["attempt_id"].as_str())
+        .ok_or("no followed attempt")?;
+    let db = Connection::open_with_flags(
+        root.path().join(COMMIT_LOG),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let payload_url = |attempt: &str| -> rusqlite::Result<String> {
+        db.query_row(
+            "SELECT url FROM payloads WHERE attempt_id = ?1",
+            [attempt],
+            |row| row.get(0),
+        )
+    };
+    let story = digest(canon::digest::story_id(
+        SOURCE,
+        "rss.globenewswire.com/news-release/3404417/en",
+    ))
+    .ok_or("story id")?;
+    let item: (String, String, String) = db.query_row(
+        "SELECT attempt_id, valid_minute, valid_field FROM items WHERE story_id = ?1",
+        [&story],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(
+        (
+            sends_of(&sent, &own_slug_url()),
+            (
+                moved.len(),
+                &moved[0]["transport_status"],
+                &moved[0]["outcome"]
+            ),
+            (followed.len(), &followed[0]["followed_from"]),
+            (payload_url(moved_id)?, payload_url(followed_id)?),
+            item,
+            (walk_poll(&second).4, second.exit),
+        ),
+        (
+            1,
+            (1, &Value::from(MOVED_PERMANENTLY), &Value::from("failed")),
+            (
+                1,
+                &serde_json::json!({"attempt_id": moved_id, "url": walk_url(FOLLOWED_ID)})
+            ),
+            (walk_url(FOLLOWED_ID), own_slug_url()),
+            (
+                followed_id.to_owned(),
+                "2026-11-17T12:00:00.000000Z".to_owned(),
+                "og:article:published_time".to_owned(),
+            ),
+            (Value::from("complete"), Exit::Ok),
+        )
+    );
+    Ok(())
+}
+
+/// A follow still failing after its retries leaves its walked id unanswered: the poll is
+/// `id_unread`, no basis, and the next poll asks the walk url again (review of 2026-12-03).
+#[test]
+fn a_follow_failing_after_its_retries_leaves_its_id_unread_and_walked_again() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let failing = Gnw::walked(RSS_1205)?
+        .moved(&walk_url(FOLLOWED_ID), OWN_SLUG)
+        .answering(&own_slug_url(), &[UNAVAILABLE; 3]);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &failing,
+    )?;
+    let (failed_sent, _) = failing.sent();
+    let exchange = Gnw::walked(RSS_1205)?;
+    walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_THIRD,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    assert_eq!(
+        (
+            sends_of(&failed_sent, &own_slug_url()),
+            walk_poll(&second).4,
+            walk_poll(&second).5,
+            sends_of(&sent, &walk_url(FOLLOWED_ID)),
+        ),
+        (
+            3,
+            Value::from("id_unread"),
+            serde_json::json!([FOLLOWED_ID]),
+            1,
+        )
+    );
+    Ok(())
+}
+
+/// A followed url answering 301 again is not followed a second time: `PermanentFailure`, exit 8,
+/// and the id is answered as any unfollowed 301 is, so the poll is `complete`.
+#[test]
+fn a_second_301_is_permanent_and_not_followed_again() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let further = "/news-release/2026/11/17/3404417/0/en/Further-Slug.html";
+    let exchange = Gnw::walked(RSS_1205)?
+        .moved(&walk_url(FOLLOWED_ID), OWN_SLUG)
+        .moved(&own_slug_url(), further);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let followed = attempts_at(&second.envelope, &own_slug_url());
+    assert_eq!(
+        (
+            sends_of(&sent, &own_slug_url()),
+            sends_of(&sent, &format!("https://rss.globenewswire.com{further}")),
+            followed
+                .iter()
+                .map(|row| row["outcome"].clone())
+                .collect::<Vec<_>>(),
+            second.exit,
+            walk_poll(&second).4,
+        ),
+        (
+            1,
+            0,
+            vec![Value::from("failed")],
+            Exit::PartialCollect,
+            Value::from("complete")
+        )
+    );
+    Ok(())
+}
+
+/// A 301 to another id in the walk's language stays `PermanentFailure` and is never sent.
+#[test]
+fn a_301_to_another_id_is_permanent_and_not_followed() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let other_id = "/news-release/2026/11/17/3404499/0/en/Other-Release.html";
+    let exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), other_id);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let moved = attempts_at(&second.envelope, &walk_url(FOLLOWED_ID));
+    assert_eq!(
+        (
+            sends_of(&sent, &format!("https://rss.globenewswire.com{other_id}")),
+            moved
+                .iter()
+                .map(|row| row["outcome"].clone())
+                .collect::<Vec<_>>(),
+            second.exit,
+        ),
+        (0, vec![Value::from("failed")], Exit::PartialCollect)
+    );
+    Ok(())
+}
+
+/// The follow is reserved like any request: past the deadline it is deferred under the walk url,
+/// so a later run asks the walked id again, and its target is never sent.
+#[test]
+fn a_follow_past_the_deadline_is_deferred_under_its_walk_url() -> TestResult {
+    let unpaced = after_a_first_walked_poll()?;
+    let counting = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    walked_poll(
+        unpaced.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &counting,
+    )?;
+    let slots = i32::try_from(counting.sent().0.len())?;
+    let root = after_a_first_walked_poll()?;
+    let mut exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    exchange.paced = Some(paced(&[], Vec::new()));
+    let ask = Ask {
+        hosts: Some(hosts_fixture(WALK_HOSTS)),
+        at: instant(WALK_SECOND),
+        deadline: Some(instant(WALK_SECOND) + PACE * (slots - 1) - TimeDelta::seconds(1)),
+        schedule: Some("walk".to_owned()),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &At(instant(WALK_SECOND)))?;
+    let (sent, _) = exchange.sent();
+    let deferred = deferred_of(&answer.envelope);
+    assert_eq!(
+        (
+            sent.len(),
+            sends_of(&sent, &own_slug_url()),
+            deferred
+                .iter()
+                .map(|row| (row.1.clone(), row.2.clone()))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            usize::try_from(slots - 1)?,
+            0,
+            vec![(walk_url(FOLLOWED_ID), "run_deadline".to_owned())]
+        )
+    );
+    Ok(())
+}
+
+/// The walk url's and its follow's host interval on the loopback, and doubled once.
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(300);
+const UNAVAILABLE_HEAD: &str = "503 Service Unavailable";
+/// Where the walk url is relayed; the follow is relayed to `OWN_SLUG` itself, the path a client
+/// following the 301 on its own would ask.
+const WALKED_PATH: &str = "/walked";
+
+fn moved_head() -> String {
+    format!("301 Moved Permanently\r\nLocation: {OWN_SLUG}")
+}
+
+/// The run's instant plus the time this process has spent since, so a `Wire`'s real waits move it.
+struct Running {
+    from: DateTime<Utc>,
+    started: std::time::Instant,
+}
+
+impl Clock for Running {
+    fn now(&self) -> DateTime<Utc> {
+        TimeDelta::from_std(self.started.elapsed()).map_or(self.from, |spent| self.from + spent)
+    }
+}
+
+/// Answers each path from its script, front first, and every other path, or a path whose
+/// script is spent, with 200 and `page`, until stopped or `SCRIPTED_DEADLINE` passes.
+struct Scripted {
+    base: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    served: std::thread::JoinHandle<std::io::Result<()>>,
+}
+
+const SCRIPTED_DEADLINE: Duration = Duration::from_secs(60);
+const SCRIPTED_POLL: Duration = Duration::from_millis(5);
+
+impl Scripted {
+    fn serve(script: BTreeMap<String, Vec<String>>, page: Vec<u8>) -> std::io::Result<Self> {
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let served = std::thread::spawn(move || -> std::io::Result<()> {
+            let mut script = script;
+            let deadline = std::time::Instant::now() + SCRIPTED_DEADLINE;
+            while !stopped.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((stream, _peer)) => answer_scripted(stream, &mut script, &page)?,
+                    Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(SCRIPTED_POLL);
+                    }
+                    Err(why) => return Err(why),
+                }
+            }
+            Ok(())
+        });
+        Ok(Self { base, stop, served })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn finish(self) -> TestResult {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        match self.served.join() {
+            Ok(served) => Ok(served?),
+            Err(_) => Err("the scripted server panicked".into()),
+        }
+    }
+}
+
+fn answer_scripted(
+    mut stream: std::net::TcpStream,
+    script: &mut BTreeMap<String, Vec<String>>,
+    page: &[u8],
+) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut asked = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !asked.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? == 1 {
+        asked.extend_from_slice(&byte);
+    }
+    let path = String::from_utf8_lossy(&asked)
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let scripted = script
+        .get_mut(&path)
+        .filter(|heads| !heads.is_empty())
+        .map(|heads| heads.remove(0));
+    let (head, body) = match scripted {
+        Some(head) => (head, &[][..]),
+        None => (format!("200 OK\r\nContent-Type: {PAGE_TYPE}"), page),
+    };
+    let length = body.len();
+    stream.write_all(
+        format!("HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )?;
+    stream.write_all(body)
+}
+
+/// The second walked poll with the walk url of `FOLLOWED_ID` answered by `heads` in order, then
+/// its follow with the walked page, both through a real `Wire` paced at `FOLLOW_INTERVAL` per
+/// host: the stored `requested_at` of the walk url's last attempt and of its follow's.
+fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>), Box<dyn Error>> {
+    let root = after_a_first_walked_poll()?;
+    let page = std::fs::read(provider_dir().join("tests/fixtures/gnw").join(WALKED_PAGE))?;
+    let server = Scripted::serve(
+        BTreeMap::from([(WALKED_PATH.to_owned(), heads.to_vec())]),
+        page,
+    )?;
+    let ask = Ask {
+        hosts: Some(hosts_fixture(WALK_HOSTS)),
+        at: instant(WALK_SECOND),
+        schedule: Some("walk".to_owned()),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let pace_root = news_provider::PaceRoot::resolve(None, &ask.store)?;
+    let mut paced = opened.provider.transport();
+    paced.budget.per_host = Some(FOLLOW_INTERVAL);
+    let credentials = news_provider::Credentials::default()
+        .with(opened.registered.credential(), ask.contact.clone());
+    let stub = Gnw::walked(RSS_1205)?;
+    let exchange = Reserving(loopback::Relay {
+        stub: &stub,
+        wire: news_provider::Wire::new(paced, credentials, &pace_root, &opened.provider.source()),
+        relayed: BTreeMap::from([
+            (walk_url(FOLLOWED_ID), server.url(WALKED_PATH)),
+            (own_slug_url(), server.url(OWN_SLUG)),
+        ]),
+        asked: RefCell::default(),
+    });
+    let clock = Running {
+        from: instant(WALK_SECOND),
+        started: std::time::Instant::now(),
+    };
+    cmd_collect::run(&ask, &opened, &exchange, &clock)?;
+    server.finish()?;
+    let db = Connection::open_with_flags(
+        root.path().join(COMMIT_LOG),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let last_sent = |url: &str| -> Result<DateTime<Utc>, Box<dyn Error>> {
+        let at: String = db.query_row(
+            "SELECT a.requested_at FROM attempts a JOIN payloads p ON p.attempt_id = a.attempt_id
+              WHERE p.url = ?1 ORDER BY a.rowid DESC LIMIT 1",
+            [url],
+            |row| row.get(0),
+        )?;
+        Ok(DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc))
+    };
+    Ok((
+        last_sent(&walk_url(FOLLOWED_ID))?,
+        last_sent(&own_slug_url())?,
+    ))
+}
+
+/// Recommendation 5 of 2026-12-03 (section 11.2): the follow is sent a full host interval after
+/// its 301, and a doubled one when a 503 of that host came first, measured on the stored
+/// `requested_at` of a real `Wire`'s two sends.
+#[test]
+fn a_follow_waits_its_hosts_interval_after_the_301_and_the_doubled_one_once_the_host_slowed(
+) -> TestResult {
+    let (moved, followed) = follow_sent_after(&[moved_head()])?;
+    let (slowed_moved, slowed_followed) =
+        follow_sent_after(&[UNAVAILABLE_HEAD.to_owned(), moved_head()])?;
+    let gap = (followed - moved).to_std()?;
+    let slowed_gap = (slowed_followed - slowed_moved).to_std()?;
+    assert_eq!(
+        (gap >= FOLLOW_INTERVAL, slowed_gap >= FOLLOW_INTERVAL * 2),
+        (true, true),
+        "{gap:?} {slowed_gap:?}"
+    );
+    Ok(())
+}
+
 /// The poll after a `complete` walk walks from the id it walked through, so the 410 and the 301
 /// are never asked again (owner decision 2026-11-17: a 410 is not re-asked under another slug).
 #[test]
@@ -5872,7 +6333,7 @@ fn the_301st_follow_up_is_deferred_recorded_and_never_sent_and_the_run_exits_8()
     assert_eq!(
         (line.as_deref(), ledgered),
         (
-            Some("deferred         1 run_deadline 0 host_held 0 follow_up_cap 1"),
+            Some("deferred         1 run_deadline 0 host_held 0 follow_up_cap 1 gate_refused 0"),
             vec![1]
         )
     );
@@ -6116,6 +6577,544 @@ fn a_held_host_past_the_deadline_is_stopped_with_its_lane_while_the_other_hosts_
     Ok(())
 }
 
+/// A `Relay` whose `reserve` reaches its `Wire` for a relayed url, as `collect` hands `Wire` the
+/// run's deadline; every other url is the stub's, which paces nothing.
+struct Reserving<'stub>(loopback::Relay<'stub>);
+
+impl Exchange for Reserving<'_> {
+    fn reserve(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
+        match self.0.relayed.get(&request.url) {
+            Some(to) => {
+                let relayed = Request {
+                    url: to.clone(),
+                    ..request.clone()
+                };
+                self.0.wire.reserve(&relayed, clock, deadline)
+            }
+            None => Ok(news_provider::Reservation::Go),
+        }
+    }
+
+    fn send(
+        &self,
+        permit: SendPermit,
+        request: &Request,
+        clock: &dyn Clock,
+    ) -> Result<RawResponse, SendFailure> {
+        self.0.send(permit, request, clock)
+    }
+}
+
+/// A clock 10 ms later at each read, so a gate's 5 ms wait is seen to pass.
+struct Passing(Cell<DateTime<Utc>>);
+
+impl Clock for Passing {
+    fn now(&self) -> DateTime<Utc> {
+        let now = self.0.get();
+        self.0.set(now + TimeDelta::milliseconds(10));
+        now
+    }
+}
+
+const FED_HOST: &str = "www.federalreserve.gov";
+/// The loopback's host: the gate every relayed Federal Reserve release passes.
+const LOOPBACK_GATE: &str = "pace/127.0.0.1.per-host.sent";
+/// 32 of it are 160 ms, where the open-web profile's 7 s are 224 s.
+const A_SHORT_INTERVAL: Duration = Duration::from_millis(5);
+const A_LATER_POLL: &str = "2026-11-16T10:00:30Z";
+const NOT_SENT: &str = "not_sent";
+const GATE_REFUSED: &str = "gate_refused";
+
+fn fed_release_urls() -> Vec<String> {
+    FED_RELEASES
+        .iter()
+        .map(|(key, _)| format!("https://{key}"))
+        .collect()
+}
+
+/// `stub` with the three Federal Reserve releases sent through a real `Wire` to `server`, at
+/// `per_host` when given and at the open-web profile's own pace when not.
+fn fed_through_the_wire<'stub>(
+    ask: &Ask,
+    stub: &'stub Gnw,
+    server: &loopback::Loopback,
+    per_host: Option<Duration>,
+) -> Result<Reserving<'stub>, Box<dyn Error>> {
+    let opened = cmd_collect::open_provider(ask)?;
+    let pace_root = news_provider::PaceRoot::resolve(None, &ask.store)?;
+    let wire = match per_host {
+        None => cmd_collect::wire_for(ask, &opened, &pace_root),
+        Some(interval) => {
+            let mut brisk = opened.provider.transport();
+            brisk.budget.per_host = Some(interval);
+            let credentials = news_provider::Credentials::default()
+                .with(opened.registered.credential(), ask.contact.clone());
+            news_provider::Wire::new(brisk, credentials, &pace_root, &opened.provider.source())
+        }
+    };
+    let relayed = fed_release_urls()
+        .into_iter()
+        .enumerate()
+        .map(|(at, url)| (url, server.url(&format!("/fed/{at}"))))
+        .collect();
+    Ok(Reserving(loopback::Relay {
+        stub,
+        wire,
+        relayed,
+        asked: RefCell::default(),
+    }))
+}
+
+/// A second open file keeping the loopback host's gate locked, as another sending process does.
+fn gate_held(store: &Path) -> Result<std::fs::File, Box<dyn Error>> {
+    let gate = store.join(LOOPBACK_GATE);
+    std::fs::create_dir_all(gate.parent().ok_or("no pace directory")?)?;
+    let held = std::fs::File::create(gate)?;
+    held.lock()?;
+    Ok(held)
+}
+
+/// `(url, outcome, items_committed)` of each envelope attempt off the Federal Reserve's releases.
+fn attempts_off_the_fed_releases(envelope: &Value) -> Vec<(String, String, Option<u64>)> {
+    let releases = fed_release_urls();
+    envelope["attempts"]
+        .as_array()
+        .map_or_else(Vec::new, |rows| {
+            rows.iter()
+                .map(|row| {
+                    let field = |name: &str| row[name].as_str().unwrap_or_default().to_owned();
+                    (
+                        field("url"),
+                        field("outcome"),
+                        row["items_committed"].as_u64(),
+                    )
+                })
+                .filter(|row| !releases.contains(&row.0))
+                .collect()
+        })
+}
+
+type StoredAttempt = (String, Option<String>, Option<i64>, bool);
+
+/// `(outcome, requested_at, slots, closed)` of every stored attempt of the source whose outcome
+/// is not `ok`.
+fn attempts_not_ok(store: &Path) -> Result<Vec<StoredAttempt>, Box<dyn Error>> {
+    let db = Connection::open_with_flags(store.join(COMMIT_LOG), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let rows = db
+        .prepare(
+            "SELECT COALESCE(outcome, 'open'), requested_at, slots, closed_at IS NOT NULL
+               FROM attempts WHERE source = ?1 AND outcome IS NOT 'ok' ORDER BY rowid",
+        )?
+        .query_map([SOURCE], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<StoredAttempt>, _>>()?;
+    Ok(rows)
+}
+
+/// Section 12.8 step 9b. The Federal Reserve's releases pass a gate another process keeps
+/// locked; the other four hosts' gates are free. The run finishes: every other request is asked
+/// and stored as in a run with no gate held, the refused release's attempt is closed `not_sent`
+/// with nothing requested, its lane is three `deferred` rows `gate_refused`, the exit is 8, and
+/// `ledger --check` counts both and finds no failure. The next run sweeps nothing and asks the
+/// three carried releases once the gate is free.
+#[test]
+fn a_host_whose_gate_another_sender_keeps_is_deferred_and_carried_while_the_other_hosts_are_asked(
+) -> TestResult {
+    let (control_root, control) = deadline_free_run(&Gnw::five_hosts()?)?;
+    drop(control_root);
+    let root = TempDir::new()?;
+    seed::refresh_committed(root.path(), ROBOTS_EARLIER)?;
+    let page =
+        std::fs::read(provider_dir().join("tests/fixtures/fed/article_bcreg20261113a.html"))?;
+    let server = loopback::Loopback::redirecting("/never", page)?;
+    let ask = Ask {
+        hosts: Some(seed::committed_hosts()),
+        at: instant(MONDAY_AT),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let stub = Gnw::five_hosts()?;
+    let exchange = fed_through_the_wire(&ask, &stub, &server, Some(A_SHORT_INTERVAL))?;
+    let held = gate_held(root.path())?;
+    let opened = cmd_collect::open_provider(&ask)?;
+    let first = cmd_collect::run(&ask, &opened, &exchange, &Monday)?;
+    drop(held);
+    let seen_while_held = server.seen()?;
+    let refused: Vec<&Value> =
+        first.envelope["attempts"]
+            .as_array()
+            .map_or_else(Vec::new, |rows| {
+                rows.iter()
+                    .filter(|row| row["outcome"] == NOT_SENT)
+                    .collect()
+            });
+    let gate = root.path().join(LOOPBACK_GATE).display().to_string();
+    let named = refused
+        .first()
+        .and_then(|row| row["not_sent"].as_str())
+        .is_some_and(|text| text.contains(&gate));
+    let deferred: Vec<(String, String, String, Value)> = deferred_of(&first.envelope);
+    let fed_lane = busy_of(&first.envelope, FED_HOST);
+    let mut human = Vec::new();
+    cmd_collect::render_human(&first.envelope, &mut human)?;
+    let human = String::from_utf8(human)?;
+    assert_eq!(
+        (
+            first.exit.code(),
+            first.exit.error_code(),
+            attempts_off_the_fed_releases(&first.envelope),
+            refused
+                .iter()
+                .map(|row| row["url"].clone())
+                .collect::<Vec<_>>(),
+            named,
+            deferred,
+            (fed_lane["stopped"].clone(), fed_lane["not_looked"].clone()),
+            human.lines().find(|line| line.starts_with("deferred")),
+            seen_while_held,
+            attempts_not_ok(root.path())?,
+        ),
+        (
+            8,
+            Some("partial_collect"),
+            attempts_off_the_fed_releases(&control.envelope),
+            vec![Value::from(fed_release_urls()[0].clone())],
+            true,
+            fed_release_urls()
+                .into_iter()
+                .map(|url| (
+                    FED_HOST.to_owned(),
+                    url,
+                    GATE_REFUSED.to_owned(),
+                    Value::Null
+                ))
+                .collect::<Vec<_>>(),
+            (Value::from(true), Value::from(3)),
+            Some("deferred         3 run_deadline 0 host_held 0 follow_up_cap 0 gate_refused 3"),
+            Vec::new(),
+            vec![(NOT_SENT.to_owned(), None, Some(0), true)],
+        )
+    );
+    let report = newsvault::cmd_ledger::read(
+        root.path(),
+        &newsvault::cmd_ledger::Ask {
+            at: instant("2026-11-17T00:00:00Z"),
+            from: "2026-11-16".parse()?,
+            to: "2026-11-16".parse()?,
+            source: Some(SOURCE.to_owned()),
+            expected_runs: None,
+            limit: None,
+            check: true,
+        },
+    )?;
+    let counted: Vec<(u32, i64, u32, u32, u32)> = report
+        .days
+        .iter()
+        .flat_map(|day| &day.per_source)
+        .map(|row| {
+            (
+                row.not_sent,
+                row.deferred.gate_refused,
+                row.failed,
+                row.interrupted,
+                row.in_flight,
+            )
+        })
+        .collect();
+    let findings: Vec<&str> = report
+        .check
+        .findings
+        .iter()
+        .map(|finding| finding.code)
+        .collect();
+    assert_eq!(
+        (counted, findings),
+        (vec![(1, 3, 0, 0, 0)], Vec::<&str>::new())
+    );
+    let later = Ask {
+        at: instant(A_LATER_POLL),
+        schedule: Some("a later poll".to_owned()),
+        ..ask.clone()
+    };
+    let passing = Passing(Cell::new(instant(A_LATER_POLL)));
+    let second = cmd_collect::run(&later, &opened, &exchange, &passing)?;
+    let asked_once_free = server.seen()?;
+    server.finish()?;
+    let carried: Vec<(String, bool, Value, usize)> = carried_of(&second.envelope);
+    assert_eq!(
+        (
+            second.envelope["swept"].clone(),
+            asked_once_free,
+            carried,
+            deferred_of(&second.envelope).len(),
+        ),
+        (
+            serde_json::json!([]),
+            vec![
+                "/fed/0".to_owned(),
+                "/fed/1".to_owned(),
+                "/fed/2".to_owned()
+            ],
+            fed_release_urls()
+                .into_iter()
+                .map(|url| (url, true, Value::from("answered"), 1))
+                .collect::<Vec<_>>(),
+            0,
+        )
+    );
+    Ok(())
+}
+
+/// `host`'s row of the envelope's `busy.hosts`.
+fn busy_of(envelope: &Value, host: &str) -> Value {
+    envelope["busy"]["hosts"]
+        .as_array()
+        .and_then(|lanes| lanes.iter().find(|lane| lane["host"] == host))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The committed hosts on Monday with no deadline, on a fresh store.
+fn deadline_free_run(
+    exchange: &dyn Exchange,
+) -> Result<(TempDir, cmd_collect::Answer), Box<dyn Error>> {
+    let root = TempDir::new()?;
+    seed::refresh_committed(root.path(), ROBOTS_EARLIER)?;
+    let ask = Ask {
+        hosts: Some(seed::committed_hosts()),
+        at: instant(MONDAY_AT),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, exchange, &Monday)?;
+    Ok((root, answer))
+}
+
+/// The gate's other refusal, with no gate held: on a clock that never moves the second release
+/// is owed its interval at every try and is refused `NeverCleared`. It is closed `not_sent` and
+/// deferred with the release behind it, like a send a held gate refused; the first was sent.
+#[test]
+fn a_send_the_gate_never_clears_is_closed_not_sent_and_deferred_with_its_lane() -> TestResult {
+    let root = TempDir::new()?;
+    seed::refresh_committed(root.path(), ROBOTS_EARLIER)?;
+    let server = loopback::Loopback::redirecting("/never", Vec::new())?;
+    let ask = Ask {
+        hosts: Some(seed::committed_hosts()),
+        at: instant(MONDAY_AT),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let stub = Gnw::five_hosts()?;
+    let exchange = fed_through_the_wire(&ask, &stub, &server, Some(A_SHORT_INTERVAL))?;
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &Monday)?;
+    let seen = server.seen()?;
+    server.finish()?;
+    let refusals: Vec<&str> =
+        answer.envelope["attempts"]
+            .as_array()
+            .map_or_else(Vec::new, |rows| {
+                rows.iter()
+                    .filter_map(|row| row["not_sent"].as_str())
+                    .collect()
+            });
+    let deferred: Vec<(String, String)> = deferred_of(&answer.envelope)
+        .into_iter()
+        .map(|row| (row.1, row.2))
+        .collect();
+    assert_eq!(
+        (
+            seen,
+            refusals,
+            deferred,
+            attempts_not_ok(root.path())?,
+            answer.exit.code(),
+        ),
+        (
+            vec!["/fed/0".to_owned()],
+            vec!["the send gate still owed 5ms after 8 tries"],
+            fed_release_urls()
+                .into_iter()
+                .skip(1)
+                .map(|url| (url, GATE_REFUSED.to_owned()))
+                .collect::<Vec<_>>(),
+            vec![(NOT_SENT.to_owned(), None, Some(0), true)],
+            8,
+        )
+    );
+    Ok(())
+}
+
+/// 300 ms after `MONDAY_AT`, which the run's clock never leaves.
+const A_SHORT_DEADLINE: &str = "2026-11-16T09:30:30.300Z";
+
+/// The same held gate at the open-web profile's own 7 s, under a deadline 300 ms away: the lock
+/// is waited for half of those 300 ms, as the refusal says, and not the 224 s that are 32
+/// intervals. Another sender is the cause, so the rows are `gate_refused`.
+#[test]
+fn a_gate_held_near_the_run_s_deadline_is_waited_for_half_of_what_is_left() -> TestResult {
+    let root = TempDir::new()?;
+    seed::refresh_committed(root.path(), ROBOTS_EARLIER)?;
+    let server = loopback::Loopback::redirecting("/never", Vec::new())?;
+    let ask = Ask {
+        hosts: Some(seed::committed_hosts()),
+        at: instant(MONDAY_AT),
+        deadline: Some(instant(A_SHORT_DEADLINE)),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let stub = Gnw::five_hosts()?;
+    let exchange = fed_through_the_wire(&ask, &stub, &server, None)?;
+    let held = gate_held(root.path())?;
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &Monday)?;
+    drop(held);
+    let seen = server.seen()?;
+    server.finish()?;
+    let refusals: Vec<&str> =
+        answer.envelope["attempts"]
+            .as_array()
+            .map_or_else(Vec::new, |rows| {
+                rows.iter()
+                    .filter_map(|row| row["not_sent"].as_str())
+                    .collect()
+            });
+    let reasons: Vec<String> = deferred_of(&answer.envelope)
+        .into_iter()
+        .map(|row| row.2)
+        .collect();
+    assert_eq!(
+        (
+            refusals.len(),
+            refusals
+                .first()
+                .is_some_and(|text| text.ends_with("after 150ms")),
+            reasons,
+            answer.exit.code(),
+            seen,
+        ),
+        (1, true, vec![GATE_REFUSED.to_owned(); 3], 8, Vec::new())
+    );
+    Ok(())
+}
+
+/// A clock that stays where it is until it is moved.
+struct Moved(Cell<DateTime<Utc>>);
+
+impl Clock for Moved {
+    fn now(&self) -> DateTime<Utc> {
+        self.0.get()
+    }
+}
+
+/// `Reserving`, with `late` passing on `clock` before each relayed send: an attempt row that
+/// took that long to write between the reservation and the gate.
+struct RowWrittenLate<'run> {
+    reserving: Reserving<'run>,
+    clock: &'run Moved,
+    late: TimeDelta,
+}
+
+impl Exchange for RowWrittenLate<'_> {
+    fn reserve(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
+        self.reserving.reserve(request, clock, deadline)
+    }
+
+    fn send(
+        &self,
+        permit: SendPermit,
+        request: &Request,
+        clock: &dyn Clock,
+    ) -> Result<RawResponse, SendFailure> {
+        if self.reserving.0.relayed.contains_key(&request.url) {
+            self.clock.0.set(self.clock.0.get() + self.late);
+        }
+        self.reserving.send(permit, request, clock)
+    }
+}
+
+/// 2 ms after `MONDAY_AT`, and the 3 ms the first release's attempt row takes to write.
+const A_DEADLINE_INSIDE_THE_ROW_WRITE: &str = "2026-11-16T09:30:30.002Z";
+const THE_ROW_WRITE: TimeDelta = TimeDelta::milliseconds(3);
+const WHERE_THE_ROW_WRITE_ENDS: &str = "2026-11-16T09:30:30.003000Z";
+const RUN_DEADLINE: &str = "run_deadline";
+
+/// One sending process and no gate held: the first release is reserved before the deadline and
+/// its attempt row is written past it. The gate is free and stamps nothing after the deadline,
+/// so the attempt is closed `not_sent` by the deadline's name and the lane is `run_deadline`
+/// with the first row's `go_at`, never `gate_refused`; the lane's wait counts the row write.
+#[test]
+fn a_send_the_deadline_passes_before_its_gate_is_not_sent_and_its_lane_is_run_deadline(
+) -> TestResult {
+    let root = TempDir::new()?;
+    seed::refresh_committed(root.path(), ROBOTS_EARLIER)?;
+    let server = loopback::Loopback::redirecting("/never", Vec::new())?;
+    let ask = Ask {
+        hosts: Some(seed::committed_hosts()),
+        at: instant(MONDAY_AT),
+        deadline: Some(instant(A_DEADLINE_INSIDE_THE_ROW_WRITE)),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let stub = Gnw::five_hosts()?;
+    let clock = Moved(Cell::new(instant(MONDAY_AT)));
+    let exchange = RowWrittenLate {
+        reserving: fed_through_the_wire(&ask, &stub, &server, None)?,
+        clock: &clock,
+        late: THE_ROW_WRITE,
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &clock)?;
+    let seen = server.seen()?;
+    server.finish()?;
+    let refusals: Vec<&str> =
+        answer.envelope["attempts"]
+            .as_array()
+            .map_or_else(Vec::new, |rows| {
+                rows.iter()
+                    .filter_map(|row| row["not_sent"].as_str())
+                    .collect()
+            });
+    let deferred: Vec<(String, Value)> = deferred_of(&answer.envelope)
+        .into_iter()
+        .map(|row| (row.2, row.3))
+        .collect();
+    let fed_lane = busy_of(&answer.envelope, FED_HOST);
+    assert_eq!(
+        (
+            seen,
+            refusals,
+            deferred,
+            (fed_lane["stopped"].clone(), fed_lane["waited_s"].clone()),
+            attempts_not_ok(root.path())?,
+            answer.exit.code(),
+        ),
+        (
+            Vec::new(),
+            vec!["the send gate owed 0ns and the run had 0ns left before its deadline"],
+            vec![
+                (
+                    RUN_DEADLINE.to_owned(),
+                    Value::from(WHERE_THE_ROW_WRITE_ENDS)
+                ),
+                (RUN_DEADLINE.to_owned(), Value::Null),
+                (RUN_DEADLINE.to_owned(), Value::Null),
+            ],
+            (Value::from(true), Value::from(0.003)),
+            vec![(NOT_SENT.to_owned(), None, Some(0), true)],
+            8,
+        )
+    );
+    Ok(())
+}
+
 /// The envelope's attempt urls, once the store's attempt rows are counted equal to them.
 fn attempted_urls(store: &Path, envelope: &Value) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let db = Connection::open_with_flags(store.join(COMMIT_LOG), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -6206,11 +7205,14 @@ fn deferred_requests_open_no_attempt_and_every_reader_counts_each_reason_apart()
         ),
         (
             vec![
-                "deferred         6 run_deadline 2 host_held 4 follow_up_cap 0",
+                "deferred         6 run_deadline 2 host_held 4 follow_up_cap 0 gate_refused 0",
                 "holds capped     1"
             ],
             vec![(2, 4, 0)],
-            Some(" 2 deferred_host_held 4 deferred_follow_up_cap 0".to_owned()),
+            Some(
+                " 2 deferred_host_held 4 deferred_follow_up_cap 0 deferred_gate_refused 0"
+                    .to_owned()
+            ),
             serde_json::json!([{
                 "host": PRN_HOST,
                 "retry_after": "315360000",

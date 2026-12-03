@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use canon::digest::{item_id, story_id, ItemFields};
 use canon::FileDigest;
 use chrono::{DateTime, Utc};
-use edgar_press::{read_listing, EdgarPress, Refusal, CONTACT_CREDENTIAL, SOURCE};
+use edgar_press::{read_listing, EdgarPress, Refusal, SOURCE};
 use news_provider::conformance::{breaches, RecordingSink, Subject};
 use news_provider::provider::{
     precision_of, stamp_of, BodyState, Cadence, Calendar, CollectedItem, Extracted, Listing,
@@ -21,6 +21,7 @@ use news_provider::{
 };
 use pit::datedness::Published;
 use pit::{MeasuredLag, ObservationTime};
+use sec_edgar::CONTACT_CREDENTIAL;
 
 const CONTACT: &str = "Bellwether Research contact@bellwether.test";
 const NO_CONTACT: &str = "bellwether-collector/0.1";
@@ -34,6 +35,7 @@ const A_SESSION_THE_LISTING_OMITS: &str = "2026-11-12";
 const AN_ARCHIVED_SESSION: &str = "2026-11-09";
 const A_WINDOW_SPANNING_ALL_FOUR: &str = "2026-11-09..2026-11-12";
 const NOT_A_WINDOW: &str = "2026-QTR4";
+const NOT_A_LISTING: &[u8] = b"<html>Request Rate Threshold Exceeded</html>";
 const AN_INVERTED_WINDOW: &str = "2026-11-12..2026-11-09";
 /// 16:32:15 New York on 2026-11-10, which is 21:32:15Z: an instant, not a fabricated midnight.
 const APPLE_ACCEPTED_AT: &str = "2026-11-10T21:32:15Z";
@@ -622,14 +624,15 @@ fn a_user_agent_without_a_contact_is_refused_at_startup_and_never_recorded_as_a_
 
 /// R19. The SEC ceiling paces our address and the SEC host both, so the per-host bucket is the
 /// one a second SEC source would share; without it each source holds a per-IP file of its own.
+/// 110 ms, a margin under SEC's 10 a second (owner decision 2026-11-26, architecture.md 12.6).
 #[test]
-fn the_sec_profile_paces_both_our_address_and_the_sec_host_at_ten_a_second() -> Outcome {
-    let tenth_of_a_second = std::time::Duration::from_millis(100);
+fn the_sec_profile_paces_both_our_address_and_the_sec_host_under_ten_a_second() -> Outcome {
+    let sec_interval = std::time::Duration::from_millis(110);
     assert_eq!(
         provider()?.transport().budget,
         news_provider::RequestBudget {
-            min_interval: Some(tenth_of_a_second),
-            per_host: Some(tenth_of_a_second),
+            min_interval: Some(sec_interval),
+            per_host: Some(sec_interval),
         }
     );
     Ok(())
@@ -1222,12 +1225,29 @@ fn the_quarter_listing_names_only_the_days_its_form_index_files_name() -> Outcom
     Ok(())
 }
 
+/// The seam of section 12.8 step 6: `sec_edgar::ListingUnparseable` reaches a run as this
+/// adapter's refusal, its reason kept. Before this test the listing read as empty and the reason
+/// dropped were each 0 red of 1,307 (2026-11-25). JSON with no `directory.item` array is refused
+/// too (owner decision 2026-11-27): the empty fallback restored, red here.
+#[test]
+fn a_quarter_listing_that_is_no_directory_listing_is_refused_with_its_reason() {
+    for body in [NOT_A_LISTING, b"{}"] {
+        let refused = read_listing(body).err();
+        assert!(
+            matches!(&refused, Some(Refusal::ListingUnparseable(why)) if !why.is_empty()),
+            "{refused:?}"
+        );
+    }
+    let shared = sec_edgar::ListingUnparseable("why".to_owned());
+    assert_eq!(shared.to_string(), Refusal::from(shared).to_string());
+}
+
 /// The urls, pinned: the 30-day incident the planning rules exist for began with a run asking the
 /// wrong path and reading the answer as a quiet day.
 #[test]
 fn the_urls_name_the_quarter_listing_and_the_days_own_form_index() -> Outcome {
     assert_eq!(
-        EdgarPress::listing_url(A_LISTED_SESSION.parse()?),
+        sec_edgar::listing_url(A_LISTED_SESSION.parse()?),
         "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/index.json"
     );
     assert_eq!(
@@ -1322,4 +1342,23 @@ fn the_provider_holds_no_sink() {
     for forbidden in NO_SINK {
         assert!(!source.contains(forbidden), "{forbidden}");
     }
+}
+
+/// The rules file's `acceptance` is `sec-edgar`'s constant, which `filingvault` reads a manifest's
+/// acceptance by (architecture.md section 12.3). The field leaves the file at its next version.
+/// Mutation 2026-11-28, `ACCEPTANCE_FORMAT` changed to `%Y%m%d%H%M`: red here.
+#[test]
+fn the_rules_files_acceptance_format_is_sec_edgars_constant() {
+    let read: serde_json::Value =
+        serde_json::from_str(include_str!("../rules/edgar-press.rules.json")).unwrap_or_default();
+    assert_eq!(
+        (
+            read["acceptance"]["format"].as_str(),
+            read["acceptance"]["tz"].as_str()
+        ),
+        (
+            Some(sec_edgar::ACCEPTANCE_FORMAT),
+            Some(sec_edgar::ACCEPTANCE_ZONE)
+        )
+    );
 }

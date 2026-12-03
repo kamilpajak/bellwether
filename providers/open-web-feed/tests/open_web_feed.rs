@@ -140,6 +140,31 @@ const PRN_NOT_A_MINUTE_PUB_DATES: [&str; 3] = [
     "Sat, 14 Nov 2026 17:15:00 -0500",
     "Sat, 14 Nov 26 17:15:00 +0000",
 ];
+/// Items 5, 7 and 8 of the 20 in the feed the 2026-12-01 00:30Z run stored (blob `d31691b7…`),
+/// byte for byte: PRN prints a day before the 10th with no leading zero, the channel too.
+const PRN_DAY_1_INDEX: &str = "rss_day_1_3_items.xml";
+const PRN_DAY_1_PUB_DATES: [&str; 3] = [
+    "Tue, 1 Dec 2026 00:08:00 +0000",
+    "Tue, 1 Dec 2026 00:00:00 +0000",
+    "Mon, 30 Nov 2026 23:55:00 +0000",
+];
+const PRN_DAY_1_MINUTES: [&str; 3] = [
+    "2026-12-01T00:08:00Z",
+    "2026-12-01T00:00:00Z",
+    "2026-11-30T23:55:00Z",
+];
+/// Each differs from a real day-1 value in one field the round trip still checks: a padded hour
+/// missing, a space-padded day, a three-digit day, a two-digit year, the month in capitals, the
+/// wrong weekday, a second inside the minute.
+const PRN_DAY_1_NOT_A_MINUTE: [&str; 7] = [
+    "Tue, 1 Dec 2026 0:08:00 +0000",
+    "Tue,  1 Dec 2026 00:08:00 +0000",
+    "Tue, 001 Dec 2026 00:08:00 +0000",
+    "Tue, 1 Dec 26 00:08:00 +0000",
+    "Tue, 1 DEC 2026 00:08:00 +0000",
+    "Wed, 1 Dec 2026 00:08:00 +0000",
+    "Tue, 1 Dec 2026 00:08:30 +0000",
+];
 const PRN_ARTICLE: &str = "article_302939553.html";
 const PRN_ARTICLE_URL: &str = "https://www.prnewswire.com/news-releases/novos-wegovy-was-associated-with-a-reduction-in-food-noise-according-to-real-world-studies-at-obesityweek-2026-302939553.html";
 const PRN_ARTICLE_KEY: &str = "www.prnewswire.com/news-releases/novos-wegovy-was-associated-with-a-reduction-in-food-noise-according-to-real-world-studies-at-obesityweek-2026-302939553.html";
@@ -220,11 +245,13 @@ const CNW_MINUTES: [&str; 3] = [
     "2026-11-16T06:33:00Z",
 ];
 /// Daylight time's offset, UTC's, and an evening whose UTC day is the next (13 of 246 keys on
-/// 2026-11-16): each is the instant its own offset names.
-const CNW_OTHER_OFFSETS: [(&str, &str); 3] = [
+/// 2026-11-16): each is the instant its own offset names. The unpadded day was never observed and
+/// is read as `01` is, the only value that reaches the offset branch of the day-width reading.
+const CNW_OTHER_OFFSETS: [(&str, &str); 4] = [
     ("2026-07-16T03:22:00-04:00", "2026-07-16T07:22:00Z"),
     ("2026-11-16T07:22:00+00:00", "2026-11-16T07:22:00Z"),
     ("2026-11-16T20:30:00-05:00", "2026-11-17T01:30:00Z"),
+    ("2026-12-1T00:08:00-05:00", "2026-12-01T05:08:00Z"),
 ];
 /// A second inside the minute, `Z` for the offset, no seconds field, a two-digit year.
 const CNW_NOT_A_MINUTE: [&str; 4] = [
@@ -285,10 +312,12 @@ const FED_MINUTES: [&str; 3] = [
     "2026-11-12T17:45:00Z",
     "2026-11-09T21:00:00Z",
 ];
-/// A zero-padded day, a second inside the minute, no seconds field, another zone spelling, a
-/// two-digit year: none is a Fed minute.
+/// Never observed, and read as `9 Nov` is: the day is read in either width.
+const FED_PADDED_DAY: &str = "Mon, 09 Nov 2026 21:00:00 GMT";
+/// A second inside the minute, no seconds field, another zone spelling, a two-digit year, an
+/// unpadded hour: none is a Fed minute.
 const FED_NOT_A_MINUTE: [&str; 5] = [
-    "Mon, 09 Nov 2026 21:00:00 GMT",
+    "Mon, 9 Nov 2026 9:00:00 GMT",
     "Fri, 13 Nov 2026 21:15:30 GMT",
     "Fri, 13 Nov 2026 21:15 GMT",
     "Fri, 13 Nov 2026 21:15:00 +0000",
@@ -1499,10 +1528,10 @@ fn a_globenewswire_pubdate_is_a_minute_and_never_an_instant() -> Outcome {
     Ok(())
 }
 
-/// Pins today's reading of days 1-9 until a real GNW `pubDate` on one is recorded (§11.1, Unknown):
-/// `%d` reads `1` as well as `01`, and only `01` prints back byte for byte.
+/// GNW printed `Tue, 01 Dec 2026 00:00 GMT` on 2026-12-01 (the 00:30Z run's feed); the day is read
+/// in either width, so `1` is the same minute and only the day's width is spared the round trip.
 #[test]
-fn a_single_digit_day_is_a_minute_only_when_zero_padded() -> Outcome {
+fn a_globenewswire_day_before_the_10th_is_a_minute_padded_or_not() -> Outcome {
     let provider = provider()?;
     let request = article_request(&provider)?;
     let read = |raw: &str| -> Result<Published, Box<dyn std::error::Error>> {
@@ -1516,13 +1545,14 @@ fn a_single_digit_day_is_a_minute_only_when_zero_padded() -> Outcome {
             None => only_unusable(&extracted)?.item.valid,
         })
     };
-    let first_of_november = Minute::new("2026-11-01T19:00:00Z".parse()?)?;
+    let first_of_december = Published::AtMinute(Minute::new("2026-12-01T00:00:00Z".parse()?)?);
     assert_eq!(
         (
-            read("Sun, 01 Nov 2026 19:00 GMT")?,
-            read("Sun, 1 Nov 2026 19:00 GMT")?
+            read("Tue, 01 Dec 2026 00:00 GMT")?,
+            read("Tue, 1 Dec 2026 00:00 GMT")?,
+            read("Tue, 01 Dec 2026 0:00 GMT")?
         ),
-        (Published::AtMinute(first_of_november), Published::Unknown)
+        (first_of_december, first_of_december, Published::Unknown)
     );
     Ok(())
 }
@@ -1895,6 +1925,56 @@ fn a_pr_newswire_pubdate_is_a_minute_and_never_an_instant() -> Outcome {
     Ok(())
 }
 
+/// The incident of 2026-12-01: every PRN row dated `Tue, 1 Dec 2026` was `NoParseableValidTime`
+/// (7 rows at 00:30Z, 13 at 02:00Z), because `%d` prints `01`. The real feed's rows are minutes,
+/// padded or not, and every other field still prints back byte for byte.
+#[test]
+fn a_pr_newswire_pubdate_on_a_day_before_the_10th_is_a_minute_padded_or_not() -> Outcome {
+    let provider = provider()?;
+    let index = provider.extract(&prn_index_request(&provider)?, &blob(prn(PRN_DAY_1_INDEX)));
+    let listed: Vec<Option<&str>> = index
+        .follow_ups
+        .iter()
+        .map(|request| request.listed_date.as_deref())
+        .collect();
+    assert_eq!(listed, PRN_DAY_1_PUB_DATES.map(Some).to_vec());
+    let request = prn_article_request(&provider)?;
+    let extract = |raw: &str| {
+        let dated = Request {
+            listed_date: Some(raw.to_owned()),
+            ..request.clone()
+        };
+        provider.extract(&dated, &blob(prn(PRN_ARTICLE)))
+    };
+    let padded = PRN_DAY_1_PUB_DATES[0].replacen(" 1 ", " 01 ", 1);
+    let read = PRN_DAY_1_PUB_DATES
+        .iter()
+        .copied()
+        .zip(PRN_DAY_1_MINUTES)
+        .chain([(padded.as_str(), PRN_DAY_1_MINUTES[0])]);
+    for (raw, minute) in read {
+        let item = only_item(&extract(raw))?;
+        assert_eq!(
+            (&item.valid, item.valid_raw.as_str()),
+            (&Published::AtMinute(Minute::new(minute.parse()?)?), raw),
+            "{raw}"
+        );
+    }
+    for raw in PRN_DAY_1_NOT_A_MINUTE {
+        let row = only_unusable(&extract(raw))?;
+        assert_eq!(
+            (row.reason, row.decided_by, &row.item.valid),
+            (
+                UnusableReason::NoParseableValidTime,
+                DecidedBy::IndexRow,
+                &Published::Unknown
+            ),
+            "{raw}"
+        );
+    }
+    Ok(())
+}
+
 /// §8 row R17 for PR Newswire: `p, li` text inside `section.release-body`, the 3 summary `<li>`
 /// first (decision 8). `<article>` would add the dateline and the share line (2 of 42 `<p>` on the
 /// untrimmed page, 2026-11-14 probe). Mutations 2026-11-16, the container `body`, `article` and
@@ -2177,7 +2257,8 @@ fn the_canada_newswire_index_is_its_news_sitemap_and_an_rss_answer_is_permanent(
 
 /// Section 11.1: every observed CNW value ends `:00` and an offset (2,600 of 2,600, 2026-11-16),
 /// so it is a minute at that offset. Mutations 2026-11-17: the offset dropped from `minute_of`,
-/// red (02:22 read as 02:22Z); the round trip removed, red.
+/// red (02:22 read as 02:22Z); the round trip removed, red. Mutation 2026-12-01: the offset branch
+/// reprinting the rule's `%d` alone, red on `2026-12-1T00:08:00-05:00`.
 #[test]
 fn a_canada_newswire_publication_date_is_a_minute_at_its_own_offset_and_never_an_instant() -> Outcome
 {
@@ -2425,10 +2506,10 @@ fn a_federal_reserve_link_outside_press_releases_is_filtered_out_and_counted() -
 }
 
 /// Section 11.1: every observed Fed `pubDate` is `GMT` with second `00`, its day unpadded below
-/// the 10th (20 of 20 items; one body in all 26 polls of 2026-11-16). Mutations 2026-11-17: `%d`
-/// for `%-d`, red (the real `9 Nov` refused); the round trip removed, red (`09 Nov` read).
+/// the 10th (20 of 20 items; one body in all 26 polls of 2026-11-16); a padded day reads the same
+/// minute. Mutations 2026-11-17: the round trip removed, red (`13 Nov 26` read as the year 26).
 #[test]
-fn a_federal_reserve_pubdate_is_a_minute_with_an_unpadded_day_and_never_an_instant() -> Outcome {
+fn a_federal_reserve_pubdate_is_a_minute_with_either_day_width_and_never_an_instant() -> Outcome {
     let provider = provider()?;
     let request = fed_follow_up(&provider, 0)?;
     let extract = |raw: &str| {
@@ -2438,7 +2519,12 @@ fn a_federal_reserve_pubdate_is_a_minute_with_an_unpadded_day_and_never_an_insta
         };
         provider.extract(&dated, &blob(fed(FED_ARTICLE)))
     };
-    for (raw, minute) in FED_PUB_DATES.iter().copied().zip(FED_MINUTES) {
+    let read = FED_PUB_DATES
+        .iter()
+        .copied()
+        .zip(FED_MINUTES)
+        .chain([(FED_PADDED_DAY, FED_MINUTES[2])]);
+    for (raw, minute) in read {
         let item = only_item(&extract(raw))?;
         assert_eq!(
             (
@@ -5107,6 +5193,100 @@ fn a_301_to_the_same_id_in_another_language_is_empty_and_any_other_permanent() -
             .walk()
             .moved_to(GNW_INDEX, &asked, MOVED_TO_DANISH),
         Some("da".to_owned())
+    );
+    Ok(())
+}
+
+/// The target `redirect_to_follow` names for `asked` answered `status` with `location`, under `feed`.
+fn followed(
+    feed: &OpenWebFeed,
+    asked: &str,
+    listed_date: Option<&str>,
+    status: u16,
+    location: Option<&str>,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let request = Request {
+        url: asked.to_owned(),
+        phase: RequestPhase::Document,
+        listed_date: listed_date.map(str::to_owned),
+        ..index_request(feed)?
+    };
+    let headers = location
+        .map(|target| vec![("location".to_owned(), target.to_owned())])
+        .unwrap_or_default();
+    let answer = Ok(RawResponse::new(
+        AttemptId::recorded("a".repeat(64)),
+        status,
+        gnw(MOVED_3403200),
+        at(RUN_AT),
+        at(RUN_AT),
+    )
+    .with_headers(Headers::new(headers)));
+    Ok(feed.redirect_to_follow(&request, &answer))
+}
+
+/// Owner decision 2026-12-03, after the probe of that day (section 11.2): only a walked id's 301
+/// to the same release, same host, same language, same scheme, robots allowing it, is followed,
+/// and to the absolute url; every other answer keeps its verdict.
+#[test]
+fn only_a_walked_ids_301_to_its_own_release_in_its_own_language_is_followed() -> Outcome {
+    const LISTED: &str = "Mon, 16 Nov 2026 12:00 GMT";
+    let feed = provider()?;
+    let asked = walk_url("2026/11/16", 3_403_200);
+    let slug = "/news-release/2026/11/16/3403200/0/en/another-slug.html";
+    let target = format!("https://rss.globenewswire.com{slug}");
+    let other_id = "/news-release/2026/11/16/3403201/0/en/x.html";
+    let other_host = "https://example.test/news-release/2026/11/16/3403200/0/en/x.html";
+    let admitted_host = format!("https://{PRN_HOST}{slug}");
+    let scheme_relative = format!("//rss.globenewswire.com{slug}");
+    let plain_http = format!("http://rss.globenewswire.com{slug}");
+    let with_query = format!("{slug}?pdf=1");
+    let (disallowing, _) = gnw_disallowing("/news-release/2026/11/16/3403200/0/en/another")?;
+    let unanswered: Result<RawResponse, TransportError> = Err(TransportError::new(
+        AttemptId::recorded("a".repeat(64)),
+        at(RUN_AT),
+        at(RUN_AT),
+        "timeout: global".to_owned(),
+    ));
+    let walk_request = Request {
+        url: asked.clone(),
+        phase: RequestPhase::Document,
+        listed_date: None,
+        ..index_request(&feed)?
+    };
+    assert_eq!(
+        [
+            followed(&feed, &asked, None, 301, Some(slug))?,
+            followed(&feed, &asked, None, 301, Some(&target))?,
+            followed(&feed, &asked, None, 301, Some(MOVED_TO_DANISH))?,
+            followed(&feed, &asked, None, 301, Some(other_id))?,
+            followed(&feed, &asked, None, 301, Some(other_host))?,
+            followed(&feed, &asked, None, 301, Some(&admitted_host))?,
+            followed(&feed, &asked, None, 301, Some(&scheme_relative))?,
+            followed(&feed, &asked, None, 301, Some(&plain_http))?,
+            followed(&feed, &asked, None, 301, Some(&with_query))?,
+            followed(&feed, &asked, None, 301, None)?,
+            followed(&feed, &asked, None, 302, Some(slug))?,
+            followed(&feed, &asked, Some(LISTED), 301, Some(slug))?,
+            followed(&disallowing, &asked, None, 301, Some(slug))?,
+            feed.redirect_to_follow(&walk_request, &unanswered),
+        ],
+        [
+            Some(target.clone()),
+            Some(target),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
     );
     Ok(())
 }

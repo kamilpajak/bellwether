@@ -7,21 +7,23 @@ use std::path::{Path, PathBuf};
 
 use canon::FileDigest;
 use chrono::{DateTime, SecondsFormat, Utc};
+use news_provider::robots::Robots;
 use news_provider::{
     AttemptSlot, Baseline, Clock, Counts, Credentials, Exchange, Exit, Headers, LedgerError,
-    Outcome, OutcomeKind, Payload, Provenance, RawResponse, Request, RequestPhase, RunId, SourceId,
-    Tally, TargetWindow, TransportError, TransportKind, Verdict, Wire,
+    Outcome, OutcomeKind, PaceRoot, Payload, Provenance, RawResponse, Request, RequestPhase, RunId,
+    SourceId, Tally, TargetWindow, TransportError, TransportKind, TransportProfile, Verdict, Wire,
 };
 use pit::{Cutoff, ObservationTime, PitError, ValidTime, Visibility};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
+use sec_edgar::Caller;
 use serde_json::{json, Value};
+use vault_core::sqlite::read_only;
 
 use crate::cmd_collect::{
     crawl_delay_over_interval, write_envelope, CollectRunError, RUN_ID_FORMAT,
 };
 use crate::cmd_ledger::{Envelope, RunKind, LEASE_HELD, RUN_ENVELOPE_SCHEMA};
 use crate::cmd_robots::{self, or_abandon, sent, Asked, Fetched, Opened, RobotsError};
-use crate::robots::Robots;
 use crate::store::{require_current_version, Committer, RobotsAnswer, StoreError, COMMIT_LOG};
 
 pub const SCHEMA: &str = "newsvault.roster/1";
@@ -35,6 +37,9 @@ const FORBIDDEN: u16 = 403;
 const REQUEST_TIMEOUT: u16 = 408;
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
+/// The most a roster answer may hold: the 8 MiB the roster had while it took the news adapter's
+/// profile whole, 2026-11-23 to 2026-11-25. Not fitted: the one file read 521,795 B on 2026-11-23.
+const BODY_LIMIT: u64 = 8 * 1_024 * 1_024;
 /// Why a file was not asked; each leaves no attempt row, because no call was made.
 const ROBOTS_UNVERIFIED: &str = "robots_unverified";
 const ROBOTS_REFUSED: &str = "robots_refused";
@@ -66,7 +71,7 @@ impl RosterFile {
 /// its terms (section 10, "The roster"); SEC's content is free to reuse.
 pub const FILES: [RosterFile; 1] = [RosterFile {
     key: "sec_company_tickers_exchange",
-    host: "www.sec.gov",
+    host: sec_edgar::HOST,
     path: "/files/company_tickers_exchange.json",
     rows: sec_exchange_rows,
 }];
@@ -94,7 +99,7 @@ pub struct Ask {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RosterError {
-    /// `credential_contact_missing`: SEC refuses a User-Agent with no contact (edgar-press header).
+    /// `credential_contact_missing`: SEC refuses a User-Agent with no contact (`sec_edgar::CONTACT_CREDENTIAL`).
     #[error("no contact address for the User-Agent: set BELLWETHER_FEED_CONTACT_FILE")]
     ContactMissing,
     #[error("no commit log under {0}")]
@@ -115,15 +120,45 @@ pub enum RosterError {
 }
 
 impl RosterError {
-    /// The section 5.1 exit: `input_absent` 4, `lease_held` 7; `credential_contact_missing`,
-    /// `input_unparseable`, `input_schema_mismatch` and `io_failed` 2.
+    /// How a run the send gate ended is reported, `None` for any other error: the object of
+    /// [`RobotsError::ended_at_the_gate`], and this error's own exit.
     #[must_use]
-    pub const fn exit(&self) -> u8 {
+    pub fn ended_at_the_gate(&self, argv: Vec<String>) -> Option<(Value, u8)> {
+        let Self::Robots(refused) = self else {
+            return None;
+        };
+        let (object, _) = refused.ended_at_the_gate(argv)?;
+        Some((object, self.exit()))
+    }
+
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::StoreAbsent(_) => 4,
-            Self::Store(StoreError::LeaseHeld(_))
-            | Self::Robots(RobotsError::Store(StoreError::LeaseHeld(_))) => 7,
-            _ => 2,
+            Self::ContactMissing => "credential_contact_missing",
+            Self::StoreAbsent(_) => "input_absent",
+            Self::StoredTime { .. } => "input_unparseable",
+            Self::Collect(failure) => failure.code(),
+            Self::Robots(failure) => failure.code(),
+            Self::Store(store) => store.code(),
+            Self::Ledger(_) | Self::Sqlite(_) => "io_failed",
+        }
+    }
+
+    /// The exit of [`RosterError::code`].
+    #[must_use]
+    pub fn exit(&self) -> u8 {
+        crate::error_code::exit_of(self.code())
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Collect(failure) => failure.details(),
+            Self::Robots(failure) => failure.details(),
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
         }
     }
 }
@@ -151,15 +186,21 @@ impl Answer {
     }
 }
 
+/// SEC's profile at the roster's row of SEC's interval table.
+#[must_use]
+pub fn transport() -> TransportProfile {
+    sec_edgar::transport(Caller::Roster, BODY_LIMIT)
+}
+
 /// SEC's transport, its contact under SEC's credential name, and SEC's per-IP pace file: the
 /// roster and `edgar_press` are one conversation with one vendor (section 8 row R19).
 #[must_use]
-pub fn wire_for(ask: &Ask) -> Wire {
+pub fn wire_for(ask: &Ask, pace_root: &PaceRoot) -> Wire {
     Wire::new(
-        edgar_press::sec_transport(),
-        Credentials::default().with(edgar_press::CONTACT_CREDENTIAL, ask.contact.clone()),
-        &ask.store,
-        &SourceId::new(edgar_press::SOURCE),
+        transport(),
+        Credentials::default().with(sec_edgar::CONTACT_CREDENTIAL, ask.contact.clone()),
+        pace_root,
+        &SourceId::new(sec_edgar::PER_IP_BUCKET),
     )
 }
 
@@ -250,21 +291,51 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Answ
         }
         Err(other) => return Err(other.into()),
     };
-    let interval = edgar_press::sec_transport().budget.per_host;
+    let fetched = fetch_each(&mut store, exchange, clock, &run, &hosts);
+    // Finished and marked, as a run the lease kept out is: the first refusal ends the run, since
+    // every later request would wait at the same per-IP gate. Any other error leaves the run
+    // file unfinished, as `cmd_robots::run` does.
+    let refused = matches!(
+        fetched,
+        Err(RosterError::Robots(RobotsError::GateRefused { .. }))
+    );
+    if fetched.is_ok() || refused {
+        write_envelope(
+            &ask.store,
+            &Envelope {
+                finished_at: Some(clock.now()),
+                refused: refused.then(|| cmd_robots::GATE_REFUSED.to_owned()),
+                ..envelope
+            },
+        )?;
+    }
+    let (robots, files) = fetched?;
+    Ok(answer_of(ask, &run_id, started, &robots, &files))
+}
+
+/// Each host's robots.txt, then each of its files the answer allows.
+fn fetch_each(
+    store: &mut Committer,
+    exchange: &dyn Exchange,
+    clock: &dyn Clock,
+    run: &RunId,
+    hosts: &[&'static str],
+) -> Result<(Vec<RobotsRow>, Vec<FileRow>), RosterError> {
+    let interval = transport().budget.per_host;
     let mut ordinal: u32 = 0;
     let mut robots = Vec::with_capacity(hosts.len());
     let mut files = Vec::with_capacity(FILES.len());
-    for host in hosts {
+    for &host in hosts {
         let request = cmd_robots::request_for(host, None);
         let asked = Asked {
-            run: &run,
+            run,
             ordinal,
             host,
             request: &request,
             interval,
         };
         ordinal += 1;
-        let fetched = cmd_robots::fetch(&mut store, exchange, clock, &asked)?;
+        let fetched = cmd_robots::fetch(store, exchange, clock, &asked)?;
         for file in FILES.iter().filter(|file| file.host == host) {
             match gate(&fetched, file.path, interval) {
                 Some(reason) => files.push(FileRow {
@@ -272,9 +343,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Answ
                     ..FileRow::planned(*file)
                 }),
                 None => {
-                    files.push(fetch_file(
-                        &mut store, exchange, clock, &run, ordinal, *file,
-                    )?);
+                    files.push(fetch_file(store, exchange, clock, run, ordinal, *file)?);
                     ordinal += 1;
                 }
             }
@@ -284,14 +353,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Answ
             fetched: Some(fetched),
         });
     }
-    write_envelope(
-        &ask.store,
-        &Envelope {
-            finished_at: Some(clock.now()),
-            ..envelope
-        },
-    )?;
-    Ok(answer_of(ask, &run_id, started, &robots, &files))
+    Ok((robots, files))
 }
 
 /// Each host once, in the order [`FILES`] first names it.
@@ -369,11 +431,12 @@ fn fetch_file(
         clock,
     };
     let permit = or_abandon::<_, _, RosterError>(slot.take_permit(), store, &opened)?;
-    let answer = or_abandon::<_, _, RosterError>(
-        sent(exchange.send(permit, &request, clock)),
-        store,
-        &opened,
-    )?;
+    let answer = match exchange.send(permit, &request, clock) {
+        Err(news_provider::SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
+            return Err(cmd_robots::unsent(slot, store, clock, why).into());
+        }
+        answered => or_abandon::<_, _, RosterError>(sent(answered), store, &opened)?,
+    };
     let rows = match &answer {
         Ok(response) if response.status() == OK => (file.rows)(response.body()),
         _ => None,
@@ -417,7 +480,8 @@ fn fetch_file(
 
 /// 200 of the file's shape is usable, or empty with no rows; 200 of another shape (a challenge
 /// page) and a body over the limit are permanent; 403, 408, 429, 5xx and a transport error are
-/// transient, as `edgar-press` reads SEC; any other status is permanent.
+/// transient, as `sec_edgar::body_of_200` reads SEC outside its `AccessDenied` arm; any other
+/// status is permanent.
 fn verdict_of(answer: &Result<RawResponse, TransportError>, rows: Option<usize>) -> Verdict {
     match answer {
         Ok(response) => match (response.status(), rows) {
@@ -575,7 +639,7 @@ pub fn show(root: &Path, at: DateTime<Utc>) -> Result<Shown, RosterError> {
     if !log.exists() {
         return Err(RosterError::StoreAbsent(log));
     }
-    let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = read_only(&log)?;
     require_current_version(&db)?;
     let cutoff = Cutoff::new(at);
     let mut by_key: BTreeMap<String, Vec<Stored>> = FILES

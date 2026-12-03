@@ -1,0 +1,30 @@
+# The daily cut of each held primary document with no sections row under the image's
+# extract_version (architecture.md section 12.2, "Schedule and run accounting"; section 12.4).
+# services/newsvault/tests/deploy.rs reads the lock, the container shape, --deadline-after,
+# TimeoutStartSec, SuccessExitStatus and the ExecStopPost lines; repo-invariants reads the lock.
+[Unit]
+Description=filingvault sections extract, the daily business-section cut
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/bellwether/newsvault.env
+# The filings lock, as every filings writer takes it (section 8 row FV8). No pace root, no
+# contact and --network none: the cut reads stored blobs and sends nothing.
+# --deadline-after 780: no document is cut past 120 s before TimeoutStartSec.
+# --cgroupns private: the cpu.stat the envelope reads is the container's own (section 12.2).
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock \
+    /usr/bin/docker run --rm --name filingvault-extract --pull never \
+    --user %U:%G --read-only --tmpfs /tmp:rw,size=16m \
+    --cap-drop ALL --security-opt no-new-privileges --cgroupns private --network none \
+    --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
+    --entrypoint /usr/bin/tini \
+    ${NEWSVAULT_IMAGE} \
+    -- /usr/local/bin/filingvault sections extract --store /filingvault \
+    --deadline-after 780 --non-interactive --format json
+# FilingvaultExtractFailed's input; first, and `-`.
+ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result filingsextract
+ExecStopPost=-/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force filingvault-extract; fi'
+# Exit 8: the deadline stopped the run; the next run cuts what is left.
+SuccessExitStatus=8
+TimeoutStartSec=900

@@ -1,7 +1,8 @@
 //! The HTTP allowlist: `docs/design/architecture.md` section 8 row R4's first hole. Only the two
 //! conversation owners may DECLARE an HTTP or model client, asked of `cargo metadata` for the
 //! same reason row G1 asks it there - `workspace.members` is not the member set. Beside it, the
-//! isolation of the model's owner from the news side (row MG10).
+//! isolation of the model's owner from the news side (row MG10) and of the store core from every
+//! member (row FV1).
 //!
 //! What a manifest question cannot see, stated so the row does not claim it: a call site. A member
 //! may still reach a socket through `std::net`, through `std::process::Command` running curl, or
@@ -51,6 +52,20 @@ pub const MODEL_OWNER: &str = "modelgate";
 const NEWS_SIDE: [&str; 2] = ["news-provider", "newsvault"];
 const PROVIDER_DIR: &str = "providers/";
 const ROW_MG10: &str = "docs/design/architecture.md section 8 row MG10";
+/// The crate of store mechanics, which every context may link and which links none of them.
+pub const STORE_CORE: &str = "vault-core";
+const ROW_FV1: &str = "docs/design/architecture.md section 8 row FV1";
+/// The members section 12.1 says hold no store, and the two crates a store is reached through.
+pub const STORE_FREE: [&str; 2] = ["news-provider", "sec-edgar"];
+const STORE_CRATES: [&str; 2] = ["rusqlite", STORE_CORE];
+/// Each context, and what it may not reach (architecture.md section 12.1, "Dependency rules").
+pub const CONTEXTS: [(&str, &[&str]); 2] = [
+    (
+        "filingvault",
+        &["newsvault", "edgar-press", "open-web-feed"],
+    ),
+    ("newsvault", &["filingvault", "filing-contract"]),
+];
 
 /// One declared edge from a workspace member to a client crate.
 #[derive(Debug, PartialEq, Eq)]
@@ -133,51 +148,74 @@ pub fn http_client_allowlist_failure(root_manifest: &Path) -> Option<String> {
     ))
 }
 
+/// Member name to the (name, is under `providers/`) of each dependency it declares, of any kind.
+type Edges = BTreeMap<String, Vec<(String, bool)>>;
+
+/// Every member's declared edges, read from `cargo metadata`.
+fn member_edges(root_manifest: &Path) -> Result<Edges, String> {
+    let json = cargo_metadata(root_manifest)?;
+    let meta: serde_json::Value = serde_json::from_slice(&json)
+        .map_err(|why| format!("`cargo metadata` printed something that is not JSON: {why}"))?;
+    let mut edges = Edges::new();
+    for package in array_at(&meta, "packages")? {
+        let member = string_at(package, "name")?;
+        let declared = edges.entry(member).or_default();
+        for dependency in array_at(package, "dependencies")? {
+            let from_providers = dependency
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| path.replace('\\', "/").contains(PROVIDER_DIR));
+            declared.push((string_at(dependency, "name")?, from_providers));
+        }
+    }
+    Ok(edges)
+}
+
+/// Breadth first from `start` over declared edges: each crate reached once, as (name, is under
+/// `providers/`, the member that declares the edge). Rows MG10 and FV1 walk the graph through it.
+fn reached_from(edges: &Edges, start: &str) -> Vec<(String, bool, String)> {
+    let mut seen = BTreeSet::from([start.to_owned()]);
+    let mut pending = VecDeque::from([start.to_owned()]);
+    let mut reached = Vec::new();
+    while let Some(via) = pending.pop_front() {
+        for (name, from_providers) in edges.get(&via).into_iter().flatten() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            reached.push((name.clone(), *from_providers, via.clone()));
+            pending.push_back(name.clone());
+        }
+    }
+    reached
+}
+
+/// How a reached crate is named: directly, or through the member that declares the edge.
+fn reach(subject: &str, name: &str, via: &str) -> String {
+    if via == subject {
+        format!("    * {subject} depends on `{name}`")
+    } else {
+        format!("    * {subject} reaches `{name}` through `{via}`")
+    }
+}
+
 /// Row MG10: `None` when the model's owner reaches no crate of the news side, directly or through
 /// another member, and no member declares a dependency on it. A manifest question, so a file read
 /// through `std::fs` passes it.
 pub fn model_owner_isolation_failure(root_manifest: &Path) -> Option<String> {
     let read = || -> Result<Vec<String>, String> {
-        let json = cargo_metadata(root_manifest)?;
-        let meta: serde_json::Value = serde_json::from_slice(&json)
-            .map_err(|why| format!("`cargo metadata` printed something that is not JSON: {why}"))?;
-        let mut problems = Vec::new();
-        // Member name to the (name, is under providers/) of each dependency it declares.
-        let mut declared: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
-        for package in array_at(&meta, "packages")? {
-            let member = string_at(package, "name")?;
-            for dependency in array_at(package, "dependencies")? {
-                let name = string_at(dependency, "name")?;
-                let from_providers = dependency
-                    .get("path")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|path| path.replace('\\', "/").contains(PROVIDER_DIR));
-                if name == MODEL_OWNER {
-                    problems.push(format!("    * {member} depends on `{MODEL_OWNER}`"));
-                }
+        let edges = member_edges(root_manifest)?;
+        let mut problems: Vec<String> = edges
+            .iter()
+            .flat_map(|(member, declared)| {
                 declared
-                    .entry(member.clone())
-                    .or_default()
-                    .push((name, from_providers));
-            }
-        }
-        // Breadth first from the owner over member-to-member edges; `via` is the member that
-        // declares the edge.
-        let mut seen = BTreeSet::from([MODEL_OWNER.to_owned()]);
-        let mut pending = VecDeque::from([MODEL_OWNER.to_owned()]);
-        while let Some(via) = pending.pop_front() {
-            for (name, from_providers) in declared.get(&via).into_iter().flatten() {
-                if !seen.insert(name.clone()) {
-                    continue;
-                }
-                if NEWS_SIDE.contains(&name.as_str()) || *from_providers {
-                    problems.push(if via == MODEL_OWNER {
-                        format!("    * {MODEL_OWNER} depends on `{name}`")
-                    } else {
-                        format!("    * {MODEL_OWNER} reaches `{name}` through `{via}`")
-                    });
-                }
-                pending.push_back(name.clone());
+                    .iter()
+                    .filter(|(name, _)| name == MODEL_OWNER)
+                    .map(move |_| format!("    * {member} depends on `{MODEL_OWNER}`"))
+            })
+            .collect();
+        for (name, from_providers, via) in reached_from(&edges, MODEL_OWNER) {
+            if NEWS_SIDE.contains(&name.as_str()) || from_providers {
+                problems.push(reach(MODEL_OWNER, &name, &via));
             }
         }
         problems.sort();
@@ -189,6 +227,240 @@ pub fn model_owner_isolation_failure(root_manifest: &Path) -> Option<String> {
         Ok(problems) => Some(format!(
             "The model's owner is not isolated ({ROW_MG10}):\n\n{}\n\n`{MODEL_OWNER}` reads news \
              only as a snapshot file, and nothing links the crate that spends money.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
+/// Row FV1's context clause: `None` when each context is a member and reaches none of the
+/// crates it may not, directly or through another member, by an edge of any kind. A context that
+/// is no member is a failure, never a pass.
+pub fn context_isolation_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let edges = member_edges(root_manifest)?;
+        let mut problems = Vec::new();
+        for (subject, forbidden) in CONTEXTS {
+            if !edges.contains_key(subject) {
+                return Err(format!("no workspace member is named `{subject}`"));
+            }
+            for (name, _, via) in reached_from(&edges, subject) {
+                if forbidden.contains(&name.as_str()) {
+                    problems.push(reach(subject, &name, &via));
+                }
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_FV1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "A context reaches a sibling ({ROW_FV1}):\n\n{}\n\nThe shared mechanics are \
+             `vault-core`, `news-provider` and `sec-edgar`; a context links neither the other \
+             context nor its adapters.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
+/// Row FV1's first clause: `None` when [`STORE_CORE`] is a member and declares no dependency of
+/// any kind on a workspace member. A crate absent from the member set is a failure, never a pass.
+pub fn store_core_isolation_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let json = cargo_metadata(root_manifest)?;
+        let meta: serde_json::Value = serde_json::from_slice(&json)
+            .map_err(|why| format!("`cargo metadata` printed something that is not JSON: {why}"))?;
+        let packages = array_at(&meta, "packages")?;
+        let members = packages
+            .iter()
+            .map(|package| string_at(package, "name"))
+            .collect::<Result<BTreeSet<String>, String>>()?;
+        let core = packages
+            .iter()
+            .find(|package| {
+                package.get("name").and_then(serde_json::Value::as_str) == Some(STORE_CORE)
+            })
+            .ok_or_else(|| format!("no workspace member is named `{STORE_CORE}`"))?;
+        let mut problems = Vec::new();
+        for dependency in array_at(core, "dependencies")? {
+            let name = string_at(dependency, "name")?;
+            if members.contains(&name) {
+                problems.push(format!("    * {STORE_CORE} depends on `{name}`"));
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_FV1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "The store core is not a leaf ({ROW_FV1}):\n\n{}\n\n`{STORE_CORE}` holds what a store \
+             on disk needs whatever it stores, so every context and `modelgate` can link it.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
+/// Row FV1's store clause: `None` when every member of [`STORE_FREE`] exists and declares no
+/// dependency of any kind on a crate of [`STORE_CRATES`]. A manifest question, as the allowlist is.
+pub fn store_free_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let json = cargo_metadata(root_manifest)?;
+        let meta: serde_json::Value = serde_json::from_slice(&json)
+            .map_err(|why| format!("`cargo metadata` printed something that is not JSON: {why}"))?;
+        let packages = array_at(&meta, "packages")?;
+        let mut problems = Vec::new();
+        for member in STORE_FREE {
+            let package = packages
+                .iter()
+                .find(|package| {
+                    package.get("name").and_then(serde_json::Value::as_str) == Some(member)
+                })
+                .ok_or_else(|| format!("no workspace member is named `{member}`"))?;
+            for dependency in array_at(package, "dependencies")? {
+                let name = string_at(dependency, "name")?;
+                if STORE_CRATES.contains(&name.as_str()) {
+                    problems.push(format!("    * {member} depends on `{name}`"));
+                }
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_FV1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "A crate that holds no store declares one ({ROW_FV1}):\n\n{}\n\nThese crates decide \
+             what may be sent and what is true of a host. What is stored is a context's.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
+/// The contract crate over a filing's stored bytes, and every crate it may declare (section 12.1:
+/// no clock, socket, store or parsing dependency). A name added here is an edit to row FV1.
+pub const FILING_CONTRACT: &str = "filing-contract";
+pub const CONTRACT_DEPENDENCIES: [&str; 1] = ["canon"];
+
+/// Row FV1's `filing-contract` clause: `None` when [`FILING_CONTRACT`] is a member whose declared
+/// dependencies, of every kind, are exactly [`CONTRACT_DEPENDENCIES`], each a member. A crate absent
+/// from the member set, or a listed name that is no member, is a failure, never a pass.
+pub fn filing_contract_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let edges = member_edges(root_manifest)?;
+        let declared = edges
+            .get(FILING_CONTRACT)
+            .ok_or_else(|| format!("no workspace member is named `{FILING_CONTRACT}`"))?;
+        let mut problems = Vec::new();
+        for (name, _) in declared {
+            if !CONTRACT_DEPENDENCIES.contains(&name.as_str()) {
+                problems.push(format!("    * {FILING_CONTRACT} depends on `{name}`"));
+            }
+        }
+        for listed in CONTRACT_DEPENDENCIES {
+            if !edges.contains_key(listed) {
+                problems.push(format!("    * `{listed}` is listed and is no member"));
+            } else if !declared.iter().any(|(name, _)| name == listed) {
+                problems.push(format!(
+                    "    * {FILING_CONTRACT} does not depend on `{listed}`"
+                ));
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_FV1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "The filing contract declares other crates than its list ({ROW_FV1}):\n\n{}\n\nIt \
+             reads stored bytes with no clock, socket, store or parsing dependency, so a bump in \
+             Cargo.lock cannot move what a stored page reads as.\n",
+            problems.join("\n")
+        )),
+    }
+}
+
+/// The seam's feature that refuses every host but the loopback before the socket (row N1).
+pub const LOOPBACK_ONLY: &str = "loopback-only";
+const SEAM_CRATE: &str = "news-provider";
+const ROW_N1: &str = "docs/design/architecture.md section 8 row N1";
+
+/// Row N1: `None` when the seam states [`LOOPBACK_ONLY`] outside its defaults, every member that
+/// reaches the seam (the seam included) turns it on as a dev-dependency, and no normal or build
+/// edge does. A test build of any such member then holds the guard; a release build none.
+pub fn loopback_only_failure(root_manifest: &Path) -> Option<String> {
+    let read = || -> Result<Vec<String>, String> {
+        let json = cargo_metadata(root_manifest)?;
+        let meta: serde_json::Value = serde_json::from_slice(&json)
+            .map_err(|why| format!("`cargo metadata` printed something that is not JSON: {why}"))?;
+        let packages = array_at(&meta, "packages")?;
+        let seam = packages
+            .iter()
+            .find(|package| {
+                package.get("name").and_then(serde_json::Value::as_str) == Some(SEAM_CRATE)
+            })
+            .ok_or_else(|| format!("no workspace member is named `{SEAM_CRATE}`"))?;
+        let features = seam.get("features").cloned().unwrap_or_default();
+        let mut problems = Vec::new();
+        if features.get(LOOPBACK_ONLY).is_none() {
+            problems.push(format!(
+                "    * {SEAM_CRATE} states no `{LOOPBACK_ONLY}` feature"
+            ));
+        }
+        let defaults = features.get("default").cloned().unwrap_or_default();
+        if defaults
+            .as_array()
+            .is_some_and(|on| on.iter().any(|name| name == LOOPBACK_ONLY))
+        {
+            problems.push(format!(
+                "    * {SEAM_CRATE} turns `{LOOPBACK_ONLY}` on by default"
+            ));
+        }
+        let edges = member_edges(root_manifest)?;
+        for package in packages {
+            let member = string_at(package, "name")?;
+            let reaches = member == SEAM_CRATE
+                || reached_from(&edges, &member)
+                    .iter()
+                    .any(|(name, _, _)| name == SEAM_CRATE);
+            let mut guarded = false;
+            for dependency in array_at(package, "dependencies")? {
+                if string_at(dependency, "name")? != SEAM_CRATE {
+                    continue;
+                }
+                let on = dependency
+                    .get("features")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|on| on.iter().any(|name| name == LOOPBACK_ONLY));
+                let kind = dependency.get("kind").and_then(serde_json::Value::as_str);
+                match (kind, on) {
+                    (Some("dev"), true) => guarded = true,
+                    (_, true) => problems.push(format!(
+                        "    * {member} turns `{LOOPBACK_ONLY}` on outside its dev-dependencies"
+                    )),
+                    _ => {}
+                }
+            }
+            if reaches && !guarded {
+                problems.push(format!(
+                    "    * {member} reaches `{SEAM_CRATE}` and its tests do not turn on \
+                     `{LOOPBACK_ONLY}`"
+                ));
+            }
+        }
+        problems.sort();
+        Ok(problems)
+    };
+    match read() {
+        Err(why) => Some(format!("{why}\n\nThe invariant is {ROW_N1}.\n")),
+        Ok(problems) if problems.is_empty() => None,
+        Ok(problems) => Some(format!(
+            "A test build could send beyond the loopback ({ROW_N1}):\n\n{}\n\nA test whose lease, \
+             flag or gate is mutated away then sends to the vendor itself, SEC included.\n",
             problems.join("\n")
         )),
     }
@@ -228,10 +500,35 @@ mod tests {
         assert_eq!(CLIENT_ALLOWLIST, [MODEL_OWNER, SEAM]);
     }
 
-    /// Row MG10 over this workspace.
+    /// Row MG10 over this workspace. Re-run 2026-11-27 after the walk became [`reached_from`]:
+    /// the three manifest mutations of the test below, each red here.
     #[test]
     fn the_model_owner_depends_on_nothing_of_the_news_side_and_nothing_depends_on_it() {
         assert_eq!(model_owner_isolation_failure(&root_manifest()), None);
+    }
+
+    /// Row N1 over this workspace. Mutations 2026-11-27, each red here: `loopback-only` dropped
+    /// from `services/filingvault/Cargo.toml`'s dev-dependency; moved to its normal dependency.
+    #[test]
+    fn every_member_that_reaches_the_seam_tests_against_the_loopback_only() {
+        let failure = loopback_only_failure(&root_manifest()).unwrap_or_default();
+        assert!(failure.is_empty(), "\n\n{failure}\n");
+    }
+
+    /// Row FV1 over this workspace. Mutations 2026-11-25, each red here: `news-provider` added to
+    /// `vault-core/Cargo.toml`; `canon` added to its `[dev-dependencies]`; [`STORE_CORE`] naming
+    /// a crate that does not exist.
+    #[test]
+    fn the_store_core_depends_on_no_workspace_member() {
+        assert_eq!(store_core_isolation_failure(&root_manifest()), None);
+    }
+
+    /// Row FV1's store clause over this workspace. Mutations 2026-11-25, each red here and 0 red
+    /// of 74 before this test: `rusqlite`, then `vault-core`, added to `news-provider/Cargo.toml`
+    /// and to `providers/sec-edgar/Cargo.toml`.
+    #[test]
+    fn the_seam_and_the_sec_facts_crate_declare_no_store() {
+        assert_eq!(store_free_failure(&root_manifest()), None);
     }
 
     /// Mutations 2026-11-23 on this workspace's own manifests, each red in the test above:
@@ -291,6 +588,132 @@ mod tests {
         assert!(
             failure.contains("modelgate reaches `newsvault` through `between`"),
             "{failure}"
+        );
+    }
+
+    /// Row FV1's context clause over this workspace. Mutations 2026-11-27, each red here:
+    /// `newsvault`, then `edgar-press`, added to `services/filingvault/Cargo.toml`;
+    /// `open-web-feed` added to its `[dev-dependencies]`; `filingvault` added to
+    /// `services/newsvault/Cargo.toml`; the first context named `filingvaults`.
+    #[test]
+    fn the_filings_context_and_the_news_context_reach_each_other_through_no_member() {
+        assert_eq!(context_isolation_failure(&root_manifest()), None);
+    }
+
+    /// Row FV1's `filing-contract` clause over this workspace. Mutations 2026-11-28, each red
+    /// here: listed in architecture.md section 8 row FV1.
+    #[test]
+    fn the_filing_contract_depends_on_canon_and_on_a_committed_list_of_crates() {
+        assert_eq!(filing_contract_failure(&root_manifest()), None);
+    }
+
+    /// The clause on trees of its own: a parsing crate declared for tests, the listed crate not
+    /// declared, and a contract that is no member are each named.
+    #[test]
+    fn a_contract_dependency_off_the_list_or_a_missing_contract_is_named() {
+        const TWO: &str =
+            "[workspace]\nmembers = [\"filing-contract\", \"canon\"]\nresolver = \"2\"\n";
+        let extra = Tree::new(TWO)
+            .crate_at(
+                "filing-contract",
+                &manifest(
+                    "filing-contract",
+                    "\n[dependencies]\ncanon = { path = \"../canon\" }\n\n[dev-dependencies]\nscraper = \"0.29.0\"\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("canon", &manifest("canon", INHERITS));
+        let bare = Tree::new(TWO)
+            .crate_at("filing-contract", &manifest("filing-contract", INHERITS))
+            .crate_at("canon", &manifest("canon", INHERITS));
+        let absent = Tree::new(TWO_MEMBERS)
+            .crate_at("gate", &manifest("gate", INHERITS))
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
+        let [extra, bare, absent] = [extra, bare, absent]
+            .map(|tree| filing_contract_failure(&tree.root_manifest()).unwrap_or_default());
+        assert_eq!(
+            (
+                extra.contains("filing-contract depends on `scraper`"),
+                bare.contains("filing-contract does not depend on `canon`"),
+                absent.contains("no workspace member is named `filing-contract`"),
+            ),
+            (true, true, true),
+            "{extra}\n{bare}\n{absent}"
+        );
+    }
+
+    /// The walk's control, on a tree of its own: a sibling reached through a third member is
+    /// named from either side. Mutation 2026-11-27, the walk reading direct edges only: red.
+    #[test]
+    fn a_sibling_reached_through_another_member_is_named_from_either_side() {
+        const THREE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"between\"]\nresolver = \"2\"\n";
+        let tree = Tree::new(THREE)
+            .crate_at(
+                "services/filingvault",
+                &manifest(
+                    "filingvault",
+                    "\n[dependencies]\nbetween = { path = \"../../between\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at(
+                "between",
+                &manifest(
+                    "between",
+                    "\n[dependencies]\nnewsvault = { path = \"../services/newsvault\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
+        let failure = context_isolation_failure(&tree.root_manifest()).unwrap_or_default();
+        assert!(
+            failure.contains("filingvault reaches `newsvault` through `between`"),
+            "{failure}"
+        );
+        let back = Tree::new(THREE)
+            .crate_at("services/filingvault", &manifest("filingvault", INHERITS))
+            .crate_at("between", &manifest("between", INHERITS))
+            .crate_at(
+                "services/newsvault",
+                &manifest(
+                    "newsvault",
+                    "\n[dev-dependencies]\nfilingvault = { path = \"../filingvault\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            );
+        let failure = context_isolation_failure(&back.root_manifest()).unwrap_or_default();
+        assert!(
+            failure.contains("newsvault depends on `filingvault`"),
+            "{failure}"
+        );
+    }
+
+    /// Each adapter section 12.1 keeps from `filingvault` is named when reached, and a context
+    /// missing from the members is a failure. Mutations 2026-11-27, each red here: `CONTEXTS`
+    /// without `open-web-feed`, or without `edgar-press`; a missing context skipped.
+    #[test]
+    fn each_news_adapter_reached_from_filingvault_is_named_and_a_missing_context_fails() {
+        const FOUR: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"edgar-press\", \"open-web-feed\"]\nresolver = \"2\"\n";
+        let reaching = Tree::new(FOUR)
+            .crate_at(
+                "services/filingvault",
+                &manifest(
+                    "filingvault",
+                    "\n[dependencies]\nedgar-press = { path = \"../../edgar-press\" }\n\n[dev-dependencies]\nopen-web-feed = { path = \"../../open-web-feed\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS))
+            .crate_at("edgar-press", &manifest("edgar-press", INHERITS))
+            .crate_at("open-web-feed", &manifest("open-web-feed", INHERITS));
+        let failure = context_isolation_failure(&reaching.root_manifest()).unwrap_or_default();
+        let without = Tree::new(TWO_MEMBERS)
+            .crate_at("gate", &manifest("gate", INHERITS))
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
+        let missing = context_isolation_failure(&without.root_manifest()).unwrap_or_default();
+        assert_eq!(
+            (
+                failure.contains("filingvault depends on `edgar-press`"),
+                failure.contains("filingvault depends on `open-web-feed`"),
+                missing.contains("no workspace member is named `filingvault`"),
+            ),
+            (true, true, true),
+            "{failure}\n{missing}"
         );
     }
 

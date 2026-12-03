@@ -3,6 +3,8 @@
 //! Follows the repo's CLI contract: the result on stdout and nothing else, logs and errors on
 //! stderr, exactly one JSON value in JSON mode, and `schema` for a caller that is not human.
 
+mod pace_option;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,19 +12,22 @@ use std::process::ExitCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 
+use news_provider::contact::{self, ContactError};
 use news_provider::{Clock, RunId, SystemClock};
 use newsvault::cmd_blobs::{self, BlobsError};
 use newsvault::cmd_collect::{self, CollectRunError};
 use newsvault::cmd_cut::{self, CutError};
 use newsvault::cmd_items;
 use newsvault::cmd_ledger::{self, Ask, LedgerReadError, Report};
+use newsvault::cmd_pack;
 use newsvault::cmd_robots::{self, RobotsError};
 use newsvault::cmd_roster::{self, RosterError};
 use newsvault::cmd_snapshot::{self, SnapshotError};
-use newsvault::contact::{self, ContactError};
+use newsvault::error_code;
 use newsvault::lake::{Day, LakeError, LakeReader};
 use newsvault::publish::{publish_run, Fsync, PublishError};
 use newsvault::store::{Committer, StoreError};
+use pace_option::Pace;
 use pit::{Cutoff, ObservationTime};
 
 /// Exit codes, kept small and documented. Domain detail belongs in the error body.
@@ -32,8 +37,10 @@ use pit::{Cutoff, ObservationTime};
 const EXIT_NO: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_NOT_FOUND: u8 = 4;
-const EXIT_LEASE_HELD: u8 = 7;
 const EXIT_INCOMPLETE: u8 = 8;
+const INVALID_ARGUMENT: &str = "invalid_argument";
+const LAKE_OPTION: &str = "--lake";
+const LAKE_PLACEHOLDER: &str = "<lake root>";
 
 #[derive(Parser)]
 #[command(
@@ -52,9 +59,10 @@ enum Command {
     Day {
         /// UTC day, as YYYY-MM-DD.
         date: String,
-        /// Lake root. Defaults to ~/.alphalens/thematic_news_lake.
+        /// Lake root. Required: there is no default root, and a missing one is
+        /// `invalid_argument` (2) with the argv to run again as its suggestion.
         #[arg(long)]
-        lake: Option<PathBuf>,
+        lake: PathBuf,
         /// Keep only items visible at this instant (RFC 3339). Both the publication
         /// and the observation must be at or before it.
         #[arg(long)]
@@ -121,6 +129,8 @@ enum Command {
         expected_runs: u32,
         #[arg(long)]
         store: Option<PathBuf>,
+        #[command(flatten)]
+        pace: Pace,
         /// The session calendar, hashed: a non-session day is zero requests. Required for
         /// edgar_press, refused for open_web_wires.
         #[arg(long)]
@@ -269,6 +279,8 @@ enum RobotsAction {
         rules: PathBuf,
         #[arg(long)]
         store: Option<PathBuf>,
+        #[command(flatten)]
+        pace: Pace,
         /// Plans one url per row and mutates nothing.
         #[arg(long)]
         dry_run: bool,
@@ -287,6 +299,8 @@ enum RosterAction {
     Fetch {
         #[arg(long)]
         store: Option<PathBuf>,
+        #[command(flatten)]
+        pace: Pace,
         /// Plans one url per file and mutates nothing.
         #[arg(long)]
         dry_run: bool,
@@ -339,6 +353,34 @@ enum BlobsAction {
         non_interactive: bool,
         #[arg(long, default_value_t = cmd_blobs::DEFAULT_FAILURES_SHOWN)]
         limit: usize,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
+    /// Writes the blobs and dictionaries a commit log names that no backup pack holds as one
+    /// tar and its manifest. Exit 8 when a pack is lost or unrecorded, or the store could not
+    /// give a member; a dry run exits 1 when the folder's packs do not hold everything the log
+    /// names. Mutates no store.
+    Pack {
+        #[arg(long)]
+        store: Option<PathBuf>,
+        /// The commit log whose rows are packed: the backup's snapshot, or a restored copy.
+        #[arg(long)]
+        log: PathBuf,
+        /// A file of `<pack> <bytes> <sha256>` lines: every pack the backup folder holds.
+        #[arg(long)]
+        have: PathBuf,
+        /// A directory holding every manifest of the backup folder under its own file name.
+        #[arg(long)]
+        manifests: PathBuf,
+        /// The tar to write, with its manifest beside it. Required unless a dry run.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Plans and writes nothing: `packed` counts what a run would pack.
+        #[arg(long)]
+        dry_run: bool,
+        /// Accepted and does nothing: no command here prompts or reads stdin.
+        #[arg(long)]
+        non_interactive: bool,
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
@@ -404,7 +446,15 @@ impl Story {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(refused) if only_lake_missing(&refused) => lake_missing(),
+        Err(refused) if refused.use_stderr() && asks_for_json(&argv()) => {
+            usage_exit(clap_message(&refused))
+        }
+        Err(refused) => refused.exit(),
+    };
+    let as_object = cli.command.writes_its_failure_as_an_object();
     match run(cli) {
         Ok(Verdict::Ok) => ExitCode::SUCCESS,
         Ok(Verdict::No(code)) => ExitCode::from(code),
@@ -414,10 +464,83 @@ fn main() -> ExitCode {
                 clippy::let_underscore_must_use,
                 reason = "reporting an error must not fail on a closed stderr; the exit code is the verdict"
             )]
-            let _ = writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e));
+            let _ = if as_object {
+                writeln!(std::io::stderr(), "{}", failure_object(&e))
+            } else {
+                writeln!(std::io::stderr(), "{}: {e:#}", prefix_of(&e))
+            };
             ExitCode::from(code)
         }
     }
+}
+
+impl Command {
+    /// Owner decisions 2026-11-29 and 2026-11-30: these four write every failure that reaches
+    /// `main` as section 5.1's object under `--format json`; their human text is the `error:` or
+    /// `usage error:` line, unchanged.
+    const fn writes_its_failure_as_an_object(&self) -> bool {
+        matches!(
+            self,
+            Self::Collect {
+                format: Format::Json,
+                ..
+            } | Self::Publish {
+                format: Format::Json,
+                ..
+            } | Self::Robots {
+                action: RobotsAction::Refresh {
+                    format: Format::Json,
+                    ..
+                },
+            } | Self::Roster {
+                action: RosterAction::Fetch {
+                    format: Format::Json,
+                    ..
+                },
+            }
+        )
+    }
+}
+
+/// The code and `details` of a failure of `collect`, `robots refresh`, `roster fetch` or
+/// `publish`, by the error type that carries it; `io_failed` for a write to stdout that failed.
+/// `publish` meets every store refusal at `Committer::open`, a bare `StoreError`, so its own type
+/// carries none and no `details`.
+fn code_and_details(failure: &anyhow::Error) -> (&'static str, serde_json::Value) {
+    if let Some(store) = failure.downcast_ref::<StoreError>() {
+        (store.code(), store.refusal_details())
+    } else if let Some(collect) = failure.downcast_ref::<CollectRunError>() {
+        (collect.code(), collect.details())
+    } else if let Some(robots) = failure.downcast_ref::<RobotsError>() {
+        (robots.code(), robots.details())
+    } else if let Some(roster) = failure.downcast_ref::<RosterError>() {
+        (roster.code(), roster.details())
+    } else if let Some(publish) = failure.downcast_ref::<PublishError>() {
+        (publish.code(), serde_json::json!({}))
+    } else if let Some(contact) = failure.downcast_ref::<ContactError>() {
+        (contact.code(), serde_json::json!({}))
+    } else {
+        ("io_failed", serde_json::json!({}))
+    }
+}
+
+/// The object on stderr with stdout empty; its exit is `exit_code`'s, which reads the same code,
+/// so the text and the object cannot disagree on it. A retryable one suggests the same argv again.
+fn failure_object(failure: &anyhow::Error) -> serde_json::Value {
+    let (code, details) = code_and_details(failure);
+    let retryable = error_code::registered(code).retryable;
+    serde_json::json!({
+        "schema": "newsvault.error/1",
+        "code": code,
+        "message": format!("{failure:#}"),
+        "retryable": retryable,
+        "details": details,
+        "suggestions": if retryable {
+            vec![std::env::args().collect::<Vec<String>>()]
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// `usage error` for the caller's own mistake, as `usage_exit` writes it; `error` otherwise.
@@ -461,57 +584,20 @@ fn exit_code(failure: &anyhow::Error) -> u8 {
             LedgerReadError::Sqlite(_) | LedgerReadError::Store(_) => EXIT_USAGE,
         };
     }
-    if let Some(collect) = failure.downcast_ref::<CollectRunError>() {
-        return match collect {
-            CollectRunError::InputAbsent { .. } => EXIT_NOT_FOUND,
-            CollectRunError::Refused(
-                edgar_press::Refusal::RosterAbsent(_) | edgar_press::Refusal::RosterEmpty(_),
-            ) => EXIT_NOT_FOUND,
-            // input_absent: an absent hosts or rules file, and a hosts file admitting no host,
-            // which would plan zero requests and read as a quiet day (R6).
-            CollectRunError::OpenWebRefused(
-                open_web_feed::Refusal::HostsAbsent(_)
-                | open_web_feed::Refusal::RulesAbsent(_)
-                | open_web_feed::Refusal::NoHostAdmitted(_),
-            ) => EXIT_NOT_FOUND,
-            CollectRunError::Store(StoreError::LeaseHeld(_)) => EXIT_LEASE_HELD,
-            // invalid_argument, input_unparseable, credential_contact_missing and io_failed.
-            _ => EXIT_USAGE,
-        };
-    }
-    if let Some(robots) = failure.downcast_ref::<RobotsError>() {
-        return match robots {
-            RobotsError::OpenWebRefused(
-                open_web_feed::Refusal::HostsAbsent(_)
-                | open_web_feed::Refusal::RulesAbsent(_)
-                | open_web_feed::Refusal::NoHostAdmitted(_),
-            ) => EXIT_NOT_FOUND,
-            RobotsError::Store(StoreError::LeaseHeld(_)) => EXIT_LEASE_HELD,
-            _ => EXIT_USAGE,
-        };
-    }
-    if let Some(roster) = failure.downcast_ref::<RosterError>() {
-        return roster.exit();
-    }
-    if let Some(refused) = failure.downcast_ref::<ContactError>() {
-        return match refused {
-            ContactError::FileAbsent { .. } => EXIT_NOT_FOUND,
-            _ => EXIT_USAGE,
-        };
+    if failure.downcast_ref::<CollectRunError>().is_some()
+        || failure.downcast_ref::<RobotsError>().is_some()
+        || failure.downcast_ref::<RosterError>().is_some()
+        || failure.downcast_ref::<PublishError>().is_some()
+        || failure.downcast_ref::<ContactError>().is_some()
+        || failure.downcast_ref::<StoreError>().is_some()
+    {
+        return error_code::exit_of(code_and_details(failure).0);
     }
     if let Some(items) = failure.downcast_ref::<cmd_items::ItemsError>() {
         return match items {
             cmd_items::ItemsError::StoreAbsent(_) => EXIT_NOT_FOUND,
             _ => EXIT_USAGE,
         };
-    }
-    if let Some(PublishError::Store(StoreError::LeaseHeld(_))) =
-        failure.downcast_ref::<PublishError>()
-    {
-        return EXIT_LEASE_HELD;
-    }
-    if let Some(StoreError::LeaseHeld(_)) = failure.downcast_ref::<StoreError>() {
-        return EXIT_LEASE_HELD;
     }
     EXIT_USAGE
 }
@@ -587,6 +673,7 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
             schedule,
             expected_runs,
             store,
+            pace,
             calendar,
             listing,
             roster,
@@ -621,15 +708,16 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
                 deadline: deadline.map(|raw| instant(&raw, "--deadline")),
                 dry_run,
             };
+            let pace_root = pace.resolve(&ask.store, format);
             let opened = cmd_collect::open_provider(&ask)?;
-            let wire = cmd_collect::wire_for(&ask, &opened);
+            let wire = cmd_collect::wire_for(&ask, &opened, &pace_root);
             let answer = match cmd_collect::run(&ask, &opened, &wire, &clock) {
                 Ok(answer) => answer,
                 Err(refused) => {
                     let Some(facts) = robots_refusal(&refused) else {
                         return Err(refused.into());
                     };
-                    emit_robots_refusal(&refused, &facts, &ask, format)?;
+                    emit_robots_refusal(&refused, &facts, &ask, &pace, format)?;
                     return Ok(Verdict::No(facts.exit));
                 }
             };
@@ -650,6 +738,7 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
                     hosts,
                     rules,
                     store,
+                    pace,
                     dry_run,
                     non_interactive: _,
                     format,
@@ -664,9 +753,18 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
                 contact: contact(registered)?,
                 dry_run,
             };
+            let pace_root = pace.resolve(&ask.store, format);
             let feed = cmd_robots::open(&ask)?;
-            let wire = cmd_robots::wire_for(&ask, &feed);
-            let answer = cmd_robots::run(&ask, &feed, &wire, &SystemClock)?;
+            let wire = cmd_robots::wire_for(&ask, &feed, &pace_root);
+            let answer = match cmd_robots::run(&ask, &feed, &wire, &SystemClock) {
+                Ok(answer) => answer,
+                Err(failed) => {
+                    return match failed.ended_at_the_gate(std::env::args().collect()) {
+                        Some(ended) => gate_refused(&ended, format),
+                        None => Err(failed.into()),
+                    }
+                }
+            };
             match answer.emitted(std::env::args().collect()) {
                 cmd_robots::Emitted::Stdout(report) => emit_robots(&report, format)?,
                 cmd_robots::Emitted::Stderr(error) => emit_robots_error(&error, format)?,
@@ -781,7 +879,7 @@ fn run(cli: Cli) -> anyhow::Result<Verdict> {
                     })?))
                 }
             };
-            let reader = LakeReader::new(lake.unwrap_or_else(LakeReader::default_root));
+            let reader = LakeReader::new(lake);
             let mut day = reader.day(date)?;
             let before = day.items.len();
             if let Some(cutoff) = cutoff {
@@ -809,6 +907,7 @@ fn run_roster(action: RosterAction) -> anyhow::Result<Verdict> {
     match action {
         RosterAction::Fetch {
             store,
+            pace,
             dry_run,
             non_interactive: _,
             format,
@@ -818,8 +917,17 @@ fn run_roster(action: RosterAction) -> anyhow::Result<Verdict> {
                 contact: contact(cmd_collect::Registered::OpenWebWires)?,
                 dry_run,
             };
-            let wire = cmd_roster::wire_for(&ask);
-            let answer = cmd_roster::run(&ask, &wire, &SystemClock)?;
+            let pace_root = pace.resolve(&ask.store, format);
+            let wire = cmd_roster::wire_for(&ask, &pace_root);
+            let answer = match cmd_roster::run(&ask, &wire, &SystemClock) {
+                Ok(answer) => answer,
+                Err(failed) => {
+                    return match failed.ended_at_the_gate(std::env::args().collect()) {
+                        Some(ended) => gate_refused(&ended, format),
+                        None => Err(failed.into()),
+                    }
+                }
+            };
             match answer.error_object(std::env::args().collect()) {
                 None => emit_value(&answer.report, format, cmd_roster::render_human)?,
                 Some(error) => emit_robots_error(&error, format)?,
@@ -895,8 +1003,9 @@ fn emit_collect_error(answer: &cmd_collect::Answer, format: Format) -> anyhow::R
     Ok(())
 }
 
-/// A collect refused by the robots check: section 5.1's code, its exit, the facts behind it, and
-/// whether a `robots refresh` can change the answer (it cannot for a pinned body's own content).
+/// A collect refused by the robots check: section 5.1's code and its exit, both
+/// `CollectRunError::code`'s through `error_code::ALL`, the facts behind it, and whether a
+/// `robots refresh` can change the answer (it cannot for a pinned body's own content).
 struct RobotsRefusal {
     code: &'static str,
     exit: u8,
@@ -905,9 +1014,10 @@ struct RobotsRefusal {
 }
 
 fn robots_refusal(failure: &CollectRunError) -> Option<RobotsRefusal> {
+    let code = failure.code();
     let refused = |details, refresh_helps| RobotsRefusal {
-        code: "robots_refused",
-        exit: EXIT_USAGE,
+        code,
+        exit: error_code::exit_of(code),
         details,
         refresh_helps,
     };
@@ -916,12 +1026,10 @@ fn robots_refusal(failure: &CollectRunError) -> Option<RobotsRefusal> {
             host,
             pinned,
             fetched,
-        } => Some(RobotsRefusal {
-            code: "robots_unverified",
-            exit: EXIT_NOT_FOUND,
-            details: serde_json::json!({"host": host, "pinned": pinned, "fetched": fetched}),
-            refresh_helps: true,
-        }),
+        } => Some(refused(
+            serde_json::json!({"host": host, "pinned": pinned, "fetched": fetched}),
+            true,
+        )),
         // A refresh records the changed digest again; a person editing the hosts file is the fix.
         CollectRunError::RobotsRefused {
             host,
@@ -981,22 +1089,24 @@ fn emit_robots_refusal(
     refused: &CollectRunError,
     facts: &RobotsRefusal,
     ask: &cmd_collect::Ask,
+    pace: &Pace,
     format: Format,
 ) -> anyhow::Result<()> {
     let shown = |path: &std::path::Path| path.display().to_string();
-    let refresh = serde_json::json!([
-        "newsvault",
-        "robots",
-        "refresh",
-        "--source",
-        open_web_feed::SOURCE,
-        "--hosts",
+    let mut refresh = vec![
+        "newsvault".to_owned(),
+        "robots".to_owned(),
+        "refresh".to_owned(),
+        "--source".to_owned(),
+        open_web_feed::SOURCE.to_owned(),
+        "--hosts".to_owned(),
         ask.hosts.as_deref().map(shown).unwrap_or_default(),
-        "--rules",
+        "--rules".to_owned(),
         shown(&ask.rules),
-        "--store",
+        "--store".to_owned(),
         shown(&ask.store),
-    ]);
+    ];
+    refresh.extend(pace.argv());
     let object = serde_json::json!({
         "schema": "newsvault.error/1",
         "code": facts.code,
@@ -1027,18 +1137,22 @@ fn emit_robots(report: &serde_json::Value, format: Format) -> anyhow::Result<()>
     Ok(())
 }
 
+/// A run the send gate ended: the command's own object on stderr, stdout empty, and its exit.
+fn gate_refused(
+    (object, exit): &(serde_json::Value, u8),
+    format: Format,
+) -> anyhow::Result<Verdict> {
+    emit_robots_error(object, format)?;
+    Ok(Verdict::No(*exit))
+}
+
 /// Exit 7, every row failed transiently: the report rides the error object, never stdout.
 fn emit_robots_error(object: &serde_json::Value, format: Format) -> anyhow::Result<()> {
     let err = std::io::stderr();
     let mut err = err.lock();
     match format {
         Format::Json => writeln!(err, "{object}")?,
-        Format::Human => writeln!(
-            err,
-            "error: {} (retryable {})",
-            object["code"].as_str().unwrap_or_default(),
-            object["retryable"]
-        )?,
+        Format::Human => writeln!(err, "{}", cmd_robots::human_error(object))?,
     }
     Ok(())
 }
@@ -1075,7 +1189,7 @@ fn emit_snapshot_error(
         "code": refused.code(),
         "message": refused.to_string(),
         "retryable": refused.retryable(),
-        "details": {"store": ask.store.display().to_string(), "out": ask.out.display().to_string()},
+        "details": refused.details(ask),
         "suggestions": if refused.retryable() {
             vec![std::env::args().collect::<Vec<String>>()]
         } else {
@@ -1128,6 +1242,7 @@ fn run_blobs(action: BlobsAction) -> anyhow::Result<Verdict> {
     let format_of = |action: &BlobsAction| match action {
         BlobsAction::Verify { format, .. }
         | BlobsAction::Compress { format, .. }
+        | BlobsAction::Pack { format, .. }
         | BlobsAction::Dictionary {
             action: DictionaryAction::Train { format, .. },
         } => *format,
@@ -1206,6 +1321,27 @@ fn run_blobs(action: BlobsAction) -> anyhow::Result<Verdict> {
                 },
             )
         }),
+        BlobsAction::Pack {
+            store,
+            log,
+            have,
+            manifests,
+            out,
+            dry_run,
+            ..
+        } => {
+            if out.is_none() && !dry_run {
+                usage_exit("--out is required unless --dry-run".to_owned());
+            }
+            let ask = cmd_pack::Ask {
+                store: vault_root(store),
+                log,
+                have,
+                manifests,
+                out: out.filter(|_| !dry_run),
+            };
+            return run_pack(&ask, format);
+        }
         BlobsAction::Dictionary {
             action:
                 DictionaryAction::Train {
@@ -1258,6 +1394,92 @@ fn run_blobs(action: BlobsAction) -> anyhow::Result<Verdict> {
     }
 }
 
+/// Exit 8 with the report on stdout when a pack is lost or unrecorded, or the store could not
+/// give a member, each such member also one line on stderr: the pack asked for is written all
+/// the same. A dry run that would pack anything answers no, exit 1, so a restore reads the
+/// folder's verdict from the status. A refusal goes to stderr with stdout empty.
+fn run_pack(ask: &cmd_pack::Ask, format: Format) -> anyhow::Result<Verdict> {
+    match cmd_pack::run(ask) {
+        Ok(report) => {
+            let out = std::io::stdout();
+            let mut out = out.lock();
+            match format {
+                Format::Json => {
+                    serde_json::to_writer_pretty(&mut out, &report)?;
+                    writeln!(out)?;
+                }
+                Format::Human => writeln!(
+                    out,
+                    "{} named {} held {} packed {} pack {} bytes {} lost [{}] unrecorded [{}] \
+                     not packed [{}]{}",
+                    report.log,
+                    report.named,
+                    report.held,
+                    report.packed,
+                    report.pack.as_deref().unwrap_or("-"),
+                    report.pack_bytes,
+                    report.lost.join(" "),
+                    report.unrecorded.join(" "),
+                    report
+                        .not_packed
+                        .iter()
+                        .map(|left| format!("{} {} {}", left.kind, left.digest, left.reason))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if report.dry_run { " (dry run)" } else { "" }
+                )?,
+            }
+            for left in report.not_packed.iter().filter(|_| !report.dry_run) {
+                let details = serde_json::json!({
+                    "store": report.store, "log": report.log, "kind": left.kind,
+                    "digest": left.digest, "reason": left.reason,
+                });
+                emit_pack_error(left.code(), &left.message, &details, format)?;
+            }
+            Ok(if report.dry_run && report.packed > 0 {
+                Verdict::No(EXIT_NO)
+            } else if report.is_whole() {
+                Verdict::Ok
+            } else {
+                Verdict::No(EXIT_INCOMPLETE)
+            })
+        }
+        Err(refused) => {
+            let details = serde_json::json!({
+                "store": ask.store.display().to_string(), "log": ask.log.display().to_string(),
+            });
+            emit_pack_error(refused.code(), &refused.to_string(), &details, format)?;
+            Ok(Verdict::No(refused.exit()))
+        }
+    }
+}
+
+fn emit_pack_error(
+    code: &str,
+    message: &str,
+    details: &serde_json::Value,
+    format: Format,
+) -> anyhow::Result<()> {
+    let err = std::io::stderr();
+    let mut err = err.lock();
+    match format {
+        Format::Json => writeln!(
+            err,
+            "{}",
+            serde_json::json!({
+                "schema": "newsvault.error/1",
+                "code": code,
+                "message": message,
+                "retryable": false,
+                "details": details,
+                "suggestions": Vec::<Vec<String>>::new(),
+            })
+        )?,
+        Format::Human => writeln!(err, "error: {message} ({code})")?,
+    }
+    Ok(())
+}
+
 /// A refusal on stderr with stdout empty; a retryable one suggests the same argv again.
 fn emit_blobs_error(refused: &BlobsError, format: Format) -> anyhow::Result<()> {
     let object = serde_json::json!({
@@ -1265,7 +1487,7 @@ fn emit_blobs_error(refused: &BlobsError, format: Format) -> anyhow::Result<()> 
         "code": refused.code(),
         "message": refused.to_string(),
         "retryable": refused.retryable(),
-        "details": {},
+        "details": refused.details(),
         "suggestions": if refused.retryable() {
             vec![std::env::args().collect::<Vec<String>>()]
         } else {
@@ -1356,13 +1578,122 @@ fn usage(message: String) -> anyhow::Error {
     usage_exit(message)
 }
 
+/// Under `--format json` the section 5.1 object, code `invalid_argument`, stdout empty (owner
+/// decision 2026-11-30); otherwise the `usage error:` line.
 fn usage_exit(message: String) -> ! {
     #[allow(
         clippy::let_underscore_must_use,
         reason = "reporting a usage error must not fail on a closed stderr; EXIT_USAGE is the verdict"
     )]
-    let _ = writeln!(std::io::stderr(), "usage error: {message}");
+    let _ = if asks_for_json(&argv()) {
+        writeln!(std::io::stderr(), "{}", usage_object(&message))
+    } else {
+        writeln!(std::io::stderr(), "usage error: {message}")
+    };
     std::process::exit(i32::from(EXIT_USAGE));
+}
+
+fn usage_object(message: &str) -> serde_json::Value {
+    usage_object_with(message, &serde_json::json!({}), &[])
+}
+
+fn usage_object_with(
+    message: &str,
+    details: &serde_json::Value,
+    suggestions: &[Vec<String>],
+) -> serde_json::Value {
+    let registered = error_code::registered(INVALID_ARGUMENT);
+    serde_json::json!({
+        "schema": "newsvault.error/1",
+        "code": registered.code,
+        "message": message,
+        "retryable": registered.retryable,
+        "details": details,
+        "suggestions": suggestions,
+    })
+}
+
+/// Whether clap refused the argv for `--lake` alone, the one required argument missing.
+fn only_lake_missing(refused: &clap::Error) -> bool {
+    refused.kind() == clap::error::ErrorKind::MissingRequiredArgument
+        && matches!(
+            refused.get(clap::error::ContextKind::InvalidArg),
+            Some(clap::error::ContextValue::Strings(missing))
+                if missing.len() == 1 && missing[0].starts_with(LAKE_OPTION)
+        )
+}
+
+/// `day` without `--lake`: `invalid_argument` (2), never a default root (section 8 row R6). The
+/// suggestion is this argv with `--lake` and a placeholder for the root, before any `--`, after
+/// which clap reads every word as the date.
+fn lake_missing() -> ! {
+    let message = "--lake is required: `day` reads no lake root unless one is named";
+    let mut again = argv();
+    let at = again
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(again.len());
+    again.splice(
+        at..at,
+        [LAKE_OPTION.to_owned(), LAKE_PLACEHOLDER.to_owned()],
+    );
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "reporting a usage error must not fail on a closed stderr; EXIT_USAGE is the verdict"
+    )]
+    let _ = if asks_for_json(&argv()) {
+        writeln!(
+            std::io::stderr(),
+            "{}",
+            usage_object_with(
+                message,
+                &serde_json::json!({"option": LAKE_OPTION}),
+                &[again]
+            )
+        )
+    } else {
+        writeln!(
+            std::io::stderr(),
+            "usage error: {message}; try: {}",
+            again.join(" ")
+        )
+    };
+    std::process::exit(i32::from(EXIT_USAGE));
+}
+
+fn argv() -> Vec<String> {
+    std::env::args().collect()
+}
+
+/// Whether the last `--format` names `json`, read from the raw arguments because a refusal of the
+/// parser leaves no parsed format; tokens after `--` are values, never options.
+fn asks_for_json(args: &[String]) -> bool {
+    let options = args.iter().take_while(|arg| *arg != "--");
+    let mut chosen = None;
+    let mut after_format = false;
+    for arg in options {
+        if after_format {
+            chosen = Some(arg.as_str());
+            after_format = false;
+        } else if arg == "--format" {
+            after_format = true;
+        } else if let Some(value) = arg.strip_prefix("--format=") {
+            chosen = Some(value);
+        }
+    }
+    chosen == Some("json")
+}
+
+/// clap's refusal up to its first blank line, without its `error: ` prefix: the reason and any
+/// `[possible values: ...]`, not the usage line or the `--help` hint.
+fn clap_message(refused: &clap::Error) -> String {
+    let rendered = refused.render().to_string();
+    let reason = rendered.split("\n\n").next().unwrap_or_default();
+    reason
+        .strip_prefix("error: ")
+        .unwrap_or(reason)
+        .trim_end()
+        .to_owned()
 }
 
 fn emit(day: &Day, before_cutoff: usize, format: Format) -> anyhow::Result<()> {
@@ -1429,6 +1760,12 @@ fn emit(day: &Day, before_cutoff: usize, format: Format) -> anyhow::Result<()> {
 }
 
 /// One text for both `_FILE` variables, so the two cannot describe one rule two ways.
+const PACE_ROOT_DOC: &str = "an existing absolute directory whose pace/ holds the pace files of \
+    every command of the deployable that sends; defaults to the store; relative or not a \
+    directory, or itself named pace: invalid_argument (2); absent: input_absent (4); not the \
+    store while the store's own pace/ holds a file, or its pace/ holding a directory: \
+    pace_root_split (2); unreadable: io_failed (2); never written by the check, so a root the run \
+    cannot write fails at the first reservation";
 const CONTACT_FILE_DOC: &str = "a file holding the contact instead, one trailing newline removed; \
     set with its variable: invalid_argument (2); absent: input_absent (4); unreadable or not UTF-8: \
     io_failed (2); empty: credential_contact_missing (2); a control character left: \
@@ -1444,7 +1781,8 @@ fn print_schema(format: Format) {
                 "summary": "Every item the archive holds for one UTC day.",
                 "args": [{"name": "date", "type": "date", "required": true}],
                 "options": [
-                    {"name": "lake", "type": "path"},
+                    {"name": "lake", "type": "path", "required": true,
+                     "doc": "the lake root; no default: absent is invalid_argument (2), its suggestion this argv with --lake"},
                     {"name": "at", "type": "rfc3339",
                      "doc": "keep only items visible at this instant (publication AND observation)"},
                     {"name": "format", "type": "enum", "values": ["human", "json"]}
@@ -1496,6 +1834,7 @@ fn print_schema(format: Format) {
                     {"name": "schedule", "type": "string"},
                     {"name": "expected_runs", "type": "integer", "default": 1},
                     {"name": "store", "type": "path"},
+                    {"name": "pace_root", "type": "path", "doc": PACE_ROOT_DOC},
                     {"name": "calendar", "type": "path", "required_for": ["edgar_press"],
                      "refused_for": ["open_web_wires"]},
                     {"name": "listing", "type": "path", "required_for": ["edgar_press"],
@@ -1518,7 +1857,12 @@ fn print_schema(format: Format) {
                              dry_run, after the clock's now (else invalid_argument); a request whose pace slot opens later is not \
                              asked and is a deferred row (run_deadline, or host_held when a \
                              server's hold or slow-down moved it), with the rest of its host's \
-                             queue; absent, open_web_wires takes min(slot start + period / 2, \
+                             queue; a send the send gate refuses is an attempt closed not_sent \
+                             and a deferred row, with the rest of its host's queue: gate_refused \
+                             when another sender kept the gate, whose lock is waited for at most \
+                             half of what is left before this instant, and run_deadline when this \
+                             instant alone refused it, since no request is stamped after it; \
+                             absent, open_web_wires takes min(slot start + period / 2, \
                              next slot) - 30 s of the schedule slot the clock's now is in, one \
                              already passed included, a dry run's too whatever its at, and \
                              edgar_press takes none"},
@@ -1581,6 +1925,7 @@ fn print_schema(format: Format) {
                      "doc": "every row, admitted and candidate, is asked once; the file is never written"},
                     {"name": "rules", "type": "path", "required": true},
                     {"name": "store", "type": "path"},
+                    {"name": "pace_root", "type": "path", "doc": PACE_ROOT_DOC},
                     {"name": "dry_run", "type": "flag",
                      "doc": "plans one url per row and mutates nothing"},
                     {"name": "non_interactive", "type": "flag",
@@ -1604,12 +1949,16 @@ fn print_schema(format: Format) {
                 "exits": {
                     "0": "every row answered and every admitted pin matches",
                     "1": "every row answered and an admitted pin differs",
-                    "2": "invalid_argument (a source with no hosts file), an unparseable hosts or \
-                          rules file, credential_contact_missing, a store of another version or \
-                          shape, io",
-                    "4": "an absent hosts or rules file, or a hosts file admitting no host",
-                    "7": "every row failed transiently (vendor_unreachable), or another run holds \
-                          the lease (lease_held)",
+                    "2": "invalid_argument (a source with no hosts file; a pace root that is relative, \
+                          no directory or itself named pace), pace_root_split, an unparseable hosts \
+                          or rules file, credential_contact_missing, a store of another version or \
+                          shape (input_schema_mismatch), io",
+                    "4": "an absent hosts or rules file or pace root, or the active zstd \
+                          dictionary's file (input_absent), or a hosts file admitting no host",
+                    "7": "every row failed transiently (vendor_unreachable), another run holds \
+                          the lease or another connection the commit log (lease_held), or the \
+                          send gate refused a send, which ends the run with that attempt closed \
+                          not_sent (gate_refused)",
                     "8": "a row failed"
                 },
                 "mutates": true
@@ -1619,6 +1968,7 @@ fn print_schema(format: Format) {
                 "summary": "Fetches each roster file (SEC's company_tickers_exchange.json) once under an attempt row of source roster, after its host's robots.txt under one of source robots, and keeps the bytes and headers as an L2 payload. No item rows.",
                 "options": [
                     {"name": "store", "type": "path"},
+                    {"name": "pace_root", "type": "path", "doc": PACE_ROOT_DOC},
                     {"name": "dry_run", "type": "flag",
                      "doc": "plans one url per file and mutates nothing"},
                     {"name": "non_interactive", "type": "flag",
@@ -1640,8 +1990,9 @@ fn print_schema(format: Format) {
                 ],
                 "exits": {
                     "0": "every file answered usable",
-                    "2": "credential_contact_missing, a store of another version, io",
-                    "7": "every fetch failed transiently (vendor_unreachable), or another run holds the lease (lease_held)",
+                    "2": "credential_contact_missing, a store of another version or shape (input_schema_mismatch), io, a pace root that is relative, no directory or itself named pace (invalid_argument), pace_root_split",
+                    "4": "input_absent: the pace root named does not exist, or the active zstd dictionary's file",
+                    "7": "every fetch failed transiently (vendor_unreachable), another run holds the lease or another connection the commit log (lease_held), or the send gate refused a send, which ends the run with that attempt closed not_sent (gate_refused)",
                     "8": "a file failed, was empty, was another shape, or was not asked"
                 },
                 "mutates": true
@@ -1717,7 +2068,7 @@ fn print_schema(format: Format) {
                     "0": "the copy is at out",
                     "2": "invalid_argument (out exists), input_unparseable (the copy fails quick_check), io_failed",
                     "4": "input_absent: no commit log, or out's directory does not exist",
-                    "7": "lease_held: a writer holds the store"
+                    "7": "lease_held: a writer holds the store's lease (details.lock), or another connection kept the commit log locked past 30 s, the dry run too (details {})"
                 },
                 "mutates": true
             },
@@ -1743,7 +2094,7 @@ fn print_schema(format: Format) {
             },
             {
                 "path": ["blobs", "compress"],
-                "summary": "Rewrites every raw blob as one zstd frame with the active dictionary, under the store's LOCK lease; first removes staging files a crash left; removes a raw file only after the compressed copy is renamed, fsynced and read back to the digest, and rewrites a compressed copy left beside it that does not read back. Idempotent and resumable. The backup's tar does not take LOCK: run it under the host lock the systemd units take.",
+                "summary": "Rewrites every raw blob as one zstd frame with the active dictionary, under the store's LOCK lease; first removes staging files a crash left; removes a raw file only after the compressed copy is renamed, fsynced and read back to the digest, and rewrites a compressed copy left beside it that does not read back. Idempotent and resumable. The backup's blobs pack does not take LOCK: run it under the host lock the systemd units take.",
                 "options": [
                     {"name": "store", "type": "path"},
                     {"name": "allow_no_dictionary", "type": "flag",
@@ -1766,6 +2117,37 @@ fn print_schema(format: Format) {
                 "mutates": true
             },
             {
+                "path": ["blobs", "pack"],
+                "summary": "Writes the dictionaries and blobs the commit log at log names that no pack of the backup folder holds as one tar of store-relative paths (blobs/dictionaries/<sha256>, blobs/sha256/..), each file as stored and only after it read back to its digest, and then out.manifest: `pack <name> <bytes> <sha256 of the tar>`, one `dictionary <sha256>` or `blob <sha256>` line per member, `end <members>`. A manifest counts only when it is whole, is named <pack>.manifest and have lists its pack at its length and sha256; any other names its pack in lost and its members are packed again. A member that is not in the store, or does not read back to its digest, is left out, named in not_packed and by one error line on stderr, and every other member is packed; it is in no manifest, so every later run tries it again. Reads the store without the lease and writes only out and out.manifest.",
+                "options": [
+                    {"name": "store", "type": "path"},
+                    {"name": "log", "type": "path", "required": true,
+                     "doc": "the commit log whose blobs and dictionaries rows are packed; below user_version 16 it has no dictionaries table and its blobs rows alone are packed"},
+                    {"name": "have", "type": "path", "required": true,
+                     "doc": "a file of `<pack file name> <bytes> <sha256>` lines, one per pack the folder holds"},
+                    {"name": "manifests", "type": "path", "required": true,
+                     "doc": "a directory holding every manifest of the folder under its own file name, <pack file name>.manifest"},
+                    {"name": "out", "type": "path",
+                     "doc": "the tar; required unless dry_run; refused when it or its manifest exists; neither is written when nothing is left to pack or the store gives no member"},
+                    {"name": "dry_run", "type": "flag",
+                     "doc": "reads log, have and manifests only and writes nothing, out given or not: packed is what a run would pack, not_packed names each such member with the reason dry_run, and above 0 the exit is 1"},
+                    {"name": "non_interactive", "type": "flag",
+                     "doc": "accepted and does nothing: no command here prompts or reads stdin"},
+                    {"name": "format", "type": "enum", "values": ["human", "json"]}
+                ],
+                "env": [{"name": "BELLWETHER_VAULT",
+                         "doc": "the store when --store is not given, then ~/.bellwether/vault"}],
+                "output": cmd_pack::SCHEMA,
+                "exits": {
+                    "0": "every manifest has its pack, every pack its manifest and not_packed is empty; pack is null when nothing was left to pack",
+                    "1": "dry_run only: packed is above 0, so the folder's packs do not hold every blob and dictionary the log names",
+                    "2": "invalid_argument (out or its manifest exists; no out without dry_run), input_schema_mismatch (a log at a user_version this build does not read, at 16 or above without the dictionaries or dictionary_activations table, or below 16 with either), input_unparseable (a line of have), io_failed",
+                    "4": "input_absent: no log, no have file or no manifests directory",
+                    "8": "lost, unrecorded or not_packed is not empty; the pack is written and holds the members of every lost one and every member the store gave; not_packed[].reason is absent or digest_mismatch"
+                },
+                "mutates": true
+            },
+            {
                 "path": ["blobs", "dictionary", "train"],
                 "summary": "Trains a zstd dictionary on the first samples stored payloads in digest order, measures it on the next holdout ones, stores it under blobs/dictionaries/<sha256> and activates it for every later write.",
                 "options": [
@@ -1782,7 +2164,7 @@ fn print_schema(format: Format) {
                 "output": cmd_blobs::DICTIONARY_SCHEMA,
                 "exits": {
                     "0": "trained; changed false when that dictionary was already the active one",
-                    "2": "invalid_argument (--samples or --holdout 0), input_unparseable (zstd refused to train), input_schema_mismatch, io_failed",
+                    "2": "invalid_argument (--samples or --holdout 0), input_unparseable (zstd refused to train), input_schema_mismatch, blob_altered (a stored payload no longer hashes to its digest), io_failed",
                     "4": "input_absent: no commit log, or fewer payloads than samples plus holdout",
                     "7": "lease_held"
                 },
@@ -1797,34 +2179,43 @@ fn print_schema(format: Format) {
             "1": "the answer is no",
             "2": "usage, unparseable input, schema mismatch, io",
             "4": "not found",
-            "7": "another run holds the lease (retryable)",
+            "7": "another run holds the lease, or another sender the send gate (retryable)",
             "8": "the report is incomplete"
         },
-        "error_codes": [
-            {"code": "invalid_argument", "exit": 2, "retryable": false},
-            {"code": "input_absent", "exit": 4, "retryable": false},
-            {"code": "day_absent", "exit": 4, "retryable": false},
-            {"code": "roster_absent", "exit": 4, "retryable": false},
-            {"code": "input_unparseable", "exit": 2, "retryable": false},
-            {"code": "input_schema_mismatch", "exit": 2, "retryable": false},
-            {"code": "credential_contact_missing", "exit": 2, "retryable": false},
-            {"code": "io_failed", "exit": 2, "retryable": false},
-            {"code": "lease_held", "exit": 7, "retryable": true},
-            {"code": "vendor_unreachable", "exit": 7, "retryable": true},
-            {"code": "partial_collect", "exit": 8, "retryable": false},
-            {"code": "vendor_refused_all", "exit": 8, "retryable": false},
-            {"code": "commit_failed", "exit": 8, "retryable": false},
-            {"code": "robots_unverified", "exit": 4, "retryable": false},
-            {"code": "robots_refused", "exit": 2, "retryable": false},
-            {"code": "provenance_unrecorded", "exit": 4, "retryable": false},
-            {"code": "nothing_visible", "exit": 4, "retryable": false},
-            {"code": "staging_left", "exit": 2, "retryable": false}
-        ],
+        "error_codes": error_code::ALL
+            .iter()
+            .map(|row| serde_json::json!({
+                "code": row.code, "exit": row.exit, "retryable": row.retryable
+            }))
+            .collect::<Vec<_>>(),
         // Decision D1's companion rule, which `news_provider::Exit` holds as one function.
         "stdout_carries_the_result_for_exits": [0, 1, 8]
     });
     match format {
         Format::Human => println!("{doc:#}"),
         Format::Json => println!("{doc}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_for_json;
+
+    fn args(raw: &[&str]) -> Vec<String> {
+        raw.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_last_format_before_a_double_dash_decides_json() {
+        let asked = [
+            &["newsvault", "day", "--format", "json"][..],
+            &["newsvault", "day", "--format=json"],
+            &["newsvault", "day", "--format", "json", "--format", "human"],
+            &["newsvault", "day", "--", "--format", "json"],
+            &["newsvault", "ledger", "--format", "prometheus"],
+            &["newsvault", "day", "--format"],
+        ]
+        .map(|raw| asks_for_json(&args(raw)));
+        assert_eq!(asked, [true, true, false, false, false, false]);
     }
 }

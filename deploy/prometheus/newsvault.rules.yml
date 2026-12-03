@@ -1,6 +1,7 @@
 # Readers of the textfiles deploy/systemd/ writes: the hourly watchdog's newsvault.prom/1, the units'
-# results, the backup's last copy and the shadow run's spend (the Modelgate* alerts; one group, as
-# newsvault-monitoring-check reads one). A per-day count is aggregated without days_ago, so one day's
+# results, the backup's last copy, the shadow run's spend (the Modelgate* alerts) and the filings
+# ledger and copy (the Filingvault* alerts, section 12.2); one group, as
+# newsvault-monitoring-check reads one. A per-day count is aggregated without days_ago, so one day's
 # alert keeps its labels (run_date) across UTC midnight. Thresholds: architecture.md S7-D8 and N1.
 groups:
   - name: newsvault
@@ -39,13 +40,22 @@ groups:
         annotations:
           summary: the ledger could not read a run file, or an attempt has none (ledger exit 8).
 
-      # S7-D8: a server's hold or slow-down cut a run.
+      # S7-D8: a server's hold or slow-down cut a run. Warning since 2026-12-03: a deferred row is
+      # carried and asked again; NewsvaultDeferredExpired is a row never asked.
       - alert: NewsvaultHostHeld
         expr: max without(days_ago) (newsvault_deferred_host_held) > 0
         labels:
-          severity: critical
+          severity: warning
         annotations:
-          summary: "{{ $labels.source }}: {{ $value }} request(s) deferred host_held, run date {{ $labels.run_date }}."
+          summary: "{{ $labels.source }}: {{ $value }} request(s) deferred host_held, run date {{ $labels.run_date }}; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
+
+      # Section 12.8 step 9b: another sender kept the send gate from a request of a run.
+      - alert: NewsvaultGateRefused
+        expr: max without(days_ago) (newsvault_deferred_gate_refused) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }}: {{ $value }} request(s) deferred gate_refused, run date {{ $labels.run_date }}."
 
       # S7-D8: a deferred document closed after 24 h, never asked.
       - alert: NewsvaultDeferredExpired
@@ -128,7 +138,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: the last newsvault backup run failed; at exit 8 the copy is up and old copies were not deleted, otherwise no copy was made.
+          summary: the last newsvault backup run failed; at exit 8 the copy is up and old copies were not deleted or a blob pack is lost, altered or has no whole manifest or the store could not give a blob, otherwise no copy was made.
 
       # The roster unit's last ExecStopPost: a failed fetch, exit 8 included, is a roster day lost.
       - alert: NewsvaultRosterFailed
@@ -185,3 +195,141 @@ groups:
           severity: warning
         annotations:
           summary: the modelgate store has spent {{ $value }} USD, at least 80% of its total cap.
+
+      # The gate's store: its answers were produced once, at observation time. The threshold is
+      # NewsvaultBackupStale's (2 x 86,400 s + TimeoutStartSec 1,800 s + 90 s stop timeout).
+      - alert: ModelgateBackupStale
+        expr: |
+          (time() - max(modelgate_backup_last_success_timestamp_seconds)) > 174690
+          or absent(modelgate_backup_last_success_timestamp_seconds)
+        labels:
+          severity: critical
+        annotations:
+          summary: no copy of the modelgate store has reached Nextcloud for over 2 days, or none ever.
+
+      - alert: ModelgateBackupFailed
+        expr: max by (unit) (newsvault_unit_result_success{unit="gatebackup"} == 0)
+        labels:
+          severity: warning
+        annotations:
+          summary: the last modelgate backup run failed; at exit 7 a run held the shadow lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted.
+
+      # The filings collect unit's last ExecStopPost (section 12.2): a failed unit, or an exit other
+      # than 0 and 8, at the next evaluation.
+      - alert: FilingvaultCollectFailed
+        expr: |
+          max by (unit) (newsvault_unit_result_success{unit="filings"} == 0)
+          or max by (unit) (newsvault_unit_exit_status{unit="filings"} != 0 and newsvault_unit_exit_status{unit="filings"} != 8)
+        labels:
+          severity: critical
+        annotations:
+          summary: filingvault's last collect run failed, or exited other than 0 and 8; its envelope in the journal names why.
+
+      # One daily interval plus one run's bound (86,400 s + TimeoutStartSec 7,200 s + TimeoutStopSec
+      # 300 s): the stamp is written when a run ends, so a run that ends late stays quiet.
+      - alert: FilingvaultCollectMissed
+        expr: |
+          (time() - max(newsvault_unit_result_timestamp_seconds{unit="filings"})) > 93900
+          or absent(newsvault_unit_result_timestamp_seconds{unit="filings"})
+        labels:
+          severity: critical
+        annotations:
+          summary: no filingvault collect run has ended for over a day, or none ever.
+
+      # An owed forward index day not complete: unasked, unlisted, rewritten or open (section 12.2).
+      - alert: FilingvaultCoverageOpen
+        expr: max(filingvault_forward_days_not_complete) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault holds {{ $value }} forward index days that are not complete; ledger check names them.
+
+      # The ledger read the collect unit writes after each run; the threshold is
+      # FilingvaultCollectMissed's, as the read follows the run's end.
+      - alert: FilingvaultCoverageStale
+        expr: |
+          (time() - max(filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"})) > 93900
+          or absent(filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"})
+        labels:
+          severity: critical
+        annotations:
+          summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
+
+      # NewsvaultBackupStale's threshold (2 x 86,400 s + TimeoutStartSec 1,800 s + 90 s stop timeout).
+      - alert: FilingvaultBackupStale
+        expr: |
+          (time() - max(filingvault_backup_last_success_timestamp_seconds)) > 174690
+          or absent(filingvault_backup_last_success_timestamp_seconds)
+        labels:
+          severity: critical
+        annotations:
+          summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
+
+      - alert: FilingvaultBackupFailed
+        expr: max by (unit) (newsvault_unit_result_success{unit="filingsbackup"} == 0)
+        labels:
+          severity: warning
+        annotations:
+          summary: the last filingvault backup run failed; at exit 7 a filings run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+
+      # The extract unit's first ExecStopPost (section 12.2): a failed unit, or an exit other than 0
+      # and 8 (8: the deadline stopped the run, and the next run cuts the rest).
+      - alert: FilingvaultExtractFailed
+        expr: |
+          max by (unit) (newsvault_unit_result_success{unit="filingsextract"} == 0)
+          or max by (unit) (newsvault_unit_exit_status{unit="filingsextract"} != 0 and newsvault_unit_exit_status{unit="filingsextract"} != 8)
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault's last sections extract failed, or exited other than 0 and 8; at exit 7 a filings run held the lock; a document it did not cut reads not_extracted in filings show.
+
+      # One daily interval plus one run's bound (86,400 s + TimeoutStartSec 900 s + 90 s stop
+      # timeout): the stamp is written when a run ends, so a run that ends late stays quiet.
+      - alert: FilingvaultExtractMissed
+        expr: |
+          (time() - max(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})) > 87390
+          or absent(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})
+        labels:
+          severity: warning
+        annotations:
+          summary: no filingvault sections extract has ended for over a day, or none ever; a document collected since reads not_extracted in filings show.
+
+      # Exit 8 is the deadline with a document left, and one is by design: the next run cuts the
+      # rest. Two consecutive runs ended 8; the range is FilingvaultExtractMissed's threshold, the
+      # longest stretch between two run ends. min alone also reads 8 beside an exit 125, 101 or 137.
+      - alert: FilingvaultExtractBacklog
+        expr: |
+          max by (unit) (
+            min_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8
+            and max_over_time(newsvault_unit_exit_status{unit="filingsextract"}[87390s]) == 8
+          )
+          and on(unit) max by (unit) (changes(newsvault_unit_result_timestamp_seconds{unit="filingsextract"}[87390s]) >= 1)
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault's sections extract ended exit 8 on two consecutive runs, so the deadline left documents uncut each time; left in the journal's envelope counts them.
+
+      # The timer's window, from its firing (08:50:00 UTC, 31,800 s into the day) to its bound
+      # (TimeoutStartSec 900 + systemd's 90 s stop timeout, 09:06:30, 32,790 s): once a bound has
+      # passed, no run ended since that window opened. A failed run is FilingvaultExtractFailed's.
+      - alert: FilingvaultExtractWindowMissed
+        expr: |
+          max(newsvault_unit_result_timestamp_seconds{unit="filingsextract"})
+            < (time() - (time() - 32790) % 86400 - 990)
+        labels:
+          severity: warning
+        annotations:
+          summary: no filingvault sections extract has ended since the 08:50 UTC timer fired, and its bound of 09:06:30 has passed; a document collected since the last run reads not_extracted in filings show.
+
+      # The opening (08:50:00 UTC) of the last extract window whose bound (09:06:30, 32,790 s) is at
+      # or before the ledger read: a read inside a window cannot tell a run still cutting from one
+      # that left a primary. Read by filingvault-coverage; FilingvaultCoverageStale covers its age.
+      - alert: FilingvaultSectionsWaiting
+        expr: |
+          max(filingvault_sections_cut_through_timestamp_seconds)
+            < (max(filingvault_ledger_at_timestamp_seconds)
+               - (max(filingvault_ledger_at_timestamp_seconds) - 32790) % 86400 - 990)
+        labels:
+          severity: warning
+        annotations:
+          summary: a primary document closed before the 08:50 UTC opening of the last extract window that ended (09:06:30) before the last collect's ledger read still waits for its sections cut; ledger check's sections_waiting counts the documents waiting.

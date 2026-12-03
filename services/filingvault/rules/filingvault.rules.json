@@ -1,0 +1,8 @@
+{
+  "schema": "filingvault.rules/3",
+  "forms": ["10-K", "10-K/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"],
+  "exhibits": {"10-K": ["EX-21", "EX-13"], "10-KT": ["EX-21", "EX-13"], "20-F": [], "40-F": ["EX-99"]},
+  "text_extensions": ["htm", "html", "txt"],
+  "fill_days": 456,
+  "filing_budget": 1800
+}

@@ -7,7 +7,7 @@
 //! socket, because `send` is the one place every vendor call passes through.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,11 @@ use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use pit::ObservationTime;
 
 use crate::budget::{
-    host_of, BudgetError, BudgetScope, Hold, HostKey, Pace, RequestBudget, Reserved, SendGate,
-    Stamped,
+    host_of, BudgetError, BudgetScope, Gates, Hold, HostKey, Pace, RequestBudget, Reserved, Stamped,
 };
 use crate::clock::{Clock, Sleeper, ThreadSleeper};
 use crate::ledger::{AttemptId, SendPermit};
+use crate::pace_root::PaceRoot;
 use crate::request::{CredentialRef, HeaderValue, Request, SourceId};
 
 /// ureq 3.5.2's nine timeout budgets. No `Default`: a provider states every one, so none is
@@ -165,8 +165,8 @@ const HTTP_DATE_FORMATS: [&str; 3] = [
     "%A, %d-%b-%y %H:%M:%S GMT",
     "%a %b %e %H:%M:%S %Y",
 ];
-/// 429 (RFC 6585 §4) and every 5xx, on which Google's crawlers slow down (owner, 2026-11-16);
-/// never SEC's 403 (architecture.md section 10, server back-off).
+/// 429 (RFC 6585 §4) and every 5xx, on which Google's crawlers slow down (owner, 2026-11-16), and
+/// since 2026-12-03 a timeout with no status; never SEC's 403 (architecture.md section 10).
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: RangeInclusive<u16> = 500..=599;
 /// S7-D7 (owner, 2026-11-17): the longest a server's `Retry-After` holds a host. Rejected:
@@ -188,6 +188,15 @@ const GZIP: &str = "gzip";
 /// `TooManyRedirects` only above 0 (`config.rs`); its default, 10, sends each hop unpaced and
 /// unledgered (architecture.md section 8 row R19).
 const MAX_REDIRECTS: u32 = 0;
+/// The `detail` of a send a test build refused before the socket, because its url names a host
+/// that is not the loopback (architecture.md section 8 row N1). Only a test build holds the text.
+pub const LOOPBACK_ONLY_REFUSAL: &str =
+    "refused before the socket: a test build sends to loopback only";
+#[cfg(any(test, feature = "loopback-only"))]
+const LOCALHOST_NAME: &str = "localhost";
+/// The first part of a dotted IPv4 host in `127.0.0.0/8`, written in decimal.
+#[cfg(any(test, feature = "loopback-only"))]
+const LOOPBACK_FIRST_PART: &str = "127";
 
 /// The [`KEPT_HEADERS`] of one answer, as `(name, value)` pairs in the order `http` 1.x's
 /// `HeaderMap` yields them: names by first appearance, each name's values in the order received.
@@ -448,6 +457,33 @@ impl TransportError {
     }
 }
 
+/// The body an answer carried, as received, with the headers kept beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Received<'a> {
+    pub body: &'a [u8],
+    pub headers: &'a Headers,
+    /// True when the body was over `body_limit` and `body` holds its first `body_limit` bytes.
+    pub truncated: bool,
+}
+
+/// What a caller stores of an answer, whole or cut at the limit; `None` when it carried no body.
+/// The one rule for every caller that keeps answers (P10, architecture.md section 3.9).
+#[must_use]
+pub fn received(answer: &Result<RawResponse, TransportError>) -> Option<Received<'_>> {
+    match answer {
+        Ok(response) => Some(Received {
+            body: response.body(),
+            headers: response.headers(),
+            truncated: false,
+        }),
+        Err(failed) => failed.cut_body().map(|cut| Received {
+            body: cut,
+            headers: failed.headers(),
+            truncated: true,
+        }),
+    }
+}
+
 /// The one HTTP client.
 #[derive(Debug)]
 pub struct Wire {
@@ -456,24 +492,32 @@ pub struct Wire {
     credentials: Credentials,
     /// `None` when the profile states no per-IP pace.
     pace: Option<Pace>,
-    /// Where a per-host pace file is opened, one per remote host a request names.
-    store: PathBuf,
+    /// Where `pace/` is: one per-host file per remote host a request names (section 12.2).
+    pace_root: PathBuf,
     source: SourceId,
     sleeper: Box<dyn Sleeper>,
     /// Held in memory: one `Wire` is one run, and a second process sees only the host slot granted.
     backoff: RefCell<BTreeMap<HostKey, Backoff>>,
     /// The url [`Wire::reserve`] last answered `Go` for, which the next `send` of it does not
-    /// pace again.
-    reserved: RefCell<Option<String>>,
+    /// pace again, and the deadline it was reserved under, which that send's gate honours.
+    reserved: RefCell<Option<(String, Option<DateTime<Utc>>)>>,
+    /// The gate files another sender kept locked through a whole wait of this run, which the
+    /// run does not wait for again; one is dropped when a send of this run stamps it.
+    refused: RefCell<BTreeSet<PathBuf>>,
     capped: RefCell<Vec<CappedHold>>,
     /// Per host, the latest hold seen ahead of the clock in this run, for [`Wire::slowed`].
     holds: RefCell<BTreeMap<HostKey, DateTime<Utc>>>,
 }
 
 const USER_AGENT: &str = "User-Agent";
-/// Each try past the first follows a wait the clock did not see pass, or another caller's send
-/// on the bucket during it; a bound so a clock that never advances refuses instead of spinning.
+/// A try past the first follows the wait of a lock the gate kept, so no other caller sent on
+/// that bucket meanwhile: one such wait for the host, one for the per-IP bucket, and any further
+/// one the clock did not see pass. A bound so a clock that never advances refuses, not spins.
 const GATE_TRIES: u32 = 8;
+/// The doublings a gate counts: it holds its lock through at most 16 of the host's own interval,
+/// under the 32 another sender waits for it (`GATE_TURNS`). The pace still waits out every
+/// doubling, before the gate and under no lock (architecture.md section 12.8, step 9b, D4).
+const GATE_DOUBLINGS: u32 = 4;
 
 impl Wire {
     /// One `Wire` is one vendor's conversation, so the pace file is named by `source` and the
@@ -486,10 +530,16 @@ impl Wire {
     pub fn new(
         profile: TransportProfile,
         credentials: Credentials,
-        store: &Path,
+        pace_root: &PaceRoot,
         source: &SourceId,
     ) -> Self {
-        Self::with_sleeper(profile, credentials, store, source, Box::new(ThreadSleeper))
+        Self::with_sleeper(
+            profile,
+            credentials,
+            pace_root.path(),
+            source,
+            Box::new(ThreadSleeper),
+        )
     }
 
     /// The seam the suite needs to observe a wait without spending one. Not public: outside this
@@ -498,12 +548,12 @@ impl Wire {
     pub(crate) fn with_sleeper(
         profile: TransportProfile,
         credentials: Credentials,
-        store: &Path,
+        pace_root: &Path,
         source: &SourceId,
         sleeper: Box<dyn Sleeper>,
     ) -> Self {
         let pace = profile.budget.min_interval.map(|interval| {
-            Pace::beside_the_store(store, &BudgetScope::PerIp(source.clone()), interval)
+            Pace::beside_the_store(pace_root, &BudgetScope::PerIp(source.clone()), interval)
         });
         let timeouts = profile.timeouts;
         let config = ureq::Agent::config_builder()
@@ -530,11 +580,12 @@ impl Wire {
             profile,
             credentials,
             pace,
-            store: store.to_path_buf(),
+            pace_root: pace_root.to_path_buf(),
             source: source.clone(),
             sleeper,
             backoff: RefCell::default(),
             reserved: RefCell::default(),
+            refused: RefCell::default(),
             capped: RefCell::default(),
             holds: RefCell::default(),
         }
@@ -575,7 +626,7 @@ impl Wire {
         self.headers_for(request)?;
         let reserved = self.pace(request, clock, deadline)?;
         if reserved == Reservation::Go {
-            *self.reserved.borrow_mut() = Some(request.url.clone());
+            *self.reserved.borrow_mut() = Some((request.url.clone(), deadline));
         }
         Ok(reserved)
     }
@@ -624,22 +675,30 @@ impl Wire {
         let attempt_id = permit.into_attempt_id();
         let headers = self.headers_for(request)?;
         let reserved = self.reserved.borrow_mut().take();
-        if reserved.as_deref() != Some(request.url.as_str()) {
-            // With no deadline every slot is granted, so `PastDeadline` cannot come back.
-            match self.pace(request, clock, None)? {
-                Reservation::Go | Reservation::PastDeadline { .. } => {}
+        let deadline = match reserved {
+            Some((url, deadline)) if url == request.url => deadline,
+            _ => {
+                // With no deadline every slot is granted, so `PastDeadline` cannot come back.
+                match self.pace(request, clock, None)? {
+                    Reservation::Go | Reservation::PastDeadline { .. } => {}
+                }
+                None
             }
-        }
+        };
         let host = self.paced_host(&request.url)?;
-        let requested_at = ObservationTime::new(self.clear_to_send(host.as_ref(), clock)?);
+        let cleared = self.clear_to_send(host.as_ref(), clock, deadline)?;
+        let requested_at = ObservationTime::new(cleared);
         let answered = self.exchange(&request.url, &headers);
         let received_at = ObservationTime::new(clock.now());
         if let Some(host) = host {
-            let (status, kept) = match &answered {
-                Ok((status, kept, _)) => (Some(*status), kept),
-                Err(failed) => (failed.status, &failed.headers),
+            let (slow_down, kept) = match &answered {
+                Ok((status, kept, _)) => (asks_to_slow_down(*status), kept),
+                Err(failed) => (
+                    failed.status.map_or(failed.timed_out, asks_to_slow_down),
+                    &failed.headers,
+                ),
             };
-            self.heed(&host, status, kept, received_at.inner())?;
+            self.heed(&host, slow_down, kept, received_at.inner())?;
         }
         match answered {
             Ok((status, headers, body)) => {
@@ -719,8 +778,8 @@ impl Wire {
         };
         let interval = self.host_interval(host, ordinary);
         let scope = BudgetScope::PerHost(host.clone());
-        let pace = Pace::beside_the_store(&self.store, &scope, interval);
-        let held = Hold::beside_the_store(&self.store, host).until()?;
+        let pace = Pace::beside_the_store(&self.pace_root, &scope, interval);
+        let held = Hold::beside_the_store(&self.pace_root, host).until()?;
         let now = clock.now();
         self.note_hold(host, held, now);
         match pace.reserve_within(now, held, deadline, ordinary)? {
@@ -744,31 +803,56 @@ impl Wire {
     }
 
     /// The `requested_at` of a call, read once the last call through its host's bucket and its
-    /// per-IP bucket is a full interval ago, and written to both under their locks. Without a
-    /// gate (a url no host keys, under a hosts-only profile) it is one clock read.
+    /// per-IP bucket is a full interval ago, and written to both under their locks. The host's
+    /// is held through the wait for that, the per-IP one unless the host owes more. Without a
+    /// gate (a url no host keys, under a hosts-only profile) it is one clock read. No wait here
+    /// passes `deadline` and no stamp is written after it: a lock is waited for, and an owed wait
+    /// slept, only within what is left. A gate that refused this run once is not waited for again.
     fn clear_to_send(
         &self,
         host: Option<&HostKey>,
         clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
     ) -> Result<DateTime<Utc>, BudgetError> {
-        let mut gates = Vec::new();
-        if let (Some(host), Some(ordinary)) = (host, self.profile.budget.per_host) {
-            let scope = BudgetScope::PerHost(host.clone());
-            let interval = self.host_interval(host, ordinary);
-            gates.push(SendGate::beside_the_store(&self.store, &scope, interval)?);
-        }
-        if let Some(interval) = self.profile.budget.min_interval {
-            let scope = BudgetScope::PerIp(self.source.clone());
-            gates.push(SendGate::beside_the_store(&self.store, &scope, interval)?);
-        }
+        let host = host
+            .zip(self.profile.budget.per_host)
+            .map(|(host, ordinary)| (host, self.gate_interval(host, ordinary)));
+        let per_ip = self.profile.budget.min_interval;
+        let per_ip = per_ip.map(|interval| (&self.source, interval));
+        let gates =
+            Gates::of_a_call(&self.pace_root, host, per_ip)?.impatient_at(&self.refused.borrow());
         if gates.is_empty() {
             return Ok(clock.now());
         }
+        let cleared = self.stamped(&gates, clock, deadline);
+        let mut refused = self.refused.borrow_mut();
+        match &cleared {
+            Ok(_) => refused.retain(|kept| gates.paths().all(|gate| gate != kept)),
+            Err(BudgetError::GateHeld { path, .. }) => {
+                refused.insert(path.clone());
+            }
+            Err(_) => {}
+        }
+        cleared
+    }
+
+    /// `gates` locked and stamped with one clock read, within `deadline`.
+    fn stamped(
+        &self,
+        gates: &Gates,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<DateTime<Utc>, BudgetError> {
+        let left = || deadline.map(|by| (by - clock.now()).to_std().unwrap_or(Duration::ZERO));
+        let mut locked = gates.lock(&*self.sleeper, &left)?.not_after(deadline);
         let mut owed = Duration::ZERO;
         for _ in 0..GATE_TRIES {
-            match SendGate::stamp(&gates, clock.now())? {
+            match locked.stamp(&|| clock.now())? {
                 Stamped::Sent(at) => return Ok(at),
                 Stamped::Owed(wait) => {
+                    if let Some(left) = left().filter(|left| wait > *left) {
+                        return Err(BudgetError::PastDeadline { owed: wait, left });
+                    }
                     owed = wait;
                     self.sleeper.sleep(wait);
                 }
@@ -778,6 +862,13 @@ impl Wire {
             tries: GATE_TRIES,
             owed,
         })
+    }
+
+    /// The interval a host's gate compares with: [`Wire::host_interval`] up to
+    /// [`GATE_DOUBLINGS`] doublings.
+    fn gate_interval(&self, host: &HostKey, ordinary: Duration) -> Duration {
+        let backoff = self.backoff.borrow().get(host).copied().unwrap_or_default();
+        ordinary.saturating_mul(2_u32.saturating_pow(backoff.doublings.min(GATE_DOUBLINGS)))
     }
 
     /// The url's host when the profile paces hosts. ureq 3.5.2 parses a url with this same
@@ -790,17 +881,17 @@ impl Wire {
         }
     }
 
-    /// An answer [`asks_to_slow_down`] names holds its host until its `Retry-After`, capped at
-    /// [`HOLD_CEILING`] and written to the host's [`Hold`] file; without a usable one it doubles
-    /// the host interval for the rest of this `Wire`'s run (row R19).
+    /// An answer [`asks_to_slow_down`] names, or a timeout with no status, holds its host until
+    /// its `Retry-After`, capped at [`HOLD_CEILING`] and written to the host's [`Hold`] file;
+    /// without a usable one it doubles the host interval for the rest of this `Wire`'s run (row R19).
     fn heed(
         &self,
         host: &HostKey,
-        status: Option<u16>,
+        slow_down: bool,
         kept: &Headers,
         received: DateTime<Utc>,
     ) -> Result<(), BudgetError> {
-        if !status.is_some_and(asks_to_slow_down) {
+        if !slow_down {
             return Ok(());
         }
         let asked = retry_after(kept, received);
@@ -819,7 +910,7 @@ impl Wire {
             });
         }
         self.note_hold(host, Some(held_until), received);
-        Hold::beside_the_store(&self.store, host).raise(held_until)
+        Hold::beside_the_store(&self.pace_root, host).raise(held_until)
     }
 
     /// The socket, and the only call to the agent. Between the two clock reads in [`Wire::send`],
@@ -829,6 +920,17 @@ impl Wire {
         url: &str,
         headers: &[(String, String)],
     ) -> Result<(u16, Headers, Vec<u8>), Failed> {
+        #[cfg(any(test, feature = "loopback-only"))]
+        if let Some(host) = beyond_loopback(url) {
+            return Err(Failed {
+                kind: TransportKind::Conversation,
+                status: None,
+                timed_out: false,
+                headers: Headers::default(),
+                cut: None,
+                detail: format!("{LOOPBACK_ONLY_REFUSAL}: {host}"),
+            });
+        }
         let mut call = self.agent.get(url);
         for (name, value) in headers {
             call = call.header(name, value);
@@ -836,6 +938,7 @@ impl Wire {
         let mut response = call.call().map_err(|why| Failed {
             kind: TransportKind::Conversation,
             status: None,
+            timed_out: matches!(why, ureq::Error::Timeout(_)),
             headers: Headers::default(),
             cut: None,
             detail: why.to_string(),
@@ -859,6 +962,7 @@ impl Wire {
             Err(Unread::OverLimit(cut)) => Err(Failed {
                 kind: TransportKind::BodyOverLimit,
                 status: Some(status),
+                timed_out: false,
                 headers: kept,
                 cut: Some(cut),
                 detail: format!(
@@ -869,12 +973,46 @@ impl Wire {
             Err(Unread::Failed(why)) => Err(Failed {
                 kind: TransportKind::Conversation,
                 status: Some(status),
+                timed_out: false,
                 headers: kept,
                 cut: None,
                 detail: why.to_string(),
             }),
         }
     }
+}
+
+/// The host of `url` unless it is a loopback one. A url `http::Uri` cannot parse, or one with no
+/// host, passes: ureq 3.5.2 parses with that same type and refuses either before any socket.
+#[cfg(any(test, feature = "loopback-only"))]
+fn beyond_loopback(url: &str) -> Option<String> {
+    let uri = url.parse::<ureq::http::Uri>().ok()?;
+    let host = uri.host()?;
+    (!is_loopback(host)).then(|| host.to_owned())
+}
+
+/// `localhost`, a bracketed IPv6 loopback (`http::Uri` keeps the brackets), or a dotted decimal
+/// IPv4 of 2 to 4 parts whose first is 127: `inet_aton` reads `127.1` as `127.0.0.1`. Any other
+/// spelling of a loopback (hex, octal, one part) is refused, which only costs a test its send.
+#[cfg(any(test, feature = "loopback-only"))]
+fn is_loopback(host: &str) -> bool {
+    if host.eq_ignore_ascii_case(LOCALHOST_NAME) {
+        return true;
+    }
+    if let Some(v6) = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        return v6
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    (2..=4).contains(&parts.len())
+        && parts.first() == Some(&LOOPBACK_FIRST_PART)
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Why a body read stopped before its end.
@@ -949,6 +1087,9 @@ fn retry_after(headers: &Headers, received: DateTime<Utc>) -> Option<Asked> {
 struct Failed {
     kind: TransportKind,
     status: Option<u16>,
+    /// ureq's own `Error::Timeout` before any head: a slow-down signal like a 5xx (owner
+    /// decision 2026-12-03, architecture.md section 8 row R19).
+    timed_out: bool,
     headers: Headers,
     cut: Option<Vec<u8>>,
     detail: String,
@@ -957,11 +1098,12 @@ struct Failed {
 #[cfg(test)]
 mod tests {
     use super::{
-        retry_after, CappedHold, Credentials, DateTime, Headers, RawResponse, Reservation,
-        SendFailure, Slowed, Timeouts, TransportError, TransportKind, TransportProfile, Unreserved,
-        Utc, Wire, GATE_TRIES, USER_AGENT,
+        beyond_loopback, received, retry_after, Backoff, CappedHold, Credentials, DateTime,
+        Headers, RawResponse, Reservation, SendFailure, Slowed, Timeouts, TransportError,
+        TransportKind, TransportProfile, Unreserved, Utc, Wire, GATE_TRIES, LOOPBACK_ONLY_REFUSAL,
+        USER_AGENT,
     };
-    use crate::budget::{BudgetError, RequestBudget};
+    use crate::budget::{BudgetError, HostKey, RequestBudget};
     use crate::clock::testing::{StepClock, WaitRecorder, WaitedClock};
     use crate::clock::Clock;
     use crate::collect::{Exchange, HostQueue, Payload, Popped, Queued};
@@ -1015,7 +1157,7 @@ mod tests {
     const ELAPSED: Duration = Duration::from_millis(60);
     const EXPECTED_WAIT: Duration = Duration::from_millis(40);
     const NO_WAIT: Duration = Duration::ZERO;
-    /// `<store>/pace/<source>.per-ip`, the per-IP layout `BudgetScope::file_name` states.
+    /// `<pace root>/pace/<source>.per-ip`, the per-IP layout `BudgetScope::file_name` states.
     const PACE_FILE: &str = "pace/edgar_press.per-ip";
     /// `RESERVED_AT` plus `TEST_INTERVAL`, in the form the pace file is written in.
     const RESERVED_UNTIL: &str = "2026-11-10T13:00:00.100000Z";
@@ -1036,6 +1178,17 @@ mod tests {
     const IPV6_HOST: &str = "[::1]";
     /// A space is no url `http::Uri` parses, so ureq refuses it as a transport error.
     const UNPARSEABLE: &str = "http://local host:1/never";
+    /// Not a loopback spelling, yet "this host" to the kernel: without the guard it is refused on
+    /// this machine and no packet leaves it.
+    const BEYOND_LOOPBACK: &str = "http://0.0.0.0:1/never";
+    /// Named, never sent: a test that sends to SEC's host sends to SEC once the guard is gone.
+    const SEC_INDEX: &str = "https://www.sec.gov/Archives/edgar/daily-index/";
+    const SEC_HOST: &str = "www.sec.gov";
+    /// `inet_aton`'s short form, which the round-robin test sends to.
+    const LOOPBACK_SHORT_URL: &str = "http://127.1:1/never";
+    /// A loopback all the same, in a spelling the guard does not read: refused.
+    const LOOPBACK_HEX_HOST: &str = "0x7f.1";
+    const LOOPBACK_HEX_URL: &str = "http://0x7f.1:1/never";
     const PACE_DIR: &str = "pace";
     const SOURCE_PACE_FILE: &str = "edgar_press.per-ip";
     const HOST_PACE_FILE: &str = "localhost.per-host";
@@ -1232,6 +1385,63 @@ mod tests {
 
     fn permit(sink: &mut Recorder, ordinal: u32) -> Option<SendPermit> {
         slot_at(sink, ordinal)?.take_permit().ok()
+    }
+
+    /// Row N1. Mutation 2026-11-27, the guard's `if` in `exchange` deleted: red, ureq's own
+    /// "Connection refused" in place of the refusal.
+    #[test]
+    fn a_test_build_refuses_a_host_beyond_loopback_before_the_socket() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = clock_over(&[RESERVED_AT]);
+        let mut sink = Recorder::default();
+        let Some(permit) = permit(&mut sink, FIRST_ATTEMPT) else {
+            return Err("no permit".into());
+        };
+        let asked = Request {
+            url: BEYOND_LOOPBACK.to_owned(),
+            ..request()
+        };
+        let sent =
+            wire(held(), store.path(), &WaitRecorder::default()).send(permit, &asked, &clock);
+        let detail = match &sent {
+            Err(SendFailure::Transport(failed)) => failed.to_string(),
+            other => format!("{other:?}"),
+        };
+        assert!(detail.starts_with(LOOPBACK_ONLY_REFUSAL), "{detail}");
+        Ok(())
+    }
+
+    /// Row N1: SEC's host is refused, and every loopback spelling the suite sends to passes.
+    #[test]
+    fn sec_s_host_is_beyond_loopback_and_every_loopback_spelling_is_not() {
+        let refused: Vec<Option<String>> = [
+            SEC_INDEX,
+            REFUSED,
+            LOCALHOST,
+            LOCALHOST_SHOUTED,
+            IPV6_LOOPBACK,
+            UNPARSEABLE,
+            NO_HOST,
+            LOOPBACK_SHORT_URL,
+            LOOPBACK_HEX_URL,
+        ]
+        .into_iter()
+        .map(beyond_loopback)
+        .collect();
+        assert_eq!(
+            refused,
+            [
+                Some(SEC_HOST.to_owned()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(LOOPBACK_HEX_HOST.to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -2161,6 +2371,11 @@ mod tests {
                             asked.extend_from_slice(&byte);
                         }
                         let (head, body) = answers.get(answered).cloned().unwrap_or_default();
+                        if head == NO_ANSWER {
+                            while matches!(stream.read(&mut byte), Ok(1)) {}
+                            answered += 1;
+                            continue;
+                        }
                         let length = body.len();
                         let answer = format!(
                             "HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
@@ -2219,10 +2434,19 @@ mod tests {
         before: &[&str],
         answers: Vec<(String, Vec<u8>)>,
     ) -> Result<Vec<Duration>, Box<dyn std::error::Error>> {
+        waits_through(polite_profile(), before, answers)
+    }
+
+    /// `waits_of` through a `Wire` of `profile`.
+    fn waits_through(
+        profile: TransportProfile,
+        before: &[&str],
+        answers: Vec<(String, Vec<u8>)>,
+    ) -> Result<Vec<Duration>, Box<dyn std::error::Error>> {
         let store = tempfile::tempdir()?;
         let clock = WaitedClock::at(RESERVED_AT)?;
         let wire = Wire::with_sleeper(
-            polite_profile(),
+            profile,
             held(),
             store.path(),
             &SourceId::new(SOURCE),
@@ -2277,6 +2501,12 @@ mod tests {
         "599 Network Connect Timeout",
     ];
     const NEIGHBOURS_OF_5XX: [&str; 2] = ["499 Client Closed Request", "600 Unassigned"];
+    /// Not a head: the loopback reads the request and answers nothing until the client closes.
+    const NO_ANSWER: &str = "no answer";
+    const BARE_503: &str = "503 Service Unavailable";
+    const BARE_200: &str = "200 OK";
+    /// Every ureq budget of `impatient`: a loopback answer arrives within it, a silent one not.
+    const IMPATIENCE: Duration = Duration::from_millis(500);
     /// The send to another host 60 ms after the answer owes only the per-IP pace, `EXPECTED_WAIT`,
     /// so the next send to the answering host leaves 100 ms after it, and each wait below is less
     /// those 100 ms: 120 s; 13:05:00; the 1 s interval; doubled once, 2 s; doubled twice, 4 s.
@@ -2470,6 +2700,87 @@ mod tests {
         Ok(())
     }
 
+    /// `profile` with every ureq budget `IMPATIENCE`, so a silent loopback times out at once.
+    fn impatient(profile: TransportProfile) -> TransportProfile {
+        TransportProfile {
+            timeouts: Timeouts {
+                global: IMPATIENCE,
+                per_call: IMPATIENCE,
+                resolve: IMPATIENCE,
+                connect: IMPATIENCE,
+                send_request: IMPATIENCE,
+                await_100: IMPATIENCE,
+                send_body: IMPATIENCE,
+                recv_response: IMPATIENCE,
+                recv_body: IMPATIENCE,
+            },
+            ..profile
+        }
+    }
+
+    fn heads(of: &[&str]) -> Vec<(String, Vec<u8>)> {
+        of.iter()
+            .map(|head| ((*head).to_owned(), Vec::new()))
+            .collect()
+    }
+
+    /// Owner decision 2026-12-03: a send that times out with no status doubles its host as a bare
+    /// 5xx does; a refused connection, also no status, doubles nothing.
+    #[test]
+    fn a_timeout_with_no_status_doubles_its_host_and_a_refused_connection_does_not() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            impatient(polite_profile()),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let (url, served) = serve_answers(vec![NO_ANSWER.to_owned()])?;
+        let refused = status_of(&wire, &clock, FIRST_ATTEMPT, REFUSED)?;
+        let after_refused = wire.slowed("127.0.0.1").doublings;
+        let timed_out = status_of(&wire, &clock, SECOND_ATTEMPT, &url)?;
+        answered_by(served)?;
+        assert_eq!(
+            (
+                refused,
+                after_refused,
+                timed_out,
+                wire.slowed("127.0.0.1").doublings
+            ),
+            (None, 0, None, 1)
+        );
+        Ok(())
+    }
+
+    /// After a timeout the host keeps its doubled interval for the run, as after a bare 503: two
+    /// 200s later, every wait is the one the 503 left.
+    #[test]
+    fn a_host_answering_again_after_a_timeout_waits_as_it_would_after_a_bare_5xx() -> Checked {
+        let after_timeout = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[NO_ANSWER, BARE_200, BARE_200]),
+        )?;
+        let after_503 = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[BARE_503, BARE_200, BARE_200]),
+        )?;
+        let undoubled = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[BARE_200, BARE_200, BARE_200]),
+        )?;
+        assert_eq!(
+            (after_timeout == after_503, after_503 == undoubled),
+            (true, false),
+            "{after_timeout:?} {after_503:?} {undoubled:?}"
+        );
+        Ok(())
+    }
+
     /// P9: a 429's `Retry-After` reaches the `payloads` row's headers, `Payload::stored`'s output.
     #[test]
     fn a_429_s_retry_after_is_kept_in_the_payload_headers() -> Checked {
@@ -2611,7 +2922,7 @@ mod tests {
     /// Where host A's 120 s `Retry-After` is held, beside its pace file (S7-D7).
     const LOOPBACK_HOLD_FILE: &str = "127.0.0.1.hold";
 
-    /// Every file under `<store>/pace/`, sorted.
+    /// Every file under `<pace root>/pace/`, sorted.
     fn pace_files(store: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let mut files: Vec<String> = std::fs::read_dir(store.join(PACE_DIR))?
             .map(|entry| entry.map(|found| found.file_name().to_string_lossy().into_owned()))
@@ -2801,6 +3112,7 @@ mod tests {
                 counted: false,
                 carried: Vec::new(),
                 listed_by: None,
+                followed: None,
             };
             queue.requeue(follow_ups, Vec::new(), asked, retrying, None);
         }
@@ -3014,7 +3326,7 @@ mod tests {
         Ok(())
     }
 
-    /// Every file under `<store>/pace/` with its bytes.
+    /// Every file under `<pace root>/pace/` with its bytes.
     fn pace_bytes(
         store: &Path,
     ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
@@ -3084,6 +3396,8 @@ mod tests {
     const ROW_OPENED_IN: Duration = Duration::from_millis(1_070);
     /// The first send's delay between its reservation and its socket, under the 100 ms per-IP pace.
     const IP_ROW_OPENED_IN: Duration = Duration::from_millis(60);
+    /// A second caller's interval, five of `TEST_INTERVAL`.
+    const SLOWER_INTERVAL: Duration = Duration::from_millis(500);
 
     /// The instant `send` stamped as `requested_at`, which the ledger keeps per attempt.
     fn requested_at(
@@ -3174,6 +3488,52 @@ mod tests {
         Ok(())
     }
 
+    /// SEC's shape, one interval for both paces, at the interval a caller states.
+    fn caller(root: &Path, interval: Duration, clock: &WaitedClock) -> Wire {
+        let mut stated = profile();
+        stated.budget = RequestBudget {
+            min_interval: Some(interval),
+            per_host: Some(interval),
+        };
+        let source = SourceId::new(SOURCE);
+        Wire::with_sleeper(stated, held(), root, &source, Box::new(clock.clone()))
+    }
+
+    /// The gap between one request of each of two callers, each over its own pace root.
+    fn gap_between(
+        first: (&Path, Duration),
+        second: (&Path, Duration),
+    ) -> Result<Duration, Box<dyn std::error::Error>> {
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let earlier = caller(first.0, first.1, &clock);
+        let later = caller(second.0, second.1, &clock);
+        let sent = reserved_then_sent(&earlier, &clock, FIRST_ATTEMPT, LOCALHOST, NO_WAIT)?;
+        let next = reserved_then_sent(&later, &clock, SECOND_ATTEMPT, LOCALHOST, NO_WAIT)?;
+        Ok((next - sent).to_std()?)
+    }
+
+    /// Section 12.2: two callers of one vendor at two intervals, under one per-IP bucket name.
+    /// Over one pace root the second request leaves the longer interval after the first, in
+    /// either order; over two roots it leaves at once, which is row R19's hole 2.
+    #[test]
+    fn two_callers_at_two_intervals_share_one_pace_root_and_neither_shortens_the_other() -> Checked
+    {
+        let roots = [(); 4].map(|()| tempfile::tempdir());
+        let [Ok(one), Ok(other), Ok(first_store), Ok(second_store)] = &roots else {
+            return Err("no pace root".into());
+        };
+        let (brisk, slow) = (TEST_INTERVAL, SLOWER_INTERVAL);
+        assert_eq!(
+            (
+                gap_between((one.path(), brisk), (one.path(), slow))?,
+                gap_between((other.path(), slow), (other.path(), brisk))?,
+                gap_between((first_store.path(), slow), (second_store.path(), brisk))?,
+            ),
+            (slow, slow, NO_WAIT)
+        );
+        Ok(())
+    }
+
     /// `GATE_TRIES` waits, then a refusal: `StepClock` answers the epoch past its sequence, so
     /// the gate's wait never passes on this clock.
     #[test]
@@ -3200,6 +3560,404 @@ mod tests {
                 tries
             ),
             (true, GATE_TRIES)
+        );
+        Ok(())
+    }
+
+    const A_TURN: Duration = Duration::from_millis(2);
+    /// 32 of `A_TURN` (`GATE_TURNS`).
+    const ITS_TURNS: Duration = Duration::from_millis(64);
+    /// Ends only a send that never gives up, so that it is red and not hung.
+    const HUNG: Duration = Duration::from_secs(120);
+
+    /// The holder is a second open file of this test, as in `budget`'s test of the refusal. A
+    /// refused send that went on to the socket passed every test before this one (2026-11-26).
+    #[test]
+    fn a_send_refused_at_a_held_gate_reaches_no_socket_and_stamps_nothing() -> Checked {
+        let store = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let asked = Request {
+            url: format!("http://{}/page", listener.local_addr()?),
+            ..request()
+        };
+        let mut stated = profile();
+        stated.budget.min_interval = Some(A_TURN);
+        let source = SourceId::new(SOURCE);
+        let waits = WaitRecorder::default();
+        let wire = Wire::with_sleeper(stated, held(), store.path(), &source, Box::new(waits));
+        let gate = store.path().join(PACE_DIR).join(SOURCE_SENT_FILE);
+        std::fs::create_dir_all(store.path().join(PACE_DIR))?;
+        let held_open = std::fs::File::create(&gate)?;
+        held_open.lock()?;
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = thread::spawn(move || {
+            let told = released.recv_timeout(HUNG).is_ok();
+            drop(held_open);
+            told
+        });
+        let mut sink = Recorder::default();
+        let Some(permit) = permit(&mut sink, FIRST_ATTEMPT) else {
+            return Err("no permit".into());
+        };
+        let refused = wire.send(permit, &asked, &clock_over(&[RESERVED_AT])).err();
+        release.send(())?;
+        let told = holder.join().map_err(|_| "the holder panicked")?;
+        let connections = usize::from(listener.accept().is_ok());
+        assert_eq!(
+            (refused, connections, std::fs::read(&gate)?, told),
+            (
+                Some(SendFailure::Budget(BudgetError::GateHeld {
+                    path: gate,
+                    waited: ITS_TURNS
+                })),
+                0,
+                Vec::new(),
+                true
+            )
+        );
+        Ok(())
+    }
+
+    /// A second open file of this test holds `gate`'s lock until the returned sender is dropped
+    /// or told; the thread ends on either.
+    fn held_by_another(
+        gate: &Path,
+    ) -> Result<std::sync::mpsc::Sender<()>, Box<dyn std::error::Error>> {
+        if let Some(dir) = gate.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let held_open = std::fs::File::create(gate)?;
+        held_open.lock()?;
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        thread::spawn(move || {
+            let told = released.recv_timeout(HUNG).is_ok();
+            drop(held_open);
+            told
+        });
+        Ok(release)
+    }
+
+    const THREE_S_LATER: &str = "2026-11-10T13:00:03Z";
+    const HALF_OF_WHAT_THE_RUN_HAS_LEFT: Duration = Duration::from_millis(1_500);
+    /// `FLOOR` less the wait the first send took at the gate.
+    const FLOOR_LESS_THAT_WAIT: Duration = Duration::from_millis(8_500);
+
+    /// The gate's refusal of one reserved send, by name.
+    fn refused_at_the_gate(
+        wire: &Wire,
+        clock: &WaitedClock,
+        ordinal: u32,
+        deadline: Option<&str>,
+    ) -> Result<(Reservation, Option<SendFailure>), Box<dyn std::error::Error>> {
+        let asked = Request {
+            url: LOCALHOST.to_owned(),
+            ..request()
+        };
+        let deadline = deadline.map(str::parse).transpose()?;
+        let reservation = wire.reserve(&asked, clock, deadline)?;
+        let mut sink = Recorder::default();
+        let Some(permit) = permit(&mut sink, ordinal) else {
+            return Err("no permit".into());
+        };
+        Ok((reservation, wire.send(permit, &asked, clock).err()))
+    }
+
+    /// The run's deadline bounds the wait for a gate's lock: 3 s are left, so the lock is waited
+    /// for half of them and not the 320 s that are 32 of this host's 10 s (`GATE_TURNS`). The
+    /// next send of the run through that gate, with no deadline, does not wait for it at all.
+    /// Each wait is the one handed to the seam, on a clock that wait advances.
+    #[test]
+    fn a_gate_lock_is_waited_for_half_of_what_the_run_has_left_and_not_again_in_that_run() -> Checked
+    {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let gate = store.path().join(PACE_DIR).join(HOST_SENT_FILE);
+        let release = held_by_another(&gate)?;
+        let first = refused_at_the_gate(&wire, &clock, FIRST_ATTEMPT, Some(THREE_S_LATER))?;
+        let second = refused_at_the_gate(&wire, &clock, SECOND_ATTEMPT, None)?;
+        drop(release);
+        let held_for = |waited| {
+            let refusal = BudgetError::GateHeld {
+                path: gate.clone(),
+                waited,
+            };
+            (Reservation::Go, Some(SendFailure::Budget(refusal)))
+        };
+        assert_eq!(
+            (first, second, clock.waits()),
+            (
+                held_for(HALF_OF_WHAT_THE_RUN_HAS_LEFT),
+                held_for(NO_WAIT),
+                vec![NO_WAIT, HALF_OF_WHAT_THE_RUN_HAS_LEFT, FLOOR_LESS_THAT_WAIT]
+            )
+        );
+        Ok(())
+    }
+
+    const THIRTY_TWO_FLOORS: Duration = Duration::from_secs(320);
+
+    /// A gate this run was refused at is waited for again once a send of the run has stamped
+    /// it: the refusal is remembered for the holder that caused it, not for the gate.
+    #[test]
+    fn a_gate_that_refused_is_waited_for_again_once_a_send_of_the_run_stamped_it() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let gate = store.path().join(PACE_DIR).join(HOST_SENT_FILE);
+        wire.refused.borrow_mut().insert(gate.clone());
+        send_to(&wire, &clock, FIRST_ATTEMPT, LOCALHOST)?;
+        let release = held_by_another(&gate)?;
+        let refused = refused_at_the_gate(&wire, &clock, SECOND_ATTEMPT, None)?;
+        drop(release);
+        let refusal = BudgetError::GateHeld {
+            path: gate,
+            waited: THIRTY_TWO_FLOORS,
+        };
+        assert_eq!(
+            (refused, clock.waits()),
+            (
+                (Reservation::Go, Some(SendFailure::Budget(refusal))),
+                vec![NO_WAIT, FLOOR, THIRTY_TWO_FLOORS]
+            )
+        );
+        Ok(())
+    }
+
+    const ONE_MICROSECOND: Duration = Duration::from_micros(1);
+
+    /// A send reserved before the deadline whose attempt row took until after it: the gate is
+    /// free and owes nothing, and the send is refused by the deadline's name with nothing
+    /// stamped. A row written exactly by the deadline is sent at it.
+    #[test]
+    fn a_send_whose_free_gate_is_reached_after_the_deadline_is_refused_and_stamps_nothing(
+    ) -> Checked {
+        let mut seen = Vec::new();
+        for opening in [
+            WHAT_THE_RUN_HAS_LEFT + ONE_MICROSECOND,
+            WHAT_THE_RUN_HAS_LEFT,
+        ] {
+            let store = tempfile::tempdir()?;
+            let clock = WaitedClock::at(RESERVED_AT)?;
+            let wire = Wire::with_sleeper(
+                hosts_only_profile(),
+                held(),
+                store.path(),
+                &SourceId::new(SOURCE),
+                Box::new(clock.clone()),
+            );
+            let asked = Request {
+                url: LOCALHOST.to_owned(),
+                ..request()
+            };
+            let reservation = wire.reserve(&asked, &clock, Some(THREE_S_LATER.parse()?))?;
+            clock.elapse(opening);
+            let mut sink = Recorder::default();
+            let Some(permit) = permit(&mut sink, FIRST_ATTEMPT) else {
+                return Err("no permit".into());
+            };
+            let sent = match wire.send(permit, &asked, &clock) {
+                Err(SendFailure::Budget(refused)) => Err(refused),
+                Err(SendFailure::Transport(failed)) => Ok(failed.requested_at().inner()),
+                other => return Err(format!("{other:?}").into()),
+            };
+            let stamp = std::fs::read_to_string(store.path().join(PACE_DIR).join(HOST_SENT_FILE))?;
+            seen.push((reservation, sent, stamp));
+        }
+        let deadline: DateTime<Utc> = THREE_S_LATER.parse()?;
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    Reservation::Go,
+                    Err(BudgetError::PastDeadline {
+                        owed: NO_WAIT,
+                        left: NO_WAIT
+                    }),
+                    String::new()
+                ),
+                (
+                    Reservation::Go,
+                    Ok(deadline),
+                    THREE_S_LATER_STAMPED.to_owned()
+                )
+            ]
+        );
+        Ok(())
+    }
+
+    const WHAT_THE_RUN_HAS_LEFT: Duration = Duration::from_secs(3);
+    const THREE_S_LATER_STAMPED: &str = "2026-11-10T13:00:03.000000Z";
+
+    /// `RESERVED_AT` plus `FLOOR` plus `ROW_OPENED_IN`: where the gate opens for the second send.
+    const THE_GATE_OPENS_AT: &str = "2026-11-10T13:00:11.07Z";
+    const ONE_MICROSECOND_BEFORE_IT: &str = "2026-11-10T13:00:11.069999Z";
+    const FLOOR_LESS_THE_LATENESS: Duration = Duration::from_millis(8_930);
+
+    /// The first send left its slot 1.07 s late, so the gate owes the second 1.07 s. A deadline
+    /// one microsecond before the gate opens refuses it by the deadline's name, with that wait
+    /// and what the run had left, and does not sleep it; a deadline at the opening sends it there.
+    #[test]
+    fn an_owed_wait_the_deadline_leaves_no_time_for_is_refused_and_not_slept() -> Checked {
+        let mut seen = Vec::new();
+        for deadline in [ONE_MICROSECOND_BEFORE_IT, THE_GATE_OPENS_AT] {
+            let store = tempfile::tempdir()?;
+            let clock = WaitedClock::at(RESERVED_AT)?;
+            let wire = Wire::with_sleeper(
+                hosts_only_profile(),
+                held(),
+                store.path(),
+                &SourceId::new(SOURCE),
+                Box::new(clock.clone()),
+            );
+            reserved_then_sent(&wire, &clock, FIRST_ATTEMPT, LOCALHOST, ROW_OPENED_IN)?;
+            let asked = Request {
+                url: LOCALHOST.to_owned(),
+                ..request()
+            };
+            let reservation = wire.reserve(&asked, &clock, Some(deadline.parse()?))?;
+            let mut sink = Recorder::default();
+            let Some(permit) = permit(&mut sink, SECOND_ATTEMPT) else {
+                return Err("no permit".into());
+            };
+            let sent = match wire.send(permit, &asked, &clock) {
+                Err(SendFailure::Budget(refused)) => Err(refused),
+                Err(SendFailure::Transport(failed)) => Ok(failed.requested_at().inner()),
+                other => return Err(format!("{other:?}").into()),
+            };
+            seen.push((reservation, sent, clock.waits()));
+        }
+        let opens: DateTime<Utc> = THE_GATE_OPENS_AT.parse()?;
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    Reservation::Go,
+                    Err(BudgetError::PastDeadline {
+                        owed: ROW_OPENED_IN,
+                        left: ROW_OPENED_IN - ONE_MICROSECOND
+                    }),
+                    vec![NO_WAIT, FLOOR_LESS_THE_LATENESS]
+                ),
+                (
+                    Reservation::Go,
+                    Ok(opens),
+                    vec![NO_WAIT, FLOOR_LESS_THE_LATENESS, ROW_OPENED_IN]
+                )
+            ]
+        );
+        Ok(())
+    }
+
+    const SIX_DOUBLINGS: u32 = 6;
+    /// `FLOOR` doubled 6 times, which the pace waits out, and 4 times, which is all a gate counts.
+    const SIXTY_FOUR_FLOORS: Duration = Duration::from_secs(640);
+    const SIXTEEN_FLOORS: Duration = Duration::from_secs(160);
+
+    /// A host answered this sender 6 bare slow-downs. Its pace waits 64 intervals under no lock;
+    /// another sender then stamps, and at the gate this one waits 16 intervals from that stamp
+    /// holding the lock, not 64: under the 32 the other waits for the lock (`GATE_TURNS`).
+    #[test]
+    fn a_host_doubled_six_times_keeps_its_gate_sixteen_intervals_and_its_pace_sixty_four() -> Checked
+    {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let on_the_store = || {
+            Wire::with_sleeper(
+                hosts_only_profile(),
+                held(),
+                store.path(),
+                &SourceId::new(SOURCE),
+                Box::new(clock.clone()),
+            )
+        };
+        let (slowed, other) = (on_the_store(), on_the_store());
+        send_to(&slowed, &clock, FIRST_ATTEMPT, LOCALHOST)?;
+        let host = HostKey::new("localhost")?;
+        slowed.backoff.borrow_mut().insert(
+            host,
+            Backoff {
+                doublings: SIX_DOUBLINGS,
+            },
+        );
+        let asked = Request {
+            url: LOCALHOST.to_owned(),
+            ..request()
+        };
+        let reservation = slowed.reserve(&asked, &clock, None)?;
+        let theirs = requested_at(&other, &clock, SECOND_ATTEMPT, LOCALHOST)?;
+        let ours = requested_at(&slowed, &clock, SECOND_ATTEMPT + 1, LOCALHOST)?;
+        assert_eq!(
+            (reservation, (ours - theirs).to_std()?, clock.waits()),
+            (
+                Reservation::Go,
+                SIXTEEN_FLOORS,
+                vec![NO_WAIT, SIXTY_FOUR_FLOORS, FLOOR, SIXTEEN_FLOORS]
+            )
+        );
+        Ok(())
+    }
+
+    /// Six timeouts are six doublings under the same caps as six 503s: the pace waits 64 floors,
+    /// the gate counts 16 (`GATE_DOUBLINGS`).
+    #[test]
+    fn six_timeouts_keep_the_gate_at_sixteen_intervals_and_the_pace_at_sixty_four() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let on_the_store = || {
+            Wire::with_sleeper(
+                impatient(hosts_only_profile()),
+                held(),
+                store.path(),
+                &SourceId::new(SOURCE),
+                Box::new(clock.clone()),
+            )
+        };
+        let (slowed, other) = (on_the_store(), on_the_store());
+        let silent = usize::try_from(SIX_DOUBLINGS)?;
+        let (url, served) = serve_answers(vec![NO_ANSWER.to_owned(); silent])?;
+        for ordinal in 0..SIX_DOUBLINGS {
+            status_of(&slowed, &clock, ordinal, &url)?;
+        }
+        if answered_by(served)? != silent {
+            return Err("the loopback server did not hold every send".into());
+        }
+        let asked = Request {
+            url: url.clone(),
+            ..request()
+        };
+        let reservation = slowed.reserve(&asked, &clock, None)?;
+        let theirs = requested_at(&other, &clock, SIX_DOUBLINGS, &url)?;
+        let ours = requested_at(&slowed, &clock, SIX_DOUBLINGS + 1, &url)?;
+        let waits = clock.waits();
+        assert_eq!(
+            (
+                slowed.slowed("127.0.0.1").doublings,
+                reservation,
+                (ours - theirs).to_std()?,
+                waits
+                    .get(waits.len().saturating_sub(3)..)
+                    .map(<[Duration]>::to_vec),
+            ),
+            (
+                SIX_DOUBLINGS,
+                Reservation::Go,
+                SIXTEEN_FLOORS,
+                Some(vec![SIXTY_FOUR_FLOORS, FLOOR, SIXTEEN_FLOORS])
+            )
         );
         Ok(())
     }
@@ -3397,6 +4155,33 @@ mod tests {
         assert_eq!(
             (past_it, at_it),
             (past(RESERVED_AT, false)?, Reservation::Go)
+        );
+        Ok(())
+    }
+
+    /// Mutation 2026-11-27, `truncated` false on the cut arm: red here.
+    #[test]
+    fn a_cut_body_is_received_truncated_and_a_failure_without_one_is_none() -> Checked {
+        let attempt = crate::ledger::AttemptId::recorded("a");
+        let at = at(RESERVED_AT);
+        let failed = || TransportError::new(attempt.clone(), at, at, "cut".to_owned());
+        let whole: Result<RawResponse, TransportError> = Ok(RawResponse::new(
+            attempt.clone(),
+            200,
+            b"whole".to_vec(),
+            at,
+            at,
+        ));
+        let cut = Err(failed().with_cut_body(b"cu".to_vec()));
+        let none = Err(failed());
+        let read = |answer| received(answer).map(|got| (got.body.to_vec(), got.truncated));
+        assert_eq!(
+            (read(&whole), read(&cut), read(&none)),
+            (
+                Some((b"whole".to_vec(), false)),
+                Some((b"cu".to_vec(), true)),
+                None
+            )
         );
         Ok(())
     }

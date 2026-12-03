@@ -16,11 +16,12 @@ use edgar_press::EdgarPress;
 use news_provider::lag_policy::{LagPolicy, LagPolicyError};
 use news_provider::provider::{Cadence, Calendar, CalendarError, Listing, PlanRefusal, Provenance};
 use news_provider::request::RequestPhase;
+use news_provider::robots::{Robots, RobotsError};
 use news_provider::{
     stamp_of, Archive, ArchiveError, AttemptReceipt, AttemptRow, Clock, Closing, CollectError,
     Collected, CollectedItem, Committed, Credentials, DeferReason, Deferred, Exchange, Exit,
-    Headers, OpenDeferred, Payload, Provider, ReleasedCut, Relisted, Run, RunId, SourceId,
-    TargetWindow, Wire,
+    Headers, OpenDeferred, PaceRoot, Payload, Provider, ReleasedCut, Relisted, Run, RunId,
+    SourceId, TargetWindow, Wire,
 };
 use open_web_feed::{
     Basis, Continuity, CrossChecker, DirectAnswer, Generation, HostRobots, OpenWebFeed, Paging,
@@ -28,9 +29,9 @@ use open_web_feed::{
 };
 use pit::{MeasuredLag, ObservationTime};
 use serde_json::{json, Value};
+use vault_core::BlobError;
 
 use crate::cmd_ledger::{Envelope, RunBusy, RunHold, RunKind, LEASE_HELD, RUN_ENVELOPE_SCHEMA};
-use crate::robots::{Robots, RobotsError};
 use crate::schedule::{self, ScheduleRefusal, SlotAt};
 use crate::store::{
     Committer, IndexPayload, ItemRow, StoreError, WalkRecord, POLICY_DIR, RUNS_DIR,
@@ -266,6 +267,43 @@ impl CollectRunError {
         }
     }
 
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        if self.is_usage() {
+            return "invalid_argument";
+        }
+        match self {
+            Self::InputAbsent { .. } => "input_absent",
+            // A window with no lag to date it, or inputs its cadence does not take: the caller's.
+            Self::PlanRefused(_) | Self::Driver(CollectError::Planning(_)) => "invalid_argument",
+            Self::Refused(refusal) => edgar_code(refusal),
+            Self::OpenWebRefused(refusal) => open_web_code(refusal),
+            Self::RobotsUnverified { .. } => "robots_unverified",
+            Self::RobotsRefused { .. }
+            | Self::RobotsUnreadable { .. }
+            | Self::RobotsBlobAltered { .. }
+            | Self::RobotsDisallowsPath { .. }
+            | Self::PaceBelowFloor { .. }
+            | Self::CrawlDelayOverInterval { .. } => "robots_refused",
+            Self::Store(store) => store.code(),
+            Self::Driver(CollectError::Credential(_)) => "credential_contact_missing",
+            Self::UnusableCalendar { .. }
+            | Self::ScheduleUnusable(_)
+            | Self::UnusableLagPolicy(_) => "input_unparseable",
+            _ => "io_failed",
+        }
+    }
+
+    /// The store's `details` for a store failure, `{}` otherwise.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::Store(store) => store.refusal_details(),
+            _ => json!({}),
+        }
+    }
+
     fn of_plan(refusal: PlanRefusal) -> Self {
         match refusal {
             PlanRefusal::TargetWindowUnreadable(_) | PlanRefusal::NotTheRunDay { .. } => {
@@ -280,6 +318,31 @@ impl CollectRunError {
             CollectError::Planning(refusal) => Self::of_plan(refusal),
             other => Self::Driver(other),
         }
+    }
+}
+
+const fn edgar_code(refusal: &edgar_press::Refusal) -> &'static str {
+    match refusal {
+        edgar_press::Refusal::RosterAbsent(_) | edgar_press::Refusal::RosterEmpty(_) => {
+            "roster_absent"
+        }
+        edgar_press::Refusal::RulesAbsent(_) => "input_absent",
+        edgar_press::Refusal::ContactMissing => "credential_contact_missing",
+        edgar_press::Refusal::RosterUnparseable { .. }
+        | edgar_press::Refusal::RulesUnparseable { .. }
+        | edgar_press::Refusal::RulesZoneUnknown { .. }
+        | edgar_press::Refusal::ListingUnparseable(_) => "input_unparseable",
+    }
+}
+
+/// Every other refusal names a hosts or rules file that is present and not what it must be.
+pub(crate) const fn open_web_code(refusal: &open_web_feed::Refusal) -> &'static str {
+    match refusal {
+        open_web_feed::Refusal::HostsAbsent(_)
+        | open_web_feed::Refusal::RulesAbsent(_)
+        | open_web_feed::Refusal::NoHostAdmitted(_) => "input_absent",
+        open_web_feed::Refusal::ContactMissing => "credential_contact_missing",
+        _ => "input_unparseable",
     }
 }
 
@@ -344,7 +407,7 @@ impl Registered {
     #[must_use]
     pub const fn credential(self) -> &'static str {
         match self {
-            Self::EdgarPress => edgar_press::CONTACT_CREDENTIAL,
+            Self::EdgarPress => sec_edgar::CONTACT_CREDENTIAL,
             Self::OpenWebWires => open_web_feed::CONTACT_CREDENTIAL,
         }
     }
@@ -439,6 +502,23 @@ pub struct WalkedPolls {
     pub ranges: BTreeMap<String, WalkPlan>,
 }
 
+/// `Robots` is `news-provider`'s and `RobotsRules` is `open-web-feed`'s, so the impl needs a type
+/// of this crate; inside `open-web-feed/src` its bytes would move `extract_version`
+/// (architecture.md section 12.8, step 5 as built).
+struct HandedRules(Robots);
+
+impl std::fmt::Debug for HandedRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl open_web_feed::RobotsRules for HandedRules {
+    fn allows(&self, path: &str) -> bool {
+        self.0.allows(path)
+    }
+}
+
 /// One admitted hosts row (section 11.2): its pin, its pinned robots body as read when the
 /// provider was opened, and the paths the row asks of its host.
 #[derive(Debug, Clone)]
@@ -516,13 +596,13 @@ fn required<'a>(
 
 /// The one place a collect builds its `Wire`, for `main.rs` and the loopback tests alike: the
 /// provider's profile unchanged, the contact under the provider's credential name, the pace files
-/// beside the run's own store.
+/// under the deployable's pace root (section 12.2).
 #[must_use]
-pub fn wire_for(ask: &Ask, opened: &Opened) -> Wire {
+pub fn wire_for(ask: &Ask, opened: &Opened, pace_root: &PaceRoot) -> Wire {
     Wire::new(
         opened.provider.transport(),
         Credentials::default().with(opened.registered.credential(), ask.contact.clone()),
-        &ask.store,
+        pace_root,
         &opened.provider.source(),
     )
 }
@@ -770,7 +850,9 @@ fn handed_robots(admitted: &[AdmittedRobots]) -> BTreeMap<String, HostRobots> {
         .filter_map(|row| {
             let handed = match &row.robots {
                 PinnedRobots::NoRobots => HostRobots::Absent,
-                PinnedRobots::Read(robots) => HostRobots::Rules(Arc::new(robots.clone())),
+                PinnedRobots::Read(robots) => {
+                    HostRobots::Rules(Arc::new(HandedRules(robots.clone())))
+                }
                 PinnedRobots::BlobMissing
                 | PinnedRobots::Altered(_)
                 | PinnedRobots::Unreadable(_) => return None,
@@ -1407,21 +1489,21 @@ fn read_failure(code: &str, message: String) -> Value {
     json!({"code": code, "message": message})
 }
 
-/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run.
+/// Through the writer's own `BlobStore`, so each dictionary is loaded once per run. A blob
+/// failure carries `vault_core::verify::failure_code`'s code, as a `blobs` report row does.
 fn read_blob(store: &Committer, hex: &str) -> Result<Vec<u8>, Value> {
-    let Some(digest) = store.blobs().named(hex) else {
-        return Err(read_failure(
-            "blob_absent",
-            format!("no blob is stored under {hex}"),
-        ));
+    let read = match store.blobs().named(hex) {
+        Some(digest) => store.blobs().read_verified(&digest),
+        None => Err(BlobError::BlobAbsent {
+            digest: hex.to_owned(),
+        }),
     };
-    match store.blobs().read_verified(&digest) {
-        Ok(bytes) => Ok(bytes),
-        Err(failure @ StoreError::BlobAltered { .. }) => {
-            Err(read_failure("blob_altered", failure.to_string()))
-        }
-        Err(failure) => Err(read_failure("store_unreadable", failure.to_string())),
-    }
+    read.map_err(|failure| {
+        read_failure(
+            vault_core::verify::failure_code(&failure),
+            StoreError::from(failure).to_string(),
+        )
+    })
 }
 
 fn read_answers(
@@ -1617,6 +1699,11 @@ fn planned(
     stop: &Stop,
 ) -> Result<Answer, CollectRunError> {
     let provider = opened.provider.as_ref();
+    // The run's order (owner decisions 2026-11-29 and 2026-11-30): the window, robots and the
+    // store, read-only, before the inputs and the plan, which the run reads in `drive`.
+    refuse_the_window(ask, provider)?;
+    refuse_an_unverified_robots(ask, opened)?;
+    crate::store::refuse_an_unreadable_version(&ask.store)?;
     let (calendar, listing) = inputs(ask)?;
     let target = target_of(ask);
     let (calendar_in, listing_in) = (calendar.as_ref(), listing.as_ref());
@@ -1633,7 +1720,6 @@ fn planned(
             ObservationTime::new(ask.at),
         )
         .map_err(CollectRunError::of_plan)?;
-    refuse_an_unverified_robots(ask, opened)?;
     let driven = Driven {
         collected: Collected::of_plan(&plan, &provider.source()),
         calendar_version: version_of(calendar_in),
@@ -1698,7 +1784,7 @@ fn write_run_file(root: &Path, run_id: &str, bytes: &[u8]) -> Result<(), Collect
     drop(staged);
     std::fs::rename(&staging, runs.join(format!("{run_id}.json")))?;
     // A rename is durable only once the directory holding the new name is fsynced, which is the
-    // pair `blobs.rs` and `publish.rs` already keep.
+    // pair `vault_core::blobs` and `publish.rs` already keep.
     std::fs::File::open(&runs)?.sync_all()?;
     Ok(())
 }
@@ -1779,22 +1865,7 @@ fn envelope_of(
                 "doublings": lane.doublings,
             })).collect::<Vec<Value>>(),
         })),
-        "attempts": collected.attempts.iter().map(|row| json!({
-            "attempt_id": row.attempt_id,
-            "source": row.source,
-            "target_window": row.target_window,
-            "phase": row.phase,
-            "provenance": row.provenance,
-            "url": row.url,
-            "transport_status": row.transport_status,
-            "outcome": row.outcome,
-            "vendor_rows": row.vendor_rows,
-            "filtered_out": row.filtered_out,
-            "robots_disallowed": row.robots_disallowed,
-            "unusable_rows": row.unusable_rows,
-            "items_committed": row.items_committed,
-            "commit_refused": row.commit_refused,
-        })).collect::<Vec<Value>>(),
+        "attempts": collected.attempts.iter().map(attempt_json).collect::<Vec<Value>>(),
         "per_source": per_source_json(collected),
         "provenance_counts": provenance_counts(collected),
         "items_committed": collected.tally.committed,
@@ -2266,7 +2337,7 @@ impl Committer {
                         url: &item.url,
                         valid,
                         title: &item.title,
-                        body_ref: body.as_ref().map(crate::blobs::BlobDigest::hex),
+                        body_ref: body.as_ref().map(vault_core::blobs::BlobDigest::hex),
                     }),
                 )?,
                 story_id: named(item, story_id(item.source.as_str(), &item.source_item_id))?,
@@ -2294,6 +2365,33 @@ fn named(
         item: item.source_item_id.clone(),
         why: why.to_string(),
     })
+}
+
+/// One `attempts[]` row of the envelope.
+fn attempt_json(row: &AttemptRow) -> Value {
+    json!({
+        "attempt_id": row.attempt_id,
+        "source": row.source,
+        "target_window": row.target_window,
+        "phase": row.phase,
+        "provenance": row.provenance,
+        "url": row.url,
+        "transport_status": row.transport_status,
+        "outcome": row.outcome,
+        "vendor_rows": row.vendor_rows,
+        "filtered_out": row.filtered_out,
+        "robots_disallowed": row.robots_disallowed,
+        "unusable_rows": row.unusable_rows,
+        "items_committed": row.items_committed,
+        "commit_refused": row.commit_refused,
+        "not_sent": row.not_sent,
+        "followed_from": row.followed_from.as_ref().map(followed_from_json),
+    })
+}
+
+/// A followed redirect's envelope object: the 301's attempt and the url it asked.
+fn followed_from_json(from: &news_provider::FollowedFrom) -> Value {
+    json!({"attempt_id": from.attempt_id, "url": from.url})
 }
 
 #[cfg(test)]

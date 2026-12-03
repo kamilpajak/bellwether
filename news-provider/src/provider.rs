@@ -587,6 +587,15 @@ pub trait Provider: Send + Sync {
 
     /// S7-D6's exception: an [`Extracted::walk`] id, which the follow-up cap does not count.
     fn is_walk_id(&self, request: &Request) -> bool;
+
+    /// The absolute url of the one redirect the driver follows for `request`, read from `answer`;
+    /// `None` keeps the answer as classified. The followed send is its own paced attempt and its
+    /// body is extracted under `request` (owner decision 2026-12-03, architecture.md section 11.2).
+    fn redirect_to_follow(
+        &self,
+        request: &Request,
+        answer: &Result<RawResponse, TransportError>,
+    ) -> Option<String>;
 }
 
 #[cfg(test)]

@@ -59,6 +59,24 @@ pub enum PublishError {
     Io(#[from] std::io::Error),
 }
 
+impl PublishError {
+    /// Section 5.1's code, whose exit and `retryable` are `error_code::ALL`'s. A segment read back
+    /// without a column or of another type is `input_schema_mismatch`; a null cell, unparseable.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::SegmentExists(_) => "invalid_argument",
+            Self::StagingExists(_) => "staging_left",
+            Self::MissingColumn(_) | Self::BadColumnType { .. } => "input_schema_mismatch",
+            Self::NullColumn { .. } => "input_unparseable",
+            Self::Store(store) => store.code(),
+            Self::RowCountDisagrees { .. } | Self::Arrow(_) | Self::Parquet(_) | Self::Io(_) => {
+                "io_failed"
+            }
+        }
+    }
+}
+
 /// The three filesystem acts that decide whether a half-written segment can reach a final name.
 /// A trait rather than three direct calls because the order is the invariant: before it existed,
 /// removing either fsync from the blob path left the whole suite at exit 0 - review 2026-11-13.

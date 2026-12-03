@@ -1,0 +1,14 @@
+# One filings run a night at 06:10 UTC (FV-Q8, owner decision 2026-11-25), 01:10 or 02:10 in New
+# York, after SEC's evening index writes. No Persistent=: a missed night is not run late at boot,
+# and FilingvaultCollectMissed names it.
+[Unit]
+Description=filingvault collect, nightly (UTC)
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Timer]
+OnCalendar=*-*-* 06:10:00 UTC
+AccuracySec=1s
+Unit=filingvault-collect.service
+
+[Install]
+WantedBy=timers.target

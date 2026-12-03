@@ -1,0 +1,15 @@
+# Daily at 08:50 UTC: after the filings collect's hard bound (08:15) and the 08:00 news slot's
+# (08:48); its bound with systemd's stop timeout ends at 09:06:30, before the filings backup
+# (09:10). services/newsvault/tests/deploy.rs derives each. No Persistent=: the next day cuts a
+# missed day's documents.
+[Unit]
+Description=filingvault sections extract, daily (UTC)
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Timer]
+OnCalendar=*-*-* 08:50:00 UTC
+AccuracySec=1s
+Unit=filingvault-extract.service
+
+[Install]
+WantedBy=timers.target

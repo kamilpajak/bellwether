@@ -1,0 +1,7 @@
+{
+  "pack_bytes": 254464,
+  "pack_sha256": "7b7a130eb0ced73a16c1a25716b458c1900313e606b3410da9eddbec78a9dd4f",
+  "manifest_sha256": "01004dca1fc800a9551c9aa97599220d3f5e4ca96972b13b03a79e483d2d3155",
+  "manifest_first_line": "pack bellwether-vault-blobs-20261124T225500Z.tar 254464 7b7a130eb0ced73a16c1a25716b458c1900313e606b3410da9eddbec78a9dd4f",
+  "manifest_last_line": "end 58"
+}

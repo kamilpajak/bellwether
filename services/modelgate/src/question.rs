@@ -378,7 +378,7 @@ pub(crate) mod tests {
         }
     }
 
-    const COMMITTED: &[u8] = include_bytes!("../questions/ripple-shadow-1.json");
+    const COMMITTED: &[u8] = include_bytes!("../questions/ripple-shadow-3.json");
     const DESIGN: &str = include_str!("../../../docs/design/architecture.md");
     const LEVELS: [&str; 4] = ["none", "minor", "major", "critical"];
 
@@ -390,7 +390,7 @@ pub(crate) mod tests {
     /// question id, the options that would not be a surprise. Hand-written, measured by nothing.
     pub(crate) fn examples() -> Result<Vec<serde_json::Value>, serde_json::Error> {
         let file: serde_json::Value = serde_json::from_str(include_str!(
-            "../tests/fixtures/ripple-shadow-1.examples.json"
+            "../tests/fixtures/ripple-shadow-3.examples.json"
         ))?;
         Ok(file["examples"].as_array().cloned().unwrap_or_default())
     }
@@ -410,8 +410,9 @@ pub(crate) mod tests {
         let doc = committed()?;
         let bytes = doc.wire().len();
         let size = format!("{},{:03} encoded bytes", bytes / 1_000, bytes % 1_000);
-        assert_eq!(doc.name(), "ripple-shadow/1");
+        assert_eq!(doc.name(), "ripple-shadow/3");
         assert!(DESIGN.contains(doc.version()), "{}", doc.version());
+        assert!(DESIGN.contains(doc.file_sha256()), "{}", doc.file_sha256());
         assert!(DESIGN.contains(&size), "{size}");
         let asked = doc.questions().len();
         let choice = doc
@@ -529,7 +530,7 @@ pub(crate) mod tests {
             ("open_models_for_a_category", "issuer_significance", low),
             ("open_models_for_a_category", "category_significance", high),
             ("open_models_for_a_category", "scope", &["whole_category"]),
-            ("open_models_for_a_category", "stance_to_category", &models),
+            ("open_models_for_a_category", "category_stance", &models),
             (
                 "open_models_in_the_words_of_a_release",
                 "issuer_significance",
@@ -542,7 +543,7 @@ pub(crate) mod tests {
             ),
             (
                 "open_models_in_the_words_of_a_release",
-                "stance_to_category",
+                "category_stance",
                 &models,
             ),
             (
@@ -552,7 +553,7 @@ pub(crate) mod tests {
             ),
             (
                 "platform_enters_the_category",
-                "stance_to_category",
+                "category_stance",
                 &["threatens_to_absorb"],
             ),
             (
@@ -671,11 +672,11 @@ pub(crate) mod tests {
         let channels: Vec<&str> = CHANNEL_SIGNS.iter().map(|row| row.0).collect();
         assert_eq!(option_ids(&doc, "spillover_channel"), channels);
         assert_eq!(
-            option_ids(&doc, "spillover_effect"),
-            ["favourable", "adverse", "mixed", "neutral", "cannot_tell"]
+            option_ids(&doc, "effect_on_others"),
+            ["favourable", "adverse", "mixed", "none"]
         );
         assert_eq!(
-            option_ids(&doc, "stance_to_category"),
+            option_ids(&doc, "category_stance"),
             [
                 "validates",
                 "lowers_cost_or_barrier",
@@ -683,8 +684,7 @@ pub(crate) mod tests {
                 "threatens_to_absorb",
                 "substitutes",
                 "undermines_category",
-                "neutral",
-                "cannot_tell"
+                "none"
             ]
         );
         let channel = texts(&doc, "spillover_channel");
@@ -703,11 +703,11 @@ pub(crate) mod tests {
         ] {
             assert!(!channel.contains(effect_word), "{effect_word}: {channel}");
         }
-        assert!(texts(&doc, "spillover_effect").contains("other than the company reported on"));
-        assert!(description(&doc, "spillover_effect", "favourable").contains("improves"));
-        assert!(description(&doc, "spillover_effect", "adverse").contains("harms"));
-        assert!(description(&doc, "spillover_effect", "mixed").contains("for some of them"));
-        assert!(description(&doc, "spillover_effect", "neutral").contains("no other company"));
+        assert!(texts(&doc, "effect_on_others").contains("other than the company reported on"));
+        assert!(description(&doc, "effect_on_others", "favourable").contains("improves"));
+        assert!(description(&doc, "effect_on_others", "adverse").contains("harms"));
+        assert!(description(&doc, "effect_on_others", "mixed").contains("for some of them"));
+        assert!(description(&doc, "effect_on_others", "none").contains("no other company"));
         for (channel, sign, phrase) in CHANNEL_SIGNS {
             let wording = description(&doc, "spillover_channel", channel);
             assert!(wording.contains(phrase), "{channel}: {wording}");
@@ -739,7 +739,7 @@ pub(crate) mod tests {
     }
 
     /// Section 8 row MG14: the examples. Each expects one channel, and a signed channel's
-    /// direction for the others is that sign, with `neutral` allowed beside it and nothing else.
+    /// direction for the others is that sign, with `none` allowed beside it and nothing else.
     #[test]
     fn every_example_expects_one_channel_and_the_direction_its_sign_gives() -> TestResult {
         let examples = examples()?;
@@ -758,12 +758,12 @@ pub(crate) mod tests {
             let Some(sign) = sign.and_then(|row| row.1) else {
                 continue;
             };
-            let effect = expected(&examples, example, "spillover_effect");
+            let effect = expected(&examples, example, "effect_on_others");
             let listed = effect
                 .as_array()
                 .ok_or("a signed channel with no direction")?;
             assert_eq!(listed.first(), Some(&serde_json::json!(sign)), "{example}");
-            assert!(listed.iter().skip(1).all(|o| o == "neutral"), "{example}");
+            assert!(listed.iter().skip(1).all(|o| o == "none"), "{example}");
         }
         for (channel, _, _) in CHANNEL_SIGNS {
             let shown = EXAMPLE_CHANNELS.iter().any(|row| row.1 == channel);
@@ -772,27 +772,26 @@ pub(crate) mod tests {
         let (yes, no) = (&["true"][..], &["false"][..]);
         let chip = "chip_maker_delays_its_next_product_and_lowers_its_forecast";
         let state = "cx_state_body_acts_against";
-        let held: [(&str, &str, &[&str]); 9] = [
+        let held: [(&str, &str, &[&str]); 8] = [
             ("export_ban_on_one_company", state, yes),
             ("bank_loses_a_quarter_of_its_deposits", state, no),
             (chip, state, no),
             ("law_firm_alert", state, no),
-            (chip, "cause_scope", &["issuer_specific"]),
             (chip, "ev_guidance_cut_or_warning", yes),
             (
                 "share_repurchase_with_no_channel",
-                "spillover_effect",
-                &["neutral"],
+                "effect_on_others",
+                &["none"],
             ),
             (
                 "platform_endorses_the_category_and_will_enter_it",
-                "spillover_effect",
+                "effect_on_others",
                 &["mixed"],
             ),
             (
                 "outlook_lowered_by_a_fiftieth",
-                "spillover_effect",
-                &["adverse", "neutral"],
+                "effect_on_others",
+                &["adverse", "none"],
             ),
         ];
         for (example, question, reading) in held {
@@ -802,6 +801,112 @@ pub(crate) mod tests {
                 "{example}: {question}"
             );
         }
+        Ok(())
+    }
+
+    /// The ids `ripple-shadow/1` asked and ripple/3 dropped (section 3.5, "ripple/3").
+    const DROPPED: [&str; 10] = [
+        "source_role",
+        "states_concrete_fact",
+        "names_a_category_of_companies",
+        "any_listed_event_fits",
+        "ev_restatement_or_nonreliance",
+        "cx_magnitude_stated",
+        "stance_to_category",
+        "as_issuer_described_as_large",
+        "cause_scope",
+        "spillover_effect",
+    ];
+
+    /// Section 8 row MG14: what ripple/3 changed. The publisher's role names the roles v1 read
+    /// as `issuer_own`, the stance and the effect on others each have one `none`, the stance
+    /// leaves out named partners, and none of the ten dropped ids is asked.
+    #[test]
+    fn ripple_3_asks_the_publishers_role_and_gives_the_stance_and_the_effect_one_none() -> TestResult
+    {
+        let doc = committed()?;
+        assert_eq!(
+            option_ids(&doc, "publisher_role"),
+            [
+                "issuer_own",
+                "third_party_solicitation",
+                "activist_shareholder",
+                "third_party_research",
+                "regulator_or_exchange",
+                "association_or_union",
+                "public_or_academic_body",
+                "not_a_company_event"
+            ]
+        );
+        let activist = description(&doc, "publisher_role", "activist_shareholder");
+        assert!(
+            activist.contains("not a disclosure of holdings"),
+            "{activist}"
+        );
+        assert_eq!(
+            option_ids(&doc, "event_freshness"),
+            [
+                "first_report",
+                "new_step",
+                "recalls_earlier",
+                "upcoming",
+                "cannot_tell"
+            ]
+        );
+        let stance = texts(&doc, "category_stance");
+        assert!(stance.contains("and its named partners, customers or suppliers"));
+        let restates = texts(&doc, "ev_restates_financial_statements");
+        assert!(restates.contains("a claim made by a plaintiff or a law firm"));
+        for id in ["category_stance", "effect_on_others"] {
+            let nothing = ["none", "neutral", "cannot_tell"];
+            let options = option_ids(&doc, id);
+            let empty = options.iter().filter(|o| nothing.contains(o));
+            assert_eq!(empty.collect::<Vec<_>>(), [&"none"], "{id}");
+        }
+        for id in DROPPED {
+            assert!(doc.questions().iter().all(|q| q.id != id), "{id}");
+        }
+        Ok(())
+    }
+
+    /// Section 3.5 "ripple/3": an id `ripple-shadow/1` asked carries the bytes it carried there.
+    /// The fixture is the sha256 of each v1 question's `encode` entry, taken from its file at
+    /// d13da46 (2026-11-30), since that file is no longer in the tree.
+    #[test]
+    fn a_question_kept_from_ripple_shadow_1_carries_its_bytes_and_a_changed_one_a_new_id(
+    ) -> TestResult {
+        let v1: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/ripple-shadow-1.question-digests.json"
+        ))?;
+        assert_eq!(v1["document"], "ripple-shadow/1");
+        let version = v1["question_version"].as_str().unwrap_or_default();
+        assert!(!version.is_empty() && DESIGN.contains(version), "{version}");
+        let digests = v1["questions"].as_object().cloned().unwrap_or_default();
+        let doc = committed()?;
+        let mut kept = 0;
+        for question in doc.questions() {
+            let Some(digest) = digests.get(&question.id) else {
+                continue;
+            };
+            let entry = super::encode(std::slice::from_ref(question));
+            let ours = super::FileDigest::of(entry.as_bytes());
+            assert_eq!(digest.as_str(), Some(ours.hex()), "{}", question.id);
+            kept += 1;
+        }
+        let shared = format!(
+            "{kept} of the {} questions are byte-equal",
+            doc.questions().len()
+        );
+        assert!(DESIGN.contains(&shared), "{shared}");
+        let mut gone: Vec<&str> = digests
+            .keys()
+            .map(String::as_str)
+            .filter(|id| doc.questions().iter().all(|q| q.id != *id))
+            .collect();
+        gone.sort_unstable();
+        let mut dropped = DROPPED;
+        dropped.sort_unstable();
+        assert_eq!(gone, dropped);
         Ok(())
     }
 }

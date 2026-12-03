@@ -40,6 +40,7 @@ const POLYGON: &str = "polygon";
 const EXIT_OK: i32 = 0;
 const EXIT_NO: i32 = 1;
 const EXIT_USAGE: i32 = 2;
+const EXIT_NOT_FOUND: i32 = 4;
 const EXIT_LEASE_HELD: i32 = 7;
 const EXIT_INCOMPLETE: i32 = 8;
 
@@ -1393,6 +1394,125 @@ fn a_day_whose_parquet_cannot_be_read_exits_two_and_never_one() -> TestResult {
     Ok(())
 }
 
+/// `day` reads no default lake root (section 8 row R6): without `--lake` it is `invalid_argument`,
+/// exit 2, stdout empty, and the suggestion is the same argv with `--lake` and a placeholder.
+/// `HOME` holds the predecessor's old default path, so a default read there would exit 4.
+#[test]
+fn a_day_without_lake_is_invalid_argument_suggesting_the_argv_with_lake() -> TestResult {
+    let home = TempDir::new()?;
+    fs::create_dir_all(home.path().join(".alphalens/thematic_news_lake"))?;
+    let binary = env!("CARGO_BIN_EXE_newsvault");
+    let run = |format: &str| {
+        Command::new(binary)
+            .args(["day", FIRST_DAY, "--format", format])
+            .env("HOME", home.path())
+            .output()
+    };
+    let (json, human) = (run("json")?, run("human")?);
+    let refused: Value = serde_json::from_slice(&json.stderr)?;
+    let said = String::from_utf8_lossy(&human.stderr).into_owned();
+    let again = [
+        binary,
+        "day",
+        FIRST_DAY,
+        "--format",
+        "json",
+        "--lake",
+        "<lake root>",
+    ];
+    assert_eq!(
+        (
+            json.status.code(),
+            json.stdout.is_empty(),
+            refused["code"].as_str(),
+            refused["details"]["option"].as_str(),
+            refused["suggestions"].clone(),
+            human.status.code(),
+            human.stdout.is_empty(),
+            said.starts_with("usage error: --lake is required"),
+        ),
+        (
+            Some(EXIT_USAGE),
+            true,
+            Some("invalid_argument"),
+            Some("--lake"),
+            serde_json::json!([again]),
+            Some(EXIT_USAGE),
+            true,
+            true,
+        )
+    );
+    Ok(())
+}
+
+/// After `--` clap reads every word as the date, so the suggestion puts `--lake` before it; run
+/// with a root that does not exist, it parses and exits 4, never 2. Review 2026-12-02: the option
+/// appended after `--` ran again exited 2, `unexpected argument '--lake' found`.
+#[test]
+fn a_suggestion_for_an_argv_with_a_separator_puts_lake_before_it_and_parses() -> TestResult {
+    let binary = env!("CARGO_BIN_EXE_newsvault");
+    let refused = Command::new(binary)
+        .args(["day", "--format", "json", "--", FIRST_DAY])
+        .output()?;
+    let suggested: Value = serde_json::from_slice(&refused.stderr)?;
+    let again: Vec<String> = suggested["suggestions"][0]
+        .as_array()
+        .map(|argv| {
+            argv.iter()
+                .filter_map(Value::as_str)
+                .map(|arg| arg.replace("<lake root>", "/nonexistent/lake"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let rerun = Command::new(binary).args(again.iter().skip(1)).output()?;
+    assert_eq!(
+        (again.get(4..).map(<[String]>::to_vec), rerun.status.code()),
+        (
+            Some(
+                ["--lake", "/nonexistent/lake", "--", FIRST_DAY]
+                    .map(str::to_owned)
+                    .to_vec()
+            ),
+            Some(EXIT_NOT_FOUND)
+        )
+    );
+    Ok(())
+}
+
+/// The parser, its help and `newsvault schema` each mark `--lake` of `day` required. Review
+/// 2026-12-02: the schema's flag removed survived every test; the help read `[OPTIONS] <DATE>`.
+#[test]
+fn the_help_and_the_schema_mark_lake_required_for_day() -> TestResult {
+    let binary = env!("CARGO_BIN_EXE_newsvault");
+    let help = Command::new(binary).args(["day", "--help"]).output()?;
+    let schema: Value = serde_json::from_slice(
+        &Command::new(binary)
+            .args(["schema", "--format", "json"])
+            .output()?
+            .stdout,
+    )?;
+    let day_lake = schema
+        .pointer("/commands")
+        .and_then(Value::as_array)
+        .and_then(|commands| {
+            commands
+                .iter()
+                .find(|command| command["path"] == serde_json::json!(["day"]))
+        })
+        .and_then(|day| day["options"].as_array())
+        .and_then(|options| options.iter().find(|option| option["name"] == "lake"))
+        .map(|lake| lake["required"].clone());
+    assert_eq!(
+        (
+            String::from_utf8_lossy(&help.stdout)
+                .contains("Usage: newsvault day [OPTIONS] --lake <LAKE> <DATE>"),
+            day_lake,
+        ),
+        (true, Some(Value::Bool(true)))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_ledger_without_at_is_a_usage_error() -> TestResult {
     let root = fixture()?;
@@ -2131,5 +2251,58 @@ fn listing_latency_counts_a_bodyless_answer_under_no_host_and_one_received_at_th
             ]
         )
     );
+    Ok(())
+}
+
+/// Copies of one fixture attempt. Measured 2026-11-24 without the pragma, system SQLite 3.54.0 on
+/// macOS (`cache_size` 2,000 pages of 4,096 bytes): the read below is killed by SIGXFSZ at 80,014
+/// attempts and passes at 50,014. Ubuntu 24.04's 3.45 holds 2 MiB, a quarter of that.
+const COPIES_PAST_THE_SORTERS_MEMORY: u32 = 120_000;
+const COPIED_ATTEMPT: &str = "a-0701-edgar-0";
+
+/// §8 row T1, the incident of 2026-11-23: a sort that outgrows SQLite's memory went to a temporary
+/// file, and the watchdog's container has no writable directory. `ulimit -f 0` lets the process
+/// write no byte to any file, and stdout is a pipe.
+#[test]
+fn a_read_whose_sort_outgrows_the_sorters_memory_writes_no_temporary_file() -> TestResult {
+    let root = fixture()?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    let columns: String = db.query_row(
+        "SELECT group_concat(name) FROM pragma_table_info('attempts') WHERE name != 'attempt_id'",
+        [],
+        |row| row.get(0),
+    )?;
+    let copied = db.execute(
+        &format!(
+            "WITH RECURSIVE copy (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM copy WHERE n < ?1)
+             INSERT INTO attempts (attempt_id, {columns})
+             SELECT printf('%s-copy-%06d', attempt_id, n), {columns}
+               FROM attempts, copy WHERE attempt_id = ?2"
+        ),
+        rusqlite::params![COPIES_PAST_THE_SORTERS_MEMORY, COPIED_ATTEMPT],
+    )?;
+    drop(db);
+    let unlimited = over(&root, FIRST_DAY, FIRST_DAY)?;
+
+    let limited = Command::new("/bin/sh")
+        .args(["-c", "ulimit -f 0 && exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_newsvault"))
+        .arg("ledger")
+        .args(["--store", &root.path().to_string_lossy()])
+        .args(["--at", AT, "--format", "json"])
+        .args(["--from", FIRST_DAY, "--to", FIRST_DAY])
+        .output()?;
+
+    assert_eq!(
+        (copied, unlimited.code, limited.status.code()),
+        (
+            COPIES_PAST_THE_SORTERS_MEMORY as usize,
+            EXIT_OK,
+            Some(EXIT_OK)
+        ),
+        "{}",
+        String::from_utf8_lossy(&limited.stderr)
+    );
+    assert_eq!(limited.stdout, unlimited.stdout);
     Ok(())
 }

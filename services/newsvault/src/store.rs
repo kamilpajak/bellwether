@@ -77,7 +77,7 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use canon::{Digest, FileDigest};
@@ -90,11 +90,14 @@ use news_provider::{
 use pit::datedness::{Datedness, Published};
 use pit::{ObservationTime, Visibility};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use vault_core::blobs::{BlobDigest, BlobStore, Dictionary, WritePolicy};
+use vault_core::lease::Lease;
+use vault_core::sqlite::{connect, read_only};
+use vault_core::{BlobError, LeaseError};
 
-use crate::blobs::{BlobDigest, BlobStore, Dictionary};
 use crate::cmd_robots::ROBOTS_SOURCE;
 
-const LOCK_FILE: &str = "LOCK";
+pub(crate) const LOCK_FILE: &str = "LOCK";
 /// The layout, in one place because a reader and the writer may not disagree about it.
 pub const COMMIT_LOG: &str = "commit.sqlite3";
 pub const RUNS_DIR: &str = "runs";
@@ -103,23 +106,31 @@ pub const ITEMS_DIR: &str = "items";
 /// measured lag keeps the bytes that stated it.
 pub const POLICY_DIR: &str = "policy";
 const BLOB_DIR: &str = "blobs";
+/// The news store's blob policy: architecture.md section 3.9, row "compression".
+const WRITE_POLICY: WritePolicy = WritePolicy::RawUntilDictionary;
 /// One constant for the label `record` writes and `ok_vendor_rows` reads, so the two cannot drift.
 const OUTCOME_OK: &str = "ok";
 /// Statuses a permanent failure is not held under: owner decision of 2026-11-15 (§10).
 pub(crate) const REDIRECTS: std::ops::RangeInclusive<u16> = 300..=399;
+/// The one 3xx a provider follows (`Provider::redirect_to_follow`).
+const MOVED_PERMANENTLY: u16 = 301;
 
 /// Per connection, so set on every open and never part of a schema version.
 const CONNECTION: &str = "
 PRAGMA foreign_keys = ON;
 PRAGMA synchronous = FULL;
 ";
+/// SQLite's name for a database that is no file.
+const IN_MEMORY: &str = ":memory:";
 
-/// The `PRAGMA user_version` this build writes, and the only one a read-only reader accepts.
-pub const SCHEMA_VERSION: i32 = 17;
+/// The `PRAGMA user_version` this build writes. [`require_current_version`] accepts it alone;
+/// [`refuse_an_unreadable_version`] accepts 0 to it, each version below it of that version's shape
+/// and this one holding both dictionary tables.
+pub const SCHEMA_VERSION: i32 = 18;
 
 /// Version `i + 1` is reached from version `i` by `MIGRATIONS[i]`, run by [`migrate`] with
 /// foreign keys off, as SQLite's twelve-step table rebuild (lang_altertable.html) requires.
-const MIGRATIONS: [&str; 17] = [
+const MIGRATIONS: [&str; 18] = [
     "
 -- The hosts file a run was admitted under: architecture.md section 2's `hosts_version` row. NULL
 -- for a provider that reads no hosts file.
@@ -423,6 +434,34 @@ BEGIN
     SELECT RAISE(ABORT, 'attempts.provenance is set once');
 END;
 ",
+    "
+-- Section 12.8 step 9b: `reason` admits `gate_refused` (section 3.2). A CHECK cannot be altered
+-- in place, so `deferred` is rebuilt, every column and row carried and each `deferred_id` kept,
+-- which `deferred_closed` names.
+CREATE TABLE deferred_v18 (
+    deferred_id   INTEGER PRIMARY KEY,
+    run_id        TEXT NOT NULL,
+    source        TEXT NOT NULL,
+    target_window TEXT NOT NULL,
+    host          TEXT,
+    url           TEXT NOT NULL,
+    phase         TEXT NOT NULL CHECK (phase IN ('index', 'document')),
+    story_id      TEXT,
+    listed_date   TEXT,
+    reason        TEXT NOT NULL
+        CHECK (reason IN ('run_deadline', 'host_held', 'follow_up_cap', 'gate_refused')),
+    deferred_at   TEXT NOT NULL,
+    listed_by     TEXT REFERENCES attempts (attempt_id)
+);
+INSERT INTO deferred_v18
+    (deferred_id, run_id, source, target_window, host, url, phase, story_id, listed_date, reason,
+     deferred_at, listed_by)
+SELECT deferred_id, run_id, source, target_window, host, url, phase, story_id, listed_date, reason,
+       deferred_at, listed_by
+FROM deferred;
+DROP TABLE deferred;
+ALTER TABLE deferred_v18 RENAME TO deferred;
+",
 ];
 
 /// The frozen user_version 0 DDL; how a store reaches user_version 1: architecture.md §3.1.
@@ -660,6 +699,104 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl From<BlobError> for StoreError {
+    fn from(failure: BlobError) -> Self {
+        match failure {
+            BlobError::BlobAbsent { digest } => Self::BlobAbsent { digest },
+            BlobError::BlobAltered { digest, found } => Self::BlobAltered { digest, found },
+            BlobError::BlobUndecodable { digest, why } => Self::BlobUndecodable { digest, why },
+            BlobError::BlobStray { path } => Self::BlobStray { path },
+            BlobError::DictionaryAbsent { dictionary } => Self::DictionaryAbsent { dictionary },
+            BlobError::DictionaryAltered { dictionary, found } => {
+                Self::DictionaryAltered { dictionary, found }
+            }
+            BlobError::Io(failure) => Self::Io(failure),
+        }
+    }
+}
+
+impl From<LeaseError> for StoreError {
+    fn from(failure: LeaseError) -> Self {
+        match failure {
+            LeaseError::LeaseHeld(lock) => Self::LeaseHeld(lock),
+            LeaseError::Io(failure) => Self::Io(failure),
+        }
+    }
+}
+
+/// A refusal of the store as a whole, met at its open: section 5.1's code and the facts behind it;
+/// and the code of every other store failure a command ends with.
+impl StoreError {
+    /// Section 5.1's stderr code of any store failure, one table for every command. A wait for
+    /// the log that ran out is `lease_held`, as `cut` and `snapshot` name it.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self.refusal_code() {
+            Some(code) => code,
+            None => match self {
+                Self::Sqlite(failure) if is_busy(failure) => "lease_held",
+                Self::DictionaryAbsent { .. } => "input_absent",
+                Self::BlobAltered { .. } => "blob_altered",
+                Self::DictionaryAltered { .. } => "input_unparseable",
+                _ => "io_failed",
+            },
+        }
+    }
+
+    #[must_use]
+    pub const fn refusal_code(&self) -> Option<&'static str> {
+        match self {
+            Self::LeaseHeld(_) => Some("lease_held"),
+            Self::SchemaVersion { .. }
+            | Self::ShapeDiffers { .. }
+            | Self::MigrationFailed { .. }
+            | Self::MigrationFoundADanglingReference { .. } => Some("input_schema_mismatch"),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn retryable(&self) -> bool {
+        crate::error_code::registered(self.code()).retryable
+    }
+
+    /// The error object's `details`; `{}` for a failure with no refusal code.
+    #[must_use]
+    pub fn refusal_details(&self) -> serde_json::Value {
+        match self {
+            Self::LeaseHeld(lock) => lease_details(lock),
+            Self::SchemaVersion { found, expected } => {
+                serde_json::json!({"user_version": found, "expected": expected})
+            }
+            Self::ShapeDiffers { found, columns } => {
+                serde_json::json!({"user_version": found, "columns": columns})
+            }
+            Self::MigrationFailed { from, step, cause } => {
+                serde_json::json!({"user_version": from, "step": step.to_string(), "cause": cause})
+            }
+            Self::MigrationFoundADanglingReference { table, rowid } => {
+                serde_json::json!({"table": table, "rowid": rowid})
+            }
+            _ => serde_json::json!({}),
+        }
+    }
+}
+
+/// `lease_held`'s `details` for a held lock file, in every command that names one.
+#[must_use]
+pub fn lease_details(lock: &Path) -> serde_json::Value {
+    serde_json::json!({"lock": lock.display().to_string()})
+}
+
+/// Another connection held the log past this connection's busy timeout.
+#[must_use]
+pub fn is_busy(failure: &rusqlite::Error) -> bool {
+    matches!(
+        failure.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
 }
 
 /// What the shape of a store at `found` is compared against, as the refusal names it.
@@ -908,15 +1045,16 @@ pub fn require_current_version(db: &Connection) -> Result<(), StoreError> {
     }
 }
 
-/// A writer's check before it writes anything into `root`, the lease and a run record included:
-/// [`migrate`] refuses the same version and v0 shape only after `Committer::open` has taken the
-/// lease. An absent commit log is a new store, which `Committer::open` creates.
+/// A writer's check, its dry run's too, before it writes anything into `root`, the lease and a run
+/// record included: [`migrate`] and `Committer::open` refuse the same version, v0 shape and missing
+/// dictionary table only after taking the lease. An absent commit log is a new store, which
+/// `Committer::open` creates.
 pub fn refuse_an_unreadable_version(root: &Path) -> Result<(), StoreError> {
     let log = root.join(COMMIT_LOG);
     if !log.exists() {
         return Ok(());
     }
-    let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = read_only(&log)?;
     let found = user_version(&db)?;
     if !(0..=SCHEMA_VERSION).contains(&found) {
         return Err(StoreError::SchemaVersion {
@@ -926,24 +1064,7 @@ pub fn refuse_an_unreadable_version(root: &Path) -> Result<(), StoreError> {
     }
     match usize::try_from(found) {
         Ok(older) if older < MIGRATIONS.len() => refuse_another_shape(&db, older),
-        _ => Ok(()),
-    }
-}
-
-/// The writer's lease, taken by a reader that must see no commit while it copies; `None` when no
-/// writer ever opened `root`. Opened read-only: `flock` needs no write access, so a read-only
-/// mount serves, and a `Committer` started meanwhile is `LeaseHeld`.
-pub fn hold_lease_to_copy(root: &Path) -> Result<Option<File>, StoreError> {
-    let lock_path = root.join(LOCK_FILE);
-    let lease = match File::open(&lock_path) {
-        Ok(lease) => lease,
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(failure) => return Err(StoreError::Io(failure)),
-    };
-    match lease.try_lock() {
-        Ok(()) => Ok(Some(lease)),
-        Err(TryLockError::WouldBlock) => Err(StoreError::LeaseHeld(lock_path)),
-        Err(TryLockError::Error(failure)) => Err(StoreError::Io(failure)),
+        _ => refuse_a_current_log_without_its_dictionary_tables(&db),
     }
 }
 
@@ -951,7 +1072,7 @@ pub fn hold_lease_to_copy(root: &Path) -> Result<Option<File>, StoreError> {
 /// Read without the commit log: the pinned robots body `collect` parses (section 11.2). Bytes
 /// that no longer hash to `hex` are `BlobAltered`.
 pub fn blob_bytes(root: &Path, hex: &str) -> Result<Option<Vec<u8>>, StoreError> {
-    let blobs = BlobStore::new(root.join(BLOB_DIR));
+    let blobs = BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY);
     match blobs.named(hex) {
         Some(digest) => Ok(Some(blobs.read_verified(&digest)?)),
         None => Ok(None),
@@ -961,7 +1082,7 @@ pub fn blob_bytes(root: &Path, hex: &str) -> Result<Option<Vec<u8>>, StoreError>
 /// The blob tree of the store at `root`, with no dictionary active: a reader's.
 #[must_use]
 pub fn blob_store(root: &Path) -> BlobStore {
-    BlobStore::new(root.join(BLOB_DIR))
+    BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY)
 }
 
 /// How a dictionary was trained, as `dictionaries` records it.
@@ -998,9 +1119,67 @@ pub struct DictionaryRow {
     pub last_activated_at: Option<String>,
 }
 
+/// A log at `SCHEMA_VERSION` lacking either dictionary table is `ShapeDiffers`: read as no
+/// dictionary, a writer stores files and frames no row records (owner decision 2026-11-29). Below
+/// it, [`refuse_another_shape`] compares the whole shape.
+fn refuse_a_current_log_without_its_dictionary_tables(db: &Connection) -> Result<(), StoreError> {
+    refuse_a_log_without_its_dictionary_tables(db, MIGRATIONS.len())
+}
+
+fn refuse_a_log_without_its_dictionary_tables(
+    db: &Connection,
+    found: usize,
+) -> Result<(), StoreError> {
+    if holds_table(db, "dictionaries")? && holds_table(db, "dictionary_activations")? {
+        return Ok(());
+    }
+    Err(StoreError::ShapeDiffers {
+        found,
+        columns: columns_that_differ(db, found)?,
+    })
+}
+
+/// The first `PRAGMA user_version` holding `dictionaries` and `dictionary_activations`:
+/// `MIGRATIONS[15]`.
+const DICTIONARY_VERSION: i32 = 16;
+
+/// Whether the commit log `db` has dictionary rows to read: `false` below user_version 16; from
+/// 16 on both tables, else `ShapeDiffers` (owner decision 2026-11-29). A version outside
+/// 0..=SCHEMA_VERSION is `SchemaVersion`, and either table below 16 `ShapeDiffers`, whose rows
+/// `blobs pack` would otherwise skip. Its only version check.
+pub fn holds_dictionary_tables(db: &Connection) -> Result<bool, StoreError> {
+    let found = user_version(db)?;
+    let Some(at) = usize::try_from(found)
+        .ok()
+        .filter(|at| *at <= MIGRATIONS.len())
+    else {
+        return Err(StoreError::SchemaVersion {
+            found,
+            expected: SCHEMA_VERSION,
+        });
+    };
+    if found >= DICTIONARY_VERSION {
+        refuse_a_log_without_its_dictionary_tables(db, at)?;
+        return Ok(true);
+    }
+    let mut columns = Vec::new();
+    for table in ["dictionaries", "dictionary_activations"] {
+        columns.extend(
+            columns_of(db, table)?
+                .into_keys()
+                .map(|c| format!("{table}.{c}")),
+        );
+    }
+    if columns.is_empty() {
+        Ok(false)
+    } else {
+        Err(StoreError::ShapeDiffers { found: at, columns })
+    }
+}
+
 /// What the commit log at `root` records about dictionaries, read-only: the active one and every
-/// row. Empty with no log or a log from before user_version 16; a log a writer would refuse is
-/// refused here too.
+/// row. Empty with no log or a log from before user_version 16; a log a writer would refuse, one
+/// from 16 on without either dictionary table included (`ShapeDiffers`), is refused here too.
 pub fn recorded_dictionaries(
     root: &Path,
 ) -> Result<(Option<String>, Vec<DictionaryRow>), StoreError> {
@@ -1009,11 +1188,11 @@ pub fn recorded_dictionaries(
     if !log.exists() {
         return Ok((None, Vec::new()));
     }
-    let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let active = active_dictionary(&db)?;
+    let db = read_only(&log)?;
     if !holds_table(&db, "dictionaries")? {
-        return Ok((active, Vec::new()));
+        return Ok((active_dictionary(&db)?, Vec::new()));
     }
+    let active = active_dictionary(&db)?;
     let rows = db
         .prepare(
             "SELECT d.digest, d.bytes, d.samples, d.sample_bytes, d.run_id, d.trained_at,
@@ -1052,7 +1231,7 @@ pub fn basis_pages(
     if !log.exists() {
         return Ok(Vec::new());
     }
-    let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = read_only(&log)?;
     if !(CONTINUITY_VERSION..=SCHEMA_VERSION).contains(&user_version(&db)?) {
         return Ok(Vec::new());
     }
@@ -1107,7 +1286,7 @@ pub fn walk_read(
     if !log.exists() {
         return Ok(WalkRead::default());
     }
-    let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = read_only(&log)?;
     if !(WALK_VERSION..=SCHEMA_VERSION).contains(&user_version(&db)?) {
         return Ok(WalkRead::default());
     }
@@ -1166,12 +1345,22 @@ pub fn walk_read(
 }
 
 /// The url of every document attempt of `source` closed usable, empty or permanent: an id
-/// answered in any language, a 3xx included, which a walk never asks again (section 11.2).
+/// answered in any language, a 3xx included, which a walk never asks again (section 11.2). A 301
+/// is not while its story has another attempt and none of them answered: a failed follow.
 fn answered_urls(db: &Connection, source: &SourceId) -> Result<Vec<String>, StoreError> {
     let mut statement = db.prepare(
         "SELECT DISTINCT p.url FROM payloads p JOIN attempts a ON a.attempt_id = p.attempt_id
           WHERE a.source = ?1 AND p.phase = 'document' AND a.closed_at IS NOT NULL
             AND a.verdict IN (?2, ?3, ?4)
+            AND NOT (a.transport_status = ?5
+                 AND EXISTS (SELECT 1 FROM attempts f
+                              WHERE f.story_id = a.story_id
+                                AND f.attempt_id <> a.attempt_id)
+                 AND NOT EXISTS (SELECT 1 FROM attempts f
+                                  WHERE f.story_id = a.story_id
+                                    AND f.attempt_id <> a.attempt_id
+                                    AND f.closed_at IS NOT NULL
+                                    AND f.verdict IN (?2, ?3, ?4)))
           ORDER BY p.url",
     )?;
     let urls = statement
@@ -1180,7 +1369,8 @@ fn answered_urls(db: &Connection, source: &SourceId) -> Result<Vec<String>, Stor
                 source.as_str(),
                 Verdict::Usable.name(),
                 Verdict::Empty.name(),
-                Verdict::PermanentFailure.name()
+                Verdict::PermanentFailure.name(),
+                MOVED_PERMANENTLY
             ],
             |row| row.get(0),
         )?
@@ -1277,7 +1467,7 @@ fn robots_answer(
 
 impl RobotsLedger {
     pub fn open(root: &Path) -> Result<Self, StoreError> {
-        let blobs = BlobStore::new(root.join(BLOB_DIR));
+        let blobs = BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY);
         let log = root.join(COMMIT_LOG);
         if !log.exists() {
             return Ok(Self {
@@ -1286,7 +1476,7 @@ impl RobotsLedger {
                 blobs,
             });
         }
-        let db = Connection::open_with_flags(&log, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let db = read_only(&log)?;
         let found = user_version(&db)?;
         if found > SCHEMA_VERSION {
             return Err(StoreError::SchemaVersion {
@@ -1422,7 +1612,7 @@ fn columns_of(db: &Connection, table: &str) -> Result<BTreeMap<String, ColumnSha
 /// `SCHEMA_V0` replayed with `MIGRATIONS[..found]`. A table a v0 store lacks is absent here,
 /// because `SCHEMA_V0` creates it whole; a table a later version lacks names each of its columns.
 fn columns_that_differ(db: &Connection, found: usize) -> Result<Vec<String>, StoreError> {
-    let frozen = Connection::open_in_memory()?;
+    let frozen = connect(Path::new(IN_MEMORY), OpenFlags::default())?;
     frozen.execute_batch(SCHEMA_V0)?;
     for step in MIGRATIONS.iter().take(found) {
         frozen.execute_batch(step)?;
@@ -1478,7 +1668,7 @@ pub struct Committer {
     /// that commits them with the item and blob rows. `Opened` does not wait: it is durable
     /// before the socket, which is what records a hang.
     pending: Vec<AttemptEvent>,
-    _lease: File,
+    lease: Lease,
 }
 
 impl Committer {
@@ -1486,21 +1676,12 @@ impl Committer {
     pub fn open(root: impl Into<PathBuf>, run: &RunId) -> Result<Self, StoreError> {
         let root = root.into();
         fs::create_dir_all(&root)?;
-        let lock_path = root.join(LOCK_FILE);
-        let lease = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)?;
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(StoreError::LeaseHeld(lock_path)),
-            Err(TryLockError::Error(failure)) => return Err(StoreError::Io(failure)),
-        }
-        let mut db = Connection::open(root.join(COMMIT_LOG))?;
+        let lease = Lease::take(&root.join(LOCK_FILE))?;
+        let mut db = connect(&root.join(COMMIT_LOG), OpenFlags::default())?;
         db.execute_batch(CONNECTION)?;
         migrate(&mut db)?;
-        let blobs = BlobStore::new(root.join(BLOB_DIR));
+        refuse_a_current_log_without_its_dictionary_tables(&db)?;
+        let blobs = BlobStore::new(root.join(BLOB_DIR), WRITE_POLICY);
         if let Some(hex) = active_dictionary(&db)? {
             blobs.activate(&blobs.load_dictionary(&hex)?)?;
         }
@@ -1510,7 +1691,7 @@ impl Committer {
             run: run.clone(),
             db,
             pending: Vec::new(),
-            _lease: lease,
+            lease,
         })
     }
 
@@ -1595,7 +1776,7 @@ impl Committer {
 
     /// Stores a payload under its own digest, before any transaction opens.
     pub fn put_blob(&self, payload: &[u8]) -> Result<BlobDigest, StoreError> {
-        self.blobs.put(self.run.as_str(), payload)
+        Ok(self.blobs.put(self.run.as_str(), payload)?.digest)
     }
 
     /// The blob tree this writer puts into, under its lease.
@@ -1607,7 +1788,7 @@ impl Committer {
     /// Removes every staging file in the blob tree: under this lease no other write is in
     /// flight, so each is what a crash or a failed write left (§3.9, `blobs compress`).
     pub fn remove_staging_leftovers(&self) -> Result<usize, StoreError> {
-        self.blobs.remove_staging_files()
+        Ok(self.blobs.remove_staging_files(&self.lease)?)
     }
 
     /// Files a dictionary already stored by [`BlobStore::store_dictionary`] and makes it the one
@@ -2693,6 +2874,7 @@ fn outcome_name(kind: OutcomeKind) -> &'static str {
         OutcomeKind::Empty => "empty",
         OutcomeKind::Failed => "failed",
         OutcomeKind::Interrupted => "interrupted",
+        OutcomeKind::NotSent => "not_sent",
     }
 }
 
@@ -2811,7 +2993,6 @@ mod tests {
     const VALID_FIELD: &str = "ACCEPTANCE-DATETIME";
     const UNKNOWN_HIGHER_VERSION: i32 = SCHEMA_VERSION + 1;
     const CORRECTED_PAYLOAD: &[u8] = b"{\"filings\": 2}";
-    const SENTINEL: &[u8] = b"a staged file a crash left behind";
     const STATUS_OK: u16 = 200;
     /// Distinct values, so a swap of the two columns is visible. 59 is the day the collapse
     /// outcome exists for (`news_provider::ledger`'s `TRAILING_MEDIAN` comment).
@@ -3415,6 +3596,53 @@ mod tests {
         );
         let db = Connection::open(temp.path().join(COMMIT_LOG))?;
         assert_eq!(user_version(&db)?, 0);
+        Ok(())
+    }
+
+    /// Section 5.1's code, `retryable` and `details` of each refusal at the open, taken from the
+    /// refusal its own producer returns; a failure inside a run carries no code (`{}` details).
+    #[test]
+    fn each_refusal_at_the_open_names_its_code_and_its_facts() -> TestResult {
+        let (failed, dangling, held) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
+        a_store_at_user_version_zero(&failed)?;
+        Connection::open(failed.path().join(COMMIT_LOG))?
+            .execute_batch("CREATE TABLE items_v1 (x)")?;
+        a_store_at_user_version_zero(&dangling)?;
+        Connection::open(dangling.path().join(COMMIT_LOG))?.execute("DELETE FROM attempts", [])?;
+        let holder = open(&held)?;
+        let facts = |refused: Result<Committer, StoreError>| {
+            refused
+                .err()
+                .map(|why| (why.refusal_code(), why.retryable(), why.refusal_details()))
+        };
+        let in_a_run = StoreError::BlobAbsent {
+            digest: FileDigest::of(PAYLOAD).hex().to_owned(),
+        };
+        let lock = held.path().join("LOCK").display().to_string();
+        assert_eq!(
+            [
+                facts(open(&failed)),
+                facts(open(&dangling)),
+                facts(open(&held)),
+                facts(Err(in_a_run)),
+            ],
+            [
+                Some((
+                    Some("input_schema_mismatch"),
+                    false,
+                    serde_json::json!({"user_version": 0, "step": "at the step to user_version 1",
+                                       "cause": "table items_v1 already exists"}),
+                )),
+                Some((
+                    Some("input_schema_mismatch"),
+                    false,
+                    serde_json::json!({"table": "items", "rowid": 7}),
+                )),
+                Some((Some("lease_held"), true, serde_json::json!({"lock": lock}))),
+                Some((None, false, serde_json::json!({}))),
+            ]
+        );
+        drop(holder);
         Ok(())
     }
 
@@ -5693,6 +5921,203 @@ mod tests {
         Ok(())
     }
 
+    /// A v17 store: the v16 fixture, `MIGRATIONS[16]`, one open `deferred` row per v17 reason and
+    /// a `deferred_closed` row naming the last of them.
+    fn a_store_at_user_version_seventeen(temp: &TempDir) -> TestResult {
+        a_store_at_user_version_sixteen(temp)?;
+        let db = Connection::open(temp.path().join(COMMIT_LOG))?;
+        db.execute_batch(MIGRATIONS[16])?;
+        db.pragma_update(None, "user_version", 17)?;
+        for reason in V17_REASONS {
+            db.execute(
+                "INSERT INTO deferred
+                     (run_id, source, target_window, host, url, phase, story_id, listed_date,
+                      reason, deferred_at, listed_by)
+                 VALUES ('a v17 run', 'open_web_wires', '2026-11-20', 'example.test',
+                         'https://example.test/' || ?1, 'document', 's', NULL, ?1, 't',
+                         'a v16 edgar attempt')",
+                [reason],
+            )?;
+        }
+        db.execute_batch(
+            "INSERT INTO deferred_closed (deferred_id, run_id, closed_as, attempt_id, closed_at)
+             SELECT MAX(deferred_id), 'a v17 run', 'held', NULL, 't' FROM deferred;",
+        )?;
+        Ok(())
+    }
+
+    const V17_REASONS: [&str; 3] = ["run_deadline", "host_held", "follow_up_cap"];
+    const V17_TABLES: [&str; 12] = V16_TABLES;
+    /// The v13 fixture's two `deferred` rows, this fixture's three, and the one a test adds.
+    const V17_ROWS_AND_ONE: usize = 6;
+    /// The v14 fixture's closing row and this fixture's, and no dangling reference.
+    const V17_CLOSINGS: (i64, i64) = (2, 0);
+    /// The down-migration §3.1 names for a v18 store: the wider `CHECK` stays, which a v17
+    /// writer never meets, and its `gate_refused` rows stay open rows a v17 carry asks.
+    const ROLLBACK_TO_SEVENTEEN: &str = "PRAGMA user_version = 17;";
+
+    fn gate_refused_row() -> news_provider::Deferred {
+        news_provider::Deferred {
+            source: "open_web_wires".to_owned(),
+            target_window: "2026-11-26".to_owned(),
+            host: Some("example.test".to_owned()),
+            url: "https://example.test/refused".to_owned(),
+            phase: RequestPhase::Document,
+            story_id: None,
+            listed_date: None,
+            reason: news_provider::DeferReason::GateRefused,
+            at: at(1),
+            listed_by: None,
+            go_at: None,
+        }
+    }
+
+    /// `(closing rows that name a deferred row, rows the foreign-key check finds dangling)`.
+    fn closings(db: &Connection) -> Result<(i64, i64), StoreError> {
+        let named = db.query_row(
+            "SELECT COUNT(*) FROM deferred_closed c JOIN deferred d USING (deferred_id)",
+            [],
+            |row| row.get(0),
+        )?;
+        let dangling =
+            db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        Ok((named, dangling))
+    }
+
+    /// §8 row M1 from 17 (section 12.8 step 9b): the rebuilt `deferred` takes a `gate_refused`
+    /// row through `record_deferred`, still refuses a reason no variant names, and is the table
+    /// `deferred_closed` names: every closing row still joins its row, and one naming no row is
+    /// refused.
+    #[test]
+    fn a_store_at_user_version_seventeen_migrates_to_eighteen_and_takes_a_gate_refused_row(
+    ) -> TestResult {
+        let temp = TempDir::new()?;
+        a_store_at_user_version_seventeen(&temp)?;
+        let v17 = Connection::open(temp.path().join(COMMIT_LOG))?;
+        let before = closings(&v17)?;
+        drop(v17);
+        let mut store = open(&temp)?;
+        let taken = store.record_deferred(&gate_refused_row()).is_ok();
+        let reasons: Vec<String> = store
+            .db
+            .prepare("SELECT reason FROM deferred ORDER BY deferred_id")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let unnamed = store.db.execute(
+            "INSERT INTO deferred (run_id, source, target_window, url, phase, reason, deferred_at)
+             VALUES ('r', 's', 'w', 'u', 'document', 'gate_held', 't')",
+            [],
+        );
+        let orphan = store.db.execute(
+            "INSERT INTO deferred_closed (deferred_id, run_id, closed_as, closed_at)
+             VALUES (9999, 'r', 'held', 't')",
+            [],
+        );
+        assert_eq!(
+            (
+                user_version(&store.db)?,
+                taken,
+                reasons.last().map(String::as_str),
+                reasons.len(),
+                unnamed.is_err(),
+                orphan.is_err(),
+                closings(&store.db)?,
+                before,
+            ),
+            (
+                SCHEMA_VERSION,
+                true,
+                Some("gate_refused"),
+                V17_ROWS_AND_ONE,
+                true,
+                true,
+                before,
+                V17_CLOSINGS,
+            )
+        );
+        Ok(())
+    }
+
+    /// §8 row M1, the carried half from user_version 17: every column of every row of every v17
+    /// table, compared by `quote()`, each `deferred_id` included.
+    #[test]
+    fn a_v17_store_keeps_every_v17_column_of_every_row() -> TestResult {
+        let temp = TempDir::new()?;
+        a_store_at_user_version_seventeen(&temp)?;
+        let v17 = Connection::open(temp.path().join(COMMIT_LOG))?;
+        let before = quoted_rows(&v17, 17, &V17_TABLES)?;
+        drop(v17);
+        let store = open(&temp)?;
+        let after = quoted_rows(&store.db, 17, &V17_TABLES)?;
+        let deferred_rows = before
+            .iter()
+            .filter(|row| row.starts_with("deferred|"))
+            .count();
+        assert_eq!((after, deferred_rows >= V17_REASONS.len()), (before, true));
+        Ok(())
+    }
+
+    /// §8 row M1, the per-version shape check at user_version 17.
+    #[test]
+    fn a_v17_store_whose_columns_differ_is_refused_and_left_at_user_version_seventeen() -> TestResult
+    {
+        let temp = TempDir::new()?;
+        a_store_at_user_version_seventeen(&temp)?;
+        let db = Connection::open(temp.path().join(COMMIT_LOG))?;
+        db.execute_batch("ALTER TABLE dictionaries DROP COLUMN trained_at;")?;
+        drop(db);
+        let read_only = match super::refuse_an_unreadable_version(temp.path()) {
+            Err(StoreError::ShapeDiffers { found: 17, columns }) => columns,
+            other => vec![format!("{other:?}")],
+        };
+        let refused = match open(&temp) {
+            Err(StoreError::ShapeDiffers { found: 17, columns }) => columns,
+            other => vec![format!("{other:?}")],
+        };
+        let db = Connection::open(temp.path().join(COMMIT_LOG))?;
+        let expected = vec!["dictionaries.trained_at".to_owned()];
+        assert_eq!(
+            (refused, read_only, user_version(&db)?),
+            (expected.clone(), expected, 17)
+        );
+        Ok(())
+    }
+
+    /// The rollback in §3.1 keeps every row, a `gate_refused` one included, leaves a store the
+    /// v17 shape check accepts, and the next upgrade migrates it to 18 again with that row kept.
+    #[test]
+    fn the_rollback_to_seventeen_keeps_a_gate_refused_row_and_the_store_upgrades_again(
+    ) -> TestResult {
+        let temp = TempDir::new()?;
+        a_store_at_user_version_seventeen(&temp)?;
+        let mut store = open(&temp)?;
+        store.record_deferred(&gate_refused_row())?;
+        let before = quoted_rows(&store.db, 18, &V17_TABLES)?;
+        drop(store);
+        let db = Connection::open(temp.path().join(COMMIT_LOG))?;
+        db.execute_batch(ROLLBACK_TO_SEVENTEEN)?;
+        let shape = super::refuse_another_shape(&db, 17);
+        let rolled_back = (user_version(&db)?, quoted_rows(&db, 17, &V17_TABLES)?);
+        drop(db);
+        let upgraded = open(&temp)?;
+        let again = (
+            user_version(&upgraded.db)?,
+            quoted_rows(&upgraded.db, 18, &V17_TABLES)?,
+        );
+        assert_eq!(
+            (
+                shape.map_err(|failure| failure.to_string()),
+                rolled_back,
+                again,
+                before.iter().any(|row| row.contains("'gate_refused'")),
+            ),
+            (Ok(()), (17, before.clone()), (SCHEMA_VERSION, before), true)
+        );
+        Ok(())
+    }
+
     /// §8 row R10: the label `Opened` read off the request reaches the column, each by its name.
     #[test]
     fn the_opened_row_carries_the_provenance_its_request_was_planned_with() -> TestResult {
@@ -7216,6 +7641,55 @@ mod tests {
         Ok(())
     }
 
+    /// The seam of architecture.md section 12.8 step 3: `Debug` carries the variant's name and
+    /// fields, `Display` the text a caller prints. Mutations 2026-11-25, each red here:
+    /// `BlobError::BlobAltered`'s text changed; `From` mapping `BlobAltered` to `Io`.
+    #[test]
+    fn a_blob_failure_becomes_the_store_failure_of_the_same_name_fields_and_text() {
+        use vault_core::BlobError;
+        let hex = || "ab".repeat(32);
+        let failures = [
+            BlobError::BlobAbsent { digest: hex() },
+            BlobError::BlobAltered {
+                digest: hex(),
+                found: "cd".repeat(32),
+            },
+            BlobError::BlobUndecodable {
+                digest: hex(),
+                why: "the header is cut short".to_owned(),
+            },
+            BlobError::BlobStray {
+                path: "blobs/sha256/00/00/notes.txt".into(),
+            },
+            BlobError::DictionaryAbsent { dictionary: hex() },
+            BlobError::DictionaryAltered {
+                dictionary: hex(),
+                found: "cd".repeat(32),
+            },
+            BlobError::Io(std::io::Error::other("the disk is full")),
+        ];
+        for failure in failures {
+            let (shown, text) = (format!("{failure:?}"), failure.to_string());
+            let kept = StoreError::from(failure);
+            assert_eq!((format!("{kept:?}"), kept.to_string()), (shown, text));
+        }
+    }
+
+    /// The seam of architecture.md section 12.8 step 4, as the blob seam above.
+    #[test]
+    fn a_lease_failure_becomes_the_store_failure_of_the_same_name_fields_and_text() {
+        use vault_core::LeaseError;
+        let failures = [
+            LeaseError::LeaseHeld("a/store/LOCK".into()),
+            LeaseError::Io(std::io::Error::other("the mount is gone")),
+        ];
+        for failure in failures {
+            let (shown, text) = (format!("{failure:?}"), failure.to_string());
+            let kept = StoreError::from(failure);
+            assert_eq!((format!("{kept:?}"), kept.to_string()), (shown, text));
+        }
+    }
+
     #[test]
     fn an_item_row_naming_a_blob_that_is_not_on_disk_is_refused_rather_than_indexed() -> TestResult
     {
@@ -7229,20 +7703,6 @@ mod tests {
             matches!(refused, Err(StoreError::BlobAbsent { .. })),
             "{refused:?}"
         );
-        Ok(())
-    }
-
-    #[test]
-    fn a_blob_whose_staging_path_already_exists_is_refused_rather_than_truncated() -> TestResult {
-        let temp = TempDir::new()?;
-        let store = open(&temp)?;
-        let digest = store.put_blob(PAYLOAD)?;
-        fs::remove_file(store.blobs.path_of(&digest))?;
-        let staging = store.blobs.staging_path(RUN, &digest);
-        fs::write(&staging, SENTINEL)?;
-        let refused = store.put_blob(PAYLOAD);
-        assert!(matches!(refused, Err(StoreError::Io(_))), "{refused:?}");
-        assert_eq!(fs::read(&staging)?, SENTINEL);
         Ok(())
     }
 
@@ -7821,6 +8281,42 @@ mod tests {
                 })
             ),
             "{refused:?}"
+        );
+        Ok(())
+    }
+
+    /// `PRAGMA temp_store` reads 2 for MEMORY, 0 for the build's default and 1 for FILE.
+    const TEMP_STORE_MEMORY: i64 = 2;
+
+    fn temp_store(db: &Connection) -> rusqlite::Result<i64> {
+        db.query_row("PRAGMA temp_store", [], |row| row.get(0))
+    }
+
+    /// Section 8 row T1: a writer's connection, a reader's, the robots reader's and the one held
+    /// in memory.
+    #[test]
+    fn every_connection_the_store_opens_keeps_its_temporary_data_in_memory() -> TestResult {
+        let temp = TempDir::new()?;
+        let writer = temp_store(&open(&temp)?.db)?;
+        let log = temp.path().join(COMMIT_LOG);
+        let reader = temp_store(&super::read_only(&log)?)?;
+        let robots = RobotsLedger::open(temp.path())?
+            .db
+            .as_ref()
+            .map(temp_store)
+            .transpose()?;
+        let in_memory = temp_store(&super::connect(
+            super::Path::new(super::IN_MEMORY),
+            rusqlite::OpenFlags::default(),
+        )?)?;
+        assert_eq!(
+            (writer, reader, robots, in_memory),
+            (
+                TEMP_STORE_MEMORY,
+                TEMP_STORE_MEMORY,
+                Some(TEMP_STORE_MEMORY),
+                TEMP_STORE_MEMORY
+            )
         );
         Ok(())
     }
