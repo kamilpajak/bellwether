@@ -6468,7 +6468,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   | state | the whole document rendered by `services/filingvault/src/render.rs`, one line per block, each line prefixed by its id; over 2,800,000 bytes it is `state_over_context` and nothing is sent |
   | prompt | `section-label/1`, hashed like a question document (§3.5 `question_version`); its sha256 enters this row before the first send: committed 2026-12-03 as `services/modelgate/labels/section-label-1.json`, file sha256 `089994e3ca1c3c31604b406ee186826d4cdbc4d9e152573e411677909252379a`, `label_version` `34caf21c5db85bdf4b7a4f3bfff8e89a2707461cc11ff6018b297287ecef070d`. It defines the section by the form (10-K Item 1 "Business", ending where the next item starts; 20-F Item 4 "Information on the Company"), not by the cut's rules |
   | answer | per document: section present or not; the id of its heading line and that line's first words; the id of the first line after it, or none at the document's end; "only points to another document". An unknown id, an end not after the start, or quoted words not on the named line make the answer unusable |
-  | models | the table above; temperature 0; at most 4,000 output tokens |
+  | models | the table above; temperature 0; at most 4,000 output tokens; each request asks OpenRouter for a provider that supports every parameter sent and charges at most the registered prices (`provider.require_parameters` true, `provider.max_price` the input and output prices above) |
   | order | in sample order, OpenAI then DeepSeek per document; one send per (document, model), plus one retry after a transport failure, a 429 or a 5xx |
   | outputs | a label store of its own: rows, raw request and response bytes, one result JSON; the numbers go into this section; no filing text in the repository |
   | where | the VPS, a new store in the cache directory; the filings store mounted read-only; no production store opened for writing; not between 06:00Z and 09:30Z (filings collect, extract and backup); no send within 2 minutes of :00 or :30 (a news collect starts then) |
@@ -6477,18 +6477,18 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   | metric | construction |
   |---|---|
   | usable answers | per model, of 30 |
-  | consensus | both answers usable, the same presence and pointer flag, and both starts and both ends within 200 bytes of each other, as raw bytes through the renderer's map |
+  | consensus | both answers usable, the same presence and pointer flag, and both starts and both ends within 200 bytes of each other, as raw bytes through the renderer's map; both answers "section absent" is consensus with no span to compare, reported against the cut as `both_absent` or `cut_without_section` |
   | agreement per element | presence, pointer flag, start within 200 bytes, end within 200 bytes; per form |
   | disagreement rate | 1 − consensus ÷ 30 |
-  | cost | the vendor's `usage.cost` per request; mean and max per document and model; total; total ÷ consensus documents |
-  | latency | received − requested per request; median and max per model |
+  | cost | the vendor's `usage.cost` per request; mean and max per document and model, over the requests sent; total; total ÷ consensus documents; one send with no `usage.cost` makes every total unknown (null), never 0 |
+  | latency | received − requested of the send that closed each request; median and max per model |
   | consensus inside a contents list | consensus starts on a line inside a contents cluster (`PREREGISTRATION.md`, C1's cluster) |
   | consensus against the cut | reported only, never scored: pool documents, not the test set |
   | the 200-document run | cost per consensus document × 200 |
 
   | rule | passes when |
   |---|---|
-  | R1 complete | all 60 requests closed, no stop condition met |
+  | R1 complete | all 60 requests answered (outcome `ok`, `empty` or `unparseable`; `failed`, refused or never sent is not answered), and no run met a stop condition or ended without recording whether it met one |
   | R2 usable | each model usable on at least 28 of 30 |
   | R3 consensus | at least 24 of 30, at least 15 of the 20 10-K and at least 7 of the 10 20-F |
   | R4 not a contents list | at most 1 consensus start inside a contents cluster |
@@ -6498,7 +6498,8 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - R1 fails: inconclusive, and the owner decides; a rerun needs a new registration and a new sample.
   - Cost passes or fails nothing.
   - Rejected: a consensus bar under 24 of 30. Symptom: at 24 already 1 document in 5 of the 200 would carry no label, and replacing it with another draw favours documents both models find easy.
-  - Stop before any send: a route whose listed slug differs, or whose listed price exceeds the registered one. Stop during the run: `cost_cap_reached`, `cost_estimate_broken`, or 3 `failed` outcomes in a row from one model. No model is replaced without a new registration.
+  - Stop before any send: a route whose listed slug differs, or whose listed price exceeds the registered one. Stop during the run: `cost_cap_reached`, `cost_estimate_broken`, or 3 `failed` outcomes in a row from one model, counted per send (a send and its retry are two). The closed hours and a store failure pause the run and are not stop conditions. No model is replaced without a new registration.
+  - Amended 2026-12-03, before any paid request, after the adversarial review of the trial's code: R1 reads `answered`, not `closed` (a vendor error had counted as a model's unusable answer and could decide option B); stops are counted per send; the pause rule; both-absent consensus; provider routing; unknown cost. Thresholds, sample, models, prompt and cap are unchanged.
   - Known limit: two models can agree and both be wrong; R4 catches one kind of that, a start in the contents list.
   - Cost estimate, 2026-12-03: input tokens per model = 1,806,490 words × tokens per word + 30 × 1,500 prompt tokens (a guess), × (0.40 + 0.0505) USD/Mtok; output 30 × 200 tokens (a guess) × (1.60 + 0.48) USD/Mtok, at most 30 × 4,000 × the same. Tokens per word are unmeasured:
 
