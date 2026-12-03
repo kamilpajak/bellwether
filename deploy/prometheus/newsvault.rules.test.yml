@@ -109,11 +109,11 @@ tests:
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-18"
             exp_annotations:
-              summary: "open_web_wires: 2 request(s) deferred host_held, run date 2026-11-18."
+              summary: "open_web_wires: 2 request(s) deferred host_held, run date 2026-11-18; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
       - eval_time: 0m
         alertname: NewsvaultGateRefused
         exp_alerts: []
@@ -375,20 +375,20 @@ tests:
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-17"
             exp_annotations:
-              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17."
+              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
       - eval_time: 90m
         alertname: NewsvaultHostHeld
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               source: open_web_wires
               run_date: "2026-11-17"
             exp_annotations:
-              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17."
+              summary: "open_web_wires: 3 request(s) deferred host_held, run date 2026-11-17; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
 
   # A roster run ending at 24 h, the file re-read each 5 min: quiet through one day and one run's
   # bound, missed after; the next day's failed run alerts as failed. A non-zero stamp, so a rule

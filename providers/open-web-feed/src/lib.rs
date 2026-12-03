@@ -52,6 +52,8 @@ const REQUEST_TIMEOUT: u16 = 408;
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
 const REDIRECTS: std::ops::RangeInclusive<u16> = 300..=399;
+/// The one 3xx followed, and only to the same release (`Provider::redirect_to_follow`).
+const MOVED_PERMANENTLY: u16 = 301;
 const SCHEMES: [&str; 2] = ["https://", "http://"];
 const NOT_PLAIN: [u8; 2] = *b"%#";
 /// An ASSUMPTION taken by default, as edgar-press's is: nothing here has timed a GNW response.
@@ -983,6 +985,27 @@ impl Provider for OpenWebFeed {
             && self
                 .rule_of(request)
                 .is_some_and(|rule| self.walked(request, rule))
+    }
+
+    /// A walked id's 301 to the same release, same host, same language, that the pinned robots
+    /// allow. The probe of 2026-12-03 asked only walked ids (section 11.2).
+    fn redirect_to_follow(
+        &self,
+        request: &Request,
+        answer: &Result<RawResponse, TransportError>,
+    ) -> Option<String> {
+        let response = answer.as_ref().ok()?;
+        if response.status() != MOVED_PERMANENTLY || !self.is_walk_id(request) {
+            return None;
+        }
+        let location = response.headers().first(news_provider::wire::LOCATION)?;
+        let row = self.admitted_row(&request.url)?;
+        let rule = self
+            .rules
+            .get(&row.rule)
+            .filter(|rule| rule.story_key == StoryKey::Release)?;
+        walk::same_release_at(&rule.path_prefix, &request.url, location)
+            .filter(|target| self.robots_allow(target))
     }
 }
 

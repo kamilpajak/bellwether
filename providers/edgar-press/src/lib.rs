@@ -523,6 +523,15 @@ impl Provider for EdgarPress {
     fn is_walk_id(&self, _request: &Request) -> bool {
         false
     }
+
+    /// Every SEC url edgar asks is under `/Archives/`, and no SEC redirect was measured (§10).
+    fn redirect_to_follow(
+        &self,
+        _request: &Request,
+        _answer: &Result<RawResponse, TransportError>,
+    ) -> Option<String> {
+        None
+    }
 }
 
 /// The quarter's listing, read into the seam's [`Listing`].

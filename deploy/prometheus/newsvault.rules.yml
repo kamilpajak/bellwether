@@ -40,13 +40,14 @@ groups:
         annotations:
           summary: the ledger could not read a run file, or an attempt has none (ledger exit 8).
 
-      # S7-D8: a server's hold or slow-down cut a run.
+      # S7-D8: a server's hold or slow-down cut a run. Warning since 2026-12-03: a deferred row is
+      # carried and asked again; NewsvaultDeferredExpired is a row never asked.
       - alert: NewsvaultHostHeld
         expr: max without(days_ago) (newsvault_deferred_host_held) > 0
         labels:
-          severity: critical
+          severity: warning
         annotations:
-          summary: "{{ $labels.source }}: {{ $value }} request(s) deferred host_held, run date {{ $labels.run_date }}."
+          summary: "{{ $labels.source }}: {{ $value }} request(s) deferred host_held, run date {{ $labels.run_date }}; carried and asked again by a later run; one never asked fires NewsvaultDeferredExpired, one asked and failed counts in that run's exit."
 
       # Section 12.8 step 9b: another sender kept the send gate from a request of a run.
       - alert: NewsvaultGateRefused

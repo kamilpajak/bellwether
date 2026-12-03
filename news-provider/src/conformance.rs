@@ -526,6 +526,14 @@ mod tests {
         fn is_walk_id(&self, _request: &Request) -> bool {
             false
         }
+
+        fn redirect_to_follow(
+            &self,
+            _request: &Request,
+            _answer: &Result<RawResponse, TransportError>,
+        ) -> Option<String> {
+            None
+        }
     }
 
     fn found(how: Break) -> Vec<&'static str> {

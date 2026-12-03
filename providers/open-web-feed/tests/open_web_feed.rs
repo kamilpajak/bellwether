@@ -5197,6 +5197,100 @@ fn a_301_to_the_same_id_in_another_language_is_empty_and_any_other_permanent() -
     Ok(())
 }
 
+/// The target `redirect_to_follow` names for `asked` answered `status` with `location`, under `feed`.
+fn followed(
+    feed: &OpenWebFeed,
+    asked: &str,
+    listed_date: Option<&str>,
+    status: u16,
+    location: Option<&str>,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let request = Request {
+        url: asked.to_owned(),
+        phase: RequestPhase::Document,
+        listed_date: listed_date.map(str::to_owned),
+        ..index_request(feed)?
+    };
+    let headers = location
+        .map(|target| vec![("location".to_owned(), target.to_owned())])
+        .unwrap_or_default();
+    let answer = Ok(RawResponse::new(
+        AttemptId::recorded("a".repeat(64)),
+        status,
+        gnw(MOVED_3403200),
+        at(RUN_AT),
+        at(RUN_AT),
+    )
+    .with_headers(Headers::new(headers)));
+    Ok(feed.redirect_to_follow(&request, &answer))
+}
+
+/// Owner decision 2026-12-03, after the probe of that day (section 11.2): only a walked id's 301
+/// to the same release, same host, same language, same scheme, robots allowing it, is followed,
+/// and to the absolute url; every other answer keeps its verdict.
+#[test]
+fn only_a_walked_ids_301_to_its_own_release_in_its_own_language_is_followed() -> Outcome {
+    const LISTED: &str = "Mon, 16 Nov 2026 12:00 GMT";
+    let feed = provider()?;
+    let asked = walk_url("2026/11/16", 3_403_200);
+    let slug = "/news-release/2026/11/16/3403200/0/en/another-slug.html";
+    let target = format!("https://rss.globenewswire.com{slug}");
+    let other_id = "/news-release/2026/11/16/3403201/0/en/x.html";
+    let other_host = "https://example.test/news-release/2026/11/16/3403200/0/en/x.html";
+    let admitted_host = format!("https://{PRN_HOST}{slug}");
+    let scheme_relative = format!("//rss.globenewswire.com{slug}");
+    let plain_http = format!("http://rss.globenewswire.com{slug}");
+    let with_query = format!("{slug}?pdf=1");
+    let (disallowing, _) = gnw_disallowing("/news-release/2026/11/16/3403200/0/en/another")?;
+    let unanswered: Result<RawResponse, TransportError> = Err(TransportError::new(
+        AttemptId::recorded("a".repeat(64)),
+        at(RUN_AT),
+        at(RUN_AT),
+        "timeout: global".to_owned(),
+    ));
+    let walk_request = Request {
+        url: asked.clone(),
+        phase: RequestPhase::Document,
+        listed_date: None,
+        ..index_request(&feed)?
+    };
+    assert_eq!(
+        [
+            followed(&feed, &asked, None, 301, Some(slug))?,
+            followed(&feed, &asked, None, 301, Some(&target))?,
+            followed(&feed, &asked, None, 301, Some(MOVED_TO_DANISH))?,
+            followed(&feed, &asked, None, 301, Some(other_id))?,
+            followed(&feed, &asked, None, 301, Some(other_host))?,
+            followed(&feed, &asked, None, 301, Some(&admitted_host))?,
+            followed(&feed, &asked, None, 301, Some(&scheme_relative))?,
+            followed(&feed, &asked, None, 301, Some(&plain_http))?,
+            followed(&feed, &asked, None, 301, Some(&with_query))?,
+            followed(&feed, &asked, None, 301, None)?,
+            followed(&feed, &asked, None, 302, Some(slug))?,
+            followed(&feed, &asked, Some(LISTED), 301, Some(slug))?,
+            followed(&disallowing, &asked, None, 301, Some(slug))?,
+            feed.redirect_to_follow(&walk_request, &unanswered),
+        ],
+        [
+            Some(target.clone()),
+            Some(target),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+    Ok(())
+}
+
 /// Owner decision 2026-11-17: a walked id answered 410 is a 4xx like any other, permanent.
 #[test]
 fn a_walked_id_answered_410_is_permanent() -> Outcome {

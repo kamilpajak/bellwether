@@ -597,6 +597,8 @@ pub struct AttemptRow {
     /// Present on a `not_sent` attempt: the gate's refusal as it read, which names the gate
     /// file and the wait.
     pub not_sent: Option<String>,
+    /// Present on a followed redirect's attempt: the 301's attempt and the url it asked.
+    pub followed_from: Option<FollowedFrom>,
 }
 
 /// One planned source's own counts, written whatever they are: a source asked and answered empty
@@ -760,10 +762,11 @@ pub fn collect<A: Archive>(
                 continue;
             }
         };
-        let host = busy_key(&queued.request.url);
+        let sending = queued.sent();
+        let host = busy_key(&sending.url);
         let asked_at = clock.now();
         // Before the attempt row: a request past the deadline gets none (condition A).
-        let reserved = exchange.reserve(&queued.request, clock, run.deadline);
+        let reserved = exchange.reserve(&sending, clock, run.deadline);
         let reserved_at = clock.now();
         busy.entry(host.clone()).or_default().waited += elapsed(asked_at, reserved_at);
         let (go_at, by_server) = match reserved {
@@ -793,7 +796,11 @@ pub fn collect<A: Archive>(
         let sent = attempt_once(
             &driving,
             archive,
-            &queued.request,
+            Asking {
+                request: &queued.request,
+                sending: &sending,
+                followed: queued.followed.as_ref().map(|follow| &follow.from),
+            },
             ordinal,
             listing,
             &mut issued,
@@ -832,6 +839,7 @@ pub fn collect<A: Archive>(
             retries,
             carried,
             listed_by,
+            followed,
             ..
         } = queued;
         asked.extend(attempted.story.clone());
@@ -852,13 +860,29 @@ pub fn collect<A: Archive>(
         lane.requesting += attempted.requesting;
         lane.requests += 1;
         let retrying = Queued::retried(attempted.is_transient(), retries);
-        collected.absorb(&attempted, retrying);
+        let follow = attempted.follow_to.take().map(|target| Queued {
+            request: request.clone(),
+            retries: 0,
+            counted: false,
+            carried: Vec::new(),
+            listed_by: listed_by.clone(),
+            followed: Some(Follow {
+                target,
+                from: FollowedFrom {
+                    attempt_id: attempted.row.attempt_id.clone(),
+                    url: request.url.clone(),
+                },
+            }),
+        });
+        // A followed 301 is held out of the exit as a retried failure is: the follow decides it.
+        collected.absorb(&attempted, retrying || follow.is_some());
         let again = Queued {
             request,
             retries,
             counted: false,
             carried: Vec::new(),
             listed_by,
+            followed,
         };
         let listing = Some(attempted.row.attempt_id.as_str());
         queue.promote(&attempted.promoted, |request| {
@@ -873,6 +897,9 @@ pub fn collect<A: Archive>(
             retrying,
             listing,
         );
+        if let Some(follow) = follow {
+            queue.follow(follow);
+        }
     }
     // Once the queue is empty: a story this run had queued counts as held only if it was asked.
     for pending in pending_held {
@@ -951,6 +978,7 @@ fn carry<A: Archive>(
             retries: 0,
             carried: Vec::new(),
             listed_by: cut.listed_by,
+            followed: None,
         });
     }
     Ok(CarryPlan {
@@ -1021,6 +1049,7 @@ fn carry_deferred<A: Archive>(
                 retries: 0,
                 carried: ids,
                 listed_by: oldest.listed_by.clone(),
+                followed: None,
             });
         }
         carried.push(item);
@@ -1093,6 +1122,24 @@ pub(crate) struct Queued {
     /// A `Document` follow-up's or walk id's index attempt; a carried one's oldest row's; else
     /// None (R22).
     pub(crate) listed_by: Option<String>,
+    /// The redirect this request is sent through: sent to `target`, extracted under `request`,
+    /// and deferred, carried or retried as `request`. `None` for every other request.
+    pub(crate) followed: Option<Follow>,
+}
+
+/// A redirect [`Provider::redirect_to_follow`] named, and the attempt that answered with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Follow {
+    pub(crate) target: String,
+    pub(crate) from: FollowedFrom,
+}
+
+/// On a followed attempt's envelope row: the attempt that answered the 301 and the url it asked,
+/// beside the row's own `url`, the target sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedFrom {
+    pub attempt_id: String,
+    pub url: String,
 }
 
 impl Queued {
@@ -1104,6 +1151,18 @@ impl Queued {
             counted: false,
             carried: Vec::new(),
             listed_by: None,
+            followed: None,
+        }
+    }
+
+    /// The request as sent: `request` at a followed redirect's target, else `request` itself.
+    fn sent(&self) -> Request {
+        match &self.followed {
+            Some(follow) => Request {
+                url: follow.target.clone(),
+                ..self.request.clone()
+            },
+            None => self.request.clone(),
         }
     }
 
@@ -1277,8 +1336,15 @@ impl HostQueue {
                 counted: false,
                 carried: Vec::new(),
                 listed_by: asked.listed_by,
+                followed: asked.followed,
             });
         }
+    }
+
+    /// A redirect to follow: to the back of its host's fresh requests, never counted, its pace
+    /// waited out like any request's (owner decision 2026-12-03).
+    pub(crate) fn follow(&mut self, followed: Queued) {
+        self.push(followed);
     }
 
     /// S7-D5 as amended 2026-11-19: each carried request, in the order given, behind every fresh
@@ -1367,6 +1433,17 @@ struct Attempted {
     held: Option<PendingHeld>,
     /// Stories this index names a ticker for that an earlier index of this run queued without.
     promoted: BTreeSet<String>,
+    /// [`Provider::redirect_to_follow`]'s target, asked only of an attempt that followed nothing.
+    follow_to: Option<String>,
+}
+
+/// One request as [`attempt_once`] asks it: `sending` goes on the wire and keys the attempt row,
+/// `request` names the story and is what the body is extracted under; the two differ only for a
+/// followed redirect, which `followed` then names.
+struct Asking<'a> {
+    request: &'a Request,
+    sending: &'a Request,
+    followed: Option<&'a FollowedFrom>,
 }
 
 /// A live index's `held` (section 11.1) before the run ends: `held` follow-ups the archive held,
@@ -1394,11 +1471,16 @@ impl Attempted {
 fn attempt_once<A: Archive>(
     driving: &Driving,
     archive: &mut A,
-    request: &Request,
+    asking: Asking,
     ordinal: u32,
     listed_by: Option<&str>,
     issued: &mut BTreeSet<String>,
 ) -> Result<Sent, CollectError> {
+    let Asking {
+        request,
+        sending,
+        followed,
+    } = asking;
     let Driving {
         provider,
         exchange,
@@ -1412,7 +1494,7 @@ fn attempt_once<A: Archive>(
         .flatten();
     let mut slot = AttemptSlot::open_listed(
         archive,
-        request,
+        sending,
         story.as_ref(),
         listed_by,
         run,
@@ -1421,7 +1503,7 @@ fn attempt_once<A: Archive>(
     )?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let permit = slot.take_permit()?;
-    let answer = match exchange.send(permit, request, clock) {
+    let answer = match exchange.send(permit, sending, clock) {
         Ok(response) => Ok(response),
         Err(SendFailure::Transport(failed)) => Err(failed),
         Err(SendFailure::CredentialMissing(name)) => return Err(CollectError::Credential(name)),
@@ -1435,7 +1517,7 @@ fn attempt_once<A: Archive>(
                 target_window: request.target_window.as_str().to_owned(),
                 phase: request.phase.name(),
                 provenance: request.provenance.name(),
-                url: request.url.clone(),
+                url: sending.url.clone(),
                 transport_status: None,
                 outcome: OutcomeKind::NotSent.name(),
                 vendor_rows: 0,
@@ -1445,6 +1527,7 @@ fn attempt_once<A: Archive>(
                 items_committed: 0,
                 commit_refused: None,
                 not_sent: Some(why.to_string()),
+                followed_from: followed.cloned(),
             });
             return Ok(Sent::Refused {
                 row,
@@ -1453,8 +1536,12 @@ fn attempt_once<A: Archive>(
         }
         Err(SendFailure::Budget(why)) => return Err(CollectError::Budget(why)),
     };
-    let verdict = provider.classify(request, &answer);
-    let payload = Payload::stored(request, &answer, |body| archive.put_blob(body))?;
+    let verdict = provider.classify(sending, &answer);
+    let follow_to = followed
+        .is_none()
+        .then(|| provider.redirect_to_follow(request, &answer))
+        .flatten();
+    let payload = Payload::stored(sending, &answer, |body| archive.put_blob(body))?;
     // Extraction only reads a payload the provider called usable, so a vendor's own error page and
     // a cut body are stored as evidence and never parsed into a row count.
     let usable = matches!(verdict, Verdict::Usable);
@@ -1573,7 +1660,7 @@ fn attempt_once<A: Archive>(
             target_window: request.target_window.as_str().to_owned(),
             phase: request.phase.name(),
             provenance: request.provenance.name(),
-            url: request.url.clone(),
+            url: sending.url.clone(),
             transport_status: status,
             outcome: kind.name(),
             vendor_rows,
@@ -1583,6 +1670,7 @@ fn attempt_once<A: Archive>(
             items_committed: committed.items_committed,
             commit_refused: refusal,
             not_sent: None,
+            followed_from: followed.cloned(),
         },
         follow_ups,
         walked,
@@ -1603,6 +1691,7 @@ fn attempt_once<A: Archive>(
         story: story.map(|story| story.hex().to_owned()),
         held,
         promoted,
+        follow_to,
     })))
 }
 
@@ -1896,6 +1985,7 @@ mod tests {
                 counted: false,
                 carried: Vec::new(),
                 listed_by: None,
+                followed: None,
             };
             queue.requeue(follow_ups, named("w", lane.walked), again, retrying, None);
         }
