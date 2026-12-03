@@ -3112,6 +3112,7 @@ mod tests {
                 counted: false,
                 carried: Vec::new(),
                 listed_by: None,
+                followed: None,
             };
             queue.requeue(follow_ups, Vec::new(), asked, retrying, None);
         }

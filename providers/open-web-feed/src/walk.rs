@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use crate::paging::Continuity;
 use crate::parse::index_rows;
 use crate::rules::Rule;
-use crate::Keys;
+use crate::{host_and_path, Keys};
 
 /// The placeholders of a hosts row's `id_walk.url`.
 pub(crate) const DATE: &str = "{date}";
@@ -262,6 +262,27 @@ impl Walk {
         };
         (continuity, unread)
     }
+}
+
+/// The absolute url a 301's `location` names when it is the release `url` names, on the same
+/// host as written, in the same language; `None` for a scheme-relative `location`, one with a
+/// query or fragment, and every other target.
+pub(crate) fn same_release_at(prefix: &str, url: &str, location: &str) -> Option<String> {
+    if location.starts_with("//") || location.contains(['?', '#']) {
+        return None;
+    }
+    let (asked_host, asked_path) = host_and_path(url)?;
+    let target = if location.starts_with('/') {
+        format!("https://{asked_host}{location}")
+    } else {
+        location.to_owned()
+    };
+    let (target_host, target_path) = host_and_path(&target)?;
+    let asked = release_of(prefix, &asked_path)?;
+    let moved = release_of(prefix, &target_path)?;
+    let same =
+        target_host == asked_host && moved.id == asked.id && moved.language == asked.language;
+    same.then_some(target)
 }
 
 /// `moved_to` over a host and prefix: `location` root-relative or absolute, on `host` after the

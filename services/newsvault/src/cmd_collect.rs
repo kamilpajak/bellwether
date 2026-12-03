@@ -1865,23 +1865,7 @@ fn envelope_of(
                 "doublings": lane.doublings,
             })).collect::<Vec<Value>>(),
         })),
-        "attempts": collected.attempts.iter().map(|row| json!({
-            "attempt_id": row.attempt_id,
-            "source": row.source,
-            "target_window": row.target_window,
-            "phase": row.phase,
-            "provenance": row.provenance,
-            "url": row.url,
-            "transport_status": row.transport_status,
-            "outcome": row.outcome,
-            "vendor_rows": row.vendor_rows,
-            "filtered_out": row.filtered_out,
-            "robots_disallowed": row.robots_disallowed,
-            "unusable_rows": row.unusable_rows,
-            "items_committed": row.items_committed,
-            "commit_refused": row.commit_refused,
-            "not_sent": row.not_sent,
-        })).collect::<Vec<Value>>(),
+        "attempts": collected.attempts.iter().map(attempt_json).collect::<Vec<Value>>(),
         "per_source": per_source_json(collected),
         "provenance_counts": provenance_counts(collected),
         "items_committed": collected.tally.committed,
@@ -2381,6 +2365,33 @@ fn named(
         item: item.source_item_id.clone(),
         why: why.to_string(),
     })
+}
+
+/// One `attempts[]` row of the envelope.
+fn attempt_json(row: &AttemptRow) -> Value {
+    json!({
+        "attempt_id": row.attempt_id,
+        "source": row.source,
+        "target_window": row.target_window,
+        "phase": row.phase,
+        "provenance": row.provenance,
+        "url": row.url,
+        "transport_status": row.transport_status,
+        "outcome": row.outcome,
+        "vendor_rows": row.vendor_rows,
+        "filtered_out": row.filtered_out,
+        "robots_disallowed": row.robots_disallowed,
+        "unusable_rows": row.unusable_rows,
+        "items_committed": row.items_committed,
+        "commit_refused": row.commit_refused,
+        "not_sent": row.not_sent,
+        "followed_from": row.followed_from.as_ref().map(followed_from_json),
+    })
+}
+
+/// A followed redirect's envelope object: the 301's attempt and the url it asked.
+fn followed_from_json(from: &news_provider::FollowedFrom) -> Value {
+    json!({"attempt_id": from.attempt_id, "url": from.url})
 }
 
 #[cfg(test)]

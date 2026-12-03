@@ -5210,6 +5210,207 @@ fn a_second_poll_walks_below_the_previous_frontier_only_and_records_each_answer(
     Ok(())
 }
 
+const FOLLOWED_ID: u64 = 3_404_417;
+/// GNW's same-language 301 as the probe of 2026-12-03 read it: same id, date path and language.
+const OWN_SLUG: &str = "/news-release/2026/11/17/3404417/0/en/Own-Slug.html";
+
+fn own_slug_url() -> String {
+    format!("https://rss.globenewswire.com{OWN_SLUG}")
+}
+
+/// The envelope's attempt rows whose `url` is `url`, in the order attempted.
+fn attempts_at(envelope: &Value, url: &str) -> Vec<Value> {
+    envelope["attempts"]
+        .as_array()
+        .map_or_else(Vec::new, |rows| {
+            rows.iter()
+                .filter(|row| row["url"].as_str() == Some(url))
+                .cloned()
+                .collect()
+        })
+}
+
+/// Owner decision 2026-12-03 (BUILD_FOLLOW, section 11.2): a walked id's 301 to its own slug is
+/// followed once, as its own attempt naming the 301's, dated by its page under the walk url, and
+/// the 301 is held out of the exit; `payloads.url` keeps each url sent.
+#[test]
+fn a_walked_ids_301_to_its_own_slug_is_followed_once_and_committed() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let moved = attempts_at(&second.envelope, &walk_url(FOLLOWED_ID));
+    let followed = attempts_at(&second.envelope, &own_slug_url());
+    let moved_id = moved
+        .first()
+        .and_then(|row| row["attempt_id"].as_str())
+        .ok_or("no 301 attempt")?;
+    let followed_id = followed
+        .first()
+        .and_then(|row| row["attempt_id"].as_str())
+        .ok_or("no followed attempt")?;
+    let db = Connection::open_with_flags(
+        root.path().join(COMMIT_LOG),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let payload_url = |attempt: &str| -> rusqlite::Result<String> {
+        db.query_row(
+            "SELECT url FROM payloads WHERE attempt_id = ?1",
+            [attempt],
+            |row| row.get(0),
+        )
+    };
+    let story = digest(canon::digest::story_id(
+        SOURCE,
+        "rss.globenewswire.com/news-release/3404417/en",
+    ))
+    .ok_or("story id")?;
+    let item: (String, String, String) = db.query_row(
+        "SELECT attempt_id, valid_minute, valid_field FROM items WHERE story_id = ?1",
+        [&story],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(
+        (
+            sends_of(&sent, &own_slug_url()),
+            (
+                moved.len(),
+                &moved[0]["transport_status"],
+                &moved[0]["outcome"]
+            ),
+            (followed.len(), &followed[0]["followed_from"]),
+            (payload_url(moved_id)?, payload_url(followed_id)?),
+            item,
+            (walk_poll(&second).4, second.exit),
+        ),
+        (
+            1,
+            (1, &Value::from(MOVED_PERMANENTLY), &Value::from("failed")),
+            (
+                1,
+                &serde_json::json!({"attempt_id": moved_id, "url": walk_url(FOLLOWED_ID)})
+            ),
+            (walk_url(FOLLOWED_ID), own_slug_url()),
+            (
+                followed_id.to_owned(),
+                "2026-11-17T12:00:00.000000Z".to_owned(),
+                "og:article:published_time".to_owned(),
+            ),
+            (Value::from("complete"), Exit::Ok),
+        )
+    );
+    Ok(())
+}
+
+/// A followed url answering 301 again is not followed a second time: `PermanentFailure`, exit 8.
+#[test]
+fn a_second_301_is_permanent_and_not_followed_again() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let further = "/news-release/2026/11/17/3404417/0/en/Further-Slug.html";
+    let exchange = Gnw::walked(RSS_1205)?
+        .moved(&walk_url(FOLLOWED_ID), OWN_SLUG)
+        .moved(&own_slug_url(), further);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let followed = attempts_at(&second.envelope, &own_slug_url());
+    assert_eq!(
+        (
+            sends_of(&sent, &own_slug_url()),
+            sends_of(&sent, &format!("https://rss.globenewswire.com{further}")),
+            followed
+                .iter()
+                .map(|row| row["outcome"].clone())
+                .collect::<Vec<_>>(),
+            second.exit,
+        ),
+        (1, 0, vec![Value::from("failed")], Exit::PartialCollect)
+    );
+    Ok(())
+}
+
+/// A 301 to another id in the walk's language stays `PermanentFailure` and is never sent.
+#[test]
+fn a_301_to_another_id_is_permanent_and_not_followed() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let other_id = "/news-release/2026/11/17/3404499/0/en/Other-Release.html";
+    let exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), other_id);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    let moved = attempts_at(&second.envelope, &walk_url(FOLLOWED_ID));
+    assert_eq!(
+        (
+            sends_of(&sent, &format!("https://rss.globenewswire.com{other_id}")),
+            moved
+                .iter()
+                .map(|row| row["outcome"].clone())
+                .collect::<Vec<_>>(),
+            second.exit,
+        ),
+        (0, vec![Value::from("failed")], Exit::PartialCollect)
+    );
+    Ok(())
+}
+
+/// The follow is reserved like any request: past the deadline it is deferred under the walk url,
+/// so a later run asks the walked id again, and its target is never sent.
+#[test]
+fn a_follow_past_the_deadline_is_deferred_under_its_walk_url() -> TestResult {
+    let unpaced = after_a_first_walked_poll()?;
+    let counting = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    walked_poll(
+        unpaced.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &counting,
+    )?;
+    let slots = i32::try_from(counting.sent().0.len())?;
+    let root = after_a_first_walked_poll()?;
+    let mut exchange = Gnw::walked(RSS_1205)?.moved(&walk_url(FOLLOWED_ID), OWN_SLUG);
+    exchange.paced = Some(paced(&[], Vec::new()));
+    let ask = Ask {
+        hosts: Some(hosts_fixture(WALK_HOSTS)),
+        at: instant(WALK_SECOND),
+        deadline: Some(instant(WALK_SECOND) + PACE * (slots - 1) - TimeDelta::seconds(1)),
+        schedule: Some("walk".to_owned()),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &At(instant(WALK_SECOND)))?;
+    let (sent, _) = exchange.sent();
+    let deferred = deferred_of(&answer.envelope);
+    assert_eq!(
+        (
+            sent.len(),
+            sends_of(&sent, &own_slug_url()),
+            deferred
+                .iter()
+                .map(|row| (row.1.clone(), row.2.clone()))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            usize::try_from(slots - 1)?,
+            0,
+            vec![(walk_url(FOLLOWED_ID), "run_deadline".to_owned())]
+        )
+    );
+    Ok(())
+}
+
 /// The poll after a `complete` walk walks from the id it walked through, so the 410 and the 301
 /// are never asked again (owner decision 2026-11-17: a 410 is not re-asked under another slug).
 #[test]
