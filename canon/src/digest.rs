@@ -1,7 +1,8 @@
-//! The eleven digests, each a field list over the form in `lib.rs`. `docs/design/architecture.md`
+//! The twelve digests, each a field list over the form in `lib.rs`. `docs/design/architecture.md`
 //! section 2's rows state the order of `item_id`, `story_id`, `snapshot_row` and `snapshot_id`,
 //! section 3.2's that of `filter_params` and `result_digest`, section 3.5's that of
-//! `question_version` and `model_request`; only the code below states `doc_id` and `attempt_id`.
+//! `question_version` and `model_request`, section 12.4's that of `label_version`; only the code
+//! below states `doc_id` and `attempt_id`.
 
 use crate::{sha256_canon, CanonError, Digest, Domain, Field, Stamp};
 use chrono::{DateTime, Utc};
@@ -226,10 +227,23 @@ pub fn model_request(fields: &ModelRequestFields) -> Result<Digest, CanonError> 
     )
 }
 
+/// architecture.md section 12.4, step 15b's `label_version`: a label document's name, its
+/// instructions and its answer schema's text as sent, in that order.
+pub fn label_version(name: &str, instructions: &str, schema: &str) -> Result<Digest, CanonError> {
+    sha256_canon(
+        Domain::LabelVersion,
+        &[
+            Field::Text(name),
+            Field::Text(instructions),
+            Field::Text(schema),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        attempt_id, doc_id, extract_version, filter_params, item_id, model_request,
+        attempt_id, doc_id, extract_version, filter_params, item_id, label_version, model_request,
         question_version, result_digest, snapshot_id, snapshot_row, story_id, ItemFields,
         ModelRequestFields, Param, ParamValue, QuestionFields, SnapshotRowFields,
     };
@@ -251,7 +265,7 @@ mod tests {
     const MIDNIGHT_MICROS: i64 = 1_782_864_000_000_000;
     /// Every file in `vectors/` is read by the loop below; the count is here so that deleting one
     /// is a failure rather than a smaller pass.
-    const VECTOR_COUNT: usize = 25;
+    const VECTOR_COUNT: usize = 26;
 
     fn at(micros: i64) -> DateTime<Utc> {
         DateTime::UNIX_EPOCH + TimeDelta::microseconds(micros)
@@ -536,6 +550,11 @@ mod tests {
                 repeat_index: u32::try_from(input["repeat_index"].as_u64().unwrap_or_default())
                     .unwrap_or_default(),
             }),
+            "label_version" => label_version(
+                text(input, "name"),
+                text(input, "instructions"),
+                text(input, "schema"),
+            ),
             other => return format!("unreadable: digest {other}"),
         };
         hex(computed)

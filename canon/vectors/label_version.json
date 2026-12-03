@@ -1,0 +1,11 @@
+{
+  "schema": "canon.vector/1",
+  "digest": "label_version",
+  "note": "A label document's name, its instructions and its answer schema's compact JSON text, as three text fields in that order. The schema is hashed as the text sent, not re-serialised. Reproduced with Python 3 hashlib on 2026-12-03.",
+  "input": {
+    "name": "example-label/0",
+    "instructions": "Find the section.\nAnswer in the schema.",
+    "schema": "{\"properties\":{\"present\":{\"type\":\"boolean\"}},\"required\":[\"present\"],\"type\":\"object\"}"
+  },
+  "sha256": "d9b64e97baa1b24bcdac7cf0e7f343e46ac9bda3247c69e0a2ae521699a4b45b"
+}
