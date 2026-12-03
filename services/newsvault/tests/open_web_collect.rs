@@ -5459,6 +5459,188 @@ fn a_follow_past_the_deadline_is_deferred_under_its_walk_url() -> TestResult {
     Ok(())
 }
 
+/// The walk url's and its follow's host interval on the loopback, and doubled once.
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(300);
+const UNAVAILABLE_HEAD: &str = "503 Service Unavailable";
+/// Where the walk url is relayed; the follow is relayed to `OWN_SLUG` itself, the path a client
+/// following the 301 on its own would ask.
+const WALKED_PATH: &str = "/walked";
+
+fn moved_head() -> String {
+    format!("301 Moved Permanently\r\nLocation: {OWN_SLUG}")
+}
+
+/// The run's instant plus the time this process has spent since, so a `Wire`'s real waits move it.
+struct Running {
+    from: DateTime<Utc>,
+    started: std::time::Instant,
+}
+
+impl Clock for Running {
+    fn now(&self) -> DateTime<Utc> {
+        TimeDelta::from_std(self.started.elapsed()).map_or(self.from, |spent| self.from + spent)
+    }
+}
+
+/// Answers each path from its script, front first, and every other path, or a path whose
+/// script is spent, with 200 and `page`, until stopped or `SCRIPTED_DEADLINE` passes.
+struct Scripted {
+    base: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    served: std::thread::JoinHandle<std::io::Result<()>>,
+}
+
+const SCRIPTED_DEADLINE: Duration = Duration::from_secs(60);
+const SCRIPTED_POLL: Duration = Duration::from_millis(5);
+
+impl Scripted {
+    fn serve(script: BTreeMap<String, Vec<String>>, page: Vec<u8>) -> std::io::Result<Self> {
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let served = std::thread::spawn(move || -> std::io::Result<()> {
+            let mut script = script;
+            let deadline = std::time::Instant::now() + SCRIPTED_DEADLINE;
+            while !stopped.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((stream, _peer)) => answer_scripted(stream, &mut script, &page)?,
+                    Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(SCRIPTED_POLL);
+                    }
+                    Err(why) => return Err(why),
+                }
+            }
+            Ok(())
+        });
+        Ok(Self { base, stop, served })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn finish(self) -> TestResult {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        match self.served.join() {
+            Ok(served) => Ok(served?),
+            Err(_) => Err("the scripted server panicked".into()),
+        }
+    }
+}
+
+fn answer_scripted(
+    mut stream: std::net::TcpStream,
+    script: &mut BTreeMap<String, Vec<String>>,
+    page: &[u8],
+) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut asked = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !asked.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? == 1 {
+        asked.extend_from_slice(&byte);
+    }
+    let path = String::from_utf8_lossy(&asked)
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let scripted = script
+        .get_mut(&path)
+        .filter(|heads| !heads.is_empty())
+        .map(|heads| heads.remove(0));
+    let (head, body) = match scripted {
+        Some(head) => (head, &[][..]),
+        None => (format!("200 OK\r\nContent-Type: {PAGE_TYPE}"), page),
+    };
+    let length = body.len();
+    stream.write_all(
+        format!("HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )?;
+    stream.write_all(body)
+}
+
+/// The second walked poll with the walk url of `FOLLOWED_ID` answered by `heads` in order, then
+/// its follow with the walked page, both through a real `Wire` paced at `FOLLOW_INTERVAL` per
+/// host: the stored `requested_at` of the walk url's last attempt and of its follow's.
+fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>), Box<dyn Error>> {
+    let root = after_a_first_walked_poll()?;
+    let page = std::fs::read(provider_dir().join("tests/fixtures/gnw").join(WALKED_PAGE))?;
+    let server = Scripted::serve(
+        BTreeMap::from([(WALKED_PATH.to_owned(), heads.to_vec())]),
+        page,
+    )?;
+    let ask = Ask {
+        hosts: Some(hosts_fixture(WALK_HOSTS)),
+        at: instant(WALK_SECOND),
+        schedule: Some("walk".to_owned()),
+        ..ask(root.path(), cmd_collect::TODAY)
+    };
+    let opened = cmd_collect::open_provider(&ask)?;
+    let pace_root = news_provider::PaceRoot::resolve(None, &ask.store)?;
+    let mut paced = opened.provider.transport();
+    paced.budget.per_host = Some(FOLLOW_INTERVAL);
+    let credentials = news_provider::Credentials::default()
+        .with(opened.registered.credential(), ask.contact.clone());
+    let stub = Gnw::walked(RSS_1205)?;
+    let exchange = Reserving(loopback::Relay {
+        stub: &stub,
+        wire: news_provider::Wire::new(paced, credentials, &pace_root, &opened.provider.source()),
+        relayed: BTreeMap::from([
+            (walk_url(FOLLOWED_ID), server.url(WALKED_PATH)),
+            (own_slug_url(), server.url(OWN_SLUG)),
+        ]),
+        asked: RefCell::default(),
+    });
+    let clock = Running {
+        from: instant(WALK_SECOND),
+        started: std::time::Instant::now(),
+    };
+    cmd_collect::run(&ask, &opened, &exchange, &clock)?;
+    server.finish()?;
+    let db = Connection::open_with_flags(
+        root.path().join(COMMIT_LOG),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let last_sent = |url: &str| -> Result<DateTime<Utc>, Box<dyn Error>> {
+        let at: String = db.query_row(
+            "SELECT a.requested_at FROM attempts a JOIN payloads p ON p.attempt_id = a.attempt_id
+              WHERE p.url = ?1 ORDER BY a.rowid DESC LIMIT 1",
+            [url],
+            |row| row.get(0),
+        )?;
+        Ok(DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc))
+    };
+    Ok((
+        last_sent(&walk_url(FOLLOWED_ID))?,
+        last_sent(&own_slug_url())?,
+    ))
+}
+
+/// Recommendation 5 of 2026-12-03 (section 11.2): the follow is sent a full host interval after
+/// its 301, and a doubled one when a 503 of that host came first, measured on the stored
+/// `requested_at` of a real `Wire`'s two sends.
+#[test]
+fn a_follow_waits_its_hosts_interval_after_the_301_and_the_doubled_one_once_the_host_slowed(
+) -> TestResult {
+    let (moved, followed) = follow_sent_after(&[moved_head()])?;
+    let (slowed_moved, slowed_followed) =
+        follow_sent_after(&[UNAVAILABLE_HEAD.to_owned(), moved_head()])?;
+    let gap = (followed - moved).to_std()?;
+    let slowed_gap = (slowed_followed - slowed_moved).to_std()?;
+    assert_eq!(
+        (gap >= FOLLOW_INTERVAL, slowed_gap >= FOLLOW_INTERVAL * 2),
+        (true, true),
+        "{gap:?} {slowed_gap:?}"
+    );
+    Ok(())
+}
+
 /// The poll after a `complete` walk walks from the id it walked through, so the 410 and the 301
 /// are never asked again (owner decision 2026-11-17: a 410 is not re-asked under another slug).
 #[test]
