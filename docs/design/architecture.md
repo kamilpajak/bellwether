@@ -3969,6 +3969,23 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 
           - Known before registering: `document_of` dates a page by its own time only at the walk's own url (`OpenWebFeed::walked`), so a target fetched at its slug url would be `NoParseableValidTime`. Under BUILD_FOLLOW the build extracts the target's body under the asked url; the parser check above reads it that way.
           - Not shown by it: why GNW answered these 6 with a 301 while 8,510 of the 8,830 GNW asks answered with no 3xx; whether a target answered at the moment of the 301 as it does 1 to 10 days later; a 301 chain longer than one; another host or language.
+          - Run 2026-12-03, 07:45:07Z to 07:46:05Z, from the developer machine, as registered: 8 requests of 8, gaps 7.00 to 7.01 s after the previous answer ended, no stop. Before request 1: the head matched exactly on a loopback listener (`accept-encoding`, `host`, `user-agent`, no other header); the store's newest GNW robots row (2026-11-19T09:36Z, sha256 `eb8bb698…`, the hosts file's pin) allows `/news-release/` and disallows only its `?pdf=1` pages, so no target path is disallowed; the contact sent hashes equal to the production unit's contact file. Bodies, every header and the log are kept outside the tree.
+            - Per request; every answer `content-encoding: gzip`, decoded before any check, none cut. Language is the page's `<html lang>`. Parse is the registered check (`OpenWebFeed::extract`, rules and hosts at f3a6f2c, the original walk request dated at its 301's minute), run as an uncommitted test:
+
+              | # | id | asked | status | 3xx | decoded B | language | `valid` (`og:article:published_time`) | parse |
+              |---|---|---|---|---|---|---|---|---|
+              | 1 | 3408395 | target | 200 | none | 73,162 | `en` | 2026-11-23T14:00Z | accepted |
+              | 2 | 3409591 | target | 200 | none | 81,071 | `en` | 2026-11-24T16:00Z | accepted |
+              | 3 | 3414322 | target | 200 | none | 73,211 | `en` | 2026-12-02T21:02Z | accepted |
+              | 4 | 3414329 | target | 200 | none | 70,975 | `en` | 2026-12-02T21:05Z | accepted |
+              | 5 | 3414334 | target | 200 | none | 69,716 | `en` | 2026-12-02T21:05Z | accepted |
+              | 6 | 3414336 | target | 200 | none | 70,521 | `en` | 2026-12-02T21:05Z | accepted |
+              | 7 | 3414336 | control, `x.html` | 200 | none | 70,038 | `en` | 2026-12-02T21:05Z | not accepted: `canonical_url` equals the asked url |
+              | 8 | 3408395 | control, `x.html` | 200 | none | 72,337 | `en` | 2026-11-23T14:00Z | not accepted: `canonical_url` equals the asked url |
+
+            - Accepted means 1 item, 0 unusable rows, `source_item_id` `rss.globenewswire.com/news-release/<id>/en`, `valid` a minute, a body (1,713 to 7,992 characters), and `canonical_url` the page's lower-case slug url naming `/<id>/0/en/`.
+            - Outcome: **BUILD_FOLLOW** (targets 1 to 6 each 200 directly, none cut, each accepted). The controls decide nothing.
+            - Seen in the controls: the asked `x.html` url of both ids now answers 200 directly, where it answered 301 on 2026-11-23 and 2026-12-02; GNW's page then names the asked url itself as its canonical link. So the 301 is not stable for an id: asking the same url again later also returned the release on 2026-12-03, 1 to 10 days after each 301.
       - A walked id answered 410 is `PermanentFailure` like any 4xx: an attempt row, held, never retried, never asked under another slug, counted in `walk_gone`. It is an answer, so its poll stays a basis; the run exits 8 as for any 4xx (`news_provider::Tally::exit`).
       - Continuity (`Walk::continuity`, after the run in `cmd_collect::walk_of`): `first_poll` and `range_unread` as planned; `complete` when every id of the range is answered after the run; else `id_unread`, a transient failure left after its retries or a robots-disallowed url, which is no basis (`Continuity::is_basis`), so the next poll walks from the older basis again.
       - Recorded on the poll's usable index attempt (§3.2's `continuity` and `walk_*`); in the envelope's `walk[]`: index url, attempt, `after`, `through`, `date`, `asked`, `continuity`, and the `unread`, `gone` and `other_language` ids; a `walk` human line; summed by the ledger's `walk` (`complete`, `first_poll`, `id_unread`, `range_unread`, `gone`, `other_language`, `unread`) and its human line.
