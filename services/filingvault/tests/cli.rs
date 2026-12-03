@@ -1160,3 +1160,83 @@ fn extract_deadline_after_is_the_commands_start_plus_the_seconds() -> TestResult
     );
     Ok(())
 }
+
+/// Section 8 row FV11 through the binary: `label-states` takes the frozen sample only, and
+/// `score-labels` holds an export to section 12.4's sample, extract_version, label_version and
+/// models. Mutation 2026-12-03, the command line passing the sample's own hash as the frozen
+/// one: red.
+#[test]
+fn the_binary_holds_label_states_and_score_labels_to_section_12_4() -> TestResult {
+    use filingvault::label;
+    let temp = TempDir::new()?;
+    let sample = temp.path().join("sample.txt");
+    std::fs::write(&sample, "0000000001-26-000001\n")?;
+    let out = temp.path().join("states");
+    let refused = filingvault(&[
+        "sections",
+        "label-states",
+        "--store",
+        text(&temp.path().join("no-store")),
+        "--sample",
+        text(&sample),
+        "--out",
+        text(&out),
+        "--format",
+        "json",
+    ])?;
+    let code = |out: &Output| -> Result<(Option<i32>, Value), serde_json::Error> {
+        Ok((
+            out.status.code(),
+            serde_json::from_slice::<Value>(&out.stderr)?["code"].clone(),
+        ))
+    };
+    assert_eq!(
+        code(&refused)?,
+        (Some(2), serde_json::json!("invalid_argument"))
+    );
+    assert!(!out.exists());
+    let maps = temp.path().join("maps");
+    std::fs::create_dir(&maps)?;
+    let score = |registered: &label::Registration| -> Result<Output, Box<dyn std::error::Error>> {
+        let index = serde_json::json!({
+            "schema": label::STATES_SCHEMA, "documents": [],
+            "sample_sha256": registered.sample_sha256,
+            "extract_version": registered.extract_version,
+        })
+        .to_string();
+        std::fs::write(maps.join(label::INDEX_FILE), &index)?;
+        let export = serde_json::json!({
+            "schema": label::EXPORT_SCHEMA, "pairs": [],
+            "runs": [{"run_id": "r", "ended": true, "stopped_by": null,
+                      "label_version": registered.label_version,
+                      "states_index_sha256": canon::FileDigest::of(index.as_bytes()).hex()}],
+        });
+        let answers = temp.path().join("export.json");
+        std::fs::write(&answers, export.to_string())?;
+        Ok(filingvault(&[
+            "sections",
+            "score-labels",
+            "--answers",
+            text(&answers),
+            "--maps",
+            text(&maps),
+            "--format",
+            "json",
+        ])?)
+    };
+    let registered = label::Registration::section_12_4();
+    let scored = score(&registered)?;
+    assert_eq!(scored.status.code(), Some(0), "{scored:?}");
+    let printed: Value = serde_json::from_slice(&scored.stdout)?;
+    assert_eq!(printed["label_version"], label::REGISTERED_LABEL_VERSION);
+    let other = label::Registration {
+        label_version: "v1".to_owned(),
+        ..registered
+    };
+    let refused = score(&other)?;
+    assert_eq!(
+        code(&refused)?,
+        (Some(2), serde_json::json!("input_unparseable"))
+    );
+    Ok(())
+}

@@ -41,14 +41,45 @@ pub const R3_TWENTY_F: usize = 7;
 /// R4: consensus starts inside a contents cluster, at most.
 pub const R4_CONTENTS: usize = 1;
 pub const EXTRAPOLATED_DOCUMENTS: i64 = 200;
-/// A run that ended with one of these met a registered stop condition (R1).
-const STOPS: [&str; 5] = [
-    "cost_cap_reached",
-    "cost_estimate_broken",
-    "vendor_failing",
-    "window_closed",
-    "store_failed",
+/// A run that ended with one of these met a registered stop condition (R1); `window_closed`
+/// and `store_failed` are pauses (section 12.4, amended 2026-12-03 before any paid request).
+const STOPS: [&str; 3] = ["cost_cap_reached", "cost_estimate_broken", "vendor_failing"];
+/// The outcomes of a request a model answered, usable or not (R1).
+const ANSWERED: [&str; 3] = ["ok", "empty", "unparseable"];
+const FAILED: &str = "failed";
+/// Section 12.4's sample frame: the `extract_version` the sample was drawn under.
+pub const REGISTERED_EXTRACT_VERSION: &str =
+    "bb23901178d649dc53cba049f68735a451ccd275680a088c4ebd43e7b11f812c";
+/// Section 12.4, row `prompt`.
+pub const REGISTERED_LABEL_VERSION: &str =
+    "34caf21c5db85bdf4b7a4f3bfff8e89a2707461cc11ff6018b297287ecef070d";
+/// Section 12.4's model table, in send order.
+pub const REGISTERED_MODELS: [&str; 2] = [
+    "openai/gpt-4.1-mini-2025-04-14",
+    "deepseek/deepseek-v4.1-flash-20260910",
 ];
+
+/// What a trial is held to: the command line passes [`Registration::section_12_4`], a test its
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registration {
+    pub sample_sha256: String,
+    pub extract_version: String,
+    pub label_version: String,
+    pub models: [String; 2],
+}
+
+impl Registration {
+    #[must_use]
+    pub fn section_12_4() -> Self {
+        Self {
+            sample_sha256: FROZEN_SAMPLE_SHA256.to_owned(),
+            extract_version: REGISTERED_EXTRACT_VERSION.to_owned(),
+            label_version: REGISTERED_LABEL_VERSION.to_owned(),
+            models: REGISTERED_MODELS.map(str::to_owned),
+        }
+    }
+}
 
 fn unread(what: &str, why: impl ToString) -> FilingsError {
     FilingsError::Unparseable {
@@ -117,8 +148,7 @@ pub struct States {
     pub store: PathBuf,
     pub sample: PathBuf,
     pub out: PathBuf,
-    /// [`FROZEN_SAMPLE_SHA256`] from the command line; a test's own sample otherwise.
-    pub expected_sample_sha256: String,
+    pub registration: Registration,
 }
 
 /// One document's state and map, in memory until every document is read.
@@ -194,10 +224,10 @@ fn rendered(filed: &FiledSection, bytes: &[u8], version: &str) -> Result<Rendere
 /// state and its map, and `sample.json` in the sample's order. `--out` must not exist.
 pub fn label_states(ask: &States) -> Result<Value, FilingsError> {
     let (accessions, sample_sha256) = sample(&read_file(&ask.sample)?)?;
-    if sample_sha256 != ask.expected_sample_sha256 {
+    if sample_sha256 != ask.registration.sample_sha256 {
         return Err(FilingsError::Usage(format!(
             "the sample's sorted accessions hash to {sample_sha256}, not the frozen {}",
-            ask.expected_sample_sha256
+            ask.registration.sample_sha256
         )));
     }
     if ask.out.exists() {
@@ -207,6 +237,12 @@ pub fn label_states(ask: &States) -> Result<Value, FilingsError> {
         )));
     }
     let (version, _) = version_and_rules()?;
+    if version != ask.registration.extract_version {
+        return Err(FilingsError::Usage(format!(
+            "this binary cuts under extract_version {version}, not the registered {}",
+            ask.registration.extract_version
+        )));
+    }
     let db = store::open_read(&ask.store)?;
     let blobs = BlobStore::new(ask.store.join(store::BLOBS), store::WRITE_POLICY);
     let rows = store::sections_of_version(&db, &version)?;
@@ -259,6 +295,7 @@ pub fn label_states(ask: &States) -> Result<Value, FilingsError> {
 pub struct Score {
     pub answers: PathBuf,
     pub maps: PathBuf,
+    pub registration: Registration,
 }
 
 /// One map, as `score-labels` reads it.
@@ -331,6 +368,10 @@ fn map_of(value: &Value, what: &str) -> Result<Map, FilingsError> {
 #[derive(Debug, Clone, Default)]
 struct Pair {
     closed: bool,
+    /// Outcome `ok`, `empty` or `unparseable`: the model answered (R1).
+    answered: bool,
+    failed: bool,
+    sent: bool,
     refused: bool,
     usable: bool,
     present: bool,
@@ -368,8 +409,15 @@ fn pair_of(value: &Value, map: &Map, what: &str) -> Result<Pair, FilingsError> {
     let costless = value["costless_attempts"]
         .as_u64()
         .ok_or_else(|| unread(what, "no costless_attempts"))?;
+    let attempts = value["attempts"]
+        .as_u64()
+        .ok_or_else(|| unread(what, "no attempts"))?;
+    let outcome = value["outcome"].as_str();
     Ok(Pair {
         closed: value["closed"] == true,
+        answered: outcome.is_some_and(|outcome| ANSWERED.contains(&outcome)),
+        failed: outcome == Some(FAILED),
+        sent: attempts > 0,
         refused: !value["refusal"].is_null(),
         usable,
         present,
@@ -452,6 +500,18 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
     let index_path = ask.maps.join(INDEX_FILE);
     let index_sha256 = FileDigest::of(&read_file(&index_path)?).hex().to_owned();
     let index = read_json(&index_path)?;
+    let registration = &ask.registration;
+    for (key, registered) in [
+        ("sample_sha256", &registration.sample_sha256),
+        ("extract_version", &registration.extract_version),
+    ] {
+        if index[key] != registered.as_str() {
+            return Err(unread(
+                INDEX_FILE,
+                format!("{key} {} is not the registered {registered}", index[key]),
+            ));
+        }
+    }
     let runs = export["runs"].as_array().cloned().unwrap_or_default();
     if runs.is_empty() {
         return Err(unread("--answers", "no run"));
@@ -468,32 +528,66 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
             ),
         ));
     }
+    let entries = export["pairs"].as_array().cloned().unwrap_or_default();
+    for (what, label_version) in runs
+        .iter()
+        .map(|run| ("a run", &run["label_version"]))
+        .chain(
+            entries
+                .iter()
+                .map(|pair| ("a pair", &pair["label_version"])),
+        )
+    {
+        if *label_version != registration.label_version.as_str() {
+            return Err(unread(
+                "--answers",
+                format!(
+                    "{what} has label_version {label_version}, not the registered {}",
+                    registration.label_version
+                ),
+            ));
+        }
+    }
     let stopped = runs.iter().any(|run| {
         run["ended"] != true
             || run["stopped_by"]
                 .as_str()
                 .is_some_and(|stop| STOPS.contains(&stop))
     });
-    let entries = export["pairs"].as_array().cloned().unwrap_or_default();
-    let mut models: Vec<String> = Vec::new();
-    for entry in &entries {
-        let model = entry["model"].as_str().unwrap_or_default().to_owned();
-        if !models.contains(&model) {
-            models.push(model);
-        }
-    }
-    if models.len() != 2 {
-        return Err(unread(
-            "--answers",
-            format!("{} models, and consensus is between two", models.len()),
-        ));
-    }
+    let models = &registration.models;
     let documents = index["documents"]
         .as_array()
         .cloned()
         .ok_or_else(|| unread(INDEX_FILE, "no documents"))?;
+    let mut seen = BTreeSet::new();
+    for entry in &entries {
+        let model = entry["model"].as_str().unwrap_or_default();
+        let accession = entry["accession"].as_str().unwrap_or_default();
+        if !models.iter().any(|registered| registered == model) {
+            return Err(unread(
+                "--answers",
+                format!("{model} is not a registered labeller"),
+            ));
+        }
+        if !documents
+            .iter()
+            .any(|document| document["accession"] == accession)
+        {
+            return Err(unread(
+                "--answers",
+                "a pair of a document not in the sample",
+            ));
+        }
+        if !seen.insert((accession, model)) {
+            return Err(unread(
+                "--answers",
+                "two pairs of one document and one model",
+            ));
+        }
+    }
     let mut usable = [0_usize; 2];
-    let mut closed_pairs = 0;
+    let mut failed = [0_usize; 2];
+    let (mut closed_pairs, mut answered_pairs) = (0, 0);
     let mut costs: [Vec<i64>; 2] = [Vec::new(), Vec::new()];
     let mut costless = [0_u64; 2];
     let mut latencies: [Vec<i64>; 2] = [Vec::new(), Vec::new()];
@@ -511,17 +605,23 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
             .iter()
             .filter(|entry| entry["accession"] == accession)
         {
-            let at = models
+            let Some(at) = models
                 .iter()
                 .position(|model| entry["model"] == model.as_str())
-                .unwrap_or_default();
+            else {
+                continue;
+            };
             pairs[at] = Some(pair_of(entry, &map, accession)?);
         }
         for (at, pair) in pairs.iter().enumerate() {
             let Some(pair) = pair else { continue };
             closed_pairs += usize::from(pair.closed && !pair.refused);
+            answered_pairs += usize::from(pair.answered && !pair.refused);
             usable[at] += usize::from(pair.usable);
-            costs[at].push(pair.cost);
+            failed[at] += usize::from(pair.failed);
+            if pair.sent {
+                costs[at].push(pair.cost);
+            }
             costless[at] += pair.costless;
             latencies[at].extend(pair.latency_ms);
         }
@@ -574,9 +674,10 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
             "position": position, "form": map.form, "consensus": agreed,
             "start_in_contents": contents, "against_cut": cut,
             "usable": pairs.iter().map(|pair| pair.as_ref().is_some_and(|pair| pair.usable)).collect::<Vec<bool>>(),
+            "answered": pairs.iter().map(|pair| pair.as_ref().is_some_and(|pair| pair.answered)).collect::<Vec<bool>>(),
         }));
     }
-    let complete = !stopped && closed_pairs == documents.len() * models.len();
+    let complete = !stopped && answered_pairs == documents.len() * models.len();
     let inputs = RuleInputs {
         complete,
         usable,
@@ -592,8 +693,9 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
         consensus_in_contents: in_contents,
     };
     let (passed, verdict) = rules(inputs);
+    let costs_known = costless.iter().all(|count| *count == 0);
     let total: i64 = costs.iter().flatten().sum();
-    let per_consensus = (consensus > 0).then(|| {
+    let per_consensus = (costs_known && consensus > 0).then(|| {
         let documents = i64::try_from(consensus).unwrap_or(i64::MAX);
         (total + documents - 1) / documents
     });
@@ -605,12 +707,14 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
             sorted.sort_unstable();
             let spent: i64 = costs[at].iter().sum();
             let count = i64::try_from(costs[at].len()).unwrap_or(i64::MAX);
+            let known = costless[at] == 0;
             json!({
-                "model": model, "usable": usable[at], "of": documents.len(),
+                "model": model, "usable": usable[at], "failed": failed[at],
+                "of": documents.len(),
                 "cost_micro_usd": {
-                    "total": spent,
-                    "mean_per_document": (count > 0).then(|| spent / count),
-                    "max_per_document": costs[at].iter().max(),
+                    "total": known.then_some(spent),
+                    "mean_per_document": (known && count > 0).then(|| spent / count),
+                    "max_per_document": costs[at].iter().max().filter(|_| known),
                     "costless_attempts": costless[at],
                 },
                 "latency_ms": {"p50": rank(&sorted, 50), "max": sorted.last()},
@@ -631,9 +735,13 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
     Ok(json!({
         "schema": TRIAL_SCHEMA,
         "states_index_sha256": index_sha256,
+        "sample_sha256": registration.sample_sha256,
+        "extract_version": registration.extract_version,
+        "label_version": registration.label_version,
         "documents": count,
         "models": model_rows,
         "requests_closed": closed_pairs,
+        "requests_answered": answered_pairs,
         "stopped": stopped,
         "consensus": {
             "documents": consensus, "by_form": consensus_by_form,
@@ -644,7 +752,7 @@ pub fn score_labels(ask: &Score) -> Result<Value, FilingsError> {
         },
         "agreement_per_element": element_rows,
         "cost_micro_usd": {
-            "total": total, "per_consensus_document": per_consensus,
+            "total": costs_known.then_some(total), "per_consensus_document": per_consensus,
             "extrapolated_200_documents": per_consensus.map(|cost| cost * EXTRAPOLATED_DOCUMENTS),
         },
         "rules": {
@@ -721,10 +829,22 @@ mod tests {
             "| R3 consensus | at least 24 of 30, at least 15 of the 20 10-K and at least 7 of the 10 20-F |",
             "| R4 not a contents list | at most 1 consensus start inside a contents cluster |",
             "both starts and both ends within 200 bytes of each other",
+            "| R1 complete | all 60 requests answered (outcome `ok`, `empty` or `unparseable`;",
+            "Stop during the run: `cost_cap_reached`, `cost_estimate_broken`, or 3 `failed`",
             FROZEN_SAMPLE_SHA256,
+            &format!("`label_version` `{}`", super::REGISTERED_LABEL_VERSION),
+            &format!("`extract_version` `{}…`", &super::REGISTERED_EXTRACT_VERSION[..8]),
+            super::REGISTERED_EXTRACT_VERSION,
         ] {
             assert!(design.contains(named), "{named}");
         }
+        for model in super::REGISTERED_MODELS {
+            assert!(design.contains(&format!("| `{model}` |")), "{model}");
+        }
+        assert_eq!(
+            super::STOPS,
+            ["cost_cap_reached", "cost_estimate_broken", "vendor_failing"]
+        );
         assert_eq!(
             (
                 super::R2_USABLE,

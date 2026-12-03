@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
-use crate::label::{self, FROZEN_SAMPLE_SHA256, STATES_SCHEMA, TRIAL_SCHEMA};
+use crate::label::{self, Registration, STATES_SCHEMA, TRIAL_SCHEMA};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 use crate::pack::{self, PACK_SCHEMA};
@@ -443,7 +443,7 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
         "sections label-states",
         &[
             (0, "sample.json, one state and one map per sampled document, in --out"),
-            (2, "invalid_argument (the sample is not the frozen one, or --out exists), input_unparseable (the sample file, or an accession with no 10-K or 20-F sections row under the binary's extract_version), input_schema_mismatch, io_failed"),
+            (2, "invalid_argument (the sample is not the frozen one, this binary's extract_version is not the registered one, or --out exists), input_unparseable (the sample file, or an accession with no 10-K or 20-F sections row under the binary's extract_version), input_schema_mismatch, io_failed"),
             (4, "input_absent: the store, the sample file or a blob"),
             (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
         ],
@@ -452,7 +452,7 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
         "sections score-labels",
         &[
             (0, "the metrics, R1 to R4 and the verdict, whatever it is"),
-            (2, "input_unparseable (the export, the maps, the two disagree, or not two models), io_failed"),
+            (2, "input_unparseable (the export, the maps, the two disagree, a sample, extract_version, label_version or model not section 12.4's, or a pair twice), io_failed"),
             (4, "input_absent: the export, sample.json or a map"),
         ],
     ),
@@ -719,7 +719,7 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
                 store: args.store.clone(),
                 sample: args.sample.clone(),
                 out: args.out.clone(),
-                expected_sample_sha256: FROZEN_SAMPLE_SHA256.to_owned(),
+                registration: Registration::section_12_4(),
             })
             .map(|value| (value, 0)),
             args.format.into(),
@@ -730,6 +730,7 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
             label::score_labels(&label::Score {
                 answers: args.answers.clone(),
                 maps: args.maps.clone(),
+                registration: Registration::section_12_4(),
             })
             .map(|value| (value, 0)),
             args.format.into(),

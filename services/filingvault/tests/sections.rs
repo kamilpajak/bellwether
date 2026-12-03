@@ -1164,12 +1164,35 @@ fn trial_sample(dir: &Path) -> Result<(std::path::PathBuf, String), Box<dyn std:
     Ok((path, sha256))
 }
 
+const MODELS: [&str; 2] = ["a/one-20260101", "b/two-20260101"];
+const LABEL_VERSION: &str = "v1";
+
+/// A test's registration: its own sample, this binary's version and two test models.
+fn registration(sample_sha256: &str) -> label::Registration {
+    label::Registration {
+        sample_sha256: sample_sha256.to_owned(),
+        extract_version: sections::version_and_rules()
+            .map(|(version, _)| version)
+            .unwrap_or_default(),
+        label_version: LABEL_VERSION.to_owned(),
+        models: MODELS.map(str::to_owned),
+    }
+}
+
 fn states_ask(store: &Path, sample: &Path, out: &Path, sha256: &str) -> label::States {
     label::States {
         store: store.to_path_buf(),
         sample: sample.to_path_buf(),
         out: out.to_path_buf(),
-        expected_sample_sha256: sha256.to_owned(),
+        registration: registration(sha256),
+    }
+}
+
+fn score_ask(answers: &Path, maps: &Path, sha256: &str) -> label::Score {
+    label::Score {
+        answers: answers.to_path_buf(),
+        maps: maps.to_path_buf(),
+        registration: registration(sha256),
     }
 }
 
@@ -1282,9 +1305,10 @@ fn export_of(
     {
         let accession = document["accession"].as_str().unwrap_or_default();
         let map = map_of(out, accession)?;
-        for (model_at, model) in ["a/one-20260101", "b/two-20260101"].iter().enumerate() {
+        for (model_at, model) in MODELS.iter().enumerate() {
             pairs.push(json!({
                 "accession": accession, "form": document["form"], "model": model,
+                "label_version": LABEL_VERSION, "attempts": 1, "outcome": "ok",
                 "refusal": null, "closed": true, "usable": true,
                 "answer": answer(position, model_at, &map),
                 "cost_micro_usd": 1_000, "costless_attempts": 0,
@@ -1294,7 +1318,7 @@ fn export_of(
     }
     Ok(json!({
         "schema": label::EXPORT_SCHEMA,
-        "runs": [{"run_id": "r", "ended": true, "stopped_by": null,
+        "runs": [{"run_id": "r", "ended": true, "stopped_by": null, "label_version": LABEL_VERSION,
                   "states_index_sha256": canon::FileDigest::of(&index_bytes).hex()}],
         "pairs": pairs,
     }))
@@ -1337,10 +1361,7 @@ fn score_labels_maps_both_answers_to_bytes_and_applies_the_registered_rules() ->
     })?;
     let answers = temp.path().join("export.json");
     std::fs::write(&answers, export.to_string())?;
-    let score = label::score_labels(&label::Score {
-        answers: answers.clone(),
-        maps: out.clone(),
-    })?;
+    let score = label::score_labels(&score_ask(&answers, &out, &sha256))?;
     let skyworks = annual_filings()
         .iter()
         .position(|(cik, _)| cik == SKYWORKS)
@@ -1354,6 +1375,8 @@ fn score_labels_maps_both_answers_to_bytes_and_applies_the_registered_rules() ->
     );
     assert_eq!(score["consensus"]["disagreement_permille"], 100);
     assert_eq!(score["requests_closed"], 20);
+    assert_eq!(score["requests_answered"], 20);
+    assert_eq!(score["label_version"], LABEL_VERSION);
     assert_eq!(score["rules"]["R1_complete"], true);
     assert_eq!(score["rules"]["R2_usable"], false);
     assert_eq!(score["verdict"], "option_b");
@@ -1372,8 +1395,9 @@ fn score_labels_maps_both_answers_to_bytes_and_applies_the_registered_rules() ->
     Ok(())
 }
 
-/// An export made from other states, or a run that stopped, is never scored as complete.
-/// Mutations 2026-12-03, each red: the states check removed; the stop ignored.
+/// An export made from other states, or a run that stopped or never ended, is never scored as
+/// complete; a closed-hours pause is not a stop. Mutations 2026-12-03, each red: the states check
+/// removed; the stop ignored; `run["ended"] != true` removed; `window_closed` back in `STOPS`.
 #[test]
 fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incomplete() -> TestResult
 {
@@ -1388,10 +1412,7 @@ fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incompl
     let answers = temp.path().join("export.json");
     let score = |export: &Value| -> Result<Value, Box<dyn std::error::Error>> {
         std::fs::write(&answers, export.to_string())?;
-        Ok(label::score_labels(&label::Score {
-            answers: answers.clone(),
-            maps: out.clone(),
-        })?)
+        Ok(label::score_labels(&score_ask(&answers, &out, &sha256))?)
     };
     export["runs"][0]["stopped_by"] = json!("cost_cap_reached");
     let stopped = score(&export)?;
@@ -1402,7 +1423,16 @@ fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incompl
         ),
         (json!(false), json!("inconclusive"))
     );
+    export["runs"][0]["stopped_by"] = json!("window_closed");
+    assert_eq!(score(&export)?["rules"]["R1_complete"], true, "a pause");
     export["runs"][0]["stopped_by"] = Value::Null;
+    export["runs"][0]["ended"] = json!(false);
+    assert_eq!(
+        score(&export)?["rules"]["R1_complete"],
+        false,
+        "a run with no ended event may have met a stop"
+    );
+    export["runs"][0]["ended"] = json!(true);
     if let Some(pair) = export["pairs"][0].as_object_mut() {
         pair.remove("cost_micro_usd");
     }
@@ -1412,5 +1442,150 @@ fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incompl
     );
     export["runs"][0]["states_index_sha256"] = json!("0".repeat(64));
     assert!(score(&export).is_err());
+    Ok(())
+}
+
+/// R1 reads answered, not closed (section 12.4, amended 2026-12-03): a failed pair is a vendor
+/// error, never the model's unusable answer, and two unusable answers are never consensus.
+/// Mutations 2026-12-03, each red: `[Some(left), Some(right)] =>` without the usable guard;
+/// R1 counting `closed` in place of `answered`.
+#[test]
+fn a_failed_or_unusable_pair_is_never_consensus_and_a_failed_send_is_not_an_answer() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    label::label_states(&states_ask(&store, &sample, &out, &sha256))?;
+    let mut export = export_of(&out, |_, _, map| as_cut(map))?;
+    let answers = temp.path().join("export.json");
+    let score = |export: &Value| -> Result<Value, Box<dyn std::error::Error>> {
+        std::fs::write(&answers, export.to_string())?;
+        Ok(label::score_labels(&score_ask(&answers, &out, &sha256))?)
+    };
+    let clean = score(&export)?;
+    for at in [0, 1] {
+        export["pairs"][at]["usable"] = json!(false);
+        export["pairs"][at]["answer"] = Value::Null;
+        export["pairs"][at]["outcome"] = json!("unparseable");
+    }
+    let unusable = score(&export)?;
+    assert_eq!(
+        unusable["consensus"]["documents"].as_u64(),
+        clean["consensus"]["documents"]
+            .as_u64()
+            .map(|count| count - 1)
+    );
+    assert_eq!(unusable["rules"]["R1_complete"], true);
+    assert_eq!(unusable["per_document"][0]["consensus"], false);
+    for at in [0, 1] {
+        export["pairs"][at]["outcome"] = json!("failed");
+        export["pairs"][at]["costless_attempts"] = json!(2);
+    }
+    let failed = score(&export)?;
+    assert_eq!(failed["requests_answered"], 18);
+    assert_eq!(failed["requests_closed"], 20);
+    assert_eq!(failed["models"][0]["failed"], 1);
+    assert_eq!(
+        (
+            failed["rules"]["R1_complete"].clone(),
+            failed["verdict"].clone()
+        ),
+        (json!(false), json!("inconclusive"))
+    );
+    assert_eq!(
+        failed["cost_micro_usd"]["total"],
+        Value::Null,
+        "a send with no cost"
+    );
+    Ok(())
+}
+
+/// Section 12.4's registration binds the score: another sample or extract_version in the
+/// states, another label_version in a run or a pair, another model, or one pair twice is
+/// refused. Mutations 2026-12-03, each red: the index check removed; the label_version check
+/// removed; the model check removed; the duplicate check removed.
+#[test]
+fn score_labels_refuses_what_the_registration_does_not_name() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    label::label_states(&states_ask(&store, &sample, &out, &sha256))?;
+    let export = export_of(&out, |_, _, map| as_cut(map))?;
+    let answers = temp.path().join("export.json");
+    let score = |export: &Value, ask: &label::Score| -> Result<Value, FilingsError> {
+        std::fs::write(&answers, export.to_string()).map_err(FilingsError::Io)?;
+        label::score_labels(ask)
+    };
+    let ask = score_ask(&answers, &out, &sha256);
+    assert!(score(&export, &ask).is_ok());
+    type Edit = fn(&mut Value);
+    let edits: [(&str, Edit); 4] = [
+        ("run label_version", |export| {
+            export["runs"][0]["label_version"] = json!("v2");
+        }),
+        ("pair label_version", |export| {
+            export["pairs"][3]["label_version"] = json!("v2");
+        }),
+        ("model", |export| {
+            export["pairs"][1]["model"] = json!("c/three-20260101");
+        }),
+        ("twice", |export| {
+            export["pairs"][1]["model"] = export["pairs"][0]["model"].clone();
+        }),
+    ];
+    for (name, edit) in edits {
+        let mut edited = export.clone();
+        edit(&mut edited);
+        let refused = score(&edited, &ask);
+        assert!(
+            matches!(&refused, Err(error) if error.code().name() == "input_unparseable"),
+            "{name}: {refused:?}"
+        );
+    }
+    for other in [
+        label::Registration {
+            sample_sha256: "0".repeat(64),
+            ..ask.registration.clone()
+        },
+        label::Registration {
+            extract_version: "0".repeat(64),
+            ..ask.registration.clone()
+        },
+    ] {
+        let refused = score(
+            &export,
+            &label::Score {
+                registration: other,
+                ..ask.clone()
+            },
+        );
+        assert!(refused.is_err(), "{refused:?}");
+    }
+    Ok(())
+}
+
+/// The states are cut under the registered extract_version only. Mutation 2026-12-03, the
+/// version compare removed from `label_states`: red.
+#[test]
+fn label_states_refuses_a_binary_whose_extract_version_is_not_the_registered_one() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    let mut ask = states_ask(&store, &sample, &out, &sha256);
+    ask.registration.extract_version = "0".repeat(64);
+    let refused = label::label_states(&ask);
+    assert!(
+        matches!(&refused, Err(error) if error.code().name() == "invalid_argument"),
+        "{refused:?}"
+    );
+    assert!(!out.exists());
     Ok(())
 }
