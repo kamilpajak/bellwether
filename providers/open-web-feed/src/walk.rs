@@ -265,17 +265,23 @@ impl Walk {
 }
 
 /// The absolute url a 301's `location` names when it is the release `url` names, on the same
-/// host as written, in the same language; `None` for a scheme-relative `location`, one with a
-/// query or fragment, and every other target.
+/// host (case aside), in the same language; `None` for a scheme-relative `location`, one with a
+/// query or fragment, an absolute one under another scheme, and every other target.
 pub(crate) fn same_release_at(prefix: &str, url: &str, location: &str) -> Option<String> {
     if location.starts_with("//") || location.contains(['?', '#']) {
         return None;
     }
     let (asked_host, asked_path) = host_and_path(url)?;
+    let scheme = |at: &str| {
+        at.split_once("://")
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+    };
     let target = if location.starts_with('/') {
         format!("https://{asked_host}{location}")
-    } else {
+    } else if scheme(location) == scheme(url) {
         location.to_owned()
+    } else {
+        return None;
     };
     let (target_host, target_path) = host_and_path(&target)?;
     let asked = release_of(prefix, &asked_path)?;
