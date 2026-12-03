@@ -9,6 +9,7 @@ pub mod cpu;
 pub mod discover;
 pub mod error;
 pub mod holidays;
+pub mod label;
 pub mod lag;
 pub mod ledger;
 pub mod pace_option;

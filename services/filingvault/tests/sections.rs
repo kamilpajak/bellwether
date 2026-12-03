@@ -7,6 +7,8 @@ mod support;
 use std::path::Path;
 
 use filing_contract::section::{Method, Methods, Rules, Span};
+use filingvault::error::FilingsError;
+use filingvault::label;
 use filingvault::sections::{self, check, check_pool, extract, in_pool, Check, Extract};
 use filingvault::show::{show, Asked, Shown};
 use filingvault::trust::Trust;
@@ -1148,4 +1150,259 @@ fn the_renderer_skips_a_comment_and_reads_a_lone_less_than_sign_as_text() {
             "Item 1A. Risk Factors".to_owned()
         ]
     );
+}
+
+/// Every annual accession of the stub's index as a sample file, and its sorted-list sha256.
+fn trial_sample(dir: &Path) -> Result<(std::path::PathBuf, String), Box<dyn std::error::Error>> {
+    let listed: String = annual_filings()
+        .iter()
+        .map(|(_, accession)| format!("{accession}\n"))
+        .collect();
+    let path = dir.join("sample.txt");
+    std::fs::write(&path, &listed)?;
+    let (_, sha256) = label::sample(listed.as_bytes())?;
+    Ok((path, sha256))
+}
+
+fn states_ask(store: &Path, sample: &Path, out: &Path, sha256: &str) -> label::States {
+    label::States {
+        store: store.to_path_buf(),
+        sample: sample.to_path_buf(),
+        out: out.to_path_buf(),
+        expected_sample_sha256: sha256.to_owned(),
+    }
+}
+
+fn map_of(out: &Path, accession: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_slice(&std::fs::read(
+        out.join(format!("{accession}.map.json")),
+    )?)?)
+}
+
+/// The state's text of one line id.
+fn line_text(out: &Path, accession: &str, id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let state = std::fs::read_to_string(out.join(format!("{accession}.state.txt")))?;
+    Ok(state
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{id}\t")).map(str::to_owned))
+        .unwrap_or_default())
+}
+
+/// Section 8 row FV11: each line's first raw byte is in the map, and the cut's start and end
+/// map to the first lines at or after its bytes: the heading and the next item's heading.
+/// Mutation 2026-12-03, `line_at_or_after` taking the last line before the byte: red.
+#[test]
+fn label_states_writes_numbered_lines_and_a_map_that_round_trips_the_cut() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    let index = label::label_states(&states_ask(&store, &sample, &out, &sha256))?;
+    let documents = index["documents"].as_array().cloned().unwrap_or_default();
+    let order: Vec<String> = documents
+        .iter()
+        .map(|document| {
+            document["accession"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    let filed: Vec<String> = annual_filings().into_iter().map(|(_, a)| a).collect();
+    assert_eq!(order, filed);
+    let mut cuts = 0;
+    for accession in &filed {
+        let map = map_of(&out, accession)?;
+        let starts: Vec<u64> = map["line_starts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        let state = std::fs::read_to_string(out.join(format!("{accession}.state.txt")))?;
+        assert!(state.starts_with("Form: 10-K\nL000001\t"), "{accession}");
+        assert_eq!(state.lines().count(), starts.len() + 1, "{accession}");
+        let cut = &map["cut"];
+        let Some(start_byte) = cut["start_byte"].as_u64() else {
+            assert_eq!(cut["start_line"], Value::Null, "{accession}");
+            continue;
+        };
+        cuts += 1;
+        assert!(!map["contents_lines"].as_array().is_none_or(Vec::is_empty));
+        let start_id = cut["start_line"].as_str().unwrap_or_default();
+        let index: usize = start_id[1..].parse::<usize>()? - 1;
+        assert!(starts[index] >= start_byte, "{accession}");
+        assert!(index == 0 || starts[index - 1] < start_byte, "{accession}");
+        assert_eq!(line_text(&out, accession, start_id)?, "Item 1. Business");
+        let end_id = cut["end_line"].as_str().unwrap_or_default();
+        assert_eq!(line_text(&out, accession, end_id)?, "Item 1A. Risk Factors");
+    }
+    assert_eq!(cuts, 9);
+    let again = label::label_states(&states_ask(&store, &sample, &out, &sha256));
+    assert!(matches!(again, Err(FilingsError::Usage(_))), "{again:?}");
+    Ok(())
+}
+
+/// The frozen sample is the only one the command takes. Mutation 2026-12-03, the hash compare
+/// removed from `label_states`: red.
+#[test]
+fn label_states_refuses_a_sample_that_is_not_the_frozen_one_before_the_store() -> TestResult {
+    let temp = TempDir::new()?;
+    let (sample, _) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    let refused = label::label_states(&states_ask(
+        &temp.path().join("no-store"),
+        &sample,
+        &out,
+        label::FROZEN_SAMPLE_SHA256,
+    ));
+    assert!(
+        matches!(&refused, Err(error) if error.code().name() == "invalid_argument"),
+        "{refused:?}"
+    );
+    assert!(!out.exists());
+    Ok(())
+}
+
+/// An export in `modelgate label export`'s shape: each document answered by two models.
+fn export_of(
+    out: &Path,
+    answer: impl Fn(usize, usize, &Value) -> Value,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let index_bytes = std::fs::read(out.join(label::INDEX_FILE))?;
+    let index: Value = serde_json::from_slice(&index_bytes)?;
+    let mut pairs = Vec::new();
+    for (position, document) in index["documents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let accession = document["accession"].as_str().unwrap_or_default();
+        let map = map_of(out, accession)?;
+        for (model_at, model) in ["a/one-20260101", "b/two-20260101"].iter().enumerate() {
+            pairs.push(json!({
+                "accession": accession, "form": document["form"], "model": model,
+                "refusal": null, "closed": true, "usable": true,
+                "answer": answer(position, model_at, &map),
+                "cost_micro_usd": 1_000, "costless_attempts": 0,
+                "latency_ms": 2_000 + model_at * 1_000,
+            }));
+        }
+    }
+    Ok(json!({
+        "schema": label::EXPORT_SCHEMA,
+        "runs": [{"run_id": "r", "ended": true, "stopped_by": null,
+                  "states_index_sha256": canon::FileDigest::of(&index_bytes).hex()}],
+        "pairs": pairs,
+    }))
+}
+
+/// The answer the cut would give, or none where the cut refused.
+fn as_cut(map: &Value) -> Value {
+    let cut = &map["cut"];
+    if cut["start_line"].is_null() {
+        return json!({"section_present": false, "start_line": null, "start_words": null,
+                      "end_line": null, "pointer_only": false});
+    }
+    json!({"section_present": true, "start_line": cut["start_line"],
+           "start_words": "Item 1.", "end_line": cut["end_line"], "pointer_only": false})
+}
+
+/// The first line of the contents cluster: a start there is a contents-list start.
+fn in_contents(map: &Value) -> Value {
+    let mut answer = as_cut(map);
+    answer["start_line"] = map["contents_lines"][0].clone();
+    answer
+}
+
+/// Section 8 row FV11 and section 12.4's metrics. Documents 0 to 9 of the stub, Skyworks the
+/// one the cut refuses: document 2 both models start in the contents list, document 3 only the
+/// second. Mutations 2026-12-03, each red: the contents test dropped from the consensus;
+/// `line_at_or_after` taking the last line before the byte.
+#[test]
+fn score_labels_maps_both_answers_to_bytes_and_applies_the_registered_rules() -> TestResult {
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    label::label_states(&states_ask(&store, &sample, &out, &sha256))?;
+    let export = export_of(&out, |position, model, map| match (position, model) {
+        (2, _) | (3, 1) => in_contents(map),
+        _ => as_cut(map),
+    })?;
+    let answers = temp.path().join("export.json");
+    std::fs::write(&answers, export.to_string())?;
+    let score = label::score_labels(&label::Score {
+        answers: answers.clone(),
+        maps: out.clone(),
+    })?;
+    let skyworks = annual_filings()
+        .iter()
+        .position(|(cik, _)| cik == SKYWORKS)
+        .unwrap_or_default();
+    assert!(![2, 3].contains(&skyworks));
+    assert_eq!(score["consensus"]["documents"], 9);
+    assert_eq!(score["consensus"]["start_in_contents"], 1);
+    assert_eq!(
+        score["consensus"]["against_cut"],
+        json!({"agrees": 7, "differs": 1, "both_absent": 1})
+    );
+    assert_eq!(score["consensus"]["disagreement_permille"], 100);
+    assert_eq!(score["requests_closed"], 20);
+    assert_eq!(score["rules"]["R1_complete"], true);
+    assert_eq!(score["rules"]["R2_usable"], false);
+    assert_eq!(score["verdict"], "option_b");
+    assert_eq!(score["cost_micro_usd"]["total"], 20_000);
+    assert_eq!(score["cost_micro_usd"]["per_consensus_document"], 2_223);
+    assert_eq!(score["models"][1]["latency_ms"]["p50"], 3_000);
+    assert_eq!(
+        score["agreement_per_element"]["10-K"]["start"],
+        json!({"agree": 8, "of": 9})
+    );
+    let printed = score.to_string();
+    for accession in annual_filings().iter().map(|(_, accession)| accession) {
+        assert!(!printed.contains(accession.as_str()), "{accession}");
+    }
+    assert!(!printed.contains("Item 1"), "no filing text");
+    Ok(())
+}
+
+/// An export made from other states, or a run that stopped, is never scored as complete.
+/// Mutations 2026-12-03, each red: the states check removed; the stop ignored.
+#[test]
+fn score_labels_refuses_another_states_export_and_reads_a_stopped_run_as_incomplete() -> TestResult
+{
+    let temp = TempDir::new()?;
+    let store = temp.path().join("store");
+    mixed(&store)?;
+    extracted(&store, None, false)?;
+    let (sample, sha256) = trial_sample(temp.path())?;
+    let out = temp.path().join("states");
+    label::label_states(&states_ask(&store, &sample, &out, &sha256))?;
+    let mut export = export_of(&out, |_, _, map| as_cut(map))?;
+    let answers = temp.path().join("export.json");
+    let score = |export: &Value| -> Result<Value, Box<dyn std::error::Error>> {
+        std::fs::write(&answers, export.to_string())?;
+        Ok(label::score_labels(&label::Score {
+            answers: answers.clone(),
+            maps: out.clone(),
+        })?)
+    };
+    export["runs"][0]["stopped_by"] = json!("cost_cap_reached");
+    let stopped = score(&export)?;
+    assert_eq!(
+        (
+            stopped["rules"]["R1_complete"].clone(),
+            stopped["verdict"].clone()
+        ),
+        (json!(false), json!("inconclusive"))
+    );
+    export["runs"][0]["states_index_sha256"] = json!("0".repeat(64));
+    assert!(score(&export).is_err());
+    Ok(())
 }

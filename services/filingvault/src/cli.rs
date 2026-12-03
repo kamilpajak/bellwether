@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};
+use crate::label::{self, FROZEN_SAMPLE_SHA256, STATES_SCHEMA, TRIAL_SCHEMA};
 use crate::ledger::{self, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 use crate::pack::{self, PACK_SCHEMA};
@@ -93,6 +94,37 @@ pub enum SectionsAction {
     Extract(ExtractArgs),
     /// The trust file with this version's rows replaced by the working pool's structural counts.
     Check(SectionsCheckArgs),
+    /// Step 15b: each sampled document as numbered lines, with a map from each line to its first raw byte.
+    LabelStates(LabelStatesArgs),
+    /// Step 15b: two labellers' answers mapped to raw bytes, the registered metrics and rules R1 to R4.
+    ScoreLabels(ScoreLabelsArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct LabelStatesArgs {
+    /// The store directory, read only.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The accessions, one per line; refused unless their sorted list is the frozen sample.
+    #[arg(long)]
+    pub sample: PathBuf,
+    /// A directory that does not exist yet; it receives sample.json, the states and the maps.
+    #[arg(long)]
+    pub out: PathBuf,
+    #[arg(long, value_enum, default_value_t = Format::Json)]
+    pub format: Format,
+}
+
+#[derive(Args, Debug)]
+pub struct ScoreLabelsArgs {
+    /// The output of `modelgate label export --format json`.
+    #[arg(long)]
+    pub answers: PathBuf,
+    /// The directory `sections label-states` wrote.
+    #[arg(long)]
+    pub maps: PathBuf,
+    #[arg(long, value_enum, default_value_t = Format::Json)]
+    pub format: Format,
 }
 
 #[derive(Args, Debug)]
@@ -408,6 +440,23 @@ const EXITS: &[(&str, &[(u8, &str)])] = &[
         ],
     ),
     (
+        "sections label-states",
+        &[
+            (0, "sample.json, one state and one map per sampled document, in --out"),
+            (2, "invalid_argument (the sample is not the frozen one, or --out exists), input_unparseable (the sample file, or an accession with no 10-K or 20-F sections row under the binary's extract_version), input_schema_mismatch, io_failed"),
+            (4, "input_absent: the store, the sample file or a blob"),
+            (7, "lease_held: a writer held the database past SQLite's busy wait; retryable"),
+        ],
+    ),
+    (
+        "sections score-labels",
+        &[
+            (0, "the metrics, R1 to R4 and the verdict, whatever it is"),
+            (2, "input_unparseable (the export, the maps, the two disagree, or not two models), io_failed"),
+            (4, "input_absent: the export, sample.json or a map"),
+        ],
+    ),
+    (
         "snapshot",
         &[
             (0, "the copy is written, or a dry run found every input"),
@@ -445,6 +494,8 @@ const OUTPUTS: &[(&str, &str)] = &[
     ("ledger check", LEDGER_SCHEMA),
     ("sections extract", SECTIONS_SCHEMA),
     ("sections check", TRUST_SCHEMA),
+    ("sections label-states", STATES_SCHEMA),
+    ("sections score-labels", TRIAL_SCHEMA),
     ("snapshot", SNAPSHOT_SCHEMA),
     ("blobs verify", VERIFY_SCHEMA),
     ("blobs pack", PACK_SCHEMA),
@@ -661,6 +712,28 @@ pub fn run(cli: Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Sections {
             action: SectionsAction::Check(args),
         } => (sections_check(args), args.format.into()),
+        Command::Sections {
+            action: SectionsAction::LabelStates(args),
+        } => (
+            label::label_states(&label::States {
+                store: args.store.clone(),
+                sample: args.sample.clone(),
+                out: args.out.clone(),
+                expected_sample_sha256: FROZEN_SAMPLE_SHA256.to_owned(),
+            })
+            .map(|value| (value, 0)),
+            args.format.into(),
+        ),
+        Command::Sections {
+            action: SectionsAction::ScoreLabels(args),
+        } => (
+            label::score_labels(&label::Score {
+                answers: args.answers.clone(),
+                maps: args.maps.clone(),
+            })
+            .map(|value| (value, 0)),
+            args.format.into(),
+        ),
         Command::Snapshot(args) => (snapshot(args), args.format.into()),
         Command::Blobs {
             action: BlobsAction::Verify(args),

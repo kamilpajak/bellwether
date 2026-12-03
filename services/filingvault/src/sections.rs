@@ -198,7 +198,7 @@ pub struct Checked {
 /// The lines of a run that names [`CLUSTER_ITEMS`] distinct items or more: a run of short lines
 /// that ends at a long line or before a line naming an item the run already named, so the real
 /// heading after a contents list starts a run of its own.
-fn clustered(lines: &[Line]) -> Vec<bool> {
+pub(crate) fn clustered(lines: &[Line]) -> Vec<bool> {
     let mut inside = vec![false; lines.len()];
     let mut from = 0;
     let mut named: BTreeSet<String> = BTreeSet::new();
