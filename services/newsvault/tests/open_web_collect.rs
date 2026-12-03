@@ -5307,7 +5307,48 @@ fn a_walked_ids_301_to_its_own_slug_is_followed_once_and_committed() -> TestResu
     Ok(())
 }
 
-/// A followed url answering 301 again is not followed a second time: `PermanentFailure`, exit 8.
+/// A follow still failing after its retries leaves its walked id unanswered: the poll is
+/// `id_unread`, no basis, and the next poll asks the walk url again (review of 2026-12-03).
+#[test]
+fn a_follow_failing_after_its_retries_leaves_its_id_unread_and_walked_again() -> TestResult {
+    let root = after_a_first_walked_poll()?;
+    let failing = Gnw::walked(RSS_1205)?
+        .moved(&walk_url(FOLLOWED_ID), OWN_SLUG)
+        .answering(&own_slug_url(), &[UNAVAILABLE; 3]);
+    let second = walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_SECOND,
+        &failing,
+    )?;
+    let (failed_sent, _) = failing.sent();
+    let exchange = Gnw::walked(RSS_1205)?;
+    walked_poll(
+        root.path(),
+        hosts_fixture(WALK_HOSTS),
+        WALK_THIRD,
+        &exchange,
+    )?;
+    let (sent, _) = exchange.sent();
+    assert_eq!(
+        (
+            sends_of(&failed_sent, &own_slug_url()),
+            walk_poll(&second).4,
+            walk_poll(&second).5,
+            sends_of(&sent, &walk_url(FOLLOWED_ID)),
+        ),
+        (
+            3,
+            Value::from("id_unread"),
+            serde_json::json!([FOLLOWED_ID]),
+            1,
+        )
+    );
+    Ok(())
+}
+
+/// A followed url answering 301 again is not followed a second time: `PermanentFailure`, exit 8,
+/// and the id is answered as any unfollowed 301 is, so the poll is `complete`.
 #[test]
 fn a_second_301_is_permanent_and_not_followed_again() -> TestResult {
     let root = after_a_first_walked_poll()?;
@@ -5332,8 +5373,15 @@ fn a_second_301_is_permanent_and_not_followed_again() -> TestResult {
                 .map(|row| row["outcome"].clone())
                 .collect::<Vec<_>>(),
             second.exit,
+            walk_poll(&second).4,
         ),
-        (1, 0, vec![Value::from("failed")], Exit::PartialCollect)
+        (
+            1,
+            0,
+            vec![Value::from("failed")],
+            Exit::PartialCollect,
+            Value::from("complete")
+        )
     );
     Ok(())
 }

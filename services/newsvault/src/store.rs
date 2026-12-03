@@ -112,6 +112,8 @@ const WRITE_POLICY: WritePolicy = WritePolicy::RawUntilDictionary;
 const OUTCOME_OK: &str = "ok";
 /// Statuses a permanent failure is not held under: owner decision of 2026-11-15 (§10).
 pub(crate) const REDIRECTS: std::ops::RangeInclusive<u16> = 300..=399;
+/// The one 3xx a provider follows (`Provider::redirect_to_follow`).
+const MOVED_PERMANENTLY: u16 = 301;
 
 /// Per connection, so set on every open and never part of a schema version.
 const CONNECTION: &str = "
@@ -1343,12 +1345,22 @@ pub fn walk_read(
 }
 
 /// The url of every document attempt of `source` closed usable, empty or permanent: an id
-/// answered in any language, a 3xx included, which a walk never asks again (section 11.2).
+/// answered in any language, a 3xx included, which a walk never asks again (section 11.2). A 301
+/// is not while its story has another attempt and none of them answered: a failed follow.
 fn answered_urls(db: &Connection, source: &SourceId) -> Result<Vec<String>, StoreError> {
     let mut statement = db.prepare(
         "SELECT DISTINCT p.url FROM payloads p JOIN attempts a ON a.attempt_id = p.attempt_id
           WHERE a.source = ?1 AND p.phase = 'document' AND a.closed_at IS NOT NULL
             AND a.verdict IN (?2, ?3, ?4)
+            AND NOT (a.transport_status = ?5
+                 AND EXISTS (SELECT 1 FROM attempts f
+                              WHERE f.story_id = a.story_id
+                                AND f.attempt_id <> a.attempt_id)
+                 AND NOT EXISTS (SELECT 1 FROM attempts f
+                                  WHERE f.story_id = a.story_id
+                                    AND f.attempt_id <> a.attempt_id
+                                    AND f.closed_at IS NOT NULL
+                                    AND f.verdict IN (?2, ?3, ?4)))
           ORDER BY p.url",
     )?;
     let urls = statement
@@ -1357,7 +1369,8 @@ fn answered_urls(db: &Connection, source: &SourceId) -> Result<Vec<String>, Stor
                 source.as_str(),
                 Verdict::Usable.name(),
                 Verdict::Empty.name(),
-                Verdict::PermanentFailure.name()
+                Verdict::PermanentFailure.name(),
+                MOVED_PERMANENTLY
             ],
             |row| row.get(0),
         )?
