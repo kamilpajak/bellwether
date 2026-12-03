@@ -3923,6 +3923,52 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
       - A 3xx whose `Location` names the same id on the same host in another language is `Empty` (`OpenWebFeed::classify`, `walk::moved_to`): an answer, held, never followed; its language reaches the envelope's `walk[].other_language` from the stored `Location` (§3.9's P9 row). Any other 3xx stays `PermanentFailure` (§10).
         - Rejected: `PermanentFailure`, §11.1's rule for every 3xx: each run walking a non-English id would exit 8; 48 of 466 probe6 RSS links were not English (research 2026-11-17).
         - Rejected: the language parsed from the 3xx body, an "Object moved" page whose shape nothing fixes; a language column on `attempts`, when P9 already keeps the header beside the blob.
+        - A same-language 301 is lost: a walked id whose `Location` names the same id, same host, same language is `PermanentFailure` (`MAX_REDIRECTS` 0, `news_provider::wire`): no item, never asked again, and its walk still reads `complete`. Owner decision 2026-12-03: follow one such 301 after the probe below.
+          - Counted 2026-12-03, read-only from the production store (`attempts` joined to `payloads`, `transport_status` 300 to 399, `Location` from `payloads.headers`), over every GNW document attempt received 2026-11-19T09:37Z to 2026-12-03T06:32Z:
+
+            | GNW document attempts | count |
+            |---|---|
+            | all | 8,830 |
+            | 3xx | 320, every one 301 |
+            | `Location` in another language, `empty` | 314: 284 to a two-letter code, 30 to `zh-hans` or `zh-hant` |
+            | `Location` in the same language, `permanent_failure` | 6: same id, same date path, `en`, a relative `Location` |
+
+        - Same-language 301 probe, registered 2026-12-03, before any request. Question: does each `Location` target answer 200 with the same release (same id, same language) that the parser accepts?
+          - The 6 ids, each asked once as `/news-release/<date>/<id>/0/en/x.html`, each with 0 rows in `items`; the target is `https://rss.globenewswire.com` + the recorded `Location`:
+
+            | # | id | 301 received, UTC | `Location` |
+            |---|---|---|---|
+            | 1 | 3408395 | 2026-11-23T15:04:10Z | `/news-release/2026/11/23/3408395/0/en/Greenland-Mines-President-to-Represent-Raw-Materials-Users-at-EUSPA-Consultation-on-the-Future-of-EU-Space-Services.html` |
+            | 2 | 3409591 | 2026-11-24T17:03:20Z | `/news-release/2026/11/24/3409591/0/en/SenseNet-Secures-43M-to-Expand-Its-Wildfire-Detection-and-Intelligence-Ecosystem-Across-the-US.html` |
+            | 3 | 3414322 | 2026-12-02T22:03:45Z | `/news-release/2026/12/02/3414322/0/en/Chapman-University-Receives-330-000-State-Award-to-Expand-Startup-Programs-in-Orange-County.html` |
+            | 4 | 3414329 | 2026-12-02T22:04:52Z | `/news-release/2026/12/02/3414329/0/en/Sol%C3%A9sence-Regains-Compliance-with-Nasdaq-Minimum-Bid-Price-Requirement.html` |
+            | 5 | 3414334 | 2026-12-02T22:05:37Z | `/news-release/2026/12/02/3414334/0/en/LPL-Financial-to-Present-at-the-Goldman-Sachs-Financial-Services-Conference.html` |
+            | 6 | 3414336 | 2026-12-02T22:05:55Z | `/news-release/2026/12/02/3414336/0/en/Equillium-Reports-Inducement-Grants-Under-Nasdaq-Listing-Rule-5635-c-4.html` |
+
+          - Registered plan:
+
+            | item | registered value |
+            |---|---|
+            | client | a Python script that follows no redirect, run from the developer machine and not from the production host, outside the minutes :00 to :15 and :30 to :45 UTC of a collect run |
+            | requests | at most 8 GET: targets 1 to 6 in the table's order, then 2 controls, the asked url of id 3414336 and of id 3408395 again. One at a time, each sent at least 7 s after the previous answer ended (`open_web_feed::INTERVAL`, GNW's `per_host`) |
+            | request head | `accept-encoding: gzip`, `host`, `user-agent` = the value of `BELLWETHER_FEED_CONTACT`, in that order, no other header. The value is never printed; the head is checked against a loopback listener before request 1 |
+            | robots | no request: the production store's newest pinned robots.txt of `rss.globenewswire.com`; stop before request 1 when it disallows any target path for `*` |
+            | timeout, body limit | 30 s per request (`VENDOR_PATIENCE`); 8 MiB decoded (`open_web_feed::BODY_LIMIT`), a longer body cut and recorded `truncated` |
+            | decoding | a body sent `Content-Encoding: gzip` is decoded before any stop or check reads it |
+            | retry | none |
+            | stop, no further request | any 429; any 5xx; a 403; a transport error or a timeout; a decoded body holding `Access Denied`, `cf-chl`, `challenge-platform`, `captcha` or `Just a moment` (case-insensitive), whatever its status |
+            | parser check, per target answering 200 | `OpenWebFeed::extract` under `open_web_wires.hosts.json` and the rules at this registration's commit; the request is the original walk request (its `x.html` url, phase document, no listed value); the raw body is the target's decoded body. Accepted when it returns exactly 1 item and 0 unusable rows, `source_item_id` is the id, `valid` is a minute, the body is present, and `canonical_url` is read from the page (not the request url) and names `/<id>/0/en/`. Run as a test in the probe worktree only, never committed |
+            | recorded | per request: path, start and answer end UTC, status, every response header, raw and decoded length, decoded sha256, `truncated`. Bodies and the log kept outside the tree; committed: the table of answers and the parser result per id, no body |
+
+          - Decision rule, fixed now, first match wins. The 2 controls decide nothing.
+
+            | outcome | when | then |
+            |---|---|---|
+            | BUILD_FOLLOW | targets 1 to 6 each answer 200 directly (no 3xx), no body cut, and the parser check accepts each | build "follow one 301 when same host + same id + same language" in its own PR |
+            | KEEP_PERMANENT | anything else, a stop included | the same-language 301 stays `PermanentFailure`, recorded here; its loss is made countable instead (a walk and ledger count), in its own PR |
+
+          - Known before registering: `document_of` dates a page by its own time only at the walk's own url (`OpenWebFeed::walked`), so a target fetched at its slug url would be `NoParseableValidTime`. Under BUILD_FOLLOW the build extracts the target's body under the asked url; the parser check above reads it that way.
+          - Not shown by it: why GNW answered these 6 with a 301 while 8,510 of the 8,830 GNW asks answered with no 3xx; whether a target answered at the moment of the 301 as it does 1 to 10 days later; a 301 chain longer than one; another host or language.
       - A walked id answered 410 is `PermanentFailure` like any 4xx: an attempt row, held, never retried, never asked under another slug, counted in `walk_gone`. It is an answer, so its poll stays a basis; the run exits 8 as for any 4xx (`news_provider::Tally::exit`).
       - Continuity (`Walk::continuity`, after the run in `cmd_collect::walk_of`): `first_poll` and `range_unread` as planned; `complete` when every id of the range is answered after the run; else `id_unread`, a transient failure left after its retries or a robots-disallowed url, which is no basis (`Continuity::is_basis`), so the next poll walks from the older basis again.
       - Recorded on the poll's usable index attempt (§3.2's `continuity` and `walk_*`); in the envelope's `walk[]`: index url, attempt, `after`, `through`, `date`, `asked`, `continuity`, and the `unread`, `gone` and `other_language` ids; a `walk` human line; summed by the ledger's `walk` (`complete`, `first_poll`, `id_unread`, `range_unread`, `gone`, `other_language`, `unread`) and its human line.
