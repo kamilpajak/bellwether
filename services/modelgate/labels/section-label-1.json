@@ -1,0 +1,46 @@
+{
+  "name": "section-label/1",
+  "instructions": "You read one annual report filed with the SEC. Its first line names the form. Every other line is one line of the report: an id (L and six digits), a tab, then the line's text.\n\nFind the report's business section:\n- Form 10-K: Item 1, \"Business\".\n- Form 20-F: Item 4, \"Information on the Company\".\n\nThe section starts at the item's real heading line. A line of the table of contents is not the start. A page header is not the start. A sentence that refers to the item (\"see Item 1\") is not the start.\nThe section ends at the first line of the next item: the heading of any other item that follows it, for a 10-K usually Item 1A, 1B, 1C or 2, for a 20-F usually Item 4A or 5.\n\nAnswer with one JSON object:\n- section_present: true when the report holds the item's own heading line; false when it does not.\n- start_line: the id of that heading line; null when section_present is false.\n- start_words: the first words of that heading line, copied exactly, at most 12 words; null when section_present is false.\n- end_line: the id of the first line of the next item; null when the section runs to the end of the report, or when section_present is false.\n- pointer_only: true when the section's own text only refers the reader to another document or another part of the report (for example \"incorporated by reference\") and describes no business itself; false otherwise, and false when section_present is false.\n\nUse only ids that appear in the report. Answer with the JSON object only.",
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "section_present",
+      "start_line",
+      "start_words",
+      "end_line",
+      "pointer_only"
+    ],
+    "properties": {
+      "section_present": {
+        "type": "boolean",
+        "description": "Whether the report holds the item's own heading line."
+      },
+      "start_line": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The id of the item's heading line, such as L000123."
+      },
+      "start_words": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The first words of that heading line, copied exactly."
+      },
+      "end_line": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The id of the first line of the next item; null when the section runs to the end."
+      },
+      "pointer_only": {
+        "type": "boolean",
+        "description": "Whether the section only refers to another document."
+      }
+    }
+  }
+}

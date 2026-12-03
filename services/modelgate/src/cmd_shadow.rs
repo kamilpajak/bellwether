@@ -87,6 +87,12 @@ pub enum ShadowError {
     /// Nothing was answered and every failure was transient. Carries the run's envelope.
     #[error("no request was answered and every failure was transient")]
     VendorUnreachable(Box<Value>),
+    /// A label run's route is not the build named, or is listed above the price given (MG20).
+    #[error("{0}")]
+    RouteMismatch(String),
+    /// A label run asked to start inside the hours registered closed (section 12.4).
+    #[error("{0}")]
+    WindowClosed(String),
 }
 
 impl From<StoreError> for ShadowError {
@@ -109,6 +115,8 @@ impl ShadowError {
             Self::Store(StoreError::LeaseHeld(_)) => "lease_held",
             Self::Io(_) | Self::Store(_) => "io_failed",
             Self::VendorUnreachable(_) => "vendor_unreachable",
+            Self::RouteMismatch(_) => "model_route_mismatch",
+            Self::WindowClosed(_) => "run_window_closed",
         }
     }
 
@@ -116,7 +124,9 @@ impl ShadowError {
     pub const fn exit(&self) -> u8 {
         match self {
             Self::InputAbsent(_) => EXIT_NOT_FOUND,
-            Self::Store(StoreError::LeaseHeld(_)) | Self::VendorUnreachable(_) => EXIT_TRANSIENT,
+            Self::Store(StoreError::LeaseHeld(_))
+            | Self::VendorUnreachable(_)
+            | Self::WindowClosed(_) => EXIT_TRANSIENT,
             _ => EXIT_USAGE,
         }
     }
@@ -212,11 +222,11 @@ enum Sent {
     Refused,
 }
 
-fn invalid(why: impl ToString) -> ShadowError {
+pub(crate) fn invalid(why: impl ToString) -> ShadowError {
     ShadowError::InvalidArgument(why.to_string())
 }
 
-fn read_input(path: &std::path::Path) -> Result<Vec<u8>, ShadowError> {
+pub(crate) fn read_input(path: &std::path::Path) -> Result<Vec<u8>, ShadowError> {
     std::fs::read(path).map_err(|why| {
         let text = format!("{}: {why}", path.display());
         if why.kind() == std::io::ErrorKind::NotFound {

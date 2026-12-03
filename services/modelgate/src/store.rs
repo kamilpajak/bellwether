@@ -1,6 +1,7 @@
 //! The gate's own store: `gate.sqlite` and `blobs/<sha256>`, in a directory that is never the
 //! vault. Every table is insert-only by trigger. What that does not cover is
-//! `docs/design/architecture.md` section 8 row MG9.
+//! `docs/design/architecture.md` section 8 row MG9. A label store (step 15b) is the same schema
+//! plus two tables, under its own `user_version`, so neither door opens the other's store.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, TryLockError};
@@ -14,6 +15,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
 use crate::cap::Spent;
 use crate::coverage::{PriorCoverage, WindowCount};
+use crate::label::LabelDoc;
 use crate::question::QuestionDoc;
 use crate::request::DecideRequest;
 use crate::response::{Outcome, Reading};
@@ -23,6 +25,8 @@ pub const BLOB_DIR: &str = "blobs";
 const LOCK_FILE: &str = "LOCK";
 const STAGING_PREFIX: &str = ".staging-";
 const USER_VERSION: i64 = 2;
+/// A label store's version: apart from the gate's line of versions, so a gate build refuses it.
+pub const LABEL_USER_VERSION: i64 = 1_001;
 const ALL_PAGES: i32 = -1;
 const QUICK_CHECK_OK: &str = "ok";
 /// canon's instant rendering, so text order is time order and the first ten bytes are the UTC day.
@@ -37,6 +41,8 @@ pub const TABLES: [&str; 7] = [
     "prior_coverage",
     "attempt_events",
 ];
+/// The label store's tables beside [`TABLES`].
+pub const LABEL_TABLES: [&str; 2] = ["label_docs", "label_requests"];
 /// Answered requests of one question version and build before a measured cost per byte is
 /// reported. Below it `shadow run --dry-run` prints `null`, never a guess.
 pub const ESTIMATE_MIN_REQUESTS: i64 = 100;
@@ -87,6 +93,109 @@ CREATE TABLE attempt_events (
     PRIMARY KEY (attempt_id, event));
 CREATE INDEX attempt_events_by_key ON attempt_events (idempotency_key) WHERE event = 'opened';
 ";
+
+/// Step 15b's tables: the label document, and one request per (document, model) under it.
+const LABEL_SCHEMA: &str = "
+CREATE TABLE label_docs (
+    label_version TEXT PRIMARY KEY, name TEXT NOT NULL, file_sha256 TEXT NOT NULL);
+CREATE TABLE label_requests (
+    idempotency_key TEXT PRIMARY KEY,
+    label_version TEXT NOT NULL REFERENCES label_docs(label_version),
+    accession TEXT NOT NULL, form TEXT NOT NULL, position INTEGER NOT NULL,
+    model TEXT NOT NULL, route TEXT NOT NULL, state_sha256 TEXT NOT NULL,
+    state_bytes INTEGER NOT NULL, request_bytes INTEGER NOT NULL, request_sha256 TEXT NOT NULL,
+    worst_case_micro_usd INTEGER NOT NULL,
+    refusal TEXT CHECK (refusal IS NULL OR refusal = 'state_over_context'),
+    run_id TEXT NOT NULL,
+    UNIQUE (accession, model, label_version));
+";
+
+/// Which store a door opens: the gate's, or a label store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavour {
+    Gate,
+    Label,
+}
+
+impl Flavour {
+    const fn user_version(self) -> i64 {
+        match self {
+            Self::Gate => USER_VERSION,
+            Self::Label => LABEL_USER_VERSION,
+        }
+    }
+
+    fn of(user_version: i64) -> Option<Self> {
+        [Self::Gate, Self::Label]
+            .into_iter()
+            .find(|flavour| flavour.user_version() == user_version)
+    }
+
+    /// Every table this flavour creates, each insert-only.
+    #[must_use]
+    pub fn tables(self) -> Vec<&'static str> {
+        let mut tables = TABLES.to_vec();
+        if self == Self::Label {
+            tables.extend(LABEL_TABLES);
+        }
+        tables
+    }
+}
+
+/// One `label_requests` row as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelRequestRow<'a> {
+    pub idempotency_key: &'a str,
+    pub label_version: &'a str,
+    pub accession: &'a str,
+    pub form: &'a str,
+    pub position: usize,
+    pub model: &'a str,
+    pub route: &'a str,
+    pub state: &'a [u8],
+    pub request: &'a [u8],
+    pub worst_case_micro_usd: i64,
+    pub refusal: Option<&'a str>,
+    pub run_id: &'a str,
+}
+
+/// One `label_requests` row as read back, in the order the rows were written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredLabelRequest {
+    pub idempotency_key: String,
+    pub label_version: String,
+    pub accession: String,
+    pub form: String,
+    pub position: i64,
+    pub model: String,
+    pub route: String,
+    pub state_sha256: String,
+    pub request_bytes: i64,
+    pub worst_case_micro_usd: i64,
+    pub refusal: Option<String>,
+}
+
+/// One attempt of a label request, in the order it was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelAttempt {
+    pub opened_at: String,
+    pub requested_at: Option<String>,
+    pub received_at: Option<String>,
+    pub http_status: Option<i64>,
+    pub transport_failure: Option<String>,
+    pub response_sha256: Option<String>,
+    pub outcome: Option<String>,
+    pub cost_micro_usd: Option<i64>,
+    pub answering_model: Option<String>,
+}
+
+/// A run's `started` and, if it wrote one, `ended` detail.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRecord {
+    pub run_id: String,
+    pub started: serde_json::Value,
+    pub ended: Option<serde_json::Value>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -163,12 +272,28 @@ pub struct Closed {
 pub struct Store {
     db: Connection,
     blobs: Option<PathBuf>,
+    flavour: Flavour,
     _lease: Option<File>,
 }
 
 impl Store {
     /// The writer's door: creates the directory on first use and holds its `LOCK` until dropped.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        Self::open_as(root, Flavour::Gate)
+    }
+
+    /// The label run's writer door (step 15b): a gate store is refused, as a label store is by
+    /// [`Store::open`].
+    pub fn open_labels(root: &Path) -> Result<Self, StoreError> {
+        Self::open_as(root, Flavour::Label)
+    }
+
+    #[must_use]
+    pub const fn flavour(&self) -> Flavour {
+        self.flavour
+    }
+
+    fn open_as(root: &Path, flavour: Flavour) -> Result<Self, StoreError> {
         let blobs = root.join(BLOB_DIR);
         std::fs::create_dir_all(&blobs).map_err(io(&blobs))?;
         let lock_path = root.join(LOCK_FILE);
@@ -189,40 +314,65 @@ impl Store {
         db.pragma_update(None, "foreign_keys", "ON")?;
         let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match found {
-            0 => create(&db)?,
-            USER_VERSION => {}
+            0 => create(&db, flavour)?,
+            found if found == flavour.user_version() => {}
             found => return Err(StoreError::SchemaVersion { path, found }),
         }
         Ok(Self {
             db,
             blobs: Some(blobs),
+            flavour,
             _lease: Some(lease),
         })
     }
 
     /// A dry run's door: read-only, no lease, nothing created. An absent store reads as an empty
-    /// one held in memory.
+    /// gate store held in memory. A label store reads as one.
     pub fn read_only(root: &Path) -> Result<Self, StoreError> {
         let path = root.join(DB_FILE);
         if !path.is_file() {
             let db = connect(Path::new(IN_MEMORY), OpenFlags::default())?;
-            create(&db)?;
+            create(&db, Flavour::Gate)?;
             return Ok(Self {
                 db,
                 blobs: None,
+                flavour: Flavour::Gate,
                 _lease: None,
             });
         }
         let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if found != USER_VERSION {
-            return Err(StoreError::SchemaVersion { path, found });
-        }
+        let flavour = Flavour::of(found).ok_or(StoreError::SchemaVersion { path, found })?;
         Ok(Self {
             db,
             blobs: Some(root.join(BLOB_DIR)),
+            flavour,
             _lease: None,
         })
+    }
+
+    /// A label dry run's and export's door: an absent store reads as an empty label store held in
+    /// memory; a gate store is refused.
+    pub fn read_only_labels(root: &Path) -> Result<Self, StoreError> {
+        let path = root.join(DB_FILE);
+        if !path.is_file() {
+            let db = connect(Path::new(IN_MEMORY), OpenFlags::default())?;
+            create(&db, Flavour::Label)?;
+            return Ok(Self {
+                db,
+                blobs: None,
+                flavour: Flavour::Label,
+                _lease: None,
+            });
+        }
+        let store = Self::read_only(root)?;
+        if store.flavour != Flavour::Label {
+            return Err(StoreError::SchemaVersion {
+                path,
+                found: USER_VERSION,
+            });
+        }
+        Ok(store)
     }
 
     /// A copy's door: an existing store read-only, under its `LOCK` so no writer is inside a
@@ -273,9 +423,10 @@ impl Store {
         quick_check(&self.db, Path::new(self.db.path().unwrap_or(DB_FILE)))
     }
 
-    /// Rows per table of [`TABLES`].
+    /// Rows per table of this flavour.
     pub fn row_counts(&self) -> Result<BTreeMap<&'static str, i64>, StoreError> {
-        TABLES
+        self.flavour
+            .tables()
             .iter()
             .map(|table| {
                 let rows =
@@ -291,11 +442,21 @@ impl Store {
     /// backup's container has none (`disk I/O error`, measured 2026-11-24, section 3.5).
     pub fn blob_names(&self) -> Result<BTreeSet<String>, StoreError> {
         let mut names = BTreeSet::new();
-        for select in [
+        let mut selects = vec![
             "SELECT file_sha256 FROM question_docs",
             "SELECT request_sha256 FROM requests",
             "SELECT response_sha256 FROM attempt_events WHERE response_sha256 IS NOT NULL",
-        ] {
+        ];
+        if self.flavour == Flavour::Label {
+            selects.extend([
+                "SELECT file_sha256 FROM label_docs",
+                "SELECT request_sha256 FROM label_requests",
+                "SELECT state_sha256 FROM label_requests",
+                "SELECT json_extract(detail, '$.route_list_sha256') FROM run_events
+                  WHERE event = 'started' AND json_extract(detail, '$.route_list_sha256') IS NOT NULL",
+            ]);
+        }
+        for select in selects {
             let mut statement = self.db.prepare(select)?;
             for name in statement.query_map([], |row| row.get(0))? {
                 names.insert(name?);
@@ -561,6 +722,134 @@ impl Store {
             .collect()
     }
 
+    pub fn record_label_doc(&self, doc: &LabelDoc, file: &[u8]) -> Result<(), StoreError> {
+        self.put_blob(file)?;
+        self.db.execute(
+            "INSERT OR IGNORE INTO label_docs (label_version, name, file_sha256)
+             VALUES (?1, ?2, ?3)",
+            params![doc.version(), doc.name(), doc.file_sha256()],
+        )?;
+        Ok(())
+    }
+
+    /// The state and the request body as blobs, then the row that names both.
+    pub fn insert_label_request(&self, row: &LabelRequestRow) -> Result<(), StoreError> {
+        let state = self.put_blob(row.state)?;
+        let request = self.put_blob(row.request)?;
+        let size = |bytes: usize| i64::try_from(bytes).unwrap_or(i64::MAX);
+        self.db.execute(
+            "INSERT INTO label_requests (idempotency_key, label_version, accession, form, position,
+                 model, route, state_sha256, state_bytes, request_bytes, request_sha256,
+                 worst_case_micro_usd, refusal, run_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                row.idempotency_key,
+                row.label_version,
+                row.accession,
+                row.form,
+                size(row.position),
+                row.model,
+                row.route,
+                state.hex(),
+                size(row.state.len()),
+                size(row.request.len()),
+                request.hex(),
+                row.worst_case_micro_usd,
+                row.refusal,
+                row.run_id,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every label request, in the order the rows were written.
+    pub fn label_requests(&self) -> Result<Vec<StoredLabelRequest>, StoreError> {
+        let mut statement = self.db.prepare(
+            "SELECT idempotency_key, label_version, accession, form, position, model, route,
+                    state_sha256, request_bytes, worst_case_micro_usd, refusal
+               FROM label_requests ORDER BY rowid",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(StoredLabelRequest {
+                    idempotency_key: row.get(0)?,
+                    label_version: row.get(1)?,
+                    accession: row.get(2)?,
+                    form: row.get(3)?,
+                    position: row.get(4)?,
+                    model: row.get(5)?,
+                    route: row.get(6)?,
+                    state_sha256: row.get(7)?,
+                    request_bytes: row.get(8)?,
+                    worst_case_micro_usd: row.get(9)?,
+                    refusal: row.get(10)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The request of one (document, model) under one label version, if a row names it.
+    pub fn label_request(
+        &self,
+        accession: &str,
+        model: &str,
+        label_version: &str,
+    ) -> Result<Option<StoredLabelRequest>, StoreError> {
+        Ok(self.label_requests()?.into_iter().find(|row| {
+            row.accession == accession && row.model == model && row.label_version == label_version
+        }))
+    }
+
+    /// Every attempt of one request, in the order they were opened.
+    pub fn label_attempts(&self, idempotency_key: &str) -> Result<Vec<LabelAttempt>, StoreError> {
+        let mut statement = self.db.prepare(
+            "SELECT o.at, a.requested_at, a.at, a.http_status, a.transport_failure,
+                    a.response_sha256, f.outcome, f.cost_micro_usd, f.answering_model
+               FROM attempt_events o
+               LEFT JOIN attempt_events a ON a.attempt_id = o.attempt_id AND a.event = 'answered'
+               LEFT JOIN attempt_events f ON f.attempt_id = o.attempt_id AND f.event = 'finalised'
+              WHERE o.event = 'opened' AND o.idempotency_key = ?1 ORDER BY o.rowid",
+        )?;
+        let attempts = statement
+            .query_map([idempotency_key], |row| {
+                Ok(LabelAttempt {
+                    opened_at: row.get(0)?,
+                    requested_at: row.get(1)?,
+                    received_at: row.get(2)?,
+                    http_status: row.get(3)?,
+                    transport_failure: row.get(4)?,
+                    response_sha256: row.get(5)?,
+                    outcome: row.get(6)?,
+                    cost_micro_usd: row.get(7)?,
+                    answering_model: row.get(8)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(attempts)
+    }
+
+    /// Every run's `started` detail and its `ended` detail when it wrote one, in start order.
+    pub fn runs(&self) -> Result<Vec<RunRecord>, StoreError> {
+        let mut statement = self.db.prepare(
+            "SELECT s.run_id, s.detail, e.detail FROM run_events s
+               LEFT JOIN run_events e ON e.run_id = s.run_id AND e.event = 'ended'
+              WHERE s.event = 'started' ORDER BY s.at, s.rowid",
+        )?;
+        let rows: Vec<(String, String, Option<String>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(run_id, started, ended)| RunRecord {
+                run_id,
+                started: serde_json::from_str(&started).unwrap_or(serde_json::Value::Null),
+                ended: ended
+                    .map(|text| serde_json::from_str(&text).unwrap_or(serde_json::Value::Null)),
+            })
+            .collect())
+    }
+
     /// The answer an attempt of this request closed with, by `Outcome::answered`; `Ok` first.
     pub fn request_outcome(&self, idempotency_key: &str) -> Result<Option<Outcome>, StoreError> {
         let mut statement = self.db.prepare_cached(
@@ -583,7 +872,8 @@ impl Store {
         })
     }
 
-    fn request_asked(&self, idempotency_key: &str) -> Result<bool, StoreError> {
+    /// Whether any attempt of this request was opened.
+    pub fn request_asked(&self, idempotency_key: &str) -> Result<bool, StoreError> {
         Ok(self.db.query_row(
             "SELECT EXISTS (SELECT 1 FROM attempt_events
                              WHERE event = 'opened' AND idempotency_key = ?1)",
@@ -834,9 +1124,12 @@ fn quick_check(db: &Connection, path: &Path) -> Result<(), StoreError> {
 
 /// The schema, its triggers and the version in one transaction: a process killed inside it leaves
 /// `user_version` 0 and no table, so the next open starts again.
-fn create(db: &Connection) -> Result<(), StoreError> {
+fn create(db: &Connection, flavour: Flavour) -> Result<(), StoreError> {
     let mut batch = format!("BEGIN IMMEDIATE;{SCHEMA}");
-    for table in TABLES {
+    if flavour == Flavour::Label {
+        batch.push_str(LABEL_SCHEMA);
+    }
+    for table in flavour.tables() {
         for verb in ["UPDATE", "DELETE"] {
             batch.push_str(&format!(
                 "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table}
@@ -844,13 +1137,18 @@ fn create(db: &Connection) -> Result<(), StoreError> {
             ));
         }
     }
-    batch.push_str(&format!("PRAGMA user_version = {USER_VERSION}; COMMIT;"));
+    batch.push_str(&format!(
+        "PRAGMA user_version = {}; COMMIT;",
+        flavour.user_version()
+    ));
     Ok(db.execute_batch(&batch)?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Store, StoreError, BLOB_DIR, DB_FILE, TABLES, USER_VERSION};
+    use super::{
+        Flavour, Store, StoreError, BLOB_DIR, DB_FILE, LABEL_USER_VERSION, TABLES, USER_VERSION,
+    };
     use crate::coverage::{PriorCoverage, WindowCount};
     use chrono::{DateTime, Utc};
     use rusqlite::Connection;
@@ -911,6 +1209,70 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Section 8 rows MG9 and MG22, the label store. Mutations 2026-12-03, each red: the label
+    /// tables' triggers not created (`tables()` returning `TABLES` alone); `open_labels`
+    /// accepting the gate's version.
+    #[test]
+    fn a_label_store_is_insert_only_and_neither_door_opens_the_others_store() -> TestResult {
+        let (labels, gate) = (TempDir::new()?, TempDir::new()?);
+        {
+            let store = Store::open_labels(labels.path())?;
+            assert_eq!(store.flavour(), Flavour::Label);
+            store.db.execute_batch(
+                "INSERT INTO label_docs VALUES ('v', 'section-label/1', 'f');
+                 INSERT INTO label_requests VALUES ('k', 'v', 'a', '10-K', 0, 'm', 'r', 's', 1, 1,
+                     'q', 1, NULL, 'run');
+                 INSERT INTO label_requests VALUES ('k2', 'v', 'b', '10-K', 1, 'm', 'r', 's', 1, 1,
+                     'q', 1, 'state_over_context', 'run');",
+            )?;
+            let refused = store.db.execute_batch(
+                "INSERT INTO label_requests VALUES ('k3', 'v', 'c', '10-K', 2, 'm', 'r', 's', 1,
+                     1, 'q', 1, 'too_long', 'run')",
+            );
+            assert!(refused.is_err(), "a refusal outside the CHECK");
+        }
+        drop(Store::open(gate.path())?);
+        let raw = Connection::open(labels.path().join(DB_FILE))?;
+        let mut created: Vec<String> = raw
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        created.sort();
+        let mut listed = Flavour::Label.tables();
+        listed.sort_unstable();
+        assert_eq!(created, listed);
+        for table in ["label_docs", "label_requests"] {
+            for statement in [
+                format!("UPDATE {table} SET rowid = rowid + 100"),
+                format!("DELETE FROM {table}"),
+            ] {
+                let refused = raw.execute_batch(&statement).err().map(|e| e.to_string());
+                assert_eq!(
+                    refused,
+                    Some(format!("{table} is insert-only")),
+                    "{statement}"
+                );
+            }
+        }
+        assert_eq!(LABEL_USER_VERSION, 1_001);
+        assert!(matches!(
+            Store::open(labels.path()),
+            Err(StoreError::SchemaVersion {
+                found: LABEL_USER_VERSION,
+                ..
+            })
+        ));
+        assert!(matches!(
+            Store::open_labels(gate.path()),
+            Err(StoreError::SchemaVersion {
+                found: USER_VERSION,
+                ..
+            })
+        ));
+        assert_eq!(Store::read_only(labels.path())?.flavour(), Flavour::Label);
         Ok(())
     }
 

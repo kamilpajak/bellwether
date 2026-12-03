@@ -71,6 +71,34 @@ const SUCCESS: std::ops::Range<u16> = 200..300;
 
 #[must_use]
 pub fn read(status: u16, body: &[u8]) -> Reading {
+    reading(status, body, |value| {
+        value["answers"]
+            .as_object()
+            .is_some_and(|answers| !answers.is_empty())
+    })
+}
+
+/// A `generate` answer: chat-completions' first choice's `message.content`, a non-empty string,
+/// is `ok`. Whether that text is a usable label is read later (`label::usable`), from the bytes.
+#[must_use]
+pub fn read_generate(status: u16, body: &[u8]) -> Reading {
+    reading(status, body, |value| content_of(value).is_some())
+}
+
+/// The first choice's text, when it is a non-empty string.
+#[must_use]
+pub fn generated_text(body: &[u8]) -> Option<String> {
+    let parsed = serde_json::from_slice::<Value>(body).ok()?;
+    content_of(&parsed).map(str::to_owned)
+}
+
+fn content_of(value: &Value) -> Option<&str> {
+    value["choices"][0]["message"]["content"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+}
+
+fn reading(status: u16, body: &[u8], answered: impl Fn(&Value) -> bool) -> Reading {
     let parsed = serde_json::from_slice::<Value>(body)
         .ok()
         .filter(Value::is_object);
@@ -86,11 +114,9 @@ pub fn read(status: u16, body: &[u8]) -> Reading {
     let outcome = match &parsed {
         _ if !SUCCESS.contains(&status) => Outcome::Failed,
         None => Outcome::Unparseable,
-        Some(value) => match value["answers"].as_object() {
-            Some(answers) if !answers.is_empty() => Outcome::Ok,
-            _ if !value["error"].is_null() => Outcome::Failed,
-            _ => Outcome::Empty,
-        },
+        Some(value) if answered(value) => Outcome::Ok,
+        Some(value) if !value["error"].is_null() => Outcome::Failed,
+        Some(_) => Outcome::Empty,
     };
     Reading {
         outcome,
@@ -137,7 +163,7 @@ pub fn buckets(doc: &QuestionDoc, body: &[u8]) -> Buckets {
 
 #[cfg(test)]
 mod tests {
-    use super::{buckets, read, Buckets, Outcome};
+    use super::{buckets, generated_text, read, read_generate, Buckets, Outcome};
     use crate::question::tests::TWO_QUESTIONS;
     use crate::question::QuestionDoc;
 
@@ -177,6 +203,40 @@ mod tests {
                 Outcome::Failed,
                 Outcome::Failed,
             ]
+        );
+    }
+
+    /// Section 3.5 `outcome` for `generate`. Mutation 2026-12-03, the non-empty filter removed
+    /// from `content_of`: red (an empty content reads `ok`).
+    #[test]
+    fn each_kind_of_generate_answer_reads_as_its_own_outcome() {
+        let answered = br#"{"model":"openai/gpt-4.1-mini-2025-04-14","usage":{"cost":0.0012},
+            "choices":[{"message":{"role":"assistant","content":"{\"section_present\":false}"}}]}"#;
+        let outcomes = [
+            read_generate(200, answered),
+            read_generate(200, br#"{"choices":[{"message":{"content":""}}]}"#),
+            read_generate(200, br#"{"choices":[]}"#),
+            read_generate(200, b"<html>gateway</html>"),
+            read_generate(200, br#"{"error":{"code":502,"message":"upstream"}}"#),
+            read_generate(429, answered),
+        ]
+        .map(|reading| reading.outcome);
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Ok,
+                Outcome::Empty,
+                Outcome::Empty,
+                Outcome::Unparseable,
+                Outcome::Failed,
+                Outcome::Failed,
+            ]
+        );
+        let reading = read_generate(200, answered);
+        assert_eq!(reading.cost_micro_usd, Some(1_200));
+        assert_eq!(
+            generated_text(answered).as_deref(),
+            Some("{\"section_present\":false}")
         );
     }
 

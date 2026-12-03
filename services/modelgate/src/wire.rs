@@ -1,6 +1,6 @@
 //! The only socket in this crate, and the only place the API key's value is read. A send consumes
-//! a [`SendPermit`], the endpoint is a constant, redirects are off, and every timeout is stated.
-//! `docs/design/architecture.md` section 8 rows MG1 and MG5.
+//! a [`SendPermit`], each endpoint is a constant, redirects are off, and every timeout is stated.
+//! `docs/design/architecture.md` section 8 rows MG1, MG5 and MG20.
 
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -14,6 +14,10 @@ use crate::ledger::SendPermit;
 /// A public vendor address, not our infrastructure. No constructor outside this file's test
 /// module takes another: a configurable endpoint is a switch that sends the key elsewhere.
 pub const ENDPOINT: &str = "https://openrouter.ai/api/v1/systemone";
+/// `generate`'s endpoint (step 15b's label run), constant for the same reason.
+pub const CHAT_ENDPOINT: &str = "https://openrouter.ai/api/v1/chat/completions";
+/// The public model list, asked with no key before a label run's first row (section 8 row MG20).
+pub const MODELS_ENDPOINT: &str = "https://openrouter.ai/api/v1/models";
 /// Names the file holding the key. There is no variable for the value itself: a process
 /// environment is readable through `/proc` and `docker inspect`.
 pub const KEY_FILE_VARIABLE: &str = "BELLWETHER_MODEL_KEY_FILE";
@@ -24,6 +28,10 @@ const GROUP_AND_WORLD: u32 = 0o077;
 const RESPONSE_LIMIT_BYTES: u64 = 1 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A label request carries up to 2,800,000 bytes of state; a minute is not a bound on reading it.
+const CHAT_CALL_TIMEOUT: Duration = Duration::from_secs(900);
+/// The list of 2026-12-03 was 909,223 bytes for 468 models.
+const LIST_LIMIT_BYTES: u64 = 16 << 20;
 const RETRY_AFTER: &str = "retry-after";
 
 /// Why no key was read. No variant carries the file's bytes.
@@ -163,9 +171,9 @@ pub struct ModelWire {
     endpoint: String,
 }
 
-fn agent() -> ureq::Agent {
+fn agent(call_timeout: Duration) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
-        .timeout_global(Some(CALL_TIMEOUT))
+        .timeout_global(Some(call_timeout))
         .timeout_connect(Some(CONNECT_TIMEOUT))
         // A non-2xx carries the vendor's reason in its body, which is stored like any answer.
         .http_status_as_error(false)
@@ -192,9 +200,19 @@ impl ModelWire {
     #[must_use]
     pub fn new(key: ApiKey) -> Self {
         Self {
-            agent: agent(),
+            agent: agent(CALL_TIMEOUT),
             key,
             endpoint: ENDPOINT.to_owned(),
+        }
+    }
+
+    /// The wire of `generate`, to [`CHAT_ENDPOINT`].
+    #[must_use]
+    pub fn chat(key: ApiKey) -> Self {
+        Self {
+            agent: agent(CHAT_CALL_TIMEOUT),
+            key,
+            endpoint: CHAT_ENDPOINT.to_owned(),
         }
     }
 
@@ -235,6 +253,56 @@ impl ModelExchange for ModelWire {
     }
 }
 
+/// The seam the label run reads the model list through. [`ModelList`] is the one with a socket.
+pub trait RouteList {
+    /// One GET of the list. `Err` names the kind of transport failure.
+    fn list(&self) -> Result<HttpAnswer, &'static str>;
+}
+
+/// The public list at [`MODELS_ENDPOINT`]. It holds no key, so no request it sends carries one.
+pub struct ModelList {
+    agent: ureq::Agent,
+    endpoint: String,
+}
+
+impl ModelList {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            agent: agent(CALL_TIMEOUT),
+            endpoint: MODELS_ENDPOINT.to_owned(),
+        }
+    }
+}
+
+impl Default for ModelList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RouteList for ModelList {
+    fn list(&self) -> Result<HttpAnswer, &'static str> {
+        let mut response = self
+            .agent
+            .get(&self.endpoint)
+            .call()
+            .map_err(|failure| kind_of(&failure))?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(LIST_LIMIT_BYTES)
+            .read_to_vec()
+            .map_err(|failure| kind_of(&failure))?;
+        Ok(HttpAnswer {
+            status,
+            body,
+            retry_after_seconds: None,
+        })
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::ffi::OsString;
@@ -245,7 +313,9 @@ pub(crate) mod tests {
 
     use tempfile::TempDir;
 
-    use super::{agent, ApiKey, KeyError, ModelWire, KEY_FILE_VARIABLE};
+    use super::{
+        agent, ApiKey, KeyError, ModelList, ModelWire, RouteList, CALL_TIMEOUT, KEY_FILE_VARIABLE,
+    };
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -257,8 +327,18 @@ pub(crate) mod tests {
         /// `#[cfg(test)]` item, so no build of the binary holds a second endpoint.
         pub(crate) fn loopback(key: ApiKey, endpoint: String) -> Self {
             Self {
-                agent: agent(),
+                agent: agent(CALL_TIMEOUT),
                 key,
+                endpoint,
+            }
+        }
+    }
+
+    impl ModelList {
+        /// The list from a loopback listener, under the same rule as [`ModelWire::loopback`].
+        pub(crate) fn loopback(endpoint: String) -> Self {
+            Self {
+                agent: agent(CALL_TIMEOUT),
                 endpoint,
             }
         }
@@ -392,6 +472,24 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(!shown.contains("sentinel"), "{shown}");
+        Ok(())
+    }
+
+    /// Section 8 row MG20: the list is a GET with no `Authorization` header, so it spends nothing.
+    #[test]
+    fn the_model_list_is_asked_by_a_get_that_carries_no_key() -> TestResult {
+        let served = Loopback::serving(vec![http("200 OK", "", "{\"data\":[]}")])?;
+        let list = ModelList::loopback(served.url.clone());
+        let answer = list.list();
+        let heads = served.requests();
+        assert_eq!(answer.map(|answer| answer.status), Ok(200));
+        assert_eq!(heads.len(), 1);
+        assert!(heads[0].starts_with("GET "), "{}", heads[0]);
+        assert!(
+            !heads[0].to_lowercase().contains("authorization"),
+            "{}",
+            heads[0]
+        );
         Ok(())
     }
 

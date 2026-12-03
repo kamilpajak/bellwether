@@ -11,6 +11,7 @@ use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
+use modelgate::cmd_label::{self, LabelArgs, LabelEnv, Labeller, EXPORT_SCHEMA, RUN_SCHEMA};
 use modelgate::cmd_shadow::{
     self, Args, Env, ShadowError, ERROR_SCHEMA, EXIT_INCOMPLETE, EXIT_NOT_FOUND, EXIT_OK,
     EXIT_TRANSIENT, EXIT_USAGE,
@@ -18,7 +19,8 @@ use modelgate::cmd_shadow::{
 use modelgate::cmd_snapshot::{self, SNAPSHOT_SCHEMA, VERIFY_SCHEMA};
 use modelgate::ledger::SendPermit;
 use modelgate::wire::{
-    ApiKey, Exchanged, KeyError, ModelExchange, ModelWire, ENDPOINT, KEY_FILE_VARIABLE,
+    ApiKey, Exchanged, KeyError, ModelExchange, ModelList, ModelWire, CHAT_ENDPOINT, ENDPOINT,
+    KEY_FILE_VARIABLE, MODELS_ENDPOINT,
 };
 
 const STORE_VARIABLE: &str = "BELLWETHER_MODELGATE";
@@ -76,6 +78,63 @@ EXAMPLES:
       --model typesafe/jev-1.14-20261014 --run-cap-usd 0.40 --day-cap-usd 1.50 \\
       --total-cap-usd 40 --input-price-per-mtok 0.042 --give-up-after-hours 24 \\
       --dry-run --format json
+";
+
+const LABEL_RUN_HELP: &str = "\
+{about}
+
+USAGE:
+  {usage}
+
+OPTIONS:
+{options}
+
+OUTPUT:
+  stdout: one modelgate.label_run/1 object for exits 0 and 8, nothing otherwise.
+  stderr: one modelgate.error/1 object for exits 2, 4 and 7 under --format json;
+          otherwise `error: <text> (<code>)`, then the details when there are any.
+
+EXIT CODES:
+  0  every pair answered usable-or-not with no failure, refusal or stop, or a dry run
+  2  invalid_argument, input_unparseable, input_schema_mismatch, model_route_mismatch,
+     credential_key_missing, credential_key_exposed, io_failed
+  4  input_absent
+  7  vendor_unreachable (the model list), run_window_closed, lease_held (retryable)
+  8  store_failed, cost_estimate_broken, cost_cap_reached, partial_label, unusable_answer;
+     the envelope names which
+
+EXAMPLES:
+  modelgate label run --states /cache/15b-trial/states \\
+      --labels services/modelgate/labels/section-label-1.json \\
+      --model openai/gpt-4.1-mini-2025-04-14 --route openai/gpt-4.1-mini \\
+      --input-price-per-mtok 0.40 --output-price-per-mtok 1.60 \\
+      --model deepseek/deepseek-v4.1-flash-20260910 --route deepseek/deepseek-v4.1-flash \\
+      --input-price-per-mtok 0.0505 --output-price-per-mtok 0.48 \\
+      --run-cap-usd 4 --day-cap-usd 4 --total-cap-usd 4 --store /cache/15b-trial/store \\
+      --dry-run --format json
+";
+
+const LABEL_EXPORT_HELP: &str = "\
+{about}
+
+USAGE:
+  {usage}
+
+OPTIONS:
+{options}
+
+OUTPUT:
+  stdout: one modelgate.label_export/1 object for exit 0, nothing otherwise. It holds the
+          quoted start words of each answer: filing text, never for the repository.
+  stderr: one modelgate.error/1 object under --format json; otherwise `error: <text> (<code>)`.
+
+EXIT CODES:
+  0  every label request with its attempts and its answer's usability
+  2  input_schema_mismatch (a gate store), io_failed (a blob missing or altered)
+  4  input_absent: no gate.sqlite in the store
+
+EXAMPLES:
+  modelgate label export --store /cache/15b-trial/store --format json
 ";
 
 const SNAPSHOT_HELP: &str = "\
@@ -142,6 +201,9 @@ enum Command {
     /// Record-only labelling of news stories. Nothing reads a price or builds a list.
     #[command(subcommand)]
     Shadow(Shadow),
+    /// Step 15b's label trial: generate requests over filing states, in a label store of its own.
+    #[command(subcommand)]
+    Label(Label),
     /// Copy the database and every blob a row names into an empty directory, under the store's
     /// LOCK. The daily backup's input.
     #[command(help_template = SNAPSHOT_HELP)]
@@ -189,6 +251,71 @@ enum Shadow {
     /// spends money.
     #[command(help_template = RUN_HELP)]
     Run(Box<RunArgs>),
+}
+
+#[derive(Subcommand)]
+enum Label {
+    /// One generate request per (document, labeller) of a states directory, after a check of
+    /// each route against the public model list. Spends money.
+    #[command(help_template = LABEL_RUN_HELP)]
+    Run(Box<LabelRunArgs>),
+    /// Every label request of a label store, its attempts and its answer's usability.
+    #[command(help_template = LABEL_EXPORT_HELP)]
+    Export {
+        /// The label store. No default: never the gate's store.
+        #[arg(long)]
+        store: PathBuf,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+        /// Alias of --format json.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(clap::Args)]
+struct LabelRunArgs {
+    /// A directory `filingvault sections label-states` wrote: sample.json and one state per document.
+    #[arg(long)]
+    states: PathBuf,
+    /// A label document, services/modelgate/labels/section-label-1.json.
+    #[arg(long)]
+    labels: PathBuf,
+    /// A dated build, the route's canonical_slug. Repeat once per labeller, in send order.
+    #[arg(long, required = true)]
+    model: Vec<String>,
+    /// The listed id the body names, one per --model, in the same order.
+    #[arg(long, required = true)]
+    route: Vec<String>,
+    /// USD per million input tokens, one per --model; the listed price may not exceed it.
+    #[arg(long, required = true)]
+    input_price_per_mtok: Vec<String>,
+    /// USD per million output tokens, one per --model; the listed price may not exceed it.
+    #[arg(long, required = true)]
+    output_price_per_mtok: Vec<String>,
+    /// USD this run may spend at most. No default.
+    #[arg(long)]
+    run_cap_usd: String,
+    /// USD the label store may spend per UTC day.
+    #[arg(long)]
+    day_cap_usd: String,
+    /// USD the label store may spend over its lifetime.
+    #[arg(long)]
+    total_cap_usd: String,
+    /// The label store. No default: never the gate's store.
+    #[arg(long)]
+    store: PathBuf,
+    /// Validate, check the routes and plan; send nothing, write nothing and read no key.
+    #[arg(long)]
+    dry_run: bool,
+    /// Accepted and does nothing: no command here prompts or reads stdin.
+    #[arg(long)]
+    non_interactive: bool,
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    format: Format,
+    /// Alias of --format json.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -268,7 +395,7 @@ fn schema_doc() -> Value {
                     {"name": "snapshot", "type": "path", "required": true},
                     {"name": "questions", "type": "path", "required": true},
                     {"name": "model", "type": "string", "required": true,
-                     "doc": "a dated build, <id>-YYYYMMDD; an alias is invalid_argument"},
+                     "doc": "a dated build, <id>-YYYYMMDD or <id>-YYYY-MM-DD; an alias is invalid_argument"},
                     {"name": "run_cap_usd", "type": "usd", "required": true},
                     {"name": "day_cap_usd", "type": "usd", "required": true,
                      "doc": "over the whole store per UTC day"},
@@ -311,6 +438,66 @@ fn schema_doc() -> Value {
                 "spends_money": true,
                 "network": [ENDPOINT]
             },
+            {
+                "path": ["label", "run"],
+                "summary": "Step 15b's trial: one generate request per (document, labeller) of a states directory, in sample order and labeller order. Before any row or socket: the label document, the states, the closed hours, and one GET of the public model list that refuses a route whose canonical_slug is not --model or whose listed price exceeds the price given. Records the list, raw request and response bytes and an attempt ledger in a label store of its own.",
+                "options": [
+                    {"name": "states", "type": "path", "required": true},
+                    {"name": "labels", "type": "path", "required": true},
+                    {"name": "model", "type": "string", "required": true, "repeated": true,
+                     "doc": "a dated build, <id>-YYYYMMDD or <id>-YYYY-MM-DD, the route's canonical_slug"},
+                    {"name": "route", "type": "string", "required": true, "repeated": true,
+                     "doc": "the listed id the body names; one per --model"},
+                    {"name": "input_price_per_mtok", "type": "usd", "required": true, "repeated": true,
+                     "doc": "above zero; one per --model"},
+                    {"name": "output_price_per_mtok", "type": "usd", "required": true, "repeated": true,
+                     "doc": "above zero; one per --model"},
+                    {"name": "run_cap_usd", "type": "usd", "required": true},
+                    {"name": "day_cap_usd", "type": "usd", "required": true,
+                     "doc": "over the label store per UTC day"},
+                    {"name": "total_cap_usd", "type": "usd", "required": true,
+                     "doc": "over the label store's lifetime"},
+                    {"name": "store", "type": "path", "required": true,
+                     "doc": "a label store; a gate store is input_schema_mismatch"},
+                    {"name": "dry_run", "type": "flag",
+                     "doc": "reads the model list; opens no attempt, writes no row and no blob, sends nothing, and neither needs nor reads the key file"},
+                    {"name": "non_interactive", "type": "flag",
+                     "doc": "accepted and does nothing: no command here prompts or reads stdin"},
+                    {"name": "format", "type": "enum", "values": ["human", "json"],
+                     "default": "human"},
+                    {"name": "json", "type": "flag", "doc": "alias of --format json"}
+                ],
+                "env": [
+                    {"name": KEY_FILE_VARIABLE,
+                     "doc": "names a file holding the API key, mode 0600; not read under --dry-run"}
+                ],
+                "output": RUN_SCHEMA,
+                "exits": {
+                    "0": "every pair closed with an answer and nothing failed, was refused or stopped, or a dry run",
+                    "2": "invalid_argument, input_unparseable, input_schema_mismatch, model_route_mismatch, credential_key_missing, credential_key_exposed, io_failed",
+                    "4": "input_absent: the states, the label document or the key file",
+                    "7": "vendor_unreachable (the model list), run_window_closed, lease_held",
+                    "8": "store_failed, cost_estimate_broken, cost_cap_reached, partial_label or unusable_answer, named in the envelope's exit.error_code"
+                },
+                "mutates": true,
+                "spends_money": true,
+                "network": [MODELS_ENDPOINT, CHAT_ENDPOINT]
+            },
+            {"path": ["label", "export"],
+             "summary": "Every label request of a label store in the order written, with its attempts, cost, latency, the answering id and the answer's usability against the state stored with it. Read-only. Holds quoted filing text.",
+             "options": [
+                 {"name": "store", "type": "path", "required": true},
+                 {"name": "format", "type": "enum", "values": ["human", "json"],
+                  "default": "human"},
+                 {"name": "json", "type": "flag", "doc": "alias of --format json"}
+             ],
+             "output": EXPORT_SCHEMA,
+             "exits": {
+                 "0": "the export",
+                 "2": "input_schema_mismatch, io_failed",
+                 "4": "input_absent: no gate.sqlite"
+             },
+             "mutates": false, "spends_money": false, "network": []},
             {"path": ["snapshot"],
              "summary": "Copies gate.sqlite by SQLite's online backup and every blob a row of that copy names into --out, under the store's LOCK opened without write access. rows are the copy's. A blob no row names is left behind and counted.",
              "options": [
@@ -377,6 +564,9 @@ fn schema_doc() -> Value {
             {"code": "credential_key_exposed", "exit": EXIT_USAGE, "retryable": false},
             {"code": "lease_held", "exit": EXIT_TRANSIENT, "retryable": true},
             {"code": "vendor_unreachable", "exit": EXIT_TRANSIENT, "retryable": true},
+            {"code": "run_window_closed", "exit": EXIT_TRANSIENT, "retryable": true},
+            {"code": "model_route_mismatch", "exit": EXIT_USAGE, "retryable": false},
+            {"code": "partial_label", "exit": EXIT_INCOMPLETE, "retryable": false},
             {"code": "cost_cap_reached", "exit": EXIT_INCOMPLETE, "retryable": false},
             {"code": "cost_estimate_broken", "exit": EXIT_INCOMPLETE, "retryable": false},
             {"code": "partial_shadow", "exit": EXIT_INCOMPLETE, "retryable": false},
@@ -527,6 +717,101 @@ fn shadow_run(run: RunArgs) -> u8 {
     }
 }
 
+fn label_run(run: LabelRunArgs) -> u8 {
+    let format = if run.json { Format::Json } else { run.format };
+    let counts = [
+        run.model.len(),
+        run.route.len(),
+        run.input_price_per_mtok.len(),
+        run.output_price_per_mtok.len(),
+    ];
+    if counts.iter().any(|count| *count != counts[0]) {
+        let message = format!(
+            "--model, --route, --input-price-per-mtok and --output-price-per-mtok are given {counts:?} times; each labeller needs one of each"
+        );
+        return fail(
+            "invalid_argument",
+            EXIT_USAGE,
+            false,
+            &message,
+            &json!({}),
+            format,
+        );
+    }
+    let wire: Box<dyn ModelExchange> = if run.dry_run {
+        Box::new(NoWire)
+    } else {
+        match ApiKey::read(|name| std::env::var_os(name)) {
+            Ok(key) => Box::new(ModelWire::chat(key)),
+            Err(failure) => {
+                let exit = key_exit(&failure);
+                return fail(
+                    failure.code(),
+                    exit,
+                    false,
+                    &failure.to_string(),
+                    &json!({}),
+                    format,
+                );
+            }
+        }
+    };
+    let labellers = (0..counts[0])
+        .map(|at| Labeller {
+            model: run.model[at].clone(),
+            route: run.route[at].clone(),
+            input_price_per_mtok: run.input_price_per_mtok[at].clone(),
+            output_price_per_mtok: run.output_price_per_mtok[at].clone(),
+        })
+        .collect();
+    let args = LabelArgs {
+        states: run.states,
+        label_doc: run.labels,
+        labellers,
+        run_cap_usd: run.run_cap_usd,
+        day_cap_usd: run.day_cap_usd,
+        total_cap_usd: run.total_cap_usd,
+        store: run.store,
+        dry_run: run.dry_run,
+    };
+    let list = ModelList::new();
+    let env = LabelEnv {
+        exchange: wire.as_ref(),
+        list: &list,
+        now: &Utc::now,
+        sleep: &std::thread::sleep,
+    };
+    match cmd_label::run(&args, &env) {
+        Ok(done) => match print(&done.envelope, format) {
+            Ok(()) => done.exit,
+            Err(why) => fail(
+                "io_failed",
+                EXIT_USAGE,
+                false,
+                &why.to_string(),
+                &json!({}),
+                format,
+            ),
+        },
+        Err(failure) => report(&failure, format),
+    }
+}
+
+fn label_export(store: &std::path::Path, format: Format) -> u8 {
+    match cmd_label::export(store).map(|value| print(&value, format)) {
+        Ok(Ok(())) => EXIT_OK,
+        Ok(Err(why)) => fail(
+            "io_failed",
+            EXIT_USAGE,
+            false,
+            &why.to_string(),
+            &json!({}),
+            format,
+        ),
+        Err(failure) => report(&failure, format),
+    }
+}
+
 /// `snapshot` with `out`, `verify` without.
 fn store_read(read: ReadArgs, out: Option<&PathBuf>) -> u8 {
     let format = if read.json { Format::Json } else { read.format };
@@ -633,6 +918,12 @@ fn main() -> ExitCode {
     };
     let exit = match cli.command {
         Command::Shadow(Shadow::Run(run)) => shadow_run(*run),
+        Command::Label(Label::Run(run)) => label_run(*run),
+        Command::Label(Label::Export {
+            store,
+            format,
+            json,
+        }) => label_export(&store, if json { Format::Json } else { format }),
         Command::Snapshot { out, read } => store_read(read, Some(&out)),
         Command::Verify { read } => store_read(read, None),
         Command::Schema { command, format } => schema(&command, format),
@@ -709,7 +1000,7 @@ mod tests {
             assert_eq!(parsed, in_schema, "{}", entry["path"]);
             checked += 1;
         }
-        assert_eq!(checked, 4);
+        assert_eq!(checked, 6);
     }
 
     /// Exit 7 carries the run's envelope under `details`, and no binary test reaches a send.

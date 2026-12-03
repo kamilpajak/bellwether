@@ -41,6 +41,52 @@ pub fn worst_case(request_bytes: usize, price_micro_usd_per_mtok: i64) -> i64 {
         / BYTES_PER_MTOK
 }
 
+/// A `generate` call's bound: [`worst_case`] of its bytes at the input price, plus [`worst_case`]
+/// of `max_tokens` at the output price, each rounded up (section 3.5, `generate`).
+#[must_use]
+pub fn worst_case_with_output(
+    request_bytes: usize,
+    input_price: i64,
+    max_tokens: u32,
+    output_price: i64,
+) -> i64 {
+    let tokens = usize::try_from(max_tokens).unwrap_or(usize::MAX);
+    worst_case(request_bytes, input_price).saturating_add(worst_case(tokens, output_price))
+}
+
+/// Digits after the point that a USD-per-token price can carry into micro-USD per Mtok exactly.
+const PER_TOKEN_SCALE_DIGITS: u32 = 12;
+
+/// A listed USD-per-token price (OpenRouter's `pricing.prompt`, a decimal string) as micro-USD
+/// per million tokens, rounded up, so a listed price never reads below itself.
+pub fn per_mtok_of_token_price(text: &str) -> Result<i64, AmountError> {
+    let refused = || AmountError(text.to_owned());
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    if whole.is_empty() || !digits(whole) || !digits(fraction) {
+        return Err(refused());
+    }
+    if text.contains('.') && fraction.is_empty() {
+        return Err(refused());
+    }
+    let scale = 10_i128.pow(PER_TOKEN_SCALE_DIGITS);
+    let whole: i128 = whole.parse().map_err(|_| refused())?;
+    let kept = fraction.len().min(PER_TOKEN_SCALE_DIGITS as usize);
+    let (head, tail) = fraction.split_at(kept);
+    let head_value: i128 = if head.is_empty() {
+        0
+    } else {
+        head.parse().map_err(|_| refused())?
+    };
+    let shift = PER_TOKEN_SCALE_DIGITS - u32::try_from(kept).map_err(|_| refused())?;
+    let rounding = i128::from(tail.bytes().any(|byte| byte != b'0'));
+    whole
+        .checked_mul(scale)
+        .and_then(|micros| micros.checked_add(head_value * 10_i128.pow(shift) + rounding))
+        .and_then(|micros| i64::try_from(micros).ok())
+        .ok_or_else(refused)
+}
+
 /// A vendor cost in USD as micro-USD, rounded up. `None` for a value that is not a cost.
 #[must_use]
 pub fn micros_of(cost_usd: f64) -> Option<i64> {
@@ -93,7 +139,10 @@ pub fn refusal(caps: Caps, spent: Spent, next: i64) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{micros_of, parse_usd, refusal, worst_case, Caps, Spent};
+    use super::{
+        micros_of, parse_usd, per_mtok_of_token_price, refusal, worst_case, worst_case_with_output,
+        Caps, Spent,
+    };
 
     #[test]
     fn a_usd_amount_parses_to_micro_usd_without_a_float() {
@@ -112,6 +161,48 @@ mod tests {
         assert_eq!(worst_case(30_000, 42_000), 1_260);
         assert_eq!(worst_case(1, 42_000), 1);
         assert_eq!(worst_case(0, 42_000), 0);
+    }
+
+    /// Section 3.5, `generate`: the bound of a label request of 2,800,000 bytes at the OpenAI
+    /// labeller's listed prices is 1.120000 + 0.006400 USD.
+    #[test]
+    fn a_generate_worst_case_adds_max_tokens_at_the_output_price() {
+        assert_eq!(
+            worst_case_with_output(2_800_000, 400_000, 4_000, 1_600_000),
+            1_126_400
+        );
+        assert_eq!(worst_case_with_output(1, 50_500, 1, 480_000), 2);
+        assert_eq!(worst_case_with_output(0, 50_500, 0, 480_000), 0);
+    }
+
+    /// The two labellers' listed prices of 2026-12-03, and a digit past the twelfth rounds up.
+    #[test]
+    fn a_listed_per_token_price_reads_as_micro_usd_per_mtok_rounded_up() {
+        let read = [
+            "0.0000004",
+            "0.0000016",
+            "0.0000000505",
+            "0.00000048",
+            "0",
+            "1",
+            "0.0000000000001",
+        ]
+        .map(per_mtok_of_token_price);
+        assert_eq!(
+            read,
+            [
+                Ok(400_000),
+                Ok(1_600_000),
+                Ok(50_500),
+                Ok(480_000),
+                Ok(0),
+                Ok(1_000_000_000_000),
+                Ok(1)
+            ]
+        );
+        for refused in ["", "-0.1", "4e-7", "0.", ".4", "0,4"] {
+            assert!(per_mtok_of_token_price(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]
