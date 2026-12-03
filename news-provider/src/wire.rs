@@ -165,8 +165,8 @@ const HTTP_DATE_FORMATS: [&str; 3] = [
     "%A, %d-%b-%y %H:%M:%S GMT",
     "%a %b %e %H:%M:%S %Y",
 ];
-/// 429 (RFC 6585 §4) and every 5xx, on which Google's crawlers slow down (owner, 2026-11-16);
-/// never SEC's 403 (architecture.md section 10, server back-off).
+/// 429 (RFC 6585 §4) and every 5xx, on which Google's crawlers slow down (owner, 2026-11-16), and
+/// since 2026-12-03 a timeout with no status; never SEC's 403 (architecture.md section 10).
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: RangeInclusive<u16> = 500..=599;
 /// S7-D7 (owner, 2026-11-17): the longest a server's `Retry-After` holds a host. Rejected:
@@ -691,11 +691,14 @@ impl Wire {
         let answered = self.exchange(&request.url, &headers);
         let received_at = ObservationTime::new(clock.now());
         if let Some(host) = host {
-            let (status, kept) = match &answered {
-                Ok((status, kept, _)) => (Some(*status), kept),
-                Err(failed) => (failed.status, &failed.headers),
+            let (slow_down, kept) = match &answered {
+                Ok((status, kept, _)) => (asks_to_slow_down(*status), kept),
+                Err(failed) => (
+                    failed.status.map_or(failed.timed_out, asks_to_slow_down),
+                    &failed.headers,
+                ),
             };
-            self.heed(&host, status, kept, received_at.inner())?;
+            self.heed(&host, slow_down, kept, received_at.inner())?;
         }
         match answered {
             Ok((status, headers, body)) => {
@@ -878,17 +881,17 @@ impl Wire {
         }
     }
 
-    /// An answer [`asks_to_slow_down`] names holds its host until its `Retry-After`, capped at
-    /// [`HOLD_CEILING`] and written to the host's [`Hold`] file; without a usable one it doubles
-    /// the host interval for the rest of this `Wire`'s run (row R19).
+    /// An answer [`asks_to_slow_down`] names, or a timeout with no status, holds its host until
+    /// its `Retry-After`, capped at [`HOLD_CEILING`] and written to the host's [`Hold`] file;
+    /// without a usable one it doubles the host interval for the rest of this `Wire`'s run (row R19).
     fn heed(
         &self,
         host: &HostKey,
-        status: Option<u16>,
+        slow_down: bool,
         kept: &Headers,
         received: DateTime<Utc>,
     ) -> Result<(), BudgetError> {
-        if !status.is_some_and(asks_to_slow_down) {
+        if !slow_down {
             return Ok(());
         }
         let asked = retry_after(kept, received);
@@ -922,6 +925,7 @@ impl Wire {
             return Err(Failed {
                 kind: TransportKind::Conversation,
                 status: None,
+                timed_out: false,
                 headers: Headers::default(),
                 cut: None,
                 detail: format!("{LOOPBACK_ONLY_REFUSAL}: {host}"),
@@ -934,6 +938,7 @@ impl Wire {
         let mut response = call.call().map_err(|why| Failed {
             kind: TransportKind::Conversation,
             status: None,
+            timed_out: matches!(why, ureq::Error::Timeout(_)),
             headers: Headers::default(),
             cut: None,
             detail: why.to_string(),
@@ -957,6 +962,7 @@ impl Wire {
             Err(Unread::OverLimit(cut)) => Err(Failed {
                 kind: TransportKind::BodyOverLimit,
                 status: Some(status),
+                timed_out: false,
                 headers: kept,
                 cut: Some(cut),
                 detail: format!(
@@ -967,6 +973,7 @@ impl Wire {
             Err(Unread::Failed(why)) => Err(Failed {
                 kind: TransportKind::Conversation,
                 status: Some(status),
+                timed_out: false,
                 headers: kept,
                 cut: None,
                 detail: why.to_string(),
@@ -1080,6 +1087,9 @@ fn retry_after(headers: &Headers, received: DateTime<Utc>) -> Option<Asked> {
 struct Failed {
     kind: TransportKind,
     status: Option<u16>,
+    /// ureq's own `Error::Timeout` before any head: a slow-down signal like a 5xx (owner
+    /// decision 2026-12-03, architecture.md section 8 row R19).
+    timed_out: bool,
     headers: Headers,
     cut: Option<Vec<u8>>,
     detail: String,
@@ -2361,6 +2371,11 @@ mod tests {
                             asked.extend_from_slice(&byte);
                         }
                         let (head, body) = answers.get(answered).cloned().unwrap_or_default();
+                        if head == NO_ANSWER {
+                            while matches!(stream.read(&mut byte), Ok(1)) {}
+                            answered += 1;
+                            continue;
+                        }
                         let length = body.len();
                         let answer = format!(
                             "HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
@@ -2419,10 +2434,19 @@ mod tests {
         before: &[&str],
         answers: Vec<(String, Vec<u8>)>,
     ) -> Result<Vec<Duration>, Box<dyn std::error::Error>> {
+        waits_through(polite_profile(), before, answers)
+    }
+
+    /// `waits_of` through a `Wire` of `profile`.
+    fn waits_through(
+        profile: TransportProfile,
+        before: &[&str],
+        answers: Vec<(String, Vec<u8>)>,
+    ) -> Result<Vec<Duration>, Box<dyn std::error::Error>> {
         let store = tempfile::tempdir()?;
         let clock = WaitedClock::at(RESERVED_AT)?;
         let wire = Wire::with_sleeper(
-            polite_profile(),
+            profile,
             held(),
             store.path(),
             &SourceId::new(SOURCE),
@@ -2477,6 +2501,12 @@ mod tests {
         "599 Network Connect Timeout",
     ];
     const NEIGHBOURS_OF_5XX: [&str; 2] = ["499 Client Closed Request", "600 Unassigned"];
+    /// Not a head: the loopback reads the request and answers nothing until the client closes.
+    const NO_ANSWER: &str = "no answer";
+    const BARE_503: &str = "503 Service Unavailable";
+    const BARE_200: &str = "200 OK";
+    /// Every ureq budget of `impatient`: a loopback answer arrives within it, a silent one not.
+    const IMPATIENCE: Duration = Duration::from_millis(500);
     /// The send to another host 60 ms after the answer owes only the per-IP pace, `EXPECTED_WAIT`,
     /// so the next send to the answering host leaves 100 ms after it, and each wait below is less
     /// those 100 ms: 120 s; 13:05:00; the 1 s interval; doubled once, 2 s; doubled twice, 4 s.
@@ -2666,6 +2696,87 @@ mod tests {
                 unchanged.clone(),
                 unchanged
             ]
+        );
+        Ok(())
+    }
+
+    /// `profile` with every ureq budget `IMPATIENCE`, so a silent loopback times out at once.
+    fn impatient(profile: TransportProfile) -> TransportProfile {
+        TransportProfile {
+            timeouts: Timeouts {
+                global: IMPATIENCE,
+                per_call: IMPATIENCE,
+                resolve: IMPATIENCE,
+                connect: IMPATIENCE,
+                send_request: IMPATIENCE,
+                await_100: IMPATIENCE,
+                send_body: IMPATIENCE,
+                recv_response: IMPATIENCE,
+                recv_body: IMPATIENCE,
+            },
+            ..profile
+        }
+    }
+
+    fn heads(of: &[&str]) -> Vec<(String, Vec<u8>)> {
+        of.iter()
+            .map(|head| ((*head).to_owned(), Vec::new()))
+            .collect()
+    }
+
+    /// Owner decision 2026-12-03: a send that times out with no status doubles its host as a bare
+    /// 5xx does; a refused connection, also no status, doubles nothing.
+    #[test]
+    fn a_timeout_with_no_status_doubles_its_host_and_a_refused_connection_does_not() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            impatient(polite_profile()),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let (url, served) = serve_answers(vec![NO_ANSWER.to_owned()])?;
+        let refused = status_of(&wire, &clock, FIRST_ATTEMPT, REFUSED)?;
+        let after_refused = wire.slowed("127.0.0.1").doublings;
+        let timed_out = status_of(&wire, &clock, SECOND_ATTEMPT, &url)?;
+        answered_by(served)?;
+        assert_eq!(
+            (
+                refused,
+                after_refused,
+                timed_out,
+                wire.slowed("127.0.0.1").doublings
+            ),
+            (None, 0, None, 1)
+        );
+        Ok(())
+    }
+
+    /// After a timeout the host keeps its doubled interval for the run, as after a bare 503: two
+    /// 200s later, every wait is the one the 503 left.
+    #[test]
+    fn a_host_answering_again_after_a_timeout_waits_as_it_would_after_a_bare_5xx() -> Checked {
+        let after_timeout = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[NO_ANSWER, BARE_200, BARE_200]),
+        )?;
+        let after_503 = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[BARE_503, BARE_200, BARE_200]),
+        )?;
+        let undoubled = waits_through(
+            impatient(polite_profile()),
+            &[],
+            heads(&[BARE_200, BARE_200, BARE_200]),
+        )?;
+        assert_eq!(
+            (after_timeout == after_503, after_503 == undoubled),
+            (true, false),
+            "{after_timeout:?} {after_503:?} {undoubled:?}"
         );
         Ok(())
     }
@@ -3794,6 +3905,57 @@ mod tests {
                 Reservation::Go,
                 SIXTEEN_FLOORS,
                 vec![NO_WAIT, SIXTY_FOUR_FLOORS, FLOOR, SIXTEEN_FLOORS]
+            )
+        );
+        Ok(())
+    }
+
+    /// Six timeouts are six doublings under the same caps as six 503s: the pace waits 64 floors,
+    /// the gate counts 16 (`GATE_DOUBLINGS`).
+    #[test]
+    fn six_timeouts_keep_the_gate_at_sixteen_intervals_and_the_pace_at_sixty_four() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let on_the_store = || {
+            Wire::with_sleeper(
+                impatient(hosts_only_profile()),
+                held(),
+                store.path(),
+                &SourceId::new(SOURCE),
+                Box::new(clock.clone()),
+            )
+        };
+        let (slowed, other) = (on_the_store(), on_the_store());
+        let silent = usize::try_from(SIX_DOUBLINGS)?;
+        let (url, served) = serve_answers(vec![NO_ANSWER.to_owned(); silent])?;
+        for ordinal in 0..SIX_DOUBLINGS {
+            status_of(&slowed, &clock, ordinal, &url)?;
+        }
+        if answered_by(served)? != silent {
+            return Err("the loopback server did not hold every send".into());
+        }
+        let asked = Request {
+            url: url.clone(),
+            ..request()
+        };
+        let reservation = slowed.reserve(&asked, &clock, None)?;
+        let theirs = requested_at(&other, &clock, SIX_DOUBLINGS, &url)?;
+        let ours = requested_at(&slowed, &clock, SIX_DOUBLINGS + 1, &url)?;
+        let waits = clock.waits();
+        assert_eq!(
+            (
+                slowed.slowed("127.0.0.1").doublings,
+                reservation,
+                (ours - theirs).to_std()?,
+                waits
+                    .get(waits.len().saturating_sub(3)..)
+                    .map(<[Duration]>::to_vec),
+            ),
+            (
+                SIX_DOUBLINGS,
+                Reservation::Go,
+                SIXTEEN_FLOORS,
+                Some(vec![SIXTY_FOUR_FLOORS, FLOOR, SIXTEEN_FLOORS])
             )
         );
         Ok(())
