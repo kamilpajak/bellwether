@@ -84,10 +84,14 @@ impl Answer {
 }
 
 fn run(root: &TempDir, args: &[&str]) -> Result<Answer, Box<dyn Error>> {
+    run_at(root, AT, args)
+}
+
+fn run_at(root: &TempDir, at: &str, args: &[&str]) -> Result<Answer, Box<dyn Error>> {
     let output = Command::new(env!("CARGO_BIN_EXE_newsvault"))
         .arg("ledger")
         .args(["--store", &root.path().to_string_lossy()])
-        .args(["--at", AT])
+        .args(["--at", at])
         .args(["--format", "json"])
         .args(args)
         .output()?;
@@ -375,6 +379,279 @@ fn a_410_beside_an_interrupted_attempt_leaves_the_interruption_a_failure() -> Te
             Some(1),
             Some(1),
             Some("0 failed, 1 interrupted, 1 gone not counted")
+        )
+    );
+    Ok(())
+}
+
+const OBSERVED_BEFORE_AT: &str = "2026-07-02T01:10:00.000000Z";
+const OBSERVED_AFTER_AT: &str = "2026-08-01T00:00:00.000000Z";
+const AFTER_THAT_OBSERVATION: &str = "2026-08-02T00:00:00Z";
+const AT_AS_STORED: &str = "2026-07-31T00:00:00.000000Z";
+const ONE_MICROSECOND_AFTER_AT: &str = "2026-07-31T00:00:00.000001Z";
+const BEFORE_THE_FAILURE: &str = "2026-07-02T00:10:00.000000Z";
+const EDGAR_ATTEMPT: &str = "a-0702-edgar-0";
+const POLYGON_ATTEMPT: &str = "a-0702-polygon-0";
+
+/// A store over the fixture holding `failures`, each `(run, attempt, status, story)`, and one kept
+/// item per `(story, observed_at)` of `items`.
+fn with_failures(
+    failures: &[(&str, &str, u16, Option<&str>)],
+    items: &[(&str, &str)],
+) -> Result<TempDir, Box<dyn Error>> {
+    let root = fixture()?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    for (run, attempt, status, story) in failures {
+        a_failed_answer(&db, (run, attempt), *status, *story)?;
+    }
+    for (story, observed_at) in items {
+        an_item(&db, story, EDGAR_ATTEMPT, (observed_at, observed_at))?;
+    }
+    Ok(root)
+}
+
+/// An item of `story` under `attempt`, observed and committed at the two instants given.
+fn an_item(
+    db: &Connection,
+    story: &str,
+    attempt: &str,
+    (observed_at, committed_at): (&str, &str),
+) -> TestResult {
+    db.execute(
+        "INSERT INTO items (item_id, story_id, attempt_id, valid_at, observed_at,
+                            valid_disputed, raw_blob, committed_at)
+         VALUES (?1, ?1, ?2, ?3, ?3, 0, 'b-0701-a', ?4)",
+        [story, attempt, observed_at, committed_at],
+    )?;
+    Ok(())
+}
+
+/// `(failed_story_kept, failed_story_missing)` of edgar's row.
+fn kept_and_missing(row: &Value) -> (Option<u64>, Option<u64>) {
+    (
+        row["failed_story_kept"].as_u64(),
+        row["failed_story_missing"].as_u64(),
+    )
+}
+
+/// Decision 2026-12-04 (§10 V5): report only. Two runs of the day, so each count is a sum; the
+/// human line carries both.
+#[test]
+fn a_failed_document_is_kept_when_its_story_has_an_item_and_missing_when_it_has_none() -> TestResult
+{
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "f-1", 503, Some("s-kept-1")),
+            (EMPTY_RUN, "f-2", 404, Some("s-missing-1")),
+            (EMPTY_DAY_SECOND_RUN, "f-3", 301, Some("s-kept-2")),
+            (EMPTY_DAY_SECOND_RUN, "f-4", 503, Some("s-missing-2")),
+            (EMPTY_DAY_SECOND_RUN, "f-5", 200, Some("s-missing-3")),
+        ],
+        &[
+            ("s-kept-1", OBSERVED_BEFORE_AT),
+            ("s-kept-2", OBSERVED_BEFORE_AT),
+        ],
+    )?;
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    let human = Command::new(env!("CARGO_BIN_EXE_newsvault"))
+        .arg("ledger")
+        .args(["--store", &root.path().to_string_lossy()])
+        .args(["--at", AT, "--format", "human"])
+        .args(["--from", EMPTY_DAY, "--to", EMPTY_DAY])
+        .output()?;
+    let text = String::from_utf8(human.stdout)?;
+    assert_eq!(
+        (
+            row["failed"].as_u64(),
+            kept_and_missing(&row),
+            text.contains(" failed_story_kept 2 failed_story_missing 3 ")
+        ),
+        (Some(5), (Some(2), Some(3)), true),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// The item is bound by `--at` like every other clause: a later read sees it, this one does not.
+#[test]
+fn an_item_observed_after_the_cutoff_leaves_its_story_missing_at_that_cutoff() -> TestResult {
+    let root = with_failures(
+        &[(EMPTY_RUN, "f-1", 503, Some("s-late"))],
+        &[("s-late", OBSERVED_AFTER_AT)],
+    )?;
+    let day = ["--from", EMPTY_DAY, "--to", EMPTY_DAY];
+    let mut read = Vec::new();
+    for at in [AT, AFTER_THAT_OBSERVATION] {
+        let report = run_at(&root, at, &day)?.json()?;
+        let row = per_source(&report, EMPTY_DAY, EDGAR).ok_or("the source is missing")?;
+        read.push(kept_and_missing(row));
+    }
+    assert_eq!(
+        read,
+        vec![(Some(0), Some(1)), (Some(1), Some(0))],
+        "at {AT}, then at {AFTER_THAT_OBSERVATION}"
+    );
+    Ok(())
+}
+
+/// A failure with no status (a timeout, a refused connection) is no 410, so it is in the counts:
+/// 37 of the 51 rows they read on the production days 2026-11-24 to 2026-12-03 (§10 V5).
+#[test]
+fn a_failed_document_with_no_status_is_kept_or_missing_like_one_with_a_status() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "n-1", 503, Some("s-no-status-kept")),
+            (EMPTY_RUN, "n-2", 503, Some("s-no-status-missing")),
+        ],
+        &[("s-no-status-kept", OBSERVED_BEFORE_AT)],
+    )?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    db.execute(
+        "UPDATE attempts SET transport_status = NULL WHERE attempt_id IN ('n-1', 'n-2')",
+        [],
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(
+        (
+            row["failed"].as_u64(),
+            row["gone"].as_u64(),
+            kept_and_missing(&row)
+        ),
+        (Some(2), Some(0), (Some(1), Some(1)))
+    );
+    Ok(())
+}
+
+/// The bound is the item's `observed_at`, inclusive: an item observed at `--at` keeps its story,
+/// one committed after `--at` and observed before it does too, one observed 1 µs later does not.
+#[test]
+fn the_cutoff_binds_the_items_observation_inclusively_and_not_its_commit() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "f-1", 503, Some("s-at-the-cutoff")),
+            (EMPTY_RUN, "f-2", 503, Some("s-committed-late")),
+            (EMPTY_RUN, "f-3", 503, Some("s-just-after")),
+        ],
+        &[
+            ("s-at-the-cutoff", AT_AS_STORED),
+            ("s-just-after", ONE_MICROSECOND_AFTER_AT),
+        ],
+    )?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    an_item(
+        &db,
+        "s-committed-late",
+        EDGAR_ATTEMPT,
+        (OBSERVED_BEFORE_AT, OBSERVED_AFTER_AT),
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(2), Some(1)));
+    Ok(())
+}
+
+/// The match is `story_id` alone, as the store's dedup key is.
+#[test]
+fn an_item_under_another_source_keeps_the_story() -> TestResult {
+    let root = with_failures(&[(EMPTY_RUN, "f-1", 503, Some("s-other-source"))], &[])?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    an_item(
+        &db,
+        "s-other-source",
+        POLYGON_ATTEMPT,
+        (OBSERVED_BEFORE_AT, OBSERVED_BEFORE_AT),
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(1), Some(0)));
+    Ok(())
+}
+
+#[test]
+fn an_item_observed_before_the_failed_attempt_keeps_the_story() -> TestResult {
+    let root = with_failures(
+        &[(EMPTY_RUN, "f-1", 503, Some("s-already-kept"))],
+        &[("s-already-kept", BEFORE_THE_FAILURE)],
+    )?;
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(1), Some(0)));
+    Ok(())
+}
+
+/// A 410 is `gone` and in neither count, with or without an item of its story.
+#[test]
+fn a_document_answered_410_is_neither_kept_nor_missing() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "g-1", GONE, Some("s-gone-kept")),
+            (EMPTY_RUN, "g-2", GONE, Some("s-gone")),
+        ],
+        &[("s-gone-kept", OBSERVED_BEFORE_AT)],
+    )?;
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(
+        (row["gone"].as_u64(), kept_and_missing(&row)),
+        (Some(2), (Some(0), Some(0)))
+    );
+    Ok(())
+}
+
+/// An index failure names no story and an interrupted attempt is not `failed`: both stay in
+/// `holds_a_failure` and in neither count, the interrupted one even with an item of its story.
+#[test]
+fn an_index_failure_and_an_interrupted_attempt_are_neither_kept_nor_missing() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "x-1", 404, None),
+            (EMPTY_RUN, "i-1", 503, Some("s-swept-kept")),
+            (EMPTY_RUN, "i-2", 503, Some("s-swept")),
+        ],
+        &[("s-swept-kept", OBSERVED_BEFORE_AT)],
+    )?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    db.execute(
+        "UPDATE attempts SET outcome = 'interrupted', verdict = NULL, transport_status = NULL
+          WHERE attempt_id IN ('i-1', 'i-2')",
+        [],
+    )?;
+    drop(db);
+    let (code, _, row, detail) = checked_empty_day(&root)?;
+    assert_eq!(
+        (code, kept_and_missing(&row), detail.as_str()),
+        (
+            EXIT_NO,
+            (Some(0), Some(0)),
+            Some("1 failed, 2 interrupted, 0 gone not counted")
+        )
+    );
+    Ok(())
+}
+
+/// The counts have no pass condition: a failure whose story is kept still raises
+/// `holds_a_failure`, with the exit and detail of one whose story is missing.
+#[test]
+fn a_kept_story_changes_neither_the_exit_nor_the_findings() -> TestResult {
+    let failure = [(EMPTY_RUN, "f-1", 503, Some("s-failed"))];
+    let kept = checked_empty_day(&with_failures(
+        &failure,
+        &[("s-failed", OBSERVED_BEFORE_AT)],
+    )?)?;
+    let missing = checked_empty_day(&with_failures(&failure, &[])?)?;
+    assert_eq!(
+        (kept_and_missing(&kept.2), kept_and_missing(&missing.2)),
+        ((Some(1), Some(0)), (Some(0), Some(1)))
+    );
+    assert_eq!(
+        (kept.0, &kept.1, &kept.3),
+        (missing.0, &missing.1, &missing.3)
+    );
+    assert_eq!(
+        (kept.0, kept.1, kept.3.as_str()),
+        (
+            EXIT_NO,
+            vec!["holds_a_failure".to_owned()],
+            Some(ONE_FAILURE_NO_GONE)
         )
     );
     Ok(())
