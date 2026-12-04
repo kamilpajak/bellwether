@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::io::Read;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,8 @@ use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use pit::ObservationTime;
 
 use crate::budget::{
-    host_of, BudgetError, BudgetScope, Gates, Hold, HostKey, Pace, RequestBudget, Reserved, Stamped,
+    host_of, BudgetError, BudgetScope, Gates, Hold, HostKey, Pace, RequestBudget, Reserved,
+    Slotted, Stamped,
 };
 use crate::clock::{Clock, Sleeper, ThreadSleeper};
 use crate::ledger::{AttemptId, SendPermit};
@@ -116,11 +118,11 @@ pub enum IfOpen {
     NotYet { go_at: DateTime<Utc> },
 }
 
-/// Who waits for a host's slot: the reservation, asleep, or its caller, told when it opens.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HostWait {
-    Slept,
-    Told,
+/// What the pace made of one request. `Closed` needs the token only [`Wire::reserve_if_open`]
+/// hands in, so a reservation that waits is never answered so.
+enum Paced<N> {
+    Answered(Reservation),
+    Closed(DateTime<Utc>, N),
 }
 
 /// A `Retry-After` past [`HOLD_CEILING`]: the host is held to the ceiling and this is recorded
@@ -639,16 +641,13 @@ impl Wire {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<Reservation, Unreserved> {
-        match self.reserved_by(request, clock, deadline, HostWait::Slept)? {
-            IfOpen::Answered(reserved) => Ok(reserved),
-            // `Slept` hands the pace no `open_by`, so no slot comes back closed; one that did
-            // is slept to and asked again.
-            IfOpen::NotYet { go_at } => {
-                let wait = (go_at - clock.now()).to_std().unwrap_or(Duration::ZERO);
-                self.sleeper.sleep(wait);
-                self.reserve(request, clock, deadline)
-            }
-        }
+        self.headers_for(request)?;
+        let reserved = match self.pace(request, clock, deadline, None::<Infallible>)? {
+            Paced::Answered(reserved) => reserved,
+            Paced::Closed(_, never) => match never {},
+        };
+        self.remember(request, reserved, deadline);
+        Ok(reserved)
     }
 
     /// As [`Wire::reserve`], but a host slot still closed is answered `NotYet` with nothing
@@ -660,22 +659,21 @@ impl Wire {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<IfOpen, Unreserved> {
-        self.reserved_by(request, clock, deadline, HostWait::Told)
+        self.headers_for(request)?;
+        Ok(match self.pace(request, clock, deadline, Some(()))? {
+            Paced::Answered(reserved) => {
+                self.remember(request, reserved, deadline);
+                IfOpen::Answered(reserved)
+            }
+            Paced::Closed(go_at, ()) => IfOpen::NotYet { go_at },
+        })
     }
 
-    fn reserved_by(
-        &self,
-        request: &Request,
-        clock: &dyn Clock,
-        deadline: Option<DateTime<Utc>>,
-        host_wait: HostWait,
-    ) -> Result<IfOpen, Unreserved> {
-        self.headers_for(request)?;
-        let reserved = self.pace(request, clock, deadline, host_wait)?;
-        if reserved == IfOpen::Answered(Reservation::Go) {
+    /// A `Go` is kept with its deadline, so the next `send` of that url does not pace again.
+    fn remember(&self, request: &Request, reserved: Reservation, deadline: Option<DateTime<Utc>>) {
+        if reserved == Reservation::Go {
             *self.reserved.borrow_mut() = Some((request.url.clone(), deadline));
         }
-        Ok(reserved)
     }
 
     /// Every answer this `Wire` read whose `Retry-After` was past [`HOLD_CEILING`], in order.
@@ -726,8 +724,9 @@ impl Wire {
             Some((url, deadline)) if url == request.url => deadline,
             _ => {
                 // With no deadline and the wait slept, every slot is granted.
-                match self.pace(request, clock, None, HostWait::Slept)? {
-                    IfOpen::Answered(_) | IfOpen::NotYet { .. } => {}
+                match self.pace(request, clock, None, None::<Infallible>)? {
+                    Paced::Answered(_) => {}
+                    Paced::Closed(_, never) => match never {},
                 }
                 None
             }
@@ -772,46 +771,45 @@ impl Wire {
 
     /// The host wait, then the per-IP one. Owed only by a call that is going to be made, so the
     /// caller checks credentials first. Unconditional, with no zero-wait branch for a test to
-    /// leave uncovered.
-    fn pace(
+    /// leave uncovered. With `if_open`, a host slot still closed is answered and not waited for.
+    fn pace<N>(
         &self,
         request: &Request,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
-        host_wait: HostWait,
-    ) -> Result<IfOpen, BudgetError> {
+        if_open: Option<N>,
+    ) -> Result<Paced<N>, BudgetError> {
         if self.pace.is_none() && self.profile.budget.per_host.is_none() {
             return Err(BudgetError::NoPace);
         }
         let host = self.paced_host(&request.url)?;
-        if let Some(closed) = self.wait_out_the_host(host.as_ref(), clock, deadline, host_wait)? {
+        if let Some(closed) = self.wait_out_the_host(host.as_ref(), clock, deadline, if_open)? {
             return Ok(closed);
         }
         if let (Some(pace), Some(interval)) = (&self.pace, self.profile.budget.min_interval) {
-            match pace.reserve_within(clock.now(), None, deadline, interval, None)? {
+            match pace.reserve_within(clock.now(), None, deadline, interval)? {
                 Reserved::Wait(wait) => self.sleeper.sleep(wait),
-                Reserved::NotYet { go_at } => return Ok(IfOpen::NotYet { go_at }),
                 Reserved::PastDeadline { go_at, .. } => {
-                    return Ok(IfOpen::Answered(Reservation::PastDeadline {
+                    return Ok(Paced::Answered(Reservation::PastDeadline {
                         go_at,
                         by_server: false,
                     }))
                 }
             }
         }
-        Ok(IfOpen::Answered(Reservation::Go))
+        Ok(Paced::Answered(Reservation::Go))
     }
 
     /// Taken BEFORE the per-IP slot is reserved: an IP slot reserved and then held through a long
     /// host wait would push every other host's call behind it (row R19). `Some` is a slot past
-    /// `deadline` or, under [`HostWait::Told`], one not open yet, with nothing written.
-    fn wait_out_the_host(
+    /// `deadline` or, with `if_open`, one not open yet, with nothing written and nothing slept.
+    fn wait_out_the_host<N>(
         &self,
         host: Option<&HostKey>,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
-        host_wait: HostWait,
-    ) -> Result<Option<IfOpen>, BudgetError> {
+        if_open: Option<N>,
+    ) -> Result<Option<Paced<N>>, BudgetError> {
         let Some(ordinary) = self.profile.budget.per_host else {
             return Ok(None);
         };
@@ -822,7 +820,7 @@ impl Wire {
             };
             let now = clock.now();
             return Ok(
-                (now > deadline).then_some(IfOpen::Answered(Reservation::PastDeadline {
+                (now > deadline).then_some(Paced::Answered(Reservation::PastDeadline {
                     go_at: now,
                     by_server: false,
                 })),
@@ -834,18 +832,19 @@ impl Wire {
         let held = Hold::beside_the_store(&self.pace_root, host).until()?;
         let now = clock.now();
         self.note_hold(host, held, now);
-        let open_by = (host_wait == HostWait::Told).then_some(now);
-        match pace.reserve_within(now, held, deadline, ordinary, open_by)? {
-            Reserved::Wait(wait) => {
-                if host_wait == HostWait::Slept {
+        // A slot granted to a caller that asked `if_open` is open now: it owes no wait.
+        let waits = if_open.is_none();
+        match pace.reserve_as(now, (held, deadline, if_open), ordinary)? {
+            Slotted::Reserved(Reserved::Wait(wait)) => {
+                if waits {
                     self.sleeper.sleep(wait);
                 }
                 Ok(None)
             }
-            Reserved::NotYet { go_at } => Ok(Some(IfOpen::NotYet { go_at })),
-            Reserved::PastDeadline {
+            Slotted::Closed(go_at, token) => Ok(Some(Paced::Closed(go_at, token))),
+            Slotted::Reserved(Reserved::PastDeadline {
                 go_at, ordinary_at, ..
-            } => Ok(Some(IfOpen::Answered(Reservation::PastDeadline {
+            }) => Ok(Some(Paced::Answered(Reservation::PastDeadline {
                 go_at,
                 by_server: deadline.is_some_and(|deadline| ordinary_at <= deadline),
             }))),
@@ -3289,7 +3288,7 @@ mod tests {
 
     /// Row R19: under the turns a host's sends stay its interval apart, 10 s and then 20 s once
     /// a bare 503 doubled it, while B, due every 10 s, is never kept behind A's doubled wait.
-    /// Mutation 2026-12-04, `open_by` not compared in `read_reserve_write`: red.
+    /// Mutation 2026-12-04, the `if_open` check never true in `read_reserve_write`: red.
     #[test]
     fn two_requests_to_one_host_stay_its_interval_apart_under_the_scheduler() -> Checked {
         let Driven { waits, sent, .. } = driven(
@@ -3312,8 +3311,9 @@ mod tests {
 
     /// Condition A under the turns: A, doubled to 20 s, has its next slot 5 s past the deadline
     /// and is stopped `host_held` at the first look, with no wait taken for it; B's two pages
-    /// are both asked. Mutation 2026-12-04, the deadline and `open_by` checks swapped in
-    /// `read_reserve_write`: red.
+    /// are both asked, the second returning 5 s past the deadline, when A's own 10 s no longer
+    /// opens in time either. Mutation 2026-12-04, the deadline and `if_open` checks swapped in
+    /// `read_reserve_write`: red, A `run_deadline`.
     #[test]
     fn a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on(
     ) -> Checked {
@@ -3325,7 +3325,7 @@ mod tests {
         } = driven(
             &[(&[OK_HEAD, BARE_503], 2), (&[OK_HEAD; 3], 2)],
             Some(TWENTY_FIVE_S_LATER),
-            None,
+            Some((1, "p1", FLOOR)),
         )?;
         assert_eq!(
             (late, waits, served),
@@ -3383,7 +3383,8 @@ mod tests {
     /// pace file names our 20 s slot before the 18 s wait starts, so that sender's next
     /// reservation queues behind it. Measured 2026-12-04 with the wait taken as a sleep and a
     /// second look: 20 of 20 looks found the slot closed while that sender, 2 s per request,
-    /// reserved again each time. Mutation 2026-12-04, `Wire::reserve` given an `open_by`: red.
+    /// reserved again each time. Mutation 2026-12-04, a host slot written as the clock's instant
+    /// and not as the slot waited for: red.
     #[test]
     fn a_wait_for_the_earliest_slot_claims_it_before_it_sleeps() -> Checked {
         let store = tempfile::tempdir()?;
@@ -3429,8 +3430,8 @@ mod tests {
     }
 
     /// A slot not open yet is answered with its instant: no pace or hold byte changes and no
-    /// wait is taken. Mutations 2026-12-04, each red: the stamp written before the `open_by`
-    /// check; `wait_out_the_host` sleeping the wait of a `NotYet`.
+    /// wait is taken. Mutations 2026-12-04, each red: the stamp written before the `if_open`
+    /// check; `wait_out_the_host` sleeping at a closed slot.
     #[test]
     fn a_reservation_not_yet_open_writes_nothing_and_sleeps_nothing() -> Checked {
         let (store, clock, wire) = after_one_answer(Some(RETRY_AFTER_SECONDS))?;
