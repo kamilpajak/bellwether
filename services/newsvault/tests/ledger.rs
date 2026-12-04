@@ -387,6 +387,11 @@ fn a_410_beside_an_interrupted_attempt_leaves_the_interruption_a_failure() -> Te
 const OBSERVED_BEFORE_AT: &str = "2026-07-02T01:10:00.000000Z";
 const OBSERVED_AFTER_AT: &str = "2026-08-01T00:00:00.000000Z";
 const AFTER_THAT_OBSERVATION: &str = "2026-08-02T00:00:00Z";
+const AT_AS_STORED: &str = "2026-07-31T00:00:00.000000Z";
+const ONE_MICROSECOND_AFTER_AT: &str = "2026-07-31T00:00:00.000001Z";
+const BEFORE_THE_FAILURE: &str = "2026-07-02T00:10:00.000000Z";
+const EDGAR_ATTEMPT: &str = "a-0702-edgar-0";
+const POLYGON_ATTEMPT: &str = "a-0702-polygon-0";
 
 /// A store over the fixture holding `failures`, each `(run, attempt, status, story)`, and one kept
 /// item per `(story, observed_at)` of `items`.
@@ -400,14 +405,25 @@ fn with_failures(
         a_failed_answer(&db, (run, attempt), *status, *story)?;
     }
     for (story, observed_at) in items {
-        db.execute(
-            "INSERT INTO items (item_id, story_id, attempt_id, valid_at, observed_at,
-                                valid_disputed, raw_blob, committed_at)
-             VALUES (?1, ?1, 'a-0702-edgar-0', ?2, ?2, 0, 'b-0701-a', ?2)",
-            [story, observed_at],
-        )?;
+        an_item(&db, story, EDGAR_ATTEMPT, (observed_at, observed_at))?;
     }
     Ok(root)
+}
+
+/// An item of `story` under `attempt`, observed and committed at the two instants given.
+fn an_item(
+    db: &Connection,
+    story: &str,
+    attempt: &str,
+    (observed_at, committed_at): (&str, &str),
+) -> TestResult {
+    db.execute(
+        "INSERT INTO items (item_id, story_id, attempt_id, valid_at, observed_at,
+                            valid_disputed, raw_blob, committed_at)
+         VALUES (?1, ?1, ?2, ?3, ?3, 0, 'b-0701-a', ?4)",
+        [story, attempt, observed_at, committed_at],
+    )?;
+    Ok(())
 }
 
 /// `(failed_story_kept, failed_story_missing)` of edgar's row.
@@ -475,6 +491,91 @@ fn an_item_observed_after_the_cutoff_leaves_its_story_missing_at_that_cutoff() -
         vec![(Some(0), Some(1)), (Some(1), Some(0))],
         "at {AT}, then at {AFTER_THAT_OBSERVATION}"
     );
+    Ok(())
+}
+
+/// A failure with no status (a timeout, a refused connection) is no 410, so it is in the counts:
+/// 37 of the 51 rows they read on the production days 2026-11-24 to 2026-12-03 (§10 V5).
+#[test]
+fn a_failed_document_with_no_status_is_kept_or_missing_like_one_with_a_status() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "n-1", 503, Some("s-no-status-kept")),
+            (EMPTY_RUN, "n-2", 503, Some("s-no-status-missing")),
+        ],
+        &[("s-no-status-kept", OBSERVED_BEFORE_AT)],
+    )?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    db.execute(
+        "UPDATE attempts SET transport_status = NULL WHERE attempt_id IN ('n-1', 'n-2')",
+        [],
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(
+        (
+            row["failed"].as_u64(),
+            row["gone"].as_u64(),
+            kept_and_missing(&row)
+        ),
+        (Some(2), Some(0), (Some(1), Some(1)))
+    );
+    Ok(())
+}
+
+/// The bound is the item's `observed_at`, inclusive: an item observed at `--at` keeps its story,
+/// one committed after `--at` and observed before it does too, one observed 1 µs later does not.
+#[test]
+fn the_cutoff_binds_the_items_observation_inclusively_and_not_its_commit() -> TestResult {
+    let root = with_failures(
+        &[
+            (EMPTY_RUN, "f-1", 503, Some("s-at-the-cutoff")),
+            (EMPTY_RUN, "f-2", 503, Some("s-committed-late")),
+            (EMPTY_RUN, "f-3", 503, Some("s-just-after")),
+        ],
+        &[
+            ("s-at-the-cutoff", AT_AS_STORED),
+            ("s-just-after", ONE_MICROSECOND_AFTER_AT),
+        ],
+    )?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    an_item(
+        &db,
+        "s-committed-late",
+        EDGAR_ATTEMPT,
+        (OBSERVED_BEFORE_AT, OBSERVED_AFTER_AT),
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(2), Some(1)));
+    Ok(())
+}
+
+/// The match is `story_id` alone, as the store's dedup key is.
+#[test]
+fn an_item_under_another_source_keeps_the_story() -> TestResult {
+    let root = with_failures(&[(EMPTY_RUN, "f-1", 503, Some("s-other-source"))], &[])?;
+    let db = Connection::open(root.path().join(COMMIT_LOG))?;
+    an_item(
+        &db,
+        "s-other-source",
+        POLYGON_ATTEMPT,
+        (OBSERVED_BEFORE_AT, OBSERVED_BEFORE_AT),
+    )?;
+    drop(db);
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(1), Some(0)));
+    Ok(())
+}
+
+#[test]
+fn an_item_observed_before_the_failed_attempt_keeps_the_story() -> TestResult {
+    let root = with_failures(
+        &[(EMPTY_RUN, "f-1", 503, Some("s-already-kept"))],
+        &[("s-already-kept", BEFORE_THE_FAILURE)],
+    )?;
+    let (_, _, row, _) = checked_empty_day(&root)?;
+    assert_eq!(kept_and_missing(&row), (Some(1), Some(0)));
     Ok(())
 }
 
