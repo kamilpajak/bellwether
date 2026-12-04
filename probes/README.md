@@ -10,7 +10,7 @@ measures something we do not control — a vendor's volume, our own archive's co
 standard error of a statistic — and could return anything.
 
 **A probe is kept only if it will be run again** (rule 3 of `../CONTRIBUTING.md`). The table below
-is the list, and the count: six scripts and four packages, each with a second run ahead of it.
+is the list, and the count: six scripts and five packages, each with a second run ahead of it.
 Roughly as many measurements from the same work were
 deliberately not kept: their numbers are in `../docs/design/` with the construction that produced
 them, which is what a reader needs. A script that answered its question once is a receipt.
@@ -27,6 +27,7 @@ them, which is what a reader needs. A script that answered its question once is 
 | `observation_lag/` | how many seconds after a filing's acceptance does EDGAR's daily index carry it, which is the `MeasuredLag` a `vendor_archive` window is refused without (R11); **run 2026-11-13, 27 requests of a registered 30: 94,922 s, band 24 h - 7 d**; the same two days again on 2026-11-25, 27 requests: 94,922 s again, and neither index file's write instant, size or row count had moved in those 12 days; **the annual forms on the same two days, run 2026-11-25, 26 requests: 86,741 s over 23 lags, band 24 h - 7 d**, which is the lag the filings context is refused without (architecture §12.3) | on any change to the daily-index construction; on another index day or quarter, which the three runs do not cover; for the annual forms on a February or March index day, which two November days do not cover |
 | `newsvault_parity/` | the corpus `newsvault_parity.py` runs over, one partition per shape the archive lacks, plus that probe's pre-registration and its committed output | rebuilt with `--write-corpus` when a shape is added |
 | `section_cut/` | how many of the business-section cuts in the working pool fail each structural check, per form and method (architecture §12.4, option C)? No script of its own: its registration, and `filingvault sections check`, whose output is `filing-contract/cut-trust.json`; **not run yet**, the store holds no filing before step 17's first night | at every `extract_version`, and after the fill |
+| `per_host_replay/` | of the `deferred` rows a run wrote on a host that was not slowed, how many would one thread have asked in that run had it not slept another host's wait, and how often does a timeout in flight still defer a free host (architecture §10, "Per-host queues")? `export.py` reads the store and the collector's journal over ssh, read-only, into one local file (`REPLAY_SSH`, `REPLAY_STORE`; a named abort without them); `probe.py` replays that file offline under three loops, and its `blocking` loop is the validation against the real rows; **run 2026-12-04 over 66 runs: 65 exact; 144 rows on hosts not slowed, 23 left under the loop of PR #134**; registered in architecture §11.5 (S7-D11), no file of its own; `test_replay.py`, 20 tests, `python3 -m unittest discover -s probes/per_host_replay`, run by no gate | after the deploy of the wait that does not block the other hosts, over the 14 days its trigger counts (§11.5) |
 
 Three of them take their inputs from the environment and abort with a named error when one is
 absent, which is requirement R6 applied to the measurement scripts themselves: run one with no
