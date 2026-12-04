@@ -1412,13 +1412,10 @@ impl HostQueue {
             .unwrap_or_default()
     }
 
-    /// The lanes holding a request, round-robin from the one after the last served.
-    pub(crate) fn lanes_with_work(&self) -> Vec<usize> {
+    /// Every lane, round-robin from the one after the last served.
+    pub(crate) fn lanes_in_turn(&self) -> Vec<usize> {
         let lanes = self.lanes.len();
-        (0..lanes)
-            .map(|step| (self.next + step) % lanes)
-            .filter(|at| self.front_of(*at).is_some())
-            .collect()
+        (0..lanes).map(|step| (self.next + step) % lanes).collect()
     }
 
     /// The request [`HostQueue::pop_lane`] would hand out for `lane`, left in place.
@@ -1474,7 +1471,7 @@ pub(crate) enum Step {
     },
 }
 
-/// A run's send order (section 10): each turn looks at every lane with work, round-robin, and
+/// A run's send order (section 10): each turn looks at every lane's front, round-robin, and
 /// serves the first whose host slot is open; it rests only when none is, until the earliest.
 #[derive(Default)]
 pub(crate) struct Turns {
@@ -1497,7 +1494,7 @@ impl Turns {
     ) -> Result<Option<Step>, CollectError> {
         loop {
             let mut earliest: Option<DateTime<Utc>> = None;
-            for lane in queue.lanes_with_work() {
+            for lane in queue.lanes_in_turn() {
                 if queue.past_the_cap(lane) {
                     return Ok(queue.pop_lane(lane).map(Step::Capped));
                 }
