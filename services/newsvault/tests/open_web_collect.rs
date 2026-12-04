@@ -5576,6 +5576,19 @@ fn answer_scripted(
 /// its follow with the walked page, both through a real `Wire` paced at `FOLLOW_INTERVAL` per
 /// host: the stored `requested_at` of the walk url's last attempt and of its follow's.
 fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>), Box<dyn Error>> {
+    let (_root, moved, followed) = followed_poll(heads, LOOPBACK_IP)?;
+    Ok((moved, followed))
+}
+
+const LOOPBACK_IP: &str = "127.0.0.1";
+const LOOPBACK_NAME: &str = "localhost";
+
+/// A followed poll's store, and when its walk url and its follow were last sent.
+type FollowedPoll = (TempDir, DateTime<Utc>, DateTime<Utc>);
+
+/// [`follow_sent_after`] with the follow relayed to the same server under `follow_host`, and the
+/// store, which is the pace root.
+fn followed_poll(heads: &[String], follow_host: &str) -> Result<FollowedPoll, Box<dyn Error>> {
     let root = after_a_first_walked_poll()?;
     let page = std::fs::read(provider_dir().join("tests/fixtures/gnw").join(WALKED_PAGE))?;
     let server = Scripted::serve(
@@ -5600,7 +5613,10 @@ fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>),
         wire: news_provider::Wire::new(paced, credentials, &pace_root, &opened.provider.source()),
         relayed: BTreeMap::from([
             (walk_url(FOLLOWED_ID), server.url(WALKED_PATH)),
-            (own_slug_url(), server.url(OWN_SLUG)),
+            (
+                own_slug_url(),
+                server.url(OWN_SLUG).replacen(LOOPBACK_IP, follow_host, 1),
+            ),
         ]),
         asked: RefCell::default(),
     });
@@ -5623,10 +5639,114 @@ fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>),
         )?;
         Ok(DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc))
     };
-    Ok((
+    let (moved, followed) = (
         last_sent(&walk_url(FOLLOWED_ID))?,
         last_sent(&own_slug_url())?,
-    ))
+    );
+    drop(db);
+    Ok((root, moved, followed))
+}
+
+/// Section 10: a followed redirect reserves the host it is sent to. The walk url goes to
+/// `127.0.0.1` and its follow to `localhost`, so `127.0.0.1`'s pace file keeps the grant of the
+/// walk url's own send and `localhost`'s holds one made after it.
+/// Mutation 2026-12-04, `Turns::turn` reserving `front.request` and not `front.sent()`: red.
+#[test]
+fn a_followed_redirect_reserves_the_host_it_is_sent_to() -> TestResult {
+    let (root, moved, followed) = followed_poll(&[moved_head()], LOOPBACK_NAME)?;
+    let granted = |host: &str| -> Result<DateTime<Utc>, Box<dyn Error>> {
+        let stamp = std::fs::read_to_string(root.path().join(format!("pace/{host}.per-host")))?;
+        Ok(DateTime::parse_from_rfc3339(stamp.trim())?.with_timezone(&Utc))
+    };
+    let (source_host, target_host) = (granted(LOOPBACK_IP)?, granted(LOOPBACK_NAME)?);
+    assert!(
+        source_host <= moved && moved < target_host && target_host <= followed,
+        "{source_host} {moved} {target_host} {followed}"
+    );
+    Ok(())
+}
+
+/// `Gnw` whose every url finds its slot closed at the first look, and what was asked of it.
+struct ClosedOnce {
+    inner: Gnw,
+    looked: RefCell<BTreeSet<String>>,
+    events: RefCell<Vec<String>>,
+}
+
+impl Exchange for ClosedOnce {
+    fn reserve_if_open(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        _deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
+        let first = self.looked.borrow_mut().insert(request.url.clone());
+        let (event, answer) = if first {
+            let go_at = clock.now();
+            ("closed", news_provider::IfOpen::NotYet { go_at })
+        } else {
+            let go = news_provider::Reservation::Go;
+            ("open", news_provider::IfOpen::Answered(go))
+        };
+        self.events
+            .borrow_mut()
+            .push(format!("{event} {}", request.url));
+        Ok(answer)
+    }
+
+    fn send(
+        &self,
+        permit: SendPermit,
+        request: &Request,
+        clock: &dyn Clock,
+    ) -> Result<RawResponse, SendFailure> {
+        self.events
+            .borrow_mut()
+            .push(format!("sent {}", request.url));
+        self.inner.send(permit, request, clock)
+    }
+}
+
+/// Row R16 under the turns: a look that finds a slot closed opens no attempt row. Each of the
+/// four urls is looked at twice and sent once, after its slot opened, and the run has four
+/// attempts. Mutation 2026-12-04, `Turns::turn` handing a `NotYet` front to be asked: red.
+#[test]
+fn no_attempt_row_opens_for_a_reservation_not_yet_open() -> TestResult {
+    let root = TempDir::new()?;
+    seed_gnw(root.path(), &hosts(), ROBOTS_EARLIER)?;
+    let exchange = ClosedOnce {
+        inner: Gnw::day()?,
+        looked: RefCell::default(),
+        events: RefCell::default(),
+    };
+    let ask = ask(root.path(), cmd_collect::TODAY);
+    let opened = cmd_collect::open_provider(&ask)?;
+    let answer = cmd_collect::run(&ask, &opened, &exchange, &Fixed)?;
+    let (sent, _) = exchange.inner.sent();
+    let expected: Vec<String> = sent
+        .iter()
+        .flat_map(|url| ["closed", "open", "sent"].map(|event| format!("{event} {url}")))
+        .collect();
+    let attempted: Vec<String> = answer.envelope["attempts"]
+        .as_array()
+        .ok_or("attempts")?
+        .iter()
+        .filter_map(|row| row["url"].as_str().map(str::to_owned))
+        .collect();
+    let rows: i64 = Connection::open_with_flags(
+        root.path().join(COMMIT_LOG),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?
+    .query_row(
+        "SELECT COUNT(DISTINCT attempt_id) FROM attempts WHERE run_id = ?1",
+        [answer.envelope["run_id"].as_str().ok_or("run_id")?],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        (sent.len(), exchange.events.take(), attempted, rows),
+        (4, expected, sent.clone(), 4)
+    );
+    Ok(())
 }
 
 /// Recommendation 5 of 2026-12-03 (section 11.2): the follow is sent a full host interval after
@@ -6600,6 +6720,30 @@ impl Exchange for Reserving<'_> {
         }
     }
 
+    fn reserve_if_open(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
+        match self.0.relayed.get(&request.url) {
+            Some(to) => {
+                let relayed = Request {
+                    url: to.clone(),
+                    ..request.clone()
+                };
+                self.0.wire.reserve_if_open(&relayed, clock, deadline)
+            }
+            None => Ok(news_provider::IfOpen::Answered(
+                news_provider::Reservation::Go,
+            )),
+        }
+    }
+
+    fn rest_until(&self, go_at: DateTime<Utc>, clock: &dyn Clock) {
+        self.0.wire.rest_until(go_at, clock);
+    }
+
     fn send(
         &self,
         permit: SendPermit,
@@ -6908,6 +7052,31 @@ fn deadline_free_run(
     Ok((root, answer))
 }
 
+/// A `Reserving` that waits inside `reserve` and never answers a slot closed. On a clock that
+/// never moves it is the one way to the send gate: `collect`'s own turns refuse the run first
+/// (`a_clock_that_never_advances_refuses_after_its_rests`).
+struct Slept<'stub>(Reserving<'stub>);
+
+impl Exchange for Slept<'_> {
+    fn reserve(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
+        self.0.reserve(request, clock, deadline)
+    }
+
+    fn send(
+        &self,
+        permit: SendPermit,
+        request: &Request,
+        clock: &dyn Clock,
+    ) -> Result<RawResponse, SendFailure> {
+        self.0.send(permit, request, clock)
+    }
+}
+
 /// The gate's other refusal, with no gate held: on a clock that never moves the second release
 /// is owed its interval at every try and is refused `NeverCleared`. It is closed `not_sent` and
 /// deferred with the release behind it, like a send a held gate refused; the first was sent.
@@ -6922,7 +7091,12 @@ fn a_send_the_gate_never_clears_is_closed_not_sent_and_deferred_with_its_lane() 
         ..ask(root.path(), cmd_collect::TODAY)
     };
     let stub = Gnw::five_hosts()?;
-    let exchange = fed_through_the_wire(&ask, &stub, &server, Some(A_SHORT_INTERVAL))?;
+    let exchange = Slept(fed_through_the_wire(
+        &ask,
+        &stub,
+        &server,
+        Some(A_SHORT_INTERVAL),
+    )?);
     let opened = cmd_collect::open_provider(&ask)?;
     let answer = cmd_collect::run(&ask, &opened, &exchange, &Monday)?;
     let seen = server.seen()?;
@@ -7522,6 +7696,7 @@ fn the_slot_and_the_wall_time_come_from_the_clock_not_from_at() -> TestResult {
     let exchange = Ticked {
         inner: Gnw::day()?,
         clock: clock.clone(),
+        rested: Cell::new(true),
     };
     let ask = Ask {
         at: instant("2026-11-14T18:59:30Z"),
@@ -7575,12 +7750,16 @@ impl Clock for Ticking {
     }
 }
 
-/// `Gnw` whose granted reservation waits `WAIT`, whose request takes `TOOK` by its own instants
-/// and `TOOK` + `AFTER` by the clock, and which reports GNW slowed (S7-D11).
+/// `Gnw` whose first look finds its slot closed for `REST`, whose granted reservation waits
+/// `WAIT`, whose request takes `TOOK` by its own instants and `TOOK` + `AFTER` by the clock, and
+/// which reports GNW slowed (S7-D11).
 struct Ticked {
     inner: Gnw,
     clock: Rc<Cell<DateTime<Utc>>>,
+    rested: Cell<bool>,
 }
+
+const REST: TimeDelta = TimeDelta::seconds(5);
 
 const WAIT: TimeDelta = TimeDelta::seconds(7);
 const TOOK: TimeDelta = TimeDelta::seconds(3);
@@ -7606,6 +7785,25 @@ impl Exchange for Ticked {
             self.tick(WAIT);
         }
         Ok(reserved)
+    }
+
+    fn reserve_if_open(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
+        if !self.rested.replace(true) {
+            return Ok(news_provider::IfOpen::NotYet {
+                go_at: clock.now() + REST,
+            });
+        }
+        self.reserve(request, clock, deadline)
+            .map(news_provider::IfOpen::Answered)
+    }
+
+    fn rest_until(&self, go_at: DateTime<Utc>, _clock: &dyn Clock) {
+        self.clock.set(go_at);
     }
 
     fn capped_holds(&self) -> Vec<news_provider::CappedHold> {
@@ -7644,12 +7842,14 @@ impl Exchange for Ticked {
     }
 }
 
-/// A ledger day's wall time, its busy hosts and its capped holds.
-type LedgeredBusy = (f64, Vec<(Option<String>, f64)>, u32);
+/// A ledger day's wall time, its rests, its busy hosts and its capped holds.
+type LedgeredBusy = (f64, Option<f64>, Vec<(Option<String>, f64)>, u32);
 
 /// GNW's index and two releases are asked; the third's slot opens past the deadline (50 s on).
-/// Each S7-D11 field differs from every other, so a swap is red: waited 21 s (3 × 7), requesting
-/// 9 s (3 × 3), busy 30 s, 3 requests, stopped, 1 not looked, held, 2 doublings; wall 36 s.
+/// Each S7-D11 field differs from every other, so a swap is red: slept 5 s, waited 26 s (the
+/// rest and 3 × 7), requesting 9 s (3 × 3), busy 35 s, 3 requests, stopped, 1 not looked, held,
+/// 2 doublings; wall 41 s. Mutations 2026-12-04, each red: `slept_s` out of the envelope, out of
+/// the run file, out of the ledger's sum, off the human line.
 #[test]
 fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestResult {
     let root = TempDir::new()?;
@@ -7665,6 +7865,7 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     let exchange = Ticked {
         inner,
         clock: clock.clone(),
+        rested: Cell::new(false),
     };
     let ask = Ask {
         deadline: Some(instant(RUN_AT) + TimeDelta::seconds(50)),
@@ -7675,12 +7876,13 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     assert_eq!(
         answer.envelope["busy"].clone(),
         serde_json::json!({
-            "wall_s": 36.0,
+            "wall_s": 41.0,
+            "slept_s": 5.0,
             "hosts": [{
                 "host": GNW_HOST,
-                "waited_s": 21.0,
+                "waited_s": 26.0,
                 "requesting_s": 9.0,
-                "busy_s": 30.0,
+                "busy_s": 35.0,
                 "requests": 3,
                 "stopped": true,
                 "not_looked": 1,
@@ -7714,39 +7916,47 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
                 .iter()
                 .map(|lane| (lane.host.clone(), lane.busy_s))
                 .collect();
-            (day.wall_s, hosts, day.holds_capped)
+            (day.wall_s, day.slept_s, hosts, day.holds_capped)
         })
         .collect();
     assert_eq!(
         (
             file["wall_s"].clone(),
+            file["slept_s"].clone(),
             file["busy"].clone(),
             file["holds_capped"].clone(),
             ledgered,
         ),
         (
-            Value::from(36.0),
-            serde_json::json!([{"host": GNW_HOST, "busy_s": 30.0}]),
+            Value::from(41.0),
+            Value::from(5.0),
+            serde_json::json!([{"host": GNW_HOST, "busy_s": 35.0}]),
             serde_json::json!([{"host": GNW_HOST, "retry_after": "315360000",
                                 "held_until": "2026-11-14T21:00:30Z"}]),
-            vec![(36.0, vec![(Some(GNW_HOST.to_owned()), 30.0)], 1)],
+            vec![(41.0, Some(5.0), vec![(Some(GNW_HOST.to_owned()), 35.0)], 1)],
         )
     );
     let mut human = Vec::new();
     cmd_collect::render_human(&answer.envelope, &mut human)?;
+    newsvault::cmd_ledger::render_human(&report, &mut human)?;
     let lines: Vec<String> = String::from_utf8(human)?
         .lines()
-        .filter(|line| line.starts_with("busy") || line.starts_with("  rss."))
+        .filter(|line| {
+            line.starts_with("busy             wall_s")
+                || line.starts_with("busy_slept")
+                || line.starts_with("  rss.")
+        })
         .map(str::to_owned)
         .collect();
     assert_eq!(
         lines,
         vec![
-            "busy             wall_s 36.0".to_owned(),
+            "busy             wall_s 41.0 slept_s 5.0".to_owned(),
             format!(
-                "  {GNW_HOST} waited_s 21.0 requesting_s 9.0 busy_s 30.0 requests 3 stopped true \
+                "  {GNW_HOST} waited_s 26.0 requesting_s 9.0 busy_s 35.0 requests 3 stopped true \
                  not_looked 1 held_until 2026-11-14T21:00:30.000000Z doublings 2"
             ),
+            "busy_slept       slept_s 5".to_owned(),
         ]
     );
     Ok(())
@@ -8357,6 +8567,7 @@ fn age_is_read_at_the_runs_start_and_a_row_closes_at_its_attempts_clock() -> Tes
     let exchange = Ticked {
         inner: Gnw::walked(RSS_1205)?,
         clock: clock.clone(),
+        rested: Cell::new(true),
     };
     let ask = Ask {
         hosts: Some(hosts_fixture(WALK_HOSTS)),

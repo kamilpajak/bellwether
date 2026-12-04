@@ -1881,6 +1881,20 @@ fn print_schema(format: Format) {
                         {"name": "BELLWETHER_FEED_CONTACT_FILE", "source": "open_web_wires",
                          "doc": CONTACT_FILE_DOC}],
                 "output": cmd_collect::SCHEMA,
+                "output_fields": [
+                    {"name": "busy.hosts[].waited_s", "type": "number",
+                     "doc": "per request of the host, the clock from the first look that found \
+                             its slot closed to its reservation, and a send the gate refused \
+                             from there to the refusal; hosts wait at the same time, so the sum \
+                             over hosts may exceed wall_s (since 2026-12-04; before, the clock \
+                             the run slept for that host)"},
+                    {"name": "busy.slept_s", "type": "number",
+                     "doc": "the clock the run rested because no host with a request had an \
+                             open slot; absent before 2026-12-04, when it was the sum of \
+                             waited_s"},
+                    {"name": "attempts[]", "type": "array",
+                     "doc": "in the order the rows were opened; across hosts that is the order \
+                             host slots opened, which before 2026-12-04 was strict round-robin"}],
                 "mutates": true
             },
             {
