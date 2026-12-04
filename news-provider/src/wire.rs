@@ -644,7 +644,8 @@ impl Wire {
             // `Slept` hands the pace no `open_by`, so no slot comes back closed; one that did
             // is slept to and asked again.
             IfOpen::NotYet { go_at } => {
-                self.rest_until(go_at, clock);
+                let wait = (go_at - clock.now()).to_std().unwrap_or(Duration::ZERO);
+                self.sleeper.sleep(wait);
                 self.reserve(request, clock, deadline)
             }
         }
@@ -652,6 +653,7 @@ impl Wire {
 
     /// As [`Wire::reserve`], but a host slot still closed is answered `NotYet` with nothing
     /// written and nothing slept, so the caller can ask another host meanwhile (section 10).
+    /// A caller left with only closed slots waits in [`Wire::reserve`], which claims its slot.
     pub fn reserve_if_open(
         &self,
         request: &Request,
@@ -659,12 +661,6 @@ impl Wire {
         deadline: Option<DateTime<Utc>>,
     ) -> Result<IfOpen, Unreserved> {
         self.reserved_by(request, clock, deadline, HostWait::Told)
-    }
-
-    /// Sleeps until `go_at` by `clock`: the wait a `NotYet` named, taken once no host is open.
-    pub fn rest_until(&self, go_at: DateTime<Utc>, clock: &dyn Clock) {
-        let wait = (go_at - clock.now()).to_std().unwrap_or(Duration::ZERO);
-        self.sleeper.sleep(wait);
     }
 
     fn reserved_by(
@@ -1165,7 +1161,7 @@ mod tests {
     };
     use crate::budget::{BudgetError, HostKey, RequestBudget};
     use crate::clock::testing::{StepClock, WaitRecorder, WaitedClock};
-    use crate::clock::Clock;
+    use crate::clock::{Clock, LockAnswer, Sleeper};
     use crate::collect::{Exchange, HostQueue, Payload, Queued, Step, Turns};
     use crate::ledger::tests::{at, Recorder};
     use crate::ledger::{AttemptSlot, SendPermit};
@@ -1179,6 +1175,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::Receiver;
     use std::sync::Arc;
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
@@ -3102,7 +3099,7 @@ mod tests {
     const TIMEOUT_HEAD: &str = "408 Request Timeout";
     /// The statuses the test loop retries, as `collect` classes a 408 and a 503 transient.
     const RETRIED_STATUSES: [u16; 2] = [408, 503];
-    /// Three rests of one `FLOOR`: every host's first page, its second, then host A's retry.
+    /// Three waits of one `FLOOR`: every host's first page, its second, then host A's retry.
     const ROUND_ROBIN_WAITED: Duration = Duration::from_secs(30);
     /// The 120 s hold, and the `FLOOR` before the answer that asked for it.
     const HELD_WAITED: Duration = Duration::from_secs(130);
@@ -3114,7 +3111,7 @@ mod tests {
 
     /// What [`driven`] saw.
     struct Driven {
-        /// Every wait the `Wire` took, in order: a rest, or a wait at a send gate.
+        /// Every wait the `Wire` took, in order: for a slot, or at a send gate.
         waits: Vec<Duration>,
         /// How many sends each host's server answered.
         served: Vec<usize>,
@@ -3241,7 +3238,7 @@ mod tests {
         Ok((waits, served))
     }
 
-    /// Section 10: the three hosts' floors run together, so the run rests one `FLOOR` three times;
+    /// Section 10: the three hosts' floors run together, so the run waits one `FLOOR` three times;
     /// block order (A, B, C, A, A, B, B, C, C, A), the former FIFO, waited 40 s here.
     #[test]
     fn round_robin_by_host_overlaps_the_host_floors_through_a_real_wire() -> Checked {
@@ -3260,8 +3257,8 @@ mod tests {
 
     /// Section 10 and row R19: A's 120 s hold is waited for only once B has nothing due, so B's
     /// pages leave at B's own floor and the run waits 130 s, where sleeping the hold on A's turn
-    /// waited 150 s (measured 2026-12-03). Mutations 2026-12-04, each red: `Turns::turn` resting
-    /// at the first `NotYet`; `impl Exchange for Wire` without its `reserve_if_open`.
+    /// waited 150 s (measured 2026-11-17). Mutations 2026-12-04, each red: `Turns::turn` waiting
+    /// for the first closed slot it meets; `impl Exchange for Wire` without its `reserve_if_open`.
     #[test]
     fn a_doubled_host_s_wait_does_not_delay_another_host_s_due_request() -> Checked {
         let Driven {
@@ -3314,7 +3311,7 @@ mod tests {
     }
 
     /// Condition A under the turns: A, doubled to 20 s, has its next slot 5 s past the deadline
-    /// and is stopped `host_held` at the first look, with no rest taken for it; B's two pages
+    /// and is stopped `host_held` at the first look, with no wait taken for it; B's two pages
     /// are both asked. Mutation 2026-12-04, the deadline and `open_by` checks swapped in
     /// `read_reserve_write`: red.
     #[test]
@@ -3356,6 +3353,76 @@ mod tests {
                 vec![(1, 30, false)],
                 vec![FLOOR],
                 vec![vec![0, 10], vec![0]]
+            )
+        );
+        Ok(())
+    }
+
+    /// A sleeper that reads `file` before each wait, then waits as its `WaitedClock` does.
+    #[derive(Debug)]
+    struct Peeking {
+        clock: WaitedClock,
+        file: std::path::PathBuf,
+        seen: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl Sleeper for Peeking {
+        fn sleep(&self, how_long: Duration) {
+            let held = std::fs::read_to_string(&self.file).unwrap_or_default();
+            self.seen.borrow_mut().push(held);
+            self.clock.sleep(how_long);
+        }
+
+        fn granted(&self, queued: &Receiver<LockAnswer>, limit: Duration) -> Option<LockAnswer> {
+            self.clock.granted(queued, limit)
+        }
+    }
+
+    /// Another sender on the store holds the slot 10 s on, reserved ahead as `Wire::reserve`
+    /// does. The turn finds ours closed until 20 s and waits for it inside `Wire::reserve`: the
+    /// pace file names our 20 s slot before the 18 s wait starts, so that sender's next
+    /// reservation queues behind it. Measured 2026-12-04 with the wait taken as a sleep and a
+    /// second look: 20 of 20 looks found the slot closed while that sender, 2 s per request,
+    /// reserved again each time. Mutation 2026-12-04, `Wire::reserve` given an `open_by`: red.
+    #[test]
+    fn a_wait_for_the_earliest_slot_claims_it_before_it_sleeps() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let source = SourceId::new(SOURCE);
+        let another = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &source,
+            Box::new(WaitRecorder::default()),
+        );
+        let seen = std::rc::Rc::default();
+        let ours = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &source,
+            Box::new(Peeking {
+                clock: clock.clone(),
+                file: store.path().join(PACE_DIR).join(LOOPBACK_HOST_PACE_FILE),
+                seen: std::rc::Rc::clone(&seen),
+            }),
+        );
+        another.reserve(&request(), &clock, None)?;
+        clock.elapse(TWO_SECONDS);
+        another.reserve(&request(), &clock, None)?;
+        let mut queue = HostQueue::of(vec![request()], None);
+        let step = Turns::default().turn(&mut queue, &ours, &clock, None)?;
+        assert_eq!(
+            (
+                matches!(step, Some(Step::Ask { .. })),
+                seen.take(),
+                clock.waits()
+            ),
+            (
+                true,
+                vec![DOUBLED_FLOOR_STAMPED.to_owned()],
+                vec![EIGHTEEN_SECONDS]
             )
         );
         Ok(())
@@ -3425,6 +3492,11 @@ mod tests {
     const JUST_BEFORE_FLOOR_LATER: &str = "2026-11-10T13:00:09.999999Z";
     const FIFTEEN_S_LATER: &str = "2026-11-10T13:00:15Z";
     const TWENTY_FIVE_S_LATER: &str = "2026-11-10T13:00:25Z";
+    const TWO_SECONDS: Duration = Duration::from_secs(2);
+    /// `DOUBLED_FLOOR_LATER` less `TWO_SECONDS`.
+    const EIGHTEEN_SECONDS: Duration = Duration::from_secs(18);
+    /// `DOUBLED_FLOOR_LATER` as a pace file holds it.
+    const DOUBLED_FLOOR_STAMPED: &str = "2026-11-10T13:00:20.000000Z";
     /// `FLOOR` doubled once after the grant.
     const DOUBLED_FLOOR_LATER: &str = "2026-11-10T13:00:20Z";
     const A_MINUTE_LATER: &str = "2026-11-10T13:01:00Z";

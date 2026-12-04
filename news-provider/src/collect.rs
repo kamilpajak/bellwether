@@ -13,7 +13,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use pit::datedness::Published;
 use pit::ObservationTime;
 
-use crate::budget::{host_of, BudgetError, HostKey};
+use crate::budget::{host_of, HostKey};
 use crate::clock::Clock;
 use crate::ledger::{
     abandon, AttemptId, AttemptReceipt, AttemptSlot, Baseline, Counts, LedgerError, Outcome,
@@ -43,7 +43,8 @@ pub trait Exchange {
     }
 
     /// As `reserve`, but a host slot still closed may be answered `NotYet`, nothing written and
-    /// nothing waited. An exchange that cannot tell waits inside `reserve`, as before 2026-12-04.
+    /// nothing waited; `reserve` is then asked for the earliest once no slot is open. An exchange
+    /// that cannot tell waits inside `reserve` at once, as before 2026-12-04.
     fn reserve_if_open(
         &self,
         request: &Request,
@@ -52,10 +53,6 @@ pub trait Exchange {
     ) -> Result<IfOpen, Unreserved> {
         self.reserve(request, clock, deadline).map(IfOpen::Answered)
     }
-
-    /// Waits until `go_at`, the earliest slot a `NotYet` named. An exchange that never answers
-    /// `NotYet` is never asked to.
-    fn rest_until(&self, _go_at: DateTime<Utc>, _clock: &dyn Clock) {}
 
     fn send(
         &self,
@@ -93,10 +90,6 @@ impl Exchange for Wire {
         deadline: Option<DateTime<Utc>>,
     ) -> Result<IfOpen, Unreserved> {
         Wire::reserve_if_open(self, request, clock, deadline)
-    }
-
-    fn rest_until(&self, go_at: DateTime<Utc>, clock: &dyn Clock) {
-        Wire::rest_until(self, go_at, clock);
     }
 
     fn send(
@@ -677,7 +670,8 @@ pub struct Collected {
     pub capped_holds: Vec<CappedHold>,
     /// Per host, in host order: S7-D11's busy fields.
     pub busy: Vec<HostBusy>,
-    /// The clock the run spent inside [`Exchange::rest_until`], no host having an open slot.
+    /// The clock the run spent inside [`Exchange::reserve`] waiting for the earliest slot, no
+    /// host having an open one.
     pub slept: TimeDelta,
     pub tally: Tally,
     pub blobs_written: u32,
@@ -1442,11 +1436,6 @@ impl HostQueue {
     }
 }
 
-/// The consecutive rests a run may find the clock still short of the instant it rested for,
-/// before it refuses: the send gate's `GATE_TRIES`, so a clock that never advances refuses, not
-/// spins.
-const REST_TRIES: u32 = 8;
-
 /// What one [`Turns::turn`] hands the driver.
 pub(crate) enum Step {
     /// Its host's slot is open and reserved: `sending` goes on the wire now. `waited` is the
@@ -1472,14 +1461,13 @@ pub(crate) enum Step {
 }
 
 /// A run's send order (section 10): each turn looks at every lane's front, round-robin, and
-/// serves the first whose host slot is open; it rests only when none is, until the earliest.
+/// serves the first whose host slot is open. When none is, it waits for the earliest inside
+/// [`Exchange::reserve`], which claims that slot before it sleeps.
 #[derive(Default)]
 pub(crate) struct Turns {
     /// Per lane, when its front was first found closed; cleared when the lane is served.
     waiting: BTreeMap<usize, DateTime<Utc>>,
-    /// Consecutive rests the clock did not see through.
-    stalled: u32,
-    /// The clock spent inside [`Exchange::rest_until`].
+    /// The clock spent inside [`Exchange::reserve`] with no slot open.
     pub(crate) slept: TimeDelta,
 }
 
@@ -1492,71 +1480,82 @@ impl Turns {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<Option<Step>, CollectError> {
-        loop {
-            let mut earliest: Option<DateTime<Utc>> = None;
-            for lane in queue.lanes_in_turn() {
-                if queue.past_the_cap(lane) {
-                    return Ok(queue.pop_lane(lane).map(Step::Capped));
-                }
-                let Some(sending) = queue.front_of(lane).map(Queued::sent) else {
-                    continue;
-                };
-                let asked_at = clock.now();
-                let answered = match exchange.reserve_if_open(&sending, clock, deadline) {
-                    Ok(IfOpen::NotYet { go_at }) => {
-                        self.waiting.entry(lane).or_insert(asked_at);
-                        earliest = Some(earliest.map_or(go_at, |known| known.min(go_at)));
-                        continue;
-                    }
-                    Ok(IfOpen::Answered(answered)) => answered,
-                    Err(Unreserved::CredentialMissing(name)) => {
-                        return Err(CollectError::Credential(name))
-                    }
-                    Err(Unreserved::Budget(why)) => return Err(CollectError::Budget(why)),
-                };
-                let reserved_at = clock.now();
-                let since = self.waiting.remove(&lane).unwrap_or(asked_at);
-                let waited = elapsed(since, reserved_at);
-                let Some(queued) = queue.pop_lane(lane) else {
-                    continue;
-                };
-                self.stalled = 0;
-                return Ok(Some(match answered {
-                    Reservation::Go => Step::Ask {
-                        queued,
-                        sending,
-                        waited,
-                        reserved_at,
-                    },
-                    Reservation::PastDeadline { go_at, by_server } => Step::Late {
-                        lane: queue.stop(&queued),
-                        queued,
-                        sending,
-                        waited,
-                        go_at,
-                        by_server,
-                    },
-                }));
+        let mut earliest: Option<(usize, DateTime<Utc>)> = None;
+        for lane in queue.lanes_in_turn() {
+            if queue.past_the_cap(lane) {
+                return Ok(queue.pop_lane(lane).map(Step::Capped));
             }
-            let Some(go_at) = earliest else {
-                return Ok(None);
+            let Some(sending) = queue.front_of(lane).map(Queued::sent) else {
+                continue;
             };
-            let rested_at = clock.now();
-            exchange.rest_until(go_at, clock);
-            let now = clock.now();
-            self.slept += elapsed(rested_at, now);
-            if now < go_at {
-                self.stalled += 1;
-                if self.stalled >= REST_TRIES {
-                    return Err(CollectError::Budget(BudgetError::NeverCleared {
-                        tries: REST_TRIES,
-                        owed: (go_at - now).to_std().unwrap_or(Duration::ZERO),
-                    }));
+            let asked_at = clock.now();
+            match exchange
+                .reserve_if_open(&sending, clock, deadline)
+                .map_err(unreserved)?
+            {
+                IfOpen::NotYet { go_at } => {
+                    self.waiting.entry(lane).or_insert(asked_at);
+                    if earliest.is_none_or(|(_, known)| go_at < known) {
+                        earliest = Some((lane, go_at));
+                    }
                 }
-            } else {
-                self.stalled = 0;
+                IfOpen::Answered(answered) => {
+                    let asked = (sending, asked_at, clock.now());
+                    return Ok(self.served(queue, lane, asked, answered));
+                }
             }
         }
+        let Some((lane, sending)) =
+            earliest.and_then(|(lane, _)| Some((lane, queue.front_of(lane).map(Queued::sent)?)))
+        else {
+            return Ok(None);
+        };
+        let asked_at = clock.now();
+        let answered = exchange
+            .reserve(&sending, clock, deadline)
+            .map_err(unreserved)?;
+        let reserved_at = clock.now();
+        self.slept += elapsed(asked_at, reserved_at);
+        Ok(self.served(queue, lane, (sending, asked_at, reserved_at), answered))
+    }
+
+    /// `lane`'s front popped as `answered` says; `asked` is the request sent, when its
+    /// reservation was asked and when it answered.
+    fn served(
+        &mut self,
+        queue: &mut HostQueue,
+        lane: usize,
+        asked: (Request, DateTime<Utc>, DateTime<Utc>),
+        answered: Reservation,
+    ) -> Option<Step> {
+        let (sending, asked_at, reserved_at) = asked;
+        let since = self.waiting.remove(&lane).unwrap_or(asked_at);
+        let waited = elapsed(since, reserved_at);
+        let queued = queue.pop_lane(lane)?;
+        Some(match answered {
+            Reservation::Go => Step::Ask {
+                queued,
+                sending,
+                waited,
+                reserved_at,
+            },
+            Reservation::PastDeadline { go_at, by_server } => Step::Late {
+                lane: queue.stop(&queued),
+                queued,
+                sending,
+                waited,
+                go_at,
+                by_server,
+            },
+        })
+    }
+}
+
+/// A reservation refused before any pace: a startup refusal, never a vendor event.
+fn unreserved(refused: Unreserved) -> CollectError {
+    match refused {
+        Unreserved::CredentialMissing(name) => CollectError::Credential(name),
+        Unreserved::Budget(why) => CollectError::Budget(why),
     }
 }
 
@@ -2034,7 +2033,6 @@ mod tests {
     use super::{
         busy_key, CollectError, Exchange, Exit, HostQueue, Queued, Step, Tally, Turns, EXITS,
     };
-    use crate::budget::BudgetError;
     use crate::clock::Clock;
     use crate::ledger::SendPermit;
     use crate::provider::Provenance;
@@ -2044,7 +2042,6 @@ mod tests {
     use chrono::{DateTime, TimeDelta, Utc};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
-    use std::time::Duration;
 
     const GNW: &str = "https://rss.globenewswire.com/";
     const PRN: &str = "https://www.prnewswire.com/";
@@ -2106,7 +2103,7 @@ mod tests {
         carrying(plan, Vec::new(), cap, failing, stop)
     }
 
-    /// Host slots over a clock only its own rests move: a host's slot opens at its instant in
+    /// Host slots over a clock only its own waits move: a host's slot opens at its instant in
     /// `opens`, at once when it has none, and a grant closes it for the host's `intervals` entry.
     #[derive(Default)]
     struct Slots {
@@ -2115,10 +2112,8 @@ mod tests {
         intervals: BTreeMap<Option<String>, TimeDelta>,
         /// The url whose slot opens after the deadline.
         late: String,
-        /// A rest leaves the clock where it was.
-        frozen: Cell<bool>,
-        /// Every instant `rest_until` was handed, in order.
-        rests: RefCell<Vec<DateTime<Utc>>>,
+        /// Every wait taken inside `reserve`: the second it ended at.
+        waits: RefCell<Vec<i64>>,
     }
 
     impl Slots {
@@ -2141,9 +2136,11 @@ mod tests {
             }
         }
 
-        fn rests_s(&self) -> Vec<i64> {
-            let rests = self.rests.borrow();
-            rests.iter().map(DateTime::timestamp).collect()
+        /// The host's slot, granted at `now`: closed again for the host's interval.
+        fn grant(&self, host: Option<String>, now: DateTime<Utc>) {
+            if let Some(interval) = self.intervals.get(&host) {
+                self.opens.borrow_mut().insert(host, now + *interval);
+            }
         }
     }
 
@@ -2154,6 +2151,23 @@ mod tests {
     }
 
     impl Exchange for Slots {
+        /// Waits for the host's slot, as `Wire::reserve` does.
+        fn reserve(
+            &self,
+            request: &Request,
+            clock: &dyn Clock,
+            _deadline: Option<DateTime<Utc>>,
+        ) -> Result<Reservation, Unreserved> {
+            let host = busy_key(&request.url);
+            let opens = self.opens.borrow().get(&host).copied();
+            if let Some(go_at) = opens.filter(|go_at| *go_at > clock.now()) {
+                self.waits.borrow_mut().push(go_at.timestamp());
+                self.now.set(go_at);
+            }
+            self.grant(host, clock.now());
+            Ok(Reservation::Go)
+        }
+
         fn reserve_if_open(
             &self,
             request: &Request,
@@ -2168,23 +2182,12 @@ mod tests {
                 }));
             }
             let host = busy_key(&request.url);
-            let mut opens = self.opens.borrow_mut();
-            match opens.get(&host) {
-                Some(go_at) if *go_at > now => Ok(IfOpen::NotYet { go_at: *go_at }),
-                _ => {
-                    if let Some(interval) = self.intervals.get(&host) {
-                        opens.insert(host, now + *interval);
-                    }
-                    Ok(IfOpen::Answered(Reservation::Go))
-                }
+            let opens = self.opens.borrow().get(&host).copied();
+            if let Some(go_at) = opens.filter(|go_at| *go_at > now) {
+                return Ok(IfOpen::NotYet { go_at });
             }
-        }
-
-        fn rest_until(&self, go_at: DateTime<Utc>, _clock: &dyn Clock) {
-            self.rests.borrow_mut().push(go_at);
-            if !self.frozen.get() {
-                self.now.set(go_at);
-            }
+            self.grant(host, now);
+            Ok(IfOpen::Answered(Reservation::Go))
         }
 
         fn send(
@@ -2230,7 +2233,8 @@ mod tests {
     }
 
     /// What [`turned`] saw: every url asked and every url deferred, each in order, each asked
-    /// request's host and `waited` in seconds, and why the turns ended early.
+    /// request's host and `waited` in seconds, the cap slots spent after each asked request, and
+    /// why the turns ended early.
     #[derive(Default)]
     struct Turned {
         asked: Vec<String>,
@@ -2238,7 +2242,7 @@ mod tests {
         waited: Vec<(Option<String>, i64)>,
         slept: i64,
         refused: Option<CollectError>,
-        issued: u32,
+        issued: Vec<u32>,
     }
 
     /// `collect`'s loop over [`Turns::turn`] and `slots`, without the socket.
@@ -2259,6 +2263,7 @@ mod tests {
                 Ok(Some(Step::Ask { queued, waited, .. })) => {
                     let host = busy_key(&queued.request.url);
                     driven.waited.push((host, waited.num_seconds()));
+                    driven.issued.push(queue.issued);
                     queued
                 }
                 Ok(Some(Step::Capped(queued))) => {
@@ -2313,7 +2318,6 @@ mod tests {
             queue.requeue(follow_ups, named("w", lane.walked), again, retrying, None);
         }
         driven.slept = turns.slept.num_seconds();
-        driven.issued = queue.issued;
         driven
     }
 
@@ -3099,9 +3103,9 @@ mod tests {
     }
 
     /// Section 10: each host's index is granted at once and closes its slot for 5, 10, 20 and
-    /// 30 s. SEC's opens first and SEC has nothing left to ask, so the run rests to PRN's 10 s,
+    /// 30 s. SEC's opens first and SEC has nothing left to ask, so the run waits for PRN's 10 s,
     /// then CNW's 20 s, then GNW's 30 s. Mutation 2026-12-04, `Turns::turn` keeping the latest
-    /// `go_at`: red, one rest to 30 s.
+    /// `go_at`: red, one wait to 30 s.
     #[test]
     fn the_run_rests_only_to_the_earliest_slot_among_hosts_with_work() {
         let slots = Slots::closed(&[(SEC, 0, 5), (GNW, 0, 30), (PRN, 0, 10), (CNW, 0, 20)]);
@@ -3113,7 +3117,7 @@ mod tests {
         ];
         let driven = turned(&plan, Vec::new(), None, "", &slots);
         assert_eq!(
-            (slots.rests_s(), driven.asked),
+            (slots.waits.take(), driven.asked, driven.refused.is_none()),
             (
                 vec![10, 20, 30],
                 urls(&[
@@ -3124,28 +3128,9 @@ mod tests {
                     (PRN, "p0"),
                     (CNW, "p0"),
                     (GNW, "p0"),
-                ])
+                ]),
+                true
             )
-        );
-    }
-
-    /// The bound on [`Turns::turn`]: a slot 10 s on and a clock no rest moves end the run as a
-    /// refusal after 8 rests, with nothing asked. Mutations 2026-12-04, each red: `REST_TRIES`
-    /// 9; the refusal replaced by `Ok(None)`.
-    #[test]
-    fn a_clock_that_never_advances_refuses_after_its_rests() {
-        let slots = Slots::closed(&[(GNW, 10, 10)]);
-        slots.frozen.set(true);
-        let driven = turned(&[(GNW, documents(0))], Vec::new(), None, "", &slots);
-        let refused = match driven.refused {
-            Some(CollectError::Budget(BudgetError::NeverCleared { tries, owed })) => {
-                Some((tries, owed))
-            }
-            _ => None,
-        };
-        assert_eq!(
-            (refused, slots.rests_s(), driven.asked),
-            (Some((8, Duration::from_secs(10))), vec![10; 8], Vec::new())
         );
     }
 
@@ -3172,46 +3157,39 @@ mod tests {
         assert_eq!((fronts, popped), (handed.clone(), handed));
     }
 
-    /// S7-D6 under the turns: 8 looks at a counted follow-up whose slot is closed spend nothing
-    /// of a cap of 1; it is then asked and spends it, and the next is past the cap.
-    /// Mutation 2026-12-04, `issued` raised at a `NotYet`: red.
+    /// S7-D6 under the turns: GNW's first follow-up is looked at and found closed while PRN's
+    /// index and three walk ids are asked, and spends nothing of a cap of 1 until it is asked;
+    /// the next is past the cap. Mutation 2026-12-04, `issued` raised at a `NotYet`: red.
     #[test]
     fn the_cap_is_counted_when_a_request_is_served_not_when_it_is_looked_at() {
-        let slots = Slots::closed(&[(GNW, 0, 10)]);
-        slots.frozen.set(true);
-        let mut queue = HostQueue::of(vec![asking(GNW, "index")], Some(1));
-        let mut turns = Turns::default();
-        if let Ok(Some(Step::Ask { queued, .. })) = turns.turn(&mut queue, &slots, &slots, None) {
-            let follow_ups = vec![asking(GNW, "p0"), asking(GNW, "p1")];
-            queue.requeue(follow_ups, Vec::new(), queued, false, None);
-        }
-        let refused = turns.turn(&mut queue, &slots, &slots, None).is_err();
-        let looked_at = (slots.rests_s().len(), queue.issued);
-        slots.frozen.set(false);
-        let asked = match turns.turn(&mut queue, &slots, &slots, None) {
-            Ok(Some(Step::Ask { queued, .. })) => Some(queued.request.url),
-            _ => None,
+        let slots = Slots::closed(&[(GNW, 0, 100)]);
+        let walked = Lane {
+            documents: 0,
+            walked: 3,
+            pages: 0,
         };
-        let served = queue.issued;
-        let capped = match turns.turn(&mut queue, &slots, &slots, None) {
-            Ok(Some(Step::Capped(queued))) => Some(queued.request.url),
-            _ => None,
-        };
+        let plan = [(GNW, documents(2)), (PRN, walked)];
+        let driven = turned(&plan, Vec::new(), Some(1), "", &slots);
         assert_eq!(
-            (refused, looked_at, asked, served, capped),
+            (driven.asked, driven.issued, driven.deferred),
             (
-                true,
-                (8, 0),
-                Some(format!("{GNW}p0")),
-                1,
-                Some(format!("{GNW}p1"))
+                urls(&[
+                    (GNW, "index"),
+                    (PRN, "index"),
+                    (PRN, "w0"),
+                    (PRN, "w1"),
+                    (PRN, "w2"),
+                    (GNW, "p0"),
+                ]),
+                vec![0, 0, 0, 0, 0, 1],
+                urls(&[(GNW, "p1")])
             )
         );
     }
 
     /// S7-D11: GNW's slot opens 10 s on and PRN's 15 s on, so both wait at once. GNW waited
     /// 10 s and PRN 15 s, 25 s between them, while the run slept 15 s. Mutation 2026-12-04,
-    /// `waited` counted from the last rest and not from the lane's first closed look: red.
+    /// `waited` counted from the last closed look and not from the lane's first: red.
     #[test]
     fn a_host_s_waited_is_its_lane_s_wait_and_slept_is_the_thread_s() {
         let slots = Slots::closed(&[(GNW, 10, 10), (PRN, 15, 10)]);

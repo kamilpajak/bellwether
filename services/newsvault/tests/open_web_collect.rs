@@ -5666,32 +5666,36 @@ fn a_followed_redirect_reserves_the_host_it_is_sent_to() -> TestResult {
     Ok(())
 }
 
-/// `Gnw` whose every url finds its slot closed at the first look, and what was asked of it.
-struct ClosedOnce {
+/// `Gnw` whose every look finds the slot closed, so each url is waited for, and what was asked
+/// of it.
+struct Closed {
     inner: Gnw,
-    looked: RefCell<BTreeSet<String>>,
     events: RefCell<Vec<String>>,
 }
 
-impl Exchange for ClosedOnce {
+impl Exchange for Closed {
+    fn reserve(
+        &self,
+        request: &Request,
+        _clock: &dyn Clock,
+        _deadline: Option<DateTime<Utc>>,
+    ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
+        self.events
+            .borrow_mut()
+            .push(format!("waited {}", request.url));
+        Ok(news_provider::Reservation::Go)
+    }
+
     fn reserve_if_open(
         &self,
         request: &Request,
         clock: &dyn Clock,
         _deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
-        let first = self.looked.borrow_mut().insert(request.url.clone());
-        let (event, answer) = if first {
-            let go_at = clock.now();
-            ("closed", news_provider::IfOpen::NotYet { go_at })
-        } else {
-            let go = news_provider::Reservation::Go;
-            ("open", news_provider::IfOpen::Answered(go))
-        };
         self.events
             .borrow_mut()
-            .push(format!("{event} {}", request.url));
-        Ok(answer)
+            .push(format!("closed {}", request.url));
+        Ok(news_provider::IfOpen::NotYet { go_at: clock.now() })
     }
 
     fn send(
@@ -5708,15 +5712,14 @@ impl Exchange for ClosedOnce {
 }
 
 /// Row R16 under the turns: a look that finds a slot closed opens no attempt row. Each of the
-/// four urls is looked at twice and sent once, after its slot opened, and the run has four
+/// four urls is found closed, waited for and sent once, in that order, and the run has four
 /// attempts. Mutation 2026-12-04, `Turns::turn` handing a `NotYet` front to be asked: red.
 #[test]
 fn no_attempt_row_opens_for_a_reservation_not_yet_open() -> TestResult {
     let root = TempDir::new()?;
     seed_gnw(root.path(), &hosts(), ROBOTS_EARLIER)?;
-    let exchange = ClosedOnce {
+    let exchange = Closed {
         inner: Gnw::day()?,
-        looked: RefCell::default(),
         events: RefCell::default(),
     };
     let ask = ask(root.path(), cmd_collect::TODAY);
@@ -5725,7 +5728,7 @@ fn no_attempt_row_opens_for_a_reservation_not_yet_open() -> TestResult {
     let (sent, _) = exchange.inner.sent();
     let expected: Vec<String> = sent
         .iter()
-        .flat_map(|url| ["closed", "open", "sent"].map(|event| format!("{event} {url}")))
+        .flat_map(|url| ["closed", "waited", "sent"].map(|event| format!("{event} {url}")))
         .collect();
     let attempted: Vec<String> = answer.envelope["attempts"]
         .as_array()
@@ -6740,10 +6743,6 @@ impl Exchange for Reserving<'_> {
         }
     }
 
-    fn rest_until(&self, go_at: DateTime<Utc>, clock: &dyn Clock) {
-        self.0.wire.rest_until(go_at, clock);
-    }
-
     fn send(
         &self,
         permit: SendPermit,
@@ -7052,31 +7051,6 @@ fn deadline_free_run(
     Ok((root, answer))
 }
 
-/// A `Reserving` that waits inside `reserve` and never answers a slot closed. On a clock that
-/// never moves it is the one way to the send gate: `collect`'s own turns refuse the run first
-/// (`a_clock_that_never_advances_refuses_after_its_rests`).
-struct Slept<'stub>(Reserving<'stub>);
-
-impl Exchange for Slept<'_> {
-    fn reserve(
-        &self,
-        request: &Request,
-        clock: &dyn Clock,
-        deadline: Option<DateTime<Utc>>,
-    ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
-        self.0.reserve(request, clock, deadline)
-    }
-
-    fn send(
-        &self,
-        permit: SendPermit,
-        request: &Request,
-        clock: &dyn Clock,
-    ) -> Result<RawResponse, SendFailure> {
-        self.0.send(permit, request, clock)
-    }
-}
-
 /// The gate's other refusal, with no gate held: on a clock that never moves the second release
 /// is owed its interval at every try and is refused `NeverCleared`. It is closed `not_sent` and
 /// deferred with the release behind it, like a send a held gate refused; the first was sent.
@@ -7091,12 +7065,7 @@ fn a_send_the_gate_never_clears_is_closed_not_sent_and_deferred_with_its_lane() 
         ..ask(root.path(), cmd_collect::TODAY)
     };
     let stub = Gnw::five_hosts()?;
-    let exchange = Slept(fed_through_the_wire(
-        &ask,
-        &stub,
-        &server,
-        Some(A_SHORT_INTERVAL),
-    )?);
+    let exchange = fed_through_the_wire(&ask, &stub, &server, Some(A_SHORT_INTERVAL))?;
     let opened = cmd_collect::open_provider(&ask)?;
     let answer = cmd_collect::run(&ask, &opened, &exchange, &Monday)?;
     let seen = server.seen()?;
@@ -7696,7 +7665,8 @@ fn the_slot_and_the_wall_time_come_from_the_clock_not_from_at() -> TestResult {
     let exchange = Ticked {
         inner: Gnw::day()?,
         clock: clock.clone(),
-        rested: Cell::new(true),
+        closed: Cell::new(false),
+        waiting: Cell::new(false),
     };
     let ask = Ask {
         at: instant("2026-11-14T18:59:30Z"),
@@ -7750,13 +7720,15 @@ impl Clock for Ticking {
     }
 }
 
-/// `Gnw` whose first look finds its slot closed for `REST`, whose granted reservation waits
-/// `WAIT`, whose request takes `TOOK` by its own instants and `TOOK` + `AFTER` by the clock, and
-/// which reports GNW slowed (S7-D11).
+/// `Gnw` whose first look finds its slot closed for `REST` when `closed`, whose granted
+/// reservation waits `WAIT`, whose request takes `TOOK` by its own instants and `TOOK` + `AFTER`
+/// by the clock, and which reports GNW slowed (S7-D11).
 struct Ticked {
     inner: Gnw,
     clock: Rc<Cell<DateTime<Utc>>>,
-    rested: Cell<bool>,
+    closed: Cell<bool>,
+    /// A look found the slot closed, so the next `reserve` waits `REST` for it first.
+    waiting: Cell<bool>,
 }
 
 const REST: TimeDelta = TimeDelta::seconds(5);
@@ -7780,6 +7752,9 @@ impl Exchange for Ticked {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
+        if self.waiting.replace(false) {
+            self.tick(REST);
+        }
         let reserved = self.inner.reserve(request, clock, deadline)?;
         if reserved == news_provider::Reservation::Go {
             self.tick(WAIT);
@@ -7793,17 +7768,14 @@ impl Exchange for Ticked {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
-        if !self.rested.replace(true) {
+        if self.closed.replace(false) {
+            self.waiting.set(true);
             return Ok(news_provider::IfOpen::NotYet {
                 go_at: clock.now() + REST,
             });
         }
         self.reserve(request, clock, deadline)
             .map(news_provider::IfOpen::Answered)
-    }
-
-    fn rest_until(&self, go_at: DateTime<Utc>, _clock: &dyn Clock) {
-        self.clock.set(go_at);
     }
 
     fn capped_holds(&self) -> Vec<news_provider::CappedHold> {
@@ -7846,9 +7818,9 @@ impl Exchange for Ticked {
 type LedgeredBusy = (f64, Option<f64>, Vec<(Option<String>, f64)>, u32);
 
 /// GNW's index and two releases are asked; the third's slot opens past the deadline (50 s on).
-/// Each S7-D11 field differs from every other, so a swap is red: slept 5 s, waited 26 s (the
-/// rest and 3 × 7), requesting 9 s (3 × 3), busy 35 s, 3 requests, stopped, 1 not looked, held,
-/// 2 doublings; wall 41 s. Mutations 2026-12-04, each red: `slept_s` out of the envelope, out of
+/// Each S7-D11 field differs from every other, so a swap is red: slept 12 s (the closed slot's
+/// 5 and its reservation's 7), waited 26 s (5 and 3 × 7), requesting 9 s (3 × 3), busy 35 s,
+/// 3 requests, stopped, 1 not looked, held, 2 doublings; wall 41 s. Mutations 2026-12-04, each red: `slept_s` out of the envelope, out of
 /// the run file, out of the ledger's sum, off the human line.
 #[test]
 fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestResult {
@@ -7865,7 +7837,8 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     let exchange = Ticked {
         inner,
         clock: clock.clone(),
-        rested: Cell::new(false),
+        closed: Cell::new(true),
+        waiting: Cell::new(false),
     };
     let ask = Ask {
         deadline: Some(instant(RUN_AT) + TimeDelta::seconds(50)),
@@ -7877,7 +7850,7 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
         answer.envelope["busy"].clone(),
         serde_json::json!({
             "wall_s": 41.0,
-            "slept_s": 5.0,
+            "slept_s": 12.0,
             "hosts": [{
                 "host": GNW_HOST,
                 "waited_s": 26.0,
@@ -7929,11 +7902,11 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
         ),
         (
             Value::from(41.0),
-            Value::from(5.0),
+            Value::from(12.0),
             serde_json::json!([{"host": GNW_HOST, "busy_s": 35.0}]),
             serde_json::json!([{"host": GNW_HOST, "retry_after": "315360000",
                                 "held_until": "2026-11-14T21:00:30Z"}]),
-            vec![(41.0, Some(5.0), vec![(Some(GNW_HOST.to_owned()), 35.0)], 1)],
+            vec![(41.0, Some(12.0), vec![(Some(GNW_HOST.to_owned()), 35.0)], 1)],
         )
     );
     let mut human = Vec::new();
@@ -7951,12 +7924,12 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     assert_eq!(
         lines,
         vec![
-            "busy             wall_s 41.0 slept_s 5.0".to_owned(),
+            "busy             wall_s 41.0 slept_s 12.0".to_owned(),
             format!(
                 "  {GNW_HOST} waited_s 26.0 requesting_s 9.0 busy_s 35.0 requests 3 stopped true \
                  not_looked 1 held_until 2026-11-14T21:00:30.000000Z doublings 2"
             ),
-            "busy_slept       slept_s 5".to_owned(),
+            "busy_slept       slept_s 12".to_owned(),
         ]
     );
     Ok(())
@@ -8567,7 +8540,8 @@ fn age_is_read_at_the_runs_start_and_a_row_closes_at_its_attempts_clock() -> Tes
     let exchange = Ticked {
         inner: Gnw::walked(RSS_1205)?,
         clock: clock.clone(),
-        rested: Cell::new(true),
+        closed: Cell::new(false),
+        waiting: Cell::new(false),
     };
     let ask = Ask {
         hosts: Some(hosts_fixture(WALK_HOSTS)),
