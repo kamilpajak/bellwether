@@ -212,26 +212,35 @@ impl Pace {
     /// Reserves this caller's slot and answers how long it must wait before the socket. The lock
     /// is released before the answer comes back, so the wait is outside the critical section.
     pub fn reserve(&self, now: DateTime<Utc>) -> Result<Duration, BudgetError> {
-        match self.reserve_within(now, None, None, self.min_interval)? {
+        match self.reserve_within(now, None, None, self.min_interval, None)? {
             Reserved::Wait(wait) | Reserved::PastDeadline { wait, .. } => Ok(wait),
+            // Not answered without an `open_by`; the wait it would name all the same.
+            Reserved::NotYet { go_at } => Ok((go_at - now).to_std().unwrap_or(Duration::ZERO)),
         }
     }
 
     /// As [`Pace::reserve`], with no slot granted before `floor` (a server's hold, row R19), and
     /// nothing written when the slot opens after `deadline` (condition A). `ordinary` is the
-    /// profile's own interval, for when the slot opens with no floor and no doubling.
+    /// profile's own interval, for when the slot opens with no floor and no doubling. With
+    /// `open_by`, a slot within the deadline that opens after it is not written either.
     pub fn reserve_within(
         &self,
         now: DateTime<Utc>,
         floor: Option<DateTime<Utc>>,
         deadline: Option<DateTime<Utc>>,
         ordinary: Duration,
+        open_by: Option<DateTime<Utc>>,
     ) -> Result<Reserved, BudgetError> {
         let interval = self.delta(self.min_interval)?;
         let ordinary = self.delta(ordinary)?;
         let file = self.open()?;
         file.lock().map_err(|why| self.unusable("locked", &why))?;
-        let reserved = self.read_reserve_write(&file, now, floor, interval, ordinary, deadline);
+        let within = Within {
+            floor,
+            deadline,
+            open_by,
+        };
+        let reserved = self.read_reserve_write(&file, now, interval, ordinary, within);
         let unlocked = file.unlock().map_err(|why| self.unusable("unlocked", &why));
         let reserved = reserved?;
         unlocked?;
@@ -244,6 +253,7 @@ impl Pace {
                 ordinary_at,
                 wait: wait(go_at),
             },
+            Slot::NotYet(go_at) => Reserved::NotYet { go_at },
         })
     }
 
@@ -262,11 +272,15 @@ impl Pace {
         &self,
         mut file: &File,
         now: DateTime<Utc>,
-        floor: Option<DateTime<Utc>>,
         interval: TimeDelta,
         ordinary: TimeDelta,
-        deadline: Option<DateTime<Utc>>,
+        within: Within,
     ) -> Result<Slot, BudgetError> {
+        let Within {
+            floor,
+            deadline,
+            open_by,
+        } = within;
         let mut held = String::new();
         file.read_to_string(&mut held)
             .map_err(|why| self.unusable("read", &why))?;
@@ -281,6 +295,9 @@ impl Pace {
                 .next_allowed(prior, ordinary)?
                 .map_or(now, |next| next.max(now));
             return Ok(Slot::Late { go_at, ordinary_at });
+        }
+        if open_by.is_some_and(|open_by| go_at > open_by) {
+            return Ok(Slot::NotYet(go_at));
         }
         let written = match self.held {
             Held::NextAllowed => self.advanced(go_at, interval)?,
@@ -335,11 +352,23 @@ pub enum Reserved {
         ordinary_at: DateTime<Utc>,
         wait: Duration,
     },
+    /// Nothing written: the slot opens at `go_at`, within the deadline and after `open_by`.
+    NotYet { go_at: DateTime<Utc> },
+}
+
+/// The bounds of one reservation: no slot before `floor`, none written after `deadline`, and
+/// none written that opens after `open_by`.
+#[derive(Clone, Copy)]
+struct Within {
+    floor: Option<DateTime<Utc>>,
+    deadline: Option<DateTime<Utc>>,
+    open_by: Option<DateTime<Utc>>,
 }
 
 /// The critical section's answer, before it is turned into a wait.
 enum Slot {
     Granted(DateTime<Utc>),
+    NotYet(DateTime<Utc>),
     Late {
         go_at: DateTime<Utc>,
         ordinary_at: DateTime<Utc>,

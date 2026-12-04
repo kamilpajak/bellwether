@@ -107,6 +107,22 @@ pub enum Reservation {
     },
 }
 
+/// What [`Wire::reserve_if_open`] answered for one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfOpen {
+    /// The host's slot was open, or opens after the deadline: as [`Wire::reserve`] answers.
+    Answered(Reservation),
+    /// Nothing written and nothing waited: the host's slot opens at `go_at`, within the deadline.
+    NotYet { go_at: DateTime<Utc> },
+}
+
+/// Who waits for a host's slot: the reservation, asleep, or its caller, told when it opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostWait {
+    Slept,
+    Told,
+}
+
 /// A `Retry-After` past [`HOLD_CEILING`]: the host is held to the ceiling and this is recorded
 /// (S7-D7), the fact architecture.md section 11.5 step 7 PR 6's alert is to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -623,9 +639,44 @@ impl Wire {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<Reservation, Unreserved> {
+        match self.reserved_by(request, clock, deadline, HostWait::Slept)? {
+            IfOpen::Answered(reserved) => Ok(reserved),
+            // `Slept` hands the pace no `open_by`, so no slot comes back closed; one that did
+            // is slept to and asked again.
+            IfOpen::NotYet { go_at } => {
+                self.rest_until(go_at, clock);
+                self.reserve(request, clock, deadline)
+            }
+        }
+    }
+
+    /// As [`Wire::reserve`], but a host slot still closed is answered `NotYet` with nothing
+    /// written and nothing slept, so the caller can ask another host meanwhile (section 10).
+    pub fn reserve_if_open(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<IfOpen, Unreserved> {
+        self.reserved_by(request, clock, deadline, HostWait::Told)
+    }
+
+    /// Sleeps until `go_at` by `clock`: the wait a `NotYet` named, taken once no host is open.
+    pub fn rest_until(&self, go_at: DateTime<Utc>, clock: &dyn Clock) {
+        let wait = (go_at - clock.now()).to_std().unwrap_or(Duration::ZERO);
+        self.sleeper.sleep(wait);
+    }
+
+    fn reserved_by(
+        &self,
+        request: &Request,
+        clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+        host_wait: HostWait,
+    ) -> Result<IfOpen, Unreserved> {
         self.headers_for(request)?;
-        let reserved = self.pace(request, clock, deadline)?;
-        if reserved == Reservation::Go {
+        let reserved = self.pace(request, clock, deadline, host_wait)?;
+        if reserved == IfOpen::Answered(Reservation::Go) {
             *self.reserved.borrow_mut() = Some((request.url.clone(), deadline));
         }
         Ok(reserved)
@@ -678,9 +729,9 @@ impl Wire {
         let deadline = match reserved {
             Some((url, deadline)) if url == request.url => deadline,
             _ => {
-                // With no deadline every slot is granted, so `PastDeadline` cannot come back.
-                match self.pace(request, clock, None)? {
-                    Reservation::Go | Reservation::PastDeadline { .. } => {}
+                // With no deadline and the wait slept, every slot is granted.
+                match self.pace(request, clock, None, HostWait::Slept)? {
+                    IfOpen::Answered(_) | IfOpen::NotYet { .. } => {}
                 }
                 None
             }
@@ -731,37 +782,40 @@ impl Wire {
         request: &Request,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
-    ) -> Result<Reservation, BudgetError> {
+        host_wait: HostWait,
+    ) -> Result<IfOpen, BudgetError> {
         if self.pace.is_none() && self.profile.budget.per_host.is_none() {
             return Err(BudgetError::NoPace);
         }
         let host = self.paced_host(&request.url)?;
-        if let Some(late) = self.wait_out_the_host(host.as_ref(), clock, deadline)? {
-            return Ok(late);
+        if let Some(closed) = self.wait_out_the_host(host.as_ref(), clock, deadline, host_wait)? {
+            return Ok(closed);
         }
         if let (Some(pace), Some(interval)) = (&self.pace, self.profile.budget.min_interval) {
-            match pace.reserve_within(clock.now(), None, deadline, interval)? {
+            match pace.reserve_within(clock.now(), None, deadline, interval, None)? {
                 Reserved::Wait(wait) => self.sleeper.sleep(wait),
+                Reserved::NotYet { go_at } => return Ok(IfOpen::NotYet { go_at }),
                 Reserved::PastDeadline { go_at, .. } => {
-                    return Ok(Reservation::PastDeadline {
+                    return Ok(IfOpen::Answered(Reservation::PastDeadline {
                         go_at,
                         by_server: false,
-                    })
+                    }))
                 }
             }
         }
-        Ok(Reservation::Go)
+        Ok(IfOpen::Answered(Reservation::Go))
     }
 
     /// Taken BEFORE the per-IP slot is reserved: an IP slot reserved and then held through a long
     /// host wait would push every other host's call behind it (row R19). `Some` is a slot past
-    /// `deadline`, with nothing written.
+    /// `deadline` or, under [`HostWait::Told`], one not open yet, with nothing written.
     fn wait_out_the_host(
         &self,
         host: Option<&HostKey>,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
-    ) -> Result<Option<Reservation>, BudgetError> {
+        host_wait: HostWait,
+    ) -> Result<Option<IfOpen>, BudgetError> {
         let Some(ordinary) = self.profile.budget.per_host else {
             return Ok(None);
         };
@@ -771,10 +825,12 @@ impl Wire {
                 return Ok(None);
             };
             let now = clock.now();
-            return Ok((now > deadline).then_some(Reservation::PastDeadline {
-                go_at: now,
-                by_server: false,
-            }));
+            return Ok(
+                (now > deadline).then_some(IfOpen::Answered(Reservation::PastDeadline {
+                    go_at: now,
+                    by_server: false,
+                })),
+            );
         };
         let interval = self.host_interval(host, ordinary);
         let scope = BudgetScope::PerHost(host.clone());
@@ -782,17 +838,21 @@ impl Wire {
         let held = Hold::beside_the_store(&self.pace_root, host).until()?;
         let now = clock.now();
         self.note_hold(host, held, now);
-        match pace.reserve_within(now, held, deadline, ordinary)? {
+        let open_by = (host_wait == HostWait::Told).then_some(now);
+        match pace.reserve_within(now, held, deadline, ordinary, open_by)? {
             Reserved::Wait(wait) => {
-                self.sleeper.sleep(wait);
+                if host_wait == HostWait::Slept {
+                    self.sleeper.sleep(wait);
+                }
                 Ok(None)
             }
+            Reserved::NotYet { go_at } => Ok(Some(IfOpen::NotYet { go_at })),
             Reserved::PastDeadline {
                 go_at, ordinary_at, ..
-            } => Ok(Some(Reservation::PastDeadline {
+            } => Ok(Some(IfOpen::Answered(Reservation::PastDeadline {
                 go_at,
                 by_server: deadline.is_some_and(|deadline| ordinary_at <= deadline),
-            })),
+            }))),
         }
     }
 
@@ -1099,14 +1159,14 @@ struct Failed {
 mod tests {
     use super::{
         beyond_loopback, received, retry_after, Backoff, CappedHold, Credentials, DateTime,
-        Headers, RawResponse, Reservation, SendFailure, Slowed, Timeouts, TransportError,
+        Headers, IfOpen, RawResponse, Reservation, SendFailure, Slowed, Timeouts, TransportError,
         TransportKind, TransportProfile, Unreserved, Utc, Wire, GATE_TRIES, LOOPBACK_ONLY_REFUSAL,
         USER_AGENT,
     };
     use crate::budget::{BudgetError, HostKey, RequestBudget};
     use crate::clock::testing::{StepClock, WaitRecorder, WaitedClock};
     use crate::clock::Clock;
-    use crate::collect::{Exchange, HostQueue, Payload, Popped, Queued};
+    use crate::collect::{Exchange, HostQueue, Payload, Queued, Step, Turns};
     use crate::ledger::tests::{at, Recorder};
     use crate::ledger::{AttemptSlot, SendPermit};
     use crate::provider::Provenance;
@@ -3042,23 +3102,40 @@ mod tests {
     const TIMEOUT_HEAD: &str = "408 Request Timeout";
     /// The statuses the test loop retries, as `collect` classes a 408 and a 503 transient.
     const RETRIED_STATUSES: [u16; 2] = [408, 503];
-    /// Three `FLOOR` waits: host A's second page, its third send, and its retry.
+    /// Three rests of one `FLOOR`: every host's first page, its second, then host A's retry.
     const ROUND_ROBIN_WAITED: Duration = Duration::from_secs(30);
-    /// One `FLOOR`, the 120 s hold, then two `FLOOR`s on B behind it.
-    const HELD_ROUND_ROBIN_WAITED: Duration = Duration::from_secs(150);
-    const HOLD: Duration = Duration::from_secs(120);
+    /// The 120 s hold, and the `FLOOR` before the answer that asked for it.
+    const HELD_WAITED: Duration = Duration::from_secs(130);
+    const HOLD_LESS_THREE_FLOORS: Duration = Duration::from_secs(90);
+    const DOUBLED_FLOOR: Duration = Duration::from_secs(20);
 
     /// A loopback host: the heads its server answers in order, and how many pages its index lists.
     type Host<'a> = (&'a [&'a str], usize);
 
-    /// `collect`'s loop over `HostQueue` and a real `Wire`, no time between sends: one index per
+    /// What [`driven`] saw.
+    struct Driven {
+        /// Every wait the `Wire` took, in order: a rest, or a wait at a send gate.
+        waits: Vec<Duration>,
+        /// How many sends each host's server answered.
+        served: Vec<usize>,
+        /// Per host, each send's `requested_at` in whole seconds after `RESERVED_AT`.
+        sent: Vec<Vec<i64>>,
+        /// Each lane stopped at the deadline: its host's place, `go_at` likewise, `by_server`.
+        late: Vec<(usize, i64, bool)>,
+    }
+
+    /// `collect`'s own turns, [`Turns::turn`], over `HostQueue` and a real `Wire`: one index per
     /// host, on `127.0.0.1`, `localhost` and `127.1` in order, each listing its pages on its own
-    /// host. Every wait in order, and how many sends each host's server answered.
-    fn driven_through_a_wire(
+    /// host. No time passes in a send but `slow`'s: a send of that host to a url ending so.
+    fn driven(
         hosts: &[Host],
-    ) -> Result<(Vec<Duration>, Vec<usize>), Box<dyn std::error::Error>> {
+        deadline: Option<&str>,
+        slow: Option<(usize, &str, Duration)>,
+    ) -> Result<Driven, Box<dyn std::error::Error>> {
         let store = tempfile::tempdir()?;
         let clock = WaitedClock::at(RESERVED_AT)?;
+        let started = clock.now();
+        let deadline = deadline.map(str::parse).transpose()?;
         let wire = Wire::with_sleeper(
             hosts_only_profile(),
             held(),
@@ -3080,22 +3157,50 @@ mod tests {
             indexes.push(Request { url, ..request() });
             servers.push(served);
         }
+        let bases: Vec<String> = indexes.iter().map(|index| index.url.clone()).collect();
+        let place = |url: &str| bases.iter().position(|base| url.starts_with(base));
+        let mut sent = vec![Vec::new(); hosts.len()];
+        let mut late = Vec::new();
         let mut queue = HostQueue::of(indexes, None);
+        let mut turns = Turns::default();
         let mut ordinal = FIRST_ATTEMPT;
-        while let Some(Popped::Ask(Queued {
-            request, retries, ..
-        })) = queue.pop()
-        {
+        while let Some(step) = turns.turn(&mut queue, &wire, &clock, deadline)? {
+            let (queued, sending) = match step {
+                Step::Ask {
+                    queued, sending, ..
+                } => (queued, sending),
+                Step::Late {
+                    queued,
+                    go_at,
+                    by_server,
+                    ..
+                } => {
+                    let host = place(&queued.request.url).ok_or("a stopped url of no host")?;
+                    late.push((host, (go_at - started).num_seconds(), by_server));
+                    continue;
+                }
+                Step::Capped(_) => return Err("a cap where none was set".into()),
+            };
+            let Queued {
+                request, retries, ..
+            } = queued;
             let mut sink = Recorder::default();
             let Some(permit) = permit(&mut sink, ordinal) else {
                 return Err("no permit".into());
             };
             ordinal += 1;
-            let status = match wire.send(permit, &request, &clock) {
-                Ok(answer) => Some(answer.status()),
-                Err(SendFailure::Transport(failed)) => failed.status(),
+            let (status, requested_at) = match wire.send(permit, &sending, &clock) {
+                Ok(answer) => (Some(answer.status()), answer.requested_at()),
+                Err(SendFailure::Transport(failed)) => (failed.status(), failed.requested_at()),
                 Err(other) => return Err(format!("{other:?}").into()),
             };
+            let host = place(&request.url).ok_or("a sent url of no host")?;
+            sent[host].push((requested_at.inner() - started).num_seconds());
+            if let Some((_, _, took)) =
+                slow.filter(|(slow, ending, _)| *slow == host && request.url.ends_with(ending))
+            {
+                clock.elapse(took);
+            }
             let pages = pages_of.get(&request.url).copied().unwrap_or_default();
             let follow_ups = (0..pages)
                 .map(|page| Request {
@@ -3120,11 +3225,24 @@ mod tests {
             .into_iter()
             .map(answered_by)
             .collect::<Result<_, _>>()?;
-        Ok((clock.waits(), served))
+        Ok(Driven {
+            waits: clock.waits(),
+            served,
+            sent,
+            late,
+        })
     }
 
-    /// Owner decision 2026-11-17 (§10): round-robin lets each host's floor run while the others
-    /// are asked; block order (A, B, C, A, A, B, B, C, C, A), the former FIFO, waited 40 s here.
+    /// [`driven`] with no deadline and no slow send: every wait in order, and the sends answered.
+    fn driven_through_a_wire(
+        hosts: &[Host],
+    ) -> Result<(Vec<Duration>, Vec<usize>), Box<dyn std::error::Error>> {
+        let Driven { waits, served, .. } = driven(hosts, None, None)?;
+        Ok((waits, served))
+    }
+
+    /// Section 10: the three hosts' floors run together, so the run rests one `FLOOR` three times;
+    /// block order (A, B, C, A, A, B, B, C, C, A), the former FIFO, waited 40 s here.
     #[test]
     fn round_robin_by_host_overlaps_the_host_floors_through_a_real_wire() -> Checked {
         let (waits, served) = driven_through_a_wire(&[
@@ -3135,33 +3253,135 @@ mod tests {
         let waited: Duration = waits.iter().sum();
         assert_eq!(
             (waits, waited, served),
+            (vec![FLOOR; 3], ROUND_ROBIN_WAITED, vec![4, 3, 3])
+        );
+        Ok(())
+    }
+
+    /// Section 10 and row R19: A's 120 s hold is waited for only once B has nothing due, so B's
+    /// pages leave at B's own floor and the run waits 130 s, where sleeping the hold on A's turn
+    /// waited 150 s (measured 2026-12-03). Mutations 2026-12-04, each red: `Turns::turn` resting
+    /// at the first `NotYet`; `impl Exchange for Wire` without its `reserve_if_open`.
+    #[test]
+    fn a_doubled_host_s_wait_does_not_delay_another_host_s_due_request() -> Checked {
+        let Driven {
+            waits,
+            served,
+            sent,
+            ..
+        } = driven(
+            &[
+                (&[OK_HEAD, OVER_THE_LIMIT_WITH_RETRY_AFTER, OK_HEAD], 1),
+                (&[OK_HEAD; 5], 4),
+            ],
+            None,
+            None,
+        )?;
+        let waited: Duration = waits.iter().sum();
+        assert_eq!(
+            (waits, waited, served, sent),
             (
-                vec![
-                    NO_WAIT, NO_WAIT, NO_WAIT, FLOOR, NO_WAIT, NO_WAIT, FLOOR, NO_WAIT, NO_WAIT,
-                    FLOOR
-                ],
-                ROUND_ROBIN_WAITED,
-                vec![4, 3, 3]
+                vec![FLOOR, FLOOR, FLOOR, FLOOR, HOLD_LESS_THREE_FLOORS],
+                HELD_WAITED,
+                vec![3, 5],
+                vec![vec![0, 10, 130], vec![0, 10, 20, 30, 40]]
             )
         );
         Ok(())
     }
 
-    /// §10 and R19 hole 12: A's retry waits out a 120 s hold on A's turn, and B's due pages wait
-    /// behind it; block order (A, B, A, B, B, B, B, A) asked A's retry last and waited 130 s here.
+    /// Row R19: under the turns a host's sends stay its interval apart, 10 s and then 20 s once
+    /// a bare 503 doubled it, while B, due every 10 s, is never kept behind A's doubled wait.
+    /// Mutation 2026-12-04, `open_by` not compared in `read_reserve_write`: red.
     #[test]
-    fn a_hold_on_one_host_delays_the_other_hosts_turns_under_round_robin() -> Checked {
-        let (waits, served) = driven_through_a_wire(&[
-            (&[OK_HEAD, OVER_THE_LIMIT_WITH_RETRY_AFTER, OK_HEAD], 1),
-            (&[OK_HEAD; 5], 4),
-        ])?;
-        let waited: Duration = waits.iter().sum();
+    fn two_requests_to_one_host_stay_its_interval_apart_under_the_scheduler() -> Checked {
+        let Driven { waits, sent, .. } = driven(
+            &[
+                (&[OK_HEAD, BARE_503, OK_HEAD, OK_HEAD], 2),
+                (&[OK_HEAD; 6], 5),
+            ],
+            None,
+            None,
+        )?;
         assert_eq!(
-            (waits, waited, served),
+            (sent, waits),
             (
-                vec![NO_WAIT, NO_WAIT, FLOOR, NO_WAIT, HOLD, NO_WAIT, FLOOR, FLOOR],
-                HELD_ROUND_ROBIN_WAITED,
-                vec![3, 5]
+                vec![vec![0, 10, 30, 50], vec![0, 10, 20, 30, 40, 50]],
+                vec![FLOOR; 5]
+            )
+        );
+        Ok(())
+    }
+
+    /// Condition A under the turns: A, doubled to 20 s, has its next slot 5 s past the deadline
+    /// and is stopped `host_held` at the first look, with no rest taken for it; B's two pages
+    /// are both asked. Mutation 2026-12-04, the deadline and `open_by` checks swapped in
+    /// `read_reserve_write`: red.
+    #[test]
+    fn a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on(
+    ) -> Checked {
+        let Driven {
+            waits,
+            served,
+            late,
+            ..
+        } = driven(
+            &[(&[OK_HEAD, BARE_503], 2), (&[OK_HEAD; 3], 2)],
+            Some(TWENTY_FIVE_S_LATER),
+            None,
+        )?;
+        assert_eq!(
+            (late, waits, served),
+            (vec![(0, 30, true)], vec![FLOOR, FLOOR], vec![2, 3])
+        );
+        Ok(())
+    }
+
+    /// B's index is answered 503, so B is doubled and its page waits for a slot 20 s on, inside
+    /// the deadline. A's page then takes 20 s and returns 5 s past the deadline: B is stopped
+    /// `run_deadline`, since its own 10 s no longer opens by the deadline either.
+    /// Mutation 2026-12-04, `by_server` true whenever the host is doubled: red.
+    #[test]
+    fn a_request_in_flight_past_the_deadline_leaves_every_waiting_lane_run_deadline() -> Checked {
+        let Driven {
+            waits, late, sent, ..
+        } = driven(
+            &[(&[OK_HEAD, OK_HEAD], 1), (&[BARE_503], 1)],
+            Some(TWENTY_FIVE_S_LATER),
+            Some((0, "p0", DOUBLED_FLOOR)),
+        )?;
+        assert_eq!(
+            (late, waits, sent),
+            (
+                vec![(1, 30, false)],
+                vec![FLOOR],
+                vec![vec![0, 10], vec![0]]
+            )
+        );
+        Ok(())
+    }
+
+    /// A slot not open yet is answered with its instant: no pace or hold byte changes and no
+    /// wait is taken. Mutations 2026-12-04, each red: the stamp written before the `open_by`
+    /// check; `wait_out_the_host` sleeping the wait of a `NotYet`.
+    #[test]
+    fn a_reservation_not_yet_open_writes_nothing_and_sleeps_nothing() -> Checked {
+        let (store, clock, wire) = after_one_answer(Some(RETRY_AFTER_SECONDS))?;
+        let (files, waits) = (pace_bytes(store.path())?, clock.waits());
+        let asked = Request {
+            url: REFUSED.to_owned(),
+            ..request()
+        };
+        let exchange: &dyn Exchange = &wire;
+        let answered = exchange.reserve_if_open(&asked, &clock, None)?;
+        assert_eq!(
+            (answered, pace_bytes(store.path())?, clock.waits()),
+            (
+                IfOpen::NotYet {
+                    go_at: HOLD_LATER.parse()?
+                },
+                files,
+                waits
             )
         );
         Ok(())
@@ -3204,6 +3424,7 @@ mod tests {
     const FLOOR_LATER: &str = "2026-11-10T13:00:10Z";
     const JUST_BEFORE_FLOOR_LATER: &str = "2026-11-10T13:00:09.999999Z";
     const FIFTEEN_S_LATER: &str = "2026-11-10T13:00:15Z";
+    const TWENTY_FIVE_S_LATER: &str = "2026-11-10T13:00:25Z";
     /// `FLOOR` doubled once after the grant.
     const DOUBLED_FLOOR_LATER: &str = "2026-11-10T13:00:20Z";
     const A_MINUTE_LATER: &str = "2026-11-10T13:01:00Z";
