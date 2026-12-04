@@ -130,6 +130,10 @@ pub struct DayRow {
     /// `busy_bound`; a run file from before 2026-11-18 adds nothing.
     pub wall_s: f64,
     pub wall_share: f64,
+    /// The observed runs' summed rests with no host's slot open; absent when no run file of the
+    /// day carries one, as none did before 2026-12-04.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slept_s: Option<f64>,
     /// Per host, the observed runs' summed paced waits plus request times, in host order.
     pub busy: Vec<HostBusyRow>,
     /// S7-D7: answers whose `Retry-After` the observed runs held to the 24 h ceiling.
@@ -479,6 +483,9 @@ pub struct Envelope {
     /// S7-D11: the run's wall time by the clock, start to finish; absent before 2026-11-18.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_s: Option<f64>,
+    /// The clock the run rested with no host's slot open; absent before 2026-12-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slept_s: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub busy: Vec<RunBusy>,
     /// S7-D7: each answer whose `Retry-After` was cut to the 24 h ceiling.
@@ -1122,6 +1129,10 @@ fn day_row(date: NaiveDate, envelopes: &[Envelope], read: &Read, ask: &Ask) -> D
         .iter()
         .filter_map(|envelope| envelope.wall_s)
         .fold(0.0, |total, run| total + run);
+    let slept_s = timed
+        .iter()
+        .filter_map(|envelope| envelope.slept_s)
+        .reduce(|total, run| total + run);
     let mut busy: BTreeMap<Option<String>, f64> = BTreeMap::new();
     for lane in timed.iter().flat_map(|envelope| &envelope.busy) {
         *busy.entry(lane.host.clone()).or_default() += lane.busy_s;
@@ -1228,6 +1239,7 @@ fn day_row(date: NaiveDate, envelopes: &[Envelope], read: &Read, ask: &Ask) -> D
         runs_lease_held: u32::try_from(held_out.len()).unwrap_or(u32::MAX),
         wall_s,
         wall_share: wall_s / SECONDS_A_DAY,
+        slept_s,
         busy: busy
             .into_iter()
             .map(|(host, busy_s)| HostBusyRow {
@@ -1419,6 +1431,9 @@ pub fn render_human(report: &Report, out: &mut impl std::io::Write) -> std::io::
             "busy             lease_held {} wall_s {} wall_share {} bound {} holds_capped {}",
             day.runs_lease_held, day.wall_s, day.wall_share, report.busy_bound, day.holds_capped
         )?;
+        if let Some(slept_s) = day.slept_s {
+            writeln!(out, "busy_slept       slept_s {slept_s}")?;
+        }
         for lane in &day.busy {
             writeln!(
                 out,
@@ -1814,6 +1829,7 @@ mod tests {
             runs_lease_held: 0,
             wall_s: 0.0,
             wall_share: 0.0,
+            slept_s: None,
             busy: Vec::new(),
             holds_capped,
             per_source: vec![row],

@@ -9,3 +9,4 @@ target/
 !snapshot-contract/fixtures/snapshot_v1/snapshot.parquet
 .DS_Store
 probes/**/vendor_probe_results.json
+__pycache__/

@@ -270,6 +270,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Answ
         kind: RunKind::RosterFetch,
         refused: None,
         wall_s: None,
+        slept_s: None,
         busy: Vec::new(),
         holds_capped: Vec::new(),
     };

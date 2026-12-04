@@ -312,6 +312,7 @@ pub fn run(
         kind: RunKind::RobotsRefresh,
         refused: None,
         wall_s: None,
+        slept_s: None,
         busy: Vec::new(),
         holds_capped: Vec::new(),
     };

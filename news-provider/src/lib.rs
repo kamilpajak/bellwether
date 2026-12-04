@@ -75,9 +75,9 @@ pub use request::{
     TargetWindow,
 };
 pub use wire::{
-    received, CappedHold, Credentials, Headers, RawResponse, Received, Reservation, SendFailure,
-    Slowed, Timeouts, TransportError, TransportKind, TransportProfile, Unreserved, Wire,
-    HOLD_CEILING, LOOPBACK_ONLY_REFUSAL,
+    received, CappedHold, Credentials, Headers, IfOpen, RawResponse, Received, Reservation,
+    SendFailure, Slowed, Timeouts, TransportError, TransportKind, TransportProfile, Unreserved,
+    Wire, HOLD_CEILING, LOOPBACK_ONLY_REFUSAL,
 };
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 //! What it does and does not close: `docs/design/architecture.md` section 8 row R19.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -227,23 +228,40 @@ impl Pace {
         deadline: Option<DateTime<Utc>>,
         ordinary: Duration,
     ) -> Result<Reserved, BudgetError> {
+        let bounds = (floor, deadline, None::<Infallible>);
+        Ok(match self.reserve_as(now, bounds, ordinary)? {
+            Slotted::Reserved(reserved) => reserved,
+            Slotted::Closed(_, never) => match never {},
+        })
+    }
+
+    /// As [`Pace::reserve_within`] over `(floor, deadline, if_open)`. With an `if_open` token, a
+    /// slot within the deadline that opens after `now` is not written and comes back `Closed`
+    /// with the token, so a caller that hands none is never answered so.
+    pub(crate) fn reserve_as<N>(
+        &self,
+        now: DateTime<Utc>,
+        bounds: (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<N>),
+        ordinary: Duration,
+    ) -> Result<Slotted<N>, BudgetError> {
         let interval = self.delta(self.min_interval)?;
         let ordinary = self.delta(ordinary)?;
         let file = self.open()?;
         file.lock().map_err(|why| self.unusable("locked", &why))?;
-        let reserved = self.read_reserve_write(&file, now, floor, interval, ordinary, deadline);
+        let reserved = self.read_reserve_write(&file, now, interval, ordinary, bounds);
         let unlocked = file.unlock().map_err(|why| self.unusable("unlocked", &why));
         let reserved = reserved?;
         unlocked?;
         // Non-negative by the `max` in `read_reserve_write`; a negative delta has no `std` form.
         let wait = |at: DateTime<Utc>| (at - now).to_std().unwrap_or(Duration::ZERO);
         Ok(match reserved {
-            Slot::Granted(go_at) => Reserved::Wait(wait(go_at)),
-            Slot::Late { go_at, ordinary_at } => Reserved::PastDeadline {
+            Slot::Granted(go_at) => Slotted::Reserved(Reserved::Wait(wait(go_at))),
+            Slot::Late { go_at, ordinary_at } => Slotted::Reserved(Reserved::PastDeadline {
                 go_at,
                 ordinary_at,
                 wait: wait(go_at),
-            },
+            }),
+            Slot::Closed(go_at, token) => Slotted::Closed(go_at, token),
         })
     }
 
@@ -258,15 +276,15 @@ impl Pace {
     /// The critical section, and the only thing the lock is held for. No `fsync`: the predecessor
     /// decided against one for the reason that still holds, that a reservation left in the past by
     /// a restart collapses to `now` below, and the cost is iowait on the store's own disk.
-    fn read_reserve_write(
+    fn read_reserve_write<N>(
         &self,
         mut file: &File,
         now: DateTime<Utc>,
-        floor: Option<DateTime<Utc>>,
         interval: TimeDelta,
         ordinary: TimeDelta,
-        deadline: Option<DateTime<Utc>>,
-    ) -> Result<Slot, BudgetError> {
+        bounds: (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<N>),
+    ) -> Result<Slot<N>, BudgetError> {
+        let (floor, deadline, if_open) = bounds;
         let mut held = String::new();
         file.read_to_string(&mut held)
             .map_err(|why| self.unusable("read", &why))?;
@@ -281,6 +299,9 @@ impl Pace {
                 .next_allowed(prior, ordinary)?
                 .map_or(now, |next| next.max(now));
             return Ok(Slot::Late { go_at, ordinary_at });
+        }
+        if let Some(token) = if_open.filter(|_| go_at > now) {
+            return Ok(Slot::Closed(go_at, token));
         }
         let written = match self.held {
             Held::NextAllowed => self.advanced(go_at, interval)?,
@@ -337,9 +358,17 @@ pub enum Reserved {
     },
 }
 
+/// What [`Pace::reserve_as`] answered: reserved or past the deadline, or `Closed`, nothing
+/// written, the slot opening at that instant within the deadline.
+pub(crate) enum Slotted<N> {
+    Reserved(Reserved),
+    Closed(DateTime<Utc>, N),
+}
+
 /// The critical section's answer, before it is turned into a wait.
-enum Slot {
+enum Slot<N> {
     Granted(DateTime<Utc>),
+    Closed(DateTime<Utc>, N),
     Late {
         go_at: DateTime<Utc>,
         ordinary_at: DateTime<Utc>,

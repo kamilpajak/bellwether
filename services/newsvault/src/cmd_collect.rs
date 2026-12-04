@@ -1067,6 +1067,7 @@ pub fn run(
         kind: RunKind::Collect,
         refused: None,
         wall_s: None,
+        slept_s: None,
         busy: Vec::new(),
         holds_capped: Vec::new(),
     };
@@ -1108,6 +1109,7 @@ pub fn run(
     let finished = Envelope {
         finished_at: Some(finished_at),
         wall_s: Some(seconds(wall)),
+        slept_s: Some(seconds(driven.collected.slept)),
         busy: driven
             .collected
             .busy
@@ -1853,6 +1855,7 @@ fn envelope_of(
         // S7-D11, null for a dry run: the run's wall time and each host's share of it.
         "busy": timing.wall.map(|wall| json!({
             "wall_s": seconds(wall),
+            "slept_s": seconds(collected.slept),
             "hosts": collected.busy.iter().map(|lane| json!({
                 "host": lane.host,
                 "waited_s": seconds(lane.waited),
@@ -2113,7 +2116,11 @@ pub fn render_human(envelope: &Value, out: &mut impl std::io::Write) -> std::io:
     )?;
     let busy = &envelope["busy"];
     if !busy.is_null() {
-        writeln!(out, "busy             wall_s {}", busy["wall_s"])?;
+        writeln!(
+            out,
+            "busy             wall_s {} slept_s {}",
+            busy["wall_s"], busy["slept_s"]
+        )?;
         for lane in busy["hosts"].as_array().unwrap_or(&none) {
             writeln!(
                 out,
