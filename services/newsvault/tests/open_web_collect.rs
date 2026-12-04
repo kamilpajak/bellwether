@@ -5576,7 +5576,7 @@ fn answer_scripted(
 /// its follow with the walked page, both through a real `Wire` paced at `FOLLOW_INTERVAL` per
 /// host: the stored `requested_at` of the walk url's last attempt and of its follow's.
 fn follow_sent_after(heads: &[String]) -> Result<(DateTime<Utc>, DateTime<Utc>), Box<dyn Error>> {
-    let (_root, moved, followed) = followed_poll(heads, LOOPBACK_IP)?;
+    let (_root, moved, followed) = followed_poll(heads, LOOPBACK_IP, FOLLOW_INTERVAL)?;
     Ok((moved, followed))
 }
 
@@ -5586,9 +5586,13 @@ const LOOPBACK_NAME: &str = "localhost";
 /// A followed poll's store, and when its walk url and its follow were last sent.
 type FollowedPoll = (TempDir, DateTime<Utc>, DateTime<Utc>);
 
-/// [`follow_sent_after`] with the follow relayed to the same server under `follow_host`, and the
-/// store, which is the pace root.
-fn followed_poll(heads: &[String], follow_host: &str) -> Result<FollowedPoll, Box<dyn Error>> {
+/// [`follow_sent_after`] at `per_host`, with the follow relayed to the same server under
+/// `follow_host`, and the store, which is the pace root.
+fn followed_poll(
+    heads: &[String],
+    follow_host: &str,
+    per_host: Duration,
+) -> Result<FollowedPoll, Box<dyn Error>> {
     let root = after_a_first_walked_poll()?;
     let page = std::fs::read(provider_dir().join("tests/fixtures/gnw").join(WALKED_PAGE))?;
     let server = Scripted::serve(
@@ -5604,7 +5608,7 @@ fn followed_poll(heads: &[String], follow_host: &str) -> Result<FollowedPoll, Bo
     let opened = cmd_collect::open_provider(&ask)?;
     let pace_root = news_provider::PaceRoot::resolve(None, &ask.store)?;
     let mut paced = opened.provider.transport();
-    paced.budget.per_host = Some(FOLLOW_INTERVAL);
+    paced.budget.per_host = Some(per_host);
     let credentials = news_provider::Credentials::default()
         .with(opened.registered.credential(), ask.contact.clone());
     let stub = Gnw::walked(RSS_1205)?;
@@ -5647,13 +5651,18 @@ fn followed_poll(heads: &[String], follow_host: &str) -> Result<FollowedPoll, Bo
     Ok((root, moved, followed))
 }
 
+/// A host interval the 301's own answer outlasts, so the source host's slot is open again when
+/// the follow is looked at.
+const A_PASSED_INTERVAL: Duration = Duration::from_millis(1);
+
 /// Section 10: a followed redirect reserves the host it is sent to. The walk url goes to
 /// `127.0.0.1` and its follow to `localhost`, so `127.0.0.1`'s pace file keeps the grant of the
 /// walk url's own send and `localhost`'s holds one made after it.
-/// Mutation 2026-12-04, `Turns::turn` reserving `front.request` and not `front.sent()`: red.
+/// Mutations 2026-12-04, `Turns::turn` reserving `front.request` and not `front.sent()`, each
+/// red: at the look alone; at the look and at the wait.
 #[test]
 fn a_followed_redirect_reserves_the_host_it_is_sent_to() -> TestResult {
-    let (root, moved, followed) = followed_poll(&[moved_head()], LOOPBACK_NAME)?;
+    let (root, moved, followed) = followed_poll(&[moved_head()], LOOPBACK_NAME, A_PASSED_INTERVAL)?;
     let granted = |host: &str| -> Result<DateTime<Utc>, Box<dyn Error>> {
         let stamp = std::fs::read_to_string(root.path().join(format!("pace/{host}.per-host")))?;
         Ok(DateTime::parse_from_rfc3339(stamp.trim())?.with_timezone(&Utc))
