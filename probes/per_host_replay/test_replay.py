@@ -170,6 +170,14 @@ class Loops(unittest.TestCase):
         self.assertEqual(asked(second), [("a3", 1800), ("a2", 1807)])
         self.assertEqual(asked(third), [("a4", 3600)])
 
+    def test_a_lane_stopped_before_a_request_and_its_deferred_retry_writes_one_row(self):
+        retry = req(A, "a2", real="host_held")
+        run = run_of({A: [req(A, "a1", dur=40.0), req(A, "a2", slow_down=True), retry]}, deadline=30.0)
+
+        out = probe.simulate("nonblocking", run, run.lanes, "run", {})
+
+        self.assertEqual(deferred(out), [("a2", "run_deadline")])
+
     def test_a_retry_after_is_read_in_seconds_or_as_a_date_and_capped_at_a_day(self):
         received = T0.timestamp()
         cases = (
@@ -364,6 +372,15 @@ class Report(unittest.TestCase):
 
 
 class Export(unittest.TestCase):
+    def test_the_content_digest_leaves_out_the_export_instant_and_nothing_else(self):
+        first = {**two_runs(), "exported_at": at(0)}
+        second = {**two_runs(), "exported_at": at(60)}
+        other = {**two_runs(second_answer=SERVICE_UNAVAILABLE), "exported_at": at(0)}
+
+        self.assertEqual(probe.content_digest(first), probe.content_digest(second))
+        self.assertNotEqual(probe.content_digest(first), probe.content_digest(other))
+        self.assertEqual(probe.report(first, "digest", "run")["export"]["content_sha256"], probe.content_digest(second))
+
     def test_an_envelope_is_read_through_a_systemd_line_that_landed_inside_it(self):
         one = json.dumps({"run_id": "run-0", "attempts": [{"url": "u"}]}, indent=2).splitlines()
         journal = "\n".join(["Starting unit...", *one[:2], "Finished unit.", *one[2:], "Starting unit...", "{", "}"])

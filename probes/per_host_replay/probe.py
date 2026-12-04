@@ -52,11 +52,9 @@ RUN_DEADLINE = "run_deadline"
 HOST_HELD = "host_held"
 SENT = "sent"
 RETRY_AFTER = "retry-after"
-# The trigger of section 11.5 leaves out a host whose own demand does not fit a run: the 125
-# requests that fit 870 s at 7 s.
-FITS_A_RUN = 125
 DAY_S = 86400.0
 TIMEOUT_RULES = ("run", "always", "never")
+EXPORTED_AT = "exported_at"
 EXIT_USAGE = 2
 EXIT_NOT_FOUND = 4
 ASSUMED = (
@@ -66,7 +64,14 @@ ASSUMED = (
     "a request costs the real gap from its row's opening to its send, and from its answer to its row's close",
     "not simulated: the send gate, robots, the follow-up cap, a per-IP pace, the store's write lock",
     "sender_per_host: no thread waits for another, so the one store writer costs nothing",
+    "a stopped lane defers a url once: a request and the retry the real run deferred behind it are one row",
 )
+
+
+def content_digest(export: dict) -> str:
+    """The export's sha256 without `exported_at`, so two reads of one window compare equal."""
+    kept = {key: value for key, value in export.items() if key != EXPORTED_AT}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def refuse(code: str, message: str, status: int) -> None:
@@ -203,7 +208,11 @@ class Hosts:
 
 
 def stop(lane: list[Req], reason: str, out: Outcome) -> None:
-    out.deferred.extend((req, reason) for req in lane)
+    """One row per url: a request and the retry the real run deferred are one document."""
+    rows: dict[str, Req] = {}
+    for req in lane:
+        rows.setdefault(req.url, req)
+    out.deferred.extend((req, reason) for req in rows.values())
     lane.clear()
 
 
@@ -512,7 +521,6 @@ def report(export: dict, digest: str, rule: str) -> dict:
                 for entry in hosts
                 if entry["doublings"] == 0
                 and entry["deferred"][mode].get(RUN_DEADLINE, 0) > 0
-                and entry["requests"][mode] + sum(entry["deferred"][mode].values()) <= FITS_A_RUN
                 and any(req.lane != entry["host"] for req in timeouts)
             )
             for mode in ("real", "nonblocking")
@@ -548,9 +556,10 @@ def report(export: dict, digest: str, rule: str) -> dict:
         "schema": SCHEMA,
         "export": {
             "sha256": digest,
+            "content_sha256": content_digest(export),
             "from": export["from"],
             "to": export["to"],
-            "exported_at": export.get("exported_at"),
+            "exported_at": export.get(EXPORTED_AT),
             "runs": len(runs),
             "attempts": len(export["attempts"]),
             "deferred": len(export["deferred"]),
@@ -558,7 +567,6 @@ def report(export: dict, digest: str, rule: str) -> dict:
         "model": {
             "interval_s": INTERVAL_S,
             "timeout_rule": rule,
-            "fits_a_run": FITS_A_RUN,
             "assumed": list(ASSUMED),
         },
         "validation": validation(rows, off),
@@ -692,7 +700,7 @@ def human(result: dict) -> str:
     """Every run with a deferred row or a timeout, one line per host, then the totals."""
     lines = [
         (
-            f"per_host_replay  export {result['export']['sha256'][:12]}  {result['export']['from']} to {result['export']['to']}"
+            f"per_host_replay  export {result['export']['content_sha256'][:12]}  {result['export']['from']} to {result['export']['to']}"
             f"  runs {result['export']['runs']}  attempts {result['export']['attempts']}  deferred {result['export']['deferred']}"
         ),
         "",

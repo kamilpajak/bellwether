@@ -3,7 +3,8 @@
 Three reads over ssh, each a command with no redirection, so nothing is written remotely:
 `sqlite3 -readonly -json` twice (attempt rows with their payload url; deferred rows with
 their closing attempt) and `journalctl -o cat` once (the run envelopes `newsvault collect`
-prints). The output file and its sha256 are written here, on the machine that runs this.
+prints). The output file and its sha256 are written here, on the machine that runs this;
+`content_sha256` leaves `exported_at` out and is the digest two exports of one window share.
 
 Stdlib only. The ssh target and the store's remote path come from the environment and are
 never committed; an absent one aborts with a named code (requirement R6).
@@ -20,6 +21,8 @@ import pathlib
 import shlex
 import subprocess
 import sys
+
+import probe
 
 SCHEMA = "per_host_replay.export/1"
 SSH_VAR = "REPLAY_SSH"
@@ -192,7 +195,7 @@ def main() -> None:
         "source": SOURCE,
         "from": bounds["since"],
         "to": until.strftime(STAMP),
-        "exported_at": dt.datetime.now(dt.timezone.utc).strftime(STAMP),
+        probe.EXPORTED_AT: dt.datetime.now(dt.timezone.utc).strftime(STAMP),
         "envelopes": kept,
         "attempts": [row for row in attempts if row["run_id"] in runs],
         "deferred": [row for row in deferred if row["run_id"] in runs],
@@ -205,6 +208,7 @@ def main() -> None:
         "schema": SCHEMA,
         "out": str(args.out),
         "sha256": digest,
+        "content_sha256": probe.content_digest(export),
         "runs": len(kept),
         "attempts": len(export["attempts"]),
         "deferred": len(export["deferred"]),
