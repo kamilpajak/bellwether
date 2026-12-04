@@ -7674,7 +7674,8 @@ fn the_slot_and_the_wall_time_come_from_the_clock_not_from_at() -> TestResult {
     let exchange = Ticked {
         inner: Gnw::day()?,
         clock: clock.clone(),
-        closed: Cell::new(false),
+        closed: &[],
+        looks: Cell::new(0),
         waiting: Cell::new(false),
     };
     let ask = Ask {
@@ -7729,13 +7730,14 @@ impl Clock for Ticking {
     }
 }
 
-/// `Gnw` whose first look finds its slot closed for `REST` when `closed`, whose granted
+/// `Gnw` whose looks numbered in `closed`, from 1, find its slot closed for `REST`, whose granted
 /// reservation waits `WAIT`, whose request takes `TOOK` by its own instants and `TOOK` + `AFTER`
 /// by the clock, and which reports GNW slowed (S7-D11).
 struct Ticked {
     inner: Gnw,
     clock: Rc<Cell<DateTime<Utc>>>,
-    closed: Cell<bool>,
+    closed: &'static [u32],
+    looks: Cell<u32>,
     /// A look found the slot closed, so the next `reserve` waits `REST` for it first.
     waiting: Cell<bool>,
 }
@@ -7777,7 +7779,8 @@ impl Exchange for Ticked {
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
-        if self.closed.replace(false) {
+        self.looks.set(self.looks.get() + 1);
+        if self.closed.contains(&self.looks.get()) {
             self.waiting.set(true);
             return Ok(news_provider::IfOpen::NotYet {
                 go_at: clock.now() + REST,
@@ -7826,11 +7829,13 @@ impl Exchange for Ticked {
 /// A ledger day's wall time, its rests, its busy hosts and its capped holds.
 type LedgeredBusy = (f64, Option<f64>, Vec<(Option<String>, f64)>, u32);
 
-/// GNW's index and two releases are asked; the third's slot opens past the deadline (50 s on).
-/// Each S7-D11 field differs from every other, so a swap is red: slept 12 s (the closed slot's
-/// 5 and its reservation's 7), waited 26 s (5 and 3 × 7), requesting 9 s (3 × 3), busy 35 s,
-/// 3 requests, stopped, 1 not looked, held, 2 doublings; wall 41 s. Mutations 2026-12-04, each red: `slept_s` out of the envelope, out of
-/// the run file, out of the ledger's sum, off the human line.
+/// GNW's index and two releases are asked; the third's slot, found closed, is past the deadline
+/// (50 s on) once it is waited for. Each S7-D11 field differs from every other, so a swap is red:
+/// slept 17 s (the two closed slots' 5 each and the first's reservation's 7), waited 31 s (5,
+/// 3 × 7 and the stopped request's 5), requesting 9 s (3 × 3), busy 40 s, 3 requests, stopped,
+/// 1 not looked, held, 2 doublings; wall 46 s. Mutations 2026-12-04, each red: `slept_s` out of
+/// the envelope, out of the run file, out of the ledger's sum, off the human line; `Turns::turn`
+/// handing its blocking `reserve` no deadline; a stopped request's wait left out of `waited_s`.
 #[test]
 fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestResult {
     let root = TempDir::new()?;
@@ -7846,7 +7851,8 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     let exchange = Ticked {
         inner,
         clock: clock.clone(),
-        closed: Cell::new(true),
+        closed: &[1, 4],
+        looks: Cell::new(0),
         waiting: Cell::new(false),
     };
     let ask = Ask {
@@ -7858,13 +7864,13 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     assert_eq!(
         answer.envelope["busy"].clone(),
         serde_json::json!({
-            "wall_s": 41.0,
-            "slept_s": 12.0,
+            "wall_s": 46.0,
+            "slept_s": 17.0,
             "hosts": [{
                 "host": GNW_HOST,
-                "waited_s": 26.0,
+                "waited_s": 31.0,
                 "requesting_s": 9.0,
-                "busy_s": 35.0,
+                "busy_s": 40.0,
                 "requests": 3,
                 "stopped": true,
                 "not_looked": 1,
@@ -7910,12 +7916,12 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
             ledgered,
         ),
         (
-            Value::from(41.0),
-            Value::from(12.0),
-            serde_json::json!([{"host": GNW_HOST, "busy_s": 35.0}]),
+            Value::from(46.0),
+            Value::from(17.0),
+            serde_json::json!([{"host": GNW_HOST, "busy_s": 40.0}]),
             serde_json::json!([{"host": GNW_HOST, "retry_after": "315360000",
                                 "held_until": "2026-11-14T21:00:30Z"}]),
-            vec![(41.0, Some(12.0), vec![(Some(GNW_HOST.to_owned()), 35.0)], 1)],
+            vec![(46.0, Some(17.0), vec![(Some(GNW_HOST.to_owned()), 40.0)], 1)],
         )
     );
     let mut human = Vec::new();
@@ -7933,12 +7939,12 @@ fn every_busy_field_reaches_the_envelope_the_run_file_and_the_ledger() -> TestRe
     assert_eq!(
         lines,
         vec![
-            "busy             wall_s 41.0 slept_s 12.0".to_owned(),
+            "busy             wall_s 46.0 slept_s 17.0".to_owned(),
             format!(
-                "  {GNW_HOST} waited_s 26.0 requesting_s 9.0 busy_s 35.0 requests 3 stopped true \
+                "  {GNW_HOST} waited_s 31.0 requesting_s 9.0 busy_s 40.0 requests 3 stopped true \
                  not_looked 1 held_until 2026-11-14T21:00:30.000000Z doublings 2"
             ),
-            "busy_slept       slept_s 12".to_owned(),
+            "busy_slept       slept_s 17".to_owned(),
         ]
     );
     Ok(())
@@ -8549,7 +8555,8 @@ fn age_is_read_at_the_runs_start_and_a_row_closes_at_its_attempts_clock() -> Tes
     let exchange = Ticked {
         inner: Gnw::walked(RSS_1205)?,
         clock: clock.clone(),
-        closed: Cell::new(false),
+        closed: &[],
+        looks: Cell::new(0),
         waiting: Cell::new(false),
     };
     let ask = Ask {
