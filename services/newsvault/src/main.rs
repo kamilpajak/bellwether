@@ -1891,7 +1891,7 @@ fn print_schema(format: Format) {
                     {"name": "busy.slept_s", "type": "number",
                      "doc": "the clock the run rested because no host with a request had an \
                              open slot; absent before 2026-12-04, when it was the sum of \
-                             waited_s"},
+                             waited_s for a profile with no per-IP pace"},
                     {"name": "attempts[]", "type": "array",
                      "doc": "in the order the rows were opened; across hosts that is the order \
                              host slots opened, which before 2026-12-04 was strict round-robin"}],
