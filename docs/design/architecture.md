@@ -6362,7 +6362,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | the bytes | `raw_blob`, sha256 of the payload as received | identity of bytes, never the dedup key |
 
 - No `story_id`, no `doc_id` and no new `canon` `Domain`: those name news items, and nothing here enters the news store or its snapshot.
-- First sighting wins: a `documents` row keeps the first blob it held, and a file is asked once.
+- First sighting wins: a `documents` row keeps the first blob it held, and a file closed `usable` or `permanent_failure` is not asked again.
 - The manifest is fetched until one copy is usable and never again; its `documents` rows drive what is still missing.
 - Unobserved: a rewrite or deletion by SEC after our fetch. Recorded at no request: the document's `Last-Modified` (sent in 43 of 43 by probe 2, and in 7 of 7 by the document probe as an IMF-fixdate, §12.10), kept since step 12 in the document attempt's `response_headers` (no column: Q1 of step 12's plan), printed by `filings show` since step 13 (2026-11-29) as `modified_after_acceptance_seconds` on each held document: the parsed header less `valid_at`, in seconds; null for a filing with `valid_day` only, or a header absent or not parsing (`last_modified` then shows which).
 - Amendments: a `/A` filing has its own accession and overwrites nothing. `amends` is derived at read time (built in step 13, 2026-11-29): the visible originals of the same CIK, form family (the form less `/A`) and period.
@@ -6371,6 +6371,81 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Two visible originals: `amends` null, `amends_ambiguous` true, `amends_candidates` 2: `tests/show.rs::an_amendment_with_two_visible_originals_names_none_and_is_ambiguous` (2026-11-29, owner decision 2026-11-29; mutations that day, `amends` the first candidate / `amends_ambiguous` from 3: red in it alone, each). 0 and 1: `…::an_amendment_names_its_one_visible_original_and_none_reads_zero_candidates`.
 - Header fields (owner decision 2026-11-25, `FV-Q7`): `name` is labelled `as_of: filing`; `sic` and `former_names` are labelled `as_of: fetch` and take the manifest's `received_at` as their observation. The rule written before probe 2 asked for 5 testable name cases and got 2, both as filed (§12.10); SIC and former names were not tested.
   - Built in step 13 (2026-11-29): `state_of_incorporation` is labelled `as_of: fetch` as `sic` is (step 13's plan Q7, decided in the build, open to the owner). A read before the manifest attempt's `received_at` prints each `as_of: fetch` field with a null `value` and `withheld: true`: `tests/show.rs::a_backfilled_filing_read_before_its_fetch_withholds_its_fetch_fields`.
+
+**The script element appended to an HTML answer (measured 2026-12-05).**
+
+- Construction: a read-only scan on 2026-12-05 of the filings store after its fourth nightly run, tables copied 08:37:57Z. 19,032 blobs, each decompressed and re-hashed, 0 digest mismatches; 19,054 answers with a stored body, 2026-12-02 to 2026-12-05. No request was sent.
+- What is appended: one element, `<script type="text/javascript"  src="/…"></script>`: two spaces between the attributes, an empty body, a site-relative `src`.
+- The `src` path holds only ASCII letters, digits, `_`, `-` and `/`: 18,723 of 18,723 blobs carrying the element, 22 of 22 probe bodies.
+- Where: immediately before `</body>`, 18,736 of 18,736. Each of those bodies holds exactly one `</body>`; which one is chosen in a body with two is unobserved.
+- `</body>` in this block is the close tag in either ASCII case: `</BODY>` in 8,616 of the 18,736 (7,200 manifests, 1,416 documents) and `</body>` in 10,120 (all documents); `</BODY>` in 11 of the 22 probe bodies.
+- No stored body holds any other `<script`: 0 of 19,032 blobs.
+- The `src` path is one value for every answer of a day and a different value each day: 6 days, 6 paths.
+
+| day (UTC) | source | answers carrying the element | distinct paths | element length |
+|---|---|---|---|---|
+| 2026-11-28 | kept probe bodies (§12.10) | 15 | 1 | 116 B |
+| 2026-11-30 | kept probe bodies (§12.10) | 7 | 1 | 112 B |
+| 2026-12-02 | nightly run | 4,408 | 1 | 120 B |
+| 2026-12-03 | nightly run | 4,697 | 1 | 106 B |
+| 2026-12-04 | nightly run | 4,560 | 1 | 112 B |
+| 2026-12-05 | nightly run | 5,071 | 1 | 111 B |
+
+- Which answers carry it, the 19,054 stored answers by `content-type` and by whether the body holds `</body>`:
+
+| answers | count | with the element |
+|---|---|---|
+| `text/html` holding `</body>`: 11,536 documents and 7,200 manifests | 18,736 | 18,736 |
+| `text/html` holding no `</body>`, all documents | 100 | 0 |
+| a document served `text/plain` (a `.txt` primary document) | 1 | 0 |
+| daily index files, `application/octet-stream` | 204 | 0 |
+| quarter listings, `application/json` | 9 | 0 |
+| `robots.txt`, `text/plain; charset=UTF-8` | 4 | 0 |
+
+- Primary documents (the `documents` row whose type equals the filing's form): 7,187 of 7,190 carry it. The 3 without: the `text/plain` one and 2 `text/html` bodies holding no `</body>`.
+- Inference, not an observation: the edge in front of SEC's file store adds the element when it serves the answer, and SEC's stored file does not hold it. Evidence:
+  - Headers, from the 32 answers of the kept probes of 2026-11-28 and 2026-11-30 whose full response headers were logged (the manifest probe, the document probe, the fresh-document probe, the 40-F probe and the second 40-F probe, §12.10):
+
+    | probe answers | count | `X-Akamai-Transformed` | `x-amz-*` headers |
+    |---|---|---|---|
+    | carrying the element: 11 manifests and 11 documents, all `text/html` | 22 | 22 | 22 |
+    | not carrying it: 5 `robots.txt`, 3 index files, 1 XBRL feed, 1 `404` | 10 | 0 | 5 |
+
+  - `Last-Modified` against the path: of the 18,736 stored answers carrying the element, 18,551 have a `Last-Modified` at least 7 days before the request opened (median 252 days, least 0.33 days), while the path in the body is that night's.
+  - The 16 URLs held on two days, below: the element is the only difference.
+- Never observed: the origin's bytes without the edge in between; the hour the path changes; two clients on one day; any request header that changes the answer.
+- URLs held twice: 8 manifests (5,595 B to 40,537 B) and 8 documents (66,777 B to 4,063,386 B), sizes of the probe copy, once in a kept probe body of 2026-11-28 or 2026-11-30 and once in the nightly run of 2026-12-02 or 2026-12-04.
+
+| comparison of the two bodies of one URL | equal |
+|---|---|
+| raw sha256, two days apart or more | 0 of 16 |
+| sha256 after removing the element from each | 16 of 16 |
+| difference in length = difference in the element's length | 16 of 16 |
+| raw sha256, one document asked twice 600 s apart on 2026-11-30 (45,539 B) | 1 of 1 |
+
+- Inside the store no document or manifest URL holds two bodies in these 4 runs: 0 of 18,837 URLs were asked twice. The 11,637 document attempts all closed `usable`; of the 7,200 manifest attempts 7,190 closed `usable` and 10 `permanent_failure`.
+- The code allows two bodies under one document URL: a document is asked until an attempt closes it `usable` or `permanent_failure`, and a `transient_failure` keeps its body on the attempt (the `document_traffic_page` row below).
+- Unchanged by it:
+  - `raw_blob` names the bytes as received, the element included. No `filings` or `documents` row is matched by it (the Identity table, "the bytes").
+  - Two readers do key on it: the blob store holds equal bytes once (`vault_core::blobs`, `put`), and `sections` has it in its primary key, a primary document being cut once per (blob, form).
+  - The cut: `script` is a raw tag the tokenizer skips to its `</script` (`filing-contract/src/section/tokens.rs`, `RAW_TAGS`; `tests/section_review.rs::a_heading_inside_a_script_is_no_candidate`). Over the token dumps written 2026-12-04 by the tool that links `filing-contract`, for the 5,396 primary documents holding a `sections` row (§12.4), 5,393 of them carrying the element and 5,391 of those tokenized (the 2 `malformed_document` bodies of §12.4 have no tokens): 0 blocks start at or after it, 0 span it, 0 hold a segment of its path longer than 5 characters; 0 anchors and 0 links lie inside it; 0 of their 3,570 cuts end after it. Not run: the same documents tokenized with the element removed.
+    - The 3,570 cuts are version 1's (`extract_version` `bb239011…`, the only one in the scanned store). Version 2's cuts (§12.4) are not measured against the element.
+    - The block, anchor and link counts hold for version 2 too: `tokens.rs` has no change since 2026-12-01.
+- Consequences:
+  - The same content fetched on different nights is two blobs. 3 pairs, 41,352 B decoded (the smaller blob of each pair), over 11,637 documents: `EX-21` and `EX-21.1` exhibits whose bytes are equal once the element is removed, each pair under one filer. 2 pairs cover two filings each; the third covers five, one blob under 4 filings fetched 2026-12-02 and the other under 1 fetched 2026-12-03.
+  - Equal bytes fetched on one night are one blob: 11 digests under 24 document URLs, each digest's URLs fetched on one night. 10 are exhibits and 1 is a primary 10-K/A document of 3,203,190 B; 10 lie under one filer's folder and 1 under two.
+  - A re-fetch compared by raw sha256 reads an unchanged body as changed when the body carries the element and the path has changed since the first fetch: 16 of 16 above. Not so read: the re-ask on the same day, 1 of 1 above. Not in the 16: any of the 101 document bodies without the element.
+- Comparison rule for a re-fetch, owner decision 2026-12-05, the run's-path guard included. No code holds it; its reader is the re-fetch probe of §12.6, "observing that SEC deleted or replaced a filing", which no step carries.
+  - A match is these bytes: `<script type="text/javascript"`, two spaces, `src="/`, one or more of ASCII letters, digits, `_`, `-` and `/`, then `"></script>`, directly followed by `</body>` in any ASCII case.
+  - A body holding exactly one match is compared without it. A body holding no match, or two or more, is compared whole.
+  - Reported for each pair: the raw sha256 comparison, the comparison under the rule, and the match count of each body. A pair whose two counts are not both 1 is counted apart.
+  - Reported for each run: the distinct `src` paths of its matches. A match whose path is not the run's most frequent one is not removed: its body is compared whole and its pair counted apart. Measured 2026-12-05: 1 path in each of the 4 nightly runs (06:10Z to 06:54Z) and on each of the 2 probe days.
+  - Measured under these exact bytes, 2026-12-05: one match in each of the 18,723 blobs carrying the element and in each of the 22 probe bodies, none in the other 309 blobs; the 16 pairs above equal, 16 of 16.
+  - Unguarded: a filer's own element of the same bytes and of the run's path, directly before the close tag, in a body served without the appended one, is removed as a match. Today 0 of 19,032 blobs hold a `<script` other than the one element.
+  - A wrong removal hides a change only when the change lies wholly inside the removed bytes; the raw comparison reported beside it shows every other change.
+- Rejected: a second digest column over the body without the element, now. Symptom: no reader on any path. No `filings` or `documents` row is matched by content, and the one planned comparison of two bodies of a URL, the re-fetch probe, has no step.
+- Rejected: removing the element before the store. Symptom: the stored bytes are no longer the payload as received, and a wrong removal cannot be undone.
+- Rejected: other request headers, so that the edge leaves the body alone. Symptom: unmeasured, and it changes how the collector presents itself to SEC.
 
 **Time.**
 
@@ -6528,6 +6603,11 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 - 150 words and 60% were set before any run of this method; 60% is a backstop, not the test of an end.
 - A refusal is never an empty section. A document with no row under the version read is `not_extracted`, which is neither.
+- The 2 `malformed_document` bodies, read 2026-12-05 from the store scan of §12.3 ("The script element appended"): 7,710,713 B fetched 2026-12-02 and 1,285,191 B fetched 2026-12-03. Each ends `</body></html` and two newlines, and the tokenizer fails at the `<` of `</html`, whose `>` never comes.
+  - That `<` is 7 bytes after the end of the appended element (§12.3), which is complete and closed. Without the element the unclosed tag is still there.
+  - They are the only 2 of the 11,536 stored documents carrying the element that end so. The attempt row of each reads `truncated` 0, status 200.
+  - Unknown: whether the missing `>` is in the filer's file or was lost in the transfer.
+  - One hint, for the second body only: in the EX-21.1 of the same filing the last tag before the SGML wrapper lines (`</TEXT>`, `</DOCUMENT>`) is `<body` with its `>` missing, and the body carries no element. It is the only 1 of the 100 `text/html` bodies holding no `</body>` where that is so; in the other 99 that tag is `<body>`.
 - Version 2 against version 1, measured 2026-12-05. The change follows a reading on 2026-12-04 of version 1's refusals. Its bar, written before the run: accepted only if no document is worse, and a worse document is fixed or the change narrowed.
   - Construction: every `sections` row of a read-only copy of the filings store taken 2026-12-04T22:38:40Z: 5,396 primary documents (3,700 10-K, 556 10-K/A, 12 10-KT, 1 10-KT/A, 908 20-F, 104 20-F/A, 101 40-F, 14 40-F/A), all under `extract_version` `bb239011…`; each blob's sha256 checked, 0 mismatches. `section()` of main at `10426b4` and of this change, run over the same bytes by one tool that links `filing-contract`. Version 1's run equals the stored rows, 5,396 of 5,396. The review of 2026-12-05 repeated both runs with a second tool written apart from the first, its document list read from the store copy: the same table. After the review's parenthesis rule the run was repeated: every document's verdict, refusal, method, span, word counts and text digest equal the run before the rule, 5,396 of 5,396. The tool and its outputs are kept outside the tree: no filing text enters the repository.
   - `extract_version` of version 2: `d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8`.
@@ -7091,7 +7171,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | companies not listed in the US | — |
 | a multi-year fill | 5 years is 7.9 GB of primary documents in one copy (41,755 × 188,336 B, the 2026 size assumed for every year) |
 | exhibits newly listed for filings already closed | one request each, no manifest request |
-| observing that SEC deleted or replaced a filing | a kept probe that re-fetches a seeded 100 stored documents a quarter (owner decision 2026-11-25, `FV-Q9`); no step of §12.8 carries it |
+| observing that SEC deleted or replaced a filing | a kept probe that re-fetches a seeded 100 stored documents a quarter (owner decision 2026-11-25, `FV-Q9`); no step of §12.8 carries it. Its comparison rule is an owner decision of 2026-12-05, in §12.3, "The script element appended". Compared by raw sha256 alone, 16 of 16 unchanged URLs read as changed |
 | the `edgar-press` contact variable (§10, the roster's pace bullet) | a `newsvault` change; it sends nothing in production |
 | a quarter listing with no `directory.item` array, or a `form.*.idx` name that is no `YYYYMMDD` day | closed, not open: `sec_edgar::listed_days` refuses both since the reviews of 2026-11-27 (PIT-2; `form.2026111.idx` had read as 2026-11-01). `filingvault` closes the listing `permanent_failure`; `edgar-press`'s `read_listing` reads through `listed_days` and refuses it `Refusal::ListingUnparseable` (owner decision 2026-11-27; `listed_days_or_none` and its empty fallback removed): `tests/edgar_press.rs::a_quarter_listing_that_is_no_directory_listing_is_refused_with_its_reason` (`{}`, red with the fallback restored) |
 | a closure by executive order (2024-12-24, 2025-01-09, 2025-12-24, 2025-12-26 carry no `form.*.idx`, §12.2's holiday cross-check; the orders in §12.2's closure list) | not in the holiday list, which is rebuilt from 5 U.S.C. 6103 by its test. Such a closure on a quarter's last weekday reads `unlisted`, and `ledger check` exits 1 until a later weekday of that quarter is listed, which never comes. Mid-quarter it reads `unlisted` until a later weekday is listed: the 2025 calendar (12-24 and 12-26 closed, 12-25 a holiday) gave exit 1 at 05:00 UTC on 12-28, 12-29 and 12-30, and 0 on 12-27 and 12-31 (review N8, a stub run, 2026-11-27). Planned, built at step 17 (owner decision 2026-11-27): §12.2, the closure list below the holiday table. Not built: the gap rule (row below), an owner option at the same step |
@@ -8881,7 +8961,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - Page 5: `BUSINESS-ADDRESS` holds `ADDRESS-IS-A-NON-US-LOCATION` `YES` and `PROVINCE-COUNTRY` `U3`, and no `STATE`. The page's only `<STATE>` line is the mail address's, `PA`, so a first-match tag lookup over the header reads the mail state as the business state.
     - `STATE-OF-INCORPORATION` on 8 of 8 filer blocks; a business-address `STATE` on 7 of 8. Page 2's `E9` is no US state's code.
     - Former names on 3 of 7 accessions, none selected on: page 3 `Sandy Springs Holdings, Inc.` 20201021; page 6 `Skycache, Inc.(DE)` 20110405; page 7 `NANOPHASE TECHNOLOGIES Corp` 20160208, then `NANOPHASE TECHNOLOGIES CORPORATION` 19970305, newest first.
-    - After `</PRE>` every page carries a `<script>` element with a site-relative `src`, then `</BODY></HTML>`.
+    - After `</PRE>` every page carries a `<script>` element with a site-relative `src`, then `</BODY></HTML>`: the element of §12.3, "The script element appended".
   - Q2, the document list: only in (b), after `&lt;/SEC-HEADER&gt;`; never in (a).
     - One entry per `&lt;DOCUMENT&gt;` … `&lt;/DOCUMENT&gt;`; the list ends `&lt;/SEC-DOCUMENT&gt;</PRE>`. An entry: `&lt;TYPE&gt;`, `&lt;SEQUENCE&gt;`, `&lt;FILENAME&gt;`, `&lt;DESCRIPTION&gt;` when there is one, `&lt;TEXT&gt;`, then one `<a href>` line per link.
     - No entry carries a size: no `SIZE` and no `bytes` in any list.
@@ -9333,4 +9413,4 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | `FV-Q8` | the nightly bound of 2 h and the 06:10 UTC slot; the budget is set from night 1, run at 1,800, since a dry run cannot time a transfer (wording amended by owner decision 2026-12-01, step 17's plan Q2) | a 1 h bound | a budget of about 900 and a 12-night fill |
 | `FV-Q10` | for this step `news-provider`'s core keeps the news-only fields that `filingvault` fills with constants (§12.1). The split of `news-provider` into a context-neutral part and a news part is a named debt (§12.6). Trigger: when a third client of the conversation code exists (the `marketvault` context) | a change PR before step 10 that makes the fields optional or splits a core `Request` | one change PR of unknown size that touches `filter_params`, so it must keep every digest existing callers write. The decision leaves: gate FV1 cannot see the news skeleton as separate until the split |
 | `FV-Q11` | the filings alerts are further rules in the one rules file, tested where the deployable-level files are tested today | a rules file and test file of the context's own | a second file changes `newsvault-monitoring-check`, `prometheus.rule_files.yml`, row A1 and `monitoring.rs` (§12.1) |
-| `FV-Q9` | three items carried from the reviewed design: `--section-text` refused on an unmeasured cut (built in step 15, 2026-12-01: refused unless `--accept-unmeasured-cut`, every cut being `unmeasured`); a kept probe that re-fetches a seeded 100 stored documents a quarter; exit 1 = "the answer is no" for `filings show` and `ledger check` | — | the re-fetch probe is the only measurement of how often SEC changes an accepted document |
+| `FV-Q9` | three items carried from the reviewed design: `--section-text` refused on an unmeasured cut (built in step 15, 2026-12-01: refused unless `--accept-unmeasured-cut`, every cut being `unmeasured`); a kept probe that re-fetches a seeded 100 stored documents a quarter; exit 1 = "the answer is no" for `filings show` and `ledger check` | — | the re-fetch probe is the only measurement of how often SEC changes an accepted document. Its comparison rule is a separate owner decision of 2026-12-05, in §12.3, "The script element appended" |
