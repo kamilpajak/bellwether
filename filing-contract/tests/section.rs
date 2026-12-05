@@ -410,6 +410,49 @@ fn span(document: &str, form: &str) -> Result<Option<(Method, usize, usize)>, Re
     }
 }
 
+const SPLIT_START: &str = "<p>Item 1.</p><p>Business</p>";
+const RISK: &str = "<p>Item 1A. Risk Factors</p>";
+
+/// Step 3a. Measured 2026-12-05 over 5,396 stored documents: 129 `heading_not_found` are cut
+/// this way (section 12.4).
+#[test]
+fn a_heading_split_over_two_blocks_is_cut_by_the_second_pass() {
+    let ten_k = between(SPLIT_START, "<p>Item 1A.</p><p>Risk Factors</p>");
+    let twenty_f = format!(
+        "<html><body><p>ITEM 4.</p><p>INFORMATION ON THE COMPANY</p>{}<p>ITEM 4A.</p><p>UNRESOLVED STAFF COMMENTS</p>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400)
+    );
+    let heading = |document: &str, start: &str, end: &str| {
+        Ok(at(document, start)
+            .zip(at(document, end))
+            .map(|(start, end)| (Method::Heading, start, end)))
+    };
+    assert_eq!(
+        [span(&ten_k, "10-K"), span(&twenty_f, "20-F")],
+        [
+            heading(&ten_k, "Item 1.<", "Item 1A.<"),
+            heading(&twenty_f, "ITEM 4.<", "ITEM 4A.<")
+        ]
+    );
+}
+
+/// The second pass reads only a document the first refused as `heading_not_found`: here its
+/// joined blocks would hold a second candidate and refuse the cut as `ambiguous_start`.
+#[test]
+fn a_document_the_first_pass_cuts_has_the_same_span_with_a_split_heading_beside_it() {
+    let real = format!("<p>Item 1. Business</p>{}", prose("x", 10));
+    let alone = between(&real, RISK);
+    let beside = between(&format!("{SPLIT_START}<p>See below.</p>{real}"), RISK);
+    let moved = beside.len() - alone.len();
+    let shifted = span(&alone, "10-K")
+        .map(|placed| placed.map(|(method, start, end)| (method, start + moved, end + moved)));
+    assert_eq!(
+        (span(&beside, "10-K"), at(&beside, "Item 1. Business")),
+        (shifted, shifted.ok().flatten().map(|placed| placed.1))
+    );
+}
+
 /// Each spelling of the 10-K's next label is item 1A and ends item 1. Measured 2026-12-05:
 /// 8 stored 10-K cuts ran through Risk Factors to a later item, and 7 were `overrun`.
 #[test]
@@ -480,6 +523,33 @@ fn in_a_20_f_item_4_dot_a_is_a_part_of_item_4_and_item_4a_ends_it() {
         })
         .collect();
     assert_eq!(ends, [true; 2]);
+}
+
+/// A label of the section's own item with another title after it names nothing.
+#[test]
+fn a_lone_item_1_label_followed_by_an_unrelated_block_is_not_joined() {
+    let document = between("<p>Item 1.</p><p>Financial Statements</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// The first block must be a whole label: a title broken after its first words is not joined.
+#[test]
+fn a_block_holding_more_than_the_label_takes_no_title() {
+    let document = between("<p>Items 1 and 2. Business and</p><p>Properties</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// Only the section's own label takes a title: the next item's label stays a block of its own
+/// and ends the section, whatever follows it. Joined to the sentence it would head no item.
+#[test]
+fn a_lone_label_before_a_sentence_still_ends_the_section() {
+    let sentence =
+        "The risks below are not the only ones we face and each of them could harm our results";
+    let document = between(SPLIT_START, &format!("<p>Item 1A.</p><p>{sentence}</p>"));
+    assert_eq!(
+        span(&document, "10-K").map(|placed| placed.map(|placed| placed.2)),
+        Ok(at(&document, "Item 1A.<"))
+    );
 }
 
 /// `parts` takes `lettered` once and nothing else.
