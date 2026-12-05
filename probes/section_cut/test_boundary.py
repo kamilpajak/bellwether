@@ -30,6 +30,7 @@ TEN_K_CONTENTS = [
 HEADING = "Item 1. Business"
 RISK = "Item 1A. Risk Factors"
 STAFF = "Item 1B. Unresolved Staff Comments"
+BOTH = "Items 1A and 1B. Risk Factors and Unresolved Staff Comments"
 WIDTH = 100
 
 
@@ -90,6 +91,24 @@ class Start(unittest.TestCase):
     def test_ten_words_before_the_heading_are_furniture(self) -> None:
         texts = ["one two three four five six seven eight nine ten", HEADING, PROSE, RISK]
         self.assertEqual(start_of(texts, 0, 3).name, boundary.AT_HEADING)
+
+    def test_three_short_blocks_before_the_heading_are_furniture(self) -> None:
+        verdict = start_of(["a", "b", "c", HEADING, PROSE, RISK], 0, 5)
+        self.assertEqual((verdict.name, verdict.blocks), (boundary.AT_HEADING, 3))
+
+    def test_a_ten_kt_and_an_amendment_are_read_as_a_ten_k(self) -> None:
+        for form in ("10-KT", "10-K/A", "10-KT/A"):
+            with self.subTest(form):
+                self.assertEqual(start_of(body(HEADING, PROSE), FIRST, FIRST + 2, form).name, boundary.AT_HEADING)
+
+    def test_a_part_of_a_combined_heading_is_no_own_heading(self) -> None:
+        texts = ["Items 1 and 2. Business and Properties", PROSE, "Item 2. Properties", PROSE, RISK]
+        verdict = start_of(texts, 1, 4)
+        self.assertEqual((verdict.name, verdict.words), (boundary.AFTER_HEADING, 0))
+
+    def test_a_block_naming_two_items_is_named_by_its_first(self) -> None:
+        texts = [HEADING, PROSE, BOTH, PROSE, PROSE, "Item 2. Properties"]
+        self.assertEqual(start_of(texts, 3, 5).items, ("1a",))
 
     def test_another_item_heading_before_the_heading_is_not_furniture(self) -> None:
         texts = ["Item 15. Exhibits", HEADING, PROSE, RISK]
@@ -156,6 +175,14 @@ class Start(unittest.TestCase):
         rows = [part for row in TEN_K_CONTENTS for part in (row, PROSE)]
         self.assertNotIn(True, boundary.contents(*readings(rows)))
 
+    def test_a_block_of_twenty_words_between_two_rows_keeps_the_cluster(self) -> None:
+        rows = [part for row in TEN_K_CONTENTS for part in (row, " ".join(["word"] * boundary.SHORT_WORDS))]
+        self.assertNotIn(False, boundary.contents(*readings(rows))[:-1])
+
+    def test_an_item_named_twice_in_a_row_counts_once(self) -> None:
+        rows = [TEN_K_CONTENTS[0], *TEN_K_CONTENTS[:7], PROSE]
+        self.assertNotIn(True, boundary.contents(*readings(rows)))
+
 
 def readings(texts: list[str]) -> tuple[list, list[int]]:
     read = boundary.Read(document(texts, 0, 1), boundary.TEN_K)
@@ -209,6 +236,70 @@ class ItemReading(unittest.TestCase):
     def test_a_label_inside_a_sentence_is_no_item(self) -> None:
         self.assertIsNone(items("See Item 1A. Risk Factors"))
 
+    def test_every_listed_title_alone_names_its_items(self) -> None:
+        listed = (
+            (boundary.TEN_K, {
+                "business": ("1",),
+                "business and properties": ("1", "2"),
+                "risk factors": ("1a",),
+                "unresolved staff comments": ("1b",),
+                "cybersecurity": ("1c",),
+                "properties": ("2",),
+                "legal proceedings": ("3",),
+                "mine safety disclosures": ("4",),
+            }),
+            (boundary.TWENTY_F, {
+                "information on the company": ("4",),
+                "unresolved staff comments": ("4a",),
+                "operating and financial review and prospects": ("5",),
+            }),
+        )
+        for rule, titles in listed:
+            self.assertEqual(len(rule.alone), len(titles))
+            for title, named in titles.items():
+                with self.subTest(title):
+                    self.assertEqual(items(title.title(), rule=rule), (named, boundary.TITLE))
+
+    def test_every_letter_set_apart_joins_before_its_title(self) -> None:
+        listed = (
+            (boundary.TEN_K, {
+                "1a": "Risk Factors",
+                "1b": "Unresolved Staff Comments",
+                "1c": "Cybersecurity",
+                "7a": "Quantitative and Qualitative Disclosures About Market Risk",
+                "9a": "Controls and Procedures",
+                "9b": "Other Information",
+                "9c": "Disclosure Regarding Foreign Jurisdictions that Prevent Inspections",
+            }),
+            (boundary.TWENTY_F, {"4a": "Unresolved Staff Comments"}),
+        )
+        for rule, titles in listed:
+            self.assertEqual(len(rule.titles), len(titles))
+            for item, title in titles.items():
+                with self.subTest(item):
+                    label = f"Item {item[0]}.{item[1].upper()}. {title}"
+                    self.assertEqual(items(label, rule=rule), ((item,), boundary.LABEL))
+
+    def test_a_page_number_holds_at_most_three_digits(self) -> None:
+        self.assertEqual(items("Risk Factors 123"), (("1a",), boundary.TITLE))
+        self.assertIsNone(items("Risk Factors 1234"))
+
+    def test_a_one_word_title_with_a_page_number(self) -> None:
+        self.assertEqual(items("Properties 21"), (("2",), boundary.TITLE))
+
+    def test_an_item_number_holds_at_most_two_digits(self) -> None:
+        self.assertIsNone(items("Item 601. Exhibits"))
+
+    def test_a_glued_combined_label_names_both_items(self) -> None:
+        self.assertEqual(items("Items1 and 2. Business and Properties"), (("1", "2"), boundary.LABEL))
+
+    def test_a_number_after_a_single_item_is_no_second_item(self) -> None:
+        self.assertEqual(items("Item 1. 12 Month Review"), (("1",), boundary.LABEL))
+        self.assertEqual(items("Items 1, 2. Business and Properties"), (("1", "2"), boundary.LABEL))
+
+    def test_a_block_holding_no_word_is_no_item(self) -> None:
+        self.assertIsNone(items("—"))
+
     def test_twenty_words_are_read_and_twenty_one_are_not(self) -> None:
         label = "Item 5. "
         self.assertIsNotNone(items(label + " ".join(["w"] * 18)))
@@ -218,7 +309,9 @@ class ItemReading(unittest.TestCase):
 class End(unittest.TestCase):
     def test_the_next_item_heading_is_at_next_item(self) -> None:
         verdict = end_of(body(HEADING, PROSE), FIRST, FIRST + 2)
-        self.assertEqual((verdict.name, verdict.items, verdict.blocks), (boundary.AT_NEXT_ITEM, ("1a",), 0))
+        self.assertEqual(
+            (verdict.name, verdict.items, verdict.blocks, verdict.by), (boundary.AT_NEXT_ITEM, ("1a",), 0, boundary.LABEL)
+        )
 
     def test_a_page_line_before_the_next_heading_is_still_at_next_item(self) -> None:
         texts = [HEADING, PROSE, "12", "Table of Contents", RISK, PROSE]
@@ -237,6 +330,20 @@ class End(unittest.TestCase):
         texts = [HEADING, PROSE, RISK, PROSE, STAFF, "None.", "Item 2. Properties", PROSE]
         verdict = end_of(texts, 0, 6)
         self.assertEqual((verdict.items, verdict.words), (("1a", "1b"), 50))
+
+    def test_a_heading_run_through_that_names_two_items_is_named_by_its_first(self) -> None:
+        texts = [HEADING, PROSE, BOTH, PROSE, "Item 2. Properties"]
+        self.assertEqual(end_of(texts, 0, 4).items, ("1a",))
+
+    def test_another_item_heading_at_the_start_is_not_run_through(self) -> None:
+        verdict = end_of(body(HEADING, PROSE), FIRST + 2, FIRST + 4)
+        self.assertEqual((verdict.name, verdict.items), (boundary.AT_NEXT_ITEM, ("1b",)))
+
+    def test_a_combined_row_of_the_contents_list_holds_no_item(self) -> None:
+        rows = ["Items 1 and 2. Business and Properties 3", *TEN_K_CONTENTS[1:3], *TEN_K_CONTENTS[4:]]
+        texts = [*rows, HEADING, PROSE, "Item 2. Properties", PROSE, "Item 3. Legal Proceedings"]
+        verdict = end_of(texts, len(rows), len(rows) + 4)
+        self.assertEqual((verdict.name, verdict.items), (boundary.RUNS_THROUGH, ("2",)))
 
     def test_a_title_alone_inside_the_span_is_runs_through_by_title(self) -> None:
         texts = [HEADING, PROSE, "RISK FACTORS", PROSE, "Item 2. Properties", PROSE]
@@ -331,6 +438,30 @@ class Report(unittest.TestCase):
             ({"1a": 1}, 1, {}),
         )
 
+    def test_the_details_of_the_right_classes(self) -> None:
+        result = boundary.report(self.root, None, None)
+        row = next(row for row in result["rows"] if (row["family"], row["method"]) == (boundary.ALL, "heading"))
+        self.assertEqual(
+            (row["at_heading"], row["at_next_item"]),
+            (
+                {"blocks_before_the_heading": {"none": 27, "one_to_three": 0}, "another_own_heading_earlier": 0},
+                {"item": {"1a": 25, "5": 1}, "blocks_before_its_heading": {"none": 26, "one_to_three": 0}},
+            ),
+        )
+
+    def test_a_block_holding_no_word_is_not_read(self) -> None:
+        held = document(["***", "—", HEADING, PROSE, RISK], 0, 4)
+        other = self.root / "other"
+        other.mkdir()
+        write_export(other, [(digest(0), held)])
+        _, _, entries = boundary.read_index(other)
+        self.assertEqual(len(boundary.read_document(other, entries[0]).blocks), 3)
+
+    def test_a_reading_that_is_no_class_is_refused_by_name(self) -> None:
+        path = self.readings(0)
+        path.write_text(path.read_text().replace(boundary.AT_HEADING, "at_the_heading", 1))
+        self.assertEqual(refusal(lambda: boundary.report(self.root, path, None)), ("readings_class", boundary.EXIT_USAGE))
+
     def test_the_all_row_sums_the_families(self) -> None:
         result = boundary.report(self.root, None, None)
         row = next(row for row in result["rows"] if (row["family"], row["method"]) == (boundary.ALL, boundary.ALL))
@@ -419,6 +550,38 @@ class Report(unittest.TestCase):
     def test_the_result_is_one_json_value_holding_no_digest(self) -> None:
         text = json.dumps(boundary.report(self.root, None, None))
         self.assertFalse(any(name in text for name, _ in self.documents))
+
+
+class Details(unittest.TestCase):
+    def row(self, *pairs: tuple[boundary.Verdict, boundary.Verdict]) -> dict:
+        row = boundary.Row()
+        for start, end in pairs:
+            row.add(start, end)
+        return row.result("10-K", "heading")
+
+    def test_a_tail_is_binned_at_fifty_and_five_hundred_words(self) -> None:
+        right = boundary.Verdict(boundary.AT_HEADING, blocks=0)
+        through = [boundary.Verdict(boundary.RUNS_THROUGH, items=("1a",), by=boundary.LABEL, words=words) for words in (50, 51, 500, 501)]
+        result = self.row(*((right, end) for end in through))
+        self.assertEqual(
+            result["runs_through"][boundary.LABEL]["words_from_the_first_to_the_end"],
+            {"at_most_50": 1, "51_to_500": 2, "over_500": 1},
+        )
+
+    def test_skipped_words_are_binned_at_none_and_fifty(self) -> None:
+        end = boundary.Verdict(boundary.AT_NEXT_ITEM, items=("1a",), blocks=0)
+        starts = [boundary.Verdict(boundary.AFTER_HEADING, words=words) for words in (0, 1, 50, 51)]
+        starts.append(boundary.Verdict(boundary.AFTER_HEADING, words=51, items=("1a",)))
+        result = self.row(*((start, end) for start in starts))
+        self.assertEqual(
+            result["after_heading"], {"words_skipped": {"none": 1, "at_most_50": 2, "over_50": 2}, "past_another_item_heading": 1}
+        )
+
+    def test_the_middle_of_three_is_the_median(self) -> None:
+        end = boundary.Verdict(boundary.STOPS_EARLY, items=("1a",), words=7)
+        starts = [boundary.Verdict(boundary.BEFORE_HEADING, words=words, blocks=4) for words in (1, 2, 30)]
+        result = self.row(*((start, end) for start in starts))
+        self.assertEqual(result["before_heading"]["words_before_the_heading"], {"min": 1, "median": 2, "max": 30})
 
 
 def refusal(call) -> tuple[str, int]:
