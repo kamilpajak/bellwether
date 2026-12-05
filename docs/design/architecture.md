@@ -35,7 +35,7 @@
 | service | charter | code |
 |---|---|---|
 | `vault` | Owns every fact we did not derive, and the only conversation with a vendor. | `services/newsvault`, `news-provider`, `providers/*`, `vault-core`; designed, no code (§12): `services/filingvault`, `filing-contract` |
-| `derive` | Pure function of (snapshot, rule set). Nothing here reads a clock or a network. | none |
+| `derive` | Pure function of (snapshot, rule set, the roster copy valid at the snapshot's cutoff, named by its sha256: `universe_version`, §2). Nothing here reads a clock or a network. | none |
 | `modelgate` | The only exit to a language model. Spends money, answers non-deterministically. | `services/modelgate`: `decide` calls and `shadow run` only (§3.5) |
 | `propose` | Turns a panel into a ranked shortlist and the document a person reads. | none |
 | `ledger` | Reads outcomes, which nothing upstream may see. One-way edge. | none |
@@ -733,6 +733,55 @@
  "panel_rule": {"presence": "close_on_session_and_next"}}
 ```
 
+**The issuer of a story (owner decisions 2026-12-05; design, no code).**
+
+- Placement: `derive`. The answer is a function of the snapshot row, the rule set and the roster copy named by its digest (§1, §4).
+  - Rejected, `modelgate`: the rule calls no model.
+  - Rejected, `vault`: an issuer is derived, not a fact a vendor stated.
+- Until `derive` has code the rule lives only in probes. Today that is trial 0's `probes/chain_census/probe.py` (§3.5, "Trial 0 of a question chain"; open PR #138, not merged 2026-12-05). The three states below have no code.
+- Reader: the question chain's issuer lookup, a proposal the owner has not approved. Trial 0's Count 2 is its census.
+- The establishing rule is trial 0's tag rule: a tag's ticker AND its exchange AND the roster row's name, against the roster copy whose valid time and observation time are both at or before the story's cutoff. Never the ticker alone.
+- That rule is not `ticker-tag/1`: §3.5, "Prior coverage", states both. Not reconciled; an owner question.
+
+| state | meaning | trial 0 classes |
+|---|---|---|
+| `issuer`, basis `tag` | the rule names exactly one CIK | `one_company` |
+| `no_roster_match` | nothing in the story points at a roster row: no listed issuer, presumed. A correct answer, not a miss | `no_tag` |
+| `not_established` | the story points at a listing, and the rule cannot name exactly one CIK | `several_companies`, `ambiguous_rows`, `name_mismatch`, `exchange_differs`, `ticker_absent`, `other_exchange` |
+
+- No roster copy visible at the cutoff is a named error (`no_roster_copy`), never one of the three states.
+- `no_roster_match` and `not_established` are never written as an empty field: "we looked and found no listed issuer" and "we could not decide" stay different.
+- G2 of trial 0's `production` label set (G1 and `issuer_own`; 301 stories observed 2026-11-30T23:30:12Z to 2026-12-05T14:00:44Z; recomputed 2026-12-05 with trial 0's `resolve_story` on its export at A = 2026-12-05T14:30Z):
+
+| state | G2 stories |
+|---|---|
+| `issuer`, basis `tag` | 42 of 301 (14.0%) |
+| `no_roster_match` | 245 of 301 (81.4%) |
+| `not_established` | 14 of 301: `other_exchange` 8, `name_mismatch` 3, `several_companies` 2, `ticker_absent` 1 |
+
+What the 245 `no_roster_match` G2 stories are. Construction: one agent read every one of the 245 on 2026-12-05 (the title, about 500 characters around the dateline, the `SOURCE` line, the feed contributor, the About names, the page author); a listing claim was checked against the roster copy of 2026-11-20; a "private" call rests on the reader's own knowledge. One reader, agent reading, not hand labels.
+
+| class | stories | share (Wilson 95%) |
+|---|---|---|
+| no listed issuer at all: private company 214, public or academic body 6, non-company publisher 6, fund or trust 2 | 228 | 93.1% (89.2–95.6) |
+| US-listed (3) or a subsidiary of a US-listed parent (6) | 9 | 3.7% (1.9–6.8) |
+| listed only abroad (2) or a subsidiary of a foreign-only parent (5) | 7 | 2.9% (1.4–5.8) |
+| cannot tell | 1 | 0.4% |
+
+- So the 9 US-listed and subsidiary stories are the measured leak of `no_roster_match` on G2: 9 of 245 (3.7%).
+- Ceiling: a rule that also found those 9 would establish 51 of 301 G2 stories (16.9%, Wilson 13.1–21.6), against 42 today. The 14 `not_established` stories are not in this count.
+
+Rejected for now (owner decision 2026-12-05). Data: the same export; truth as above. A prototype ran on local copies, re-run 2026-12-05 with byte-identical output.
+
+| alternative | symptom that rejected it |
+|---|---|
+| exact match of the names a story carries (lead subject, About headings, the `SOURCE` line, the feed contributor, the page author) against the roster copy at the cutoff (prototype M6) | +2 G2 issuers over the tag rule (44 of 301; one more is a foreign company's own OTC row), about 0.4 a day over 4.6 days of labels. On all 6,072 untagged stories it named 127; a second agent read each with the first 520 to 900 characters of its body: 104 right, 10 wrong, 2 unsure of 116 `issuer_own` attributions (4 third-party and 7 foreign OTC rows left out). Precision 89.7% with unsure counted wrong, Wilson 82.8–94.0. The errors are homonyms: a private company with the name of an unrelated listed one. The 90% the lower bound falls under was proposed after the prototype's numbers were read: no registered bar |
+| the same, vetoed when a publisher field (`SOURCE` line, feed contributor, page author) resolves to no named CIK (M6P) | found after the errors were read (post-hoc). It cannot fire without a publisher field: 52 of the 245 `no_roster_match` G2 stories (21.2%) are Yahoo stories with none |
+| a 14-day registered trial to choose among the name variants | not run. Its proposed bar, a Wilson upper bound of at most 2.0% on false attributions among stories with no US-listed issuer, passes up to 6 false of 700 stories or 11 of 1,000. M6's true finds were 2 of 245, so about 6 of 700 or 8 of 1,000: a passing method could be wrong on G2 about half the time |
+| parents from Exhibit 21 subsidiary lists (M5b) | on the 245: 1 more find than M6 and 3 false attributions, all on private companies |
+| former and filer names from the filings store (M5a) | on the 245: no more finds than M6 and 1 false attribution, on a private company |
+| a model choosing among roster candidates | 176 of the 245 stories have no candidate to choose from; 4 of the 9 US-listed and subsidiary stories are among them |
+
 **Where the winsorisation cuts and the market adjustment live.**
 
 - Not in the rule set: both act on a return and §3.10.1's panel carries none.
@@ -1168,6 +1217,18 @@ What ripple/3 does not fix:
 - The tag is the ticker alone. Rejected 2026-11-23, `FAMILY:TICKER`: on 975ce19 an alert written `(NYSE: SMQ)` and the company's own `(NASDAQ: SMQ)` were two tags and the release read 0 earlier stories; a US ticker is one company across these venues at one time.
 - `NYSE-MKT`, `OTC Markets` and `Other OTC` are spellings of the feeds' own ticker fields (`providers/open-web-feed/tests/fixtures/prn/sitemap_p1_1200.xml`, `gnw/rssfeed_0936_3_items.xml`); on 975ce19 each read as no tag.
 - No length limit on a group: on 975ce19 a group of 12 pairs, 132 bytes, read as no tag under a limit of 120.
+- Trial 0's tag rule (`probes/chain_census/probe.py` at `1cab7a1`, open PR #138), which establishes a story's issuer (§3.3, "The issuer of a story"), is not this rule. Found 2026-12-05 by reading both codes. Not reconciled; which one is kept is an owner question:
+
+  | part | `ticker-tag/1` (`modelgate::coverage`) | trial 0 |
+  |---|---|---|
+  | group | any length | 1 to 120 characters |
+  | piece | split at `;` and `,` | split at `;` `,` `/` `\|` and the word `and` |
+  | bare ticker | read after an accepted pair | not read |
+  | exchange | one of the 16 spellings above | by prefix: `NYSE`, `AMEX`, `NASDAQ`, `OTC`, `PINK`, `CBOE`, `BATS`, each mapped to a roster `exchange` value |
+  | ticker | 1 to 5 capital letters, an optional class of 1 or 2 | 1 to 10 of `A-Z 0-9 . -`, at least one letter |
+  | result | the ticker alone, a count key | one CIK: ticker, exchange and name against the roster copy |
+
+  - Effect of the difference on any count: not measured.
 
 | not seen, or seen wrongly | effect |
 |---|---|
@@ -1867,6 +1928,7 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 | vendor → `vault` | HTTP, behind **one owner for every vendor conversation**, not one client per vendor | a vendor conversation happens in exactly one place, so quota, retry and cost have one owner. Since 2026-11-13, when the first adapter shipped, the single `ureq` agent sits behind `news-provider`'s `Wire` and `providers/edgar-press` declares no HTTP dependency: only that shape makes "a fetch outside a ledger row does not compile" hold in every crate, not only in crates that own no agent (row R4). Per-vendor differences: the provider's `TransportProfile` (`news-provider/src/wire.rs`), call budget, bucket and redirect policy included (row R19). Design, no code: `services/filingvault` sends through the same `Wire` and declares no HTTP dependency (§12.1) |
 | `newsvault` ↔ `filingvault` (`filingvault` is design, no code; §12.2) | no call, no shared table, no shared lock; one shared directory of pace files, each locked per bucket (owner decision 2026-11-25, `FV-Q4`), which the news units mount and name since §12.8 step 7 (2026-11-25, not deployed) | two contexts of one deployable, so a fault in one must not hold the other's store; SEC counts requests per address, so its budget is the one thing they share |
 | `vault` → `derive` | **file**: snapshot manifest + Parquet with ZSTD (§3.0), not Arrow IPC: zstd is compiled into parquet 60.1.0 and not into this tree's `arrow-ipc` (default features only, `cargo tree -e features -i zstd`, 2026-11-22), and a reader can skip the `body` column | `derive` must re-run years later against the same bytes; a call cannot promise that |
+| `vault` → `derive`, the roster | **file**: one roster copy as `newsvault roster fetch` stored it, named by its sha256 (`universe_version`, §2) and chosen by `roster show --at` (§10) | the issuer of a story (§3.3) is established against one named copy; the same reason as the snapshot |
 | `derive` → statistics | **file**: panel manifest + Arrow | same, and it keeps the Python tier at arm's length |
 | `vault` → `modelgate` | **file**: a `newsvault cut` snapshot (§3.0), read through `snapshot-contract` | `modelgate` depends on no crate of the news side (§8 row MG10), and a label must name the exact rows and cutoff it was taken over |
 | `modelgate` → model vendor | HTTP, behind `modelgate::wire`, the second and last conversation owner (§8 row R4) | a model call is a POST with a body, a key and a cost; `news_provider::Request` requires a source, a target window, a provenance and a roster digest, none of which a model call has |
