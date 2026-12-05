@@ -1683,19 +1683,32 @@ The control that must read as a failure:
 | twin | the same text stamped T, searched for the first 20 stories by sha256 of `story_id`. It must be in the top 10 for each, and its rank is reported; otherwise a late plant that stays out proves nothing, and the run exits 8 |
 | named tests | `test_census.py`: `a_section_stamped_one_second_after_a_story_is_never_returned_for_it`, `the_same_section_stamped_at_the_story_is_returned_first`; each goes red when the comparison it guards is deleted |
 
+Amendments of 2026-12-05, made after the first run; the registration above is unchanged and each row says what the first run was produced under:
+
+| what | registered | now | first run |
+|---|---|---|---|
+| label set `production` (a rule change) | `observed_at` before A | `observed_at` before A, and the label's `finalised` event at or before A. The store is insert-only, so one A now names one label set whenever the export runs | produced under the registered rule. The added condition removes 0 of its 9,118 labels (one query on the production store, 2026-12-05); the export was not repeated |
+| control, real sections (an addition) | none | after every advance of a story's corpus, each admitted document's times are read from the filing itself (valid and observed; held too on `held`), not through the visibility step. One after T: exit 8 | produced without it. Re-computed on the same export: 0 over 1,466 searches |
+| count 5, the two slot shares (the report, not the rule) | "of all top-10 slots" | both shares over all top-10 slots of the searched stories | the first table gave the company share over the slots of stories with a resolved tag (`several_companies` stories included, which have no company). The table below is over all slots; no slot count changed |
+| ticker (no rule change) | `.` and `/` read as `-` | `/` can never be read as `-`: it splits the parenthesis first, so `X: AB/C` reads as ticker `AB`. The code keeps the `.` half only | 0 of the 733 G1 stories hold a tag whose ticker carries `/` (2026-12-05) |
+
+- Why the label-set condition: a label is written after its story is observed. Measured 2026-12-05 on the production store: a story observed 14:30:21Z has its `finalised` event at 14:46:22Z. Under the registered rule an export taken minutes after A and one taken later, with the same A, can hold different stories.
+- Why the second control: the late plant is compared inside the search and never passes through `Corpus.advance`, the step that admits real sections. Measured 2026-12-05 on a fixture: with `advance` replaced by "admit everything", a real section stamped T + 1 day is returned at rank 1 and the plant control reads 0 admitted, 0 returned. The late plant guards one comparison; the real-section control guards what the corpus holds.
+- Named test of the second control: `a_real_section_admitted_late_voids_the_run_though_no_plant_is_returned`.
+
 Results, first run, 2026-12-05. **Preliminary: the filings fill is not finished; re-run when it ends.**
 
 | run fact | value |
 |---|---|
 | A | 2026-12-05T14:30:00Z; the export ran at 14:30:08Z |
-| order | the registration was pushed as `a8a48b5`, the probe as `d214c94`; the counts below were produced after both. Before `d214c94`, one timing run over a shakedown export (A 14:10Z) wrote its output to `/dev/null`, unread |
+| order | the registration was pushed as `a8a48b5`, the probe as `d214c94`; the counts below were produced after both. Before `d214c94`, one timing run over a shakedown export (A 14:10Z, written 14:15:00Z) wrote its output to `/dev/null`, unread. That export equals the final one in every line after the meta line (`cmp`, 2026-12-05), so the timing run computed every count that does not depend on A; that nobody read its output cannot be shown |
 | stories | 15,688: `week1` 6,570 (observed 2026-11-23T19:00:13Z to 2026-11-30T14:06:34Z), `production` 9,118 (2026-11-30T23:30:12Z to 2026-12-05T14:00:44Z); no story in both |
 | not covered | stories observed 2026-11-30T14:06:34Z to 23:30:12Z: no `ripple-shadow/3` label exists for them |
 | roster | 13 usable copies received by A, none received before its own valid time; the copy read at A was received 2026-12-05T01:20:04Z |
 | filings | 7,190 filings, fetched on four nights (2026-12-02 to 12-05); the reader's window at A is complete from 2026-02-24 to 2026-12-03; one `extract_version`, `bb239011…812c`; 5,080 candidate filings, 5,056 with printed text |
 | reader agreement | `filingvault filings show --at A` and `probe.py` name the same description for 6,678 of 6,678 filers; every printed text has its recorded digest |
-| control | 1,466 late plants (one per search): 0 admitted, 0 returned. 80 twin searches: rank 1 in 80 |
-| tests | 33, green under Python 3.9.6 and 3.14.7; 24 one-line mutations of `probe.py`, each turns at least one named test red (2026-12-05) |
+| control | 1,466 late plants (one per search): 0 admitted, 0 returned. 0 real sections admitted late. 80 twin searches: rank 1 in 80, but in 25 of them (the 20 of `week1` `held` and 5 of `production` `held`) the corpus is empty and the twin is the only document, so those 25 show nothing |
+| tests | 39, green under Python 3.9.6 and 3.14.7. 127 one-line mutations of `probe.py`, one at a time (2026-12-05): 126 turn a test red. The survivor: the mean length ignoring the plants, which moves only a twin's score. The 33 tests of the first run left 57 of the 118 that apply to that commit green |
 
 Count 1:
 
@@ -1747,6 +1760,8 @@ Count 2:
 
 - The roster's `NYSE` assumption cost nothing on these stories: `exchange_differs` is 0 in all four columns.
 - Outside the registration, added after the first run as a check of the tag rule: 0 of the 637 `no_tag` G1 stories (246 + 391) hold, anywhere in the text and with or without a parenthesis, one of `NYSE`, `NASDAQ`, `Nasdaq`, `AMEX`, `OTC`, `OTCQB`, `OTCQX`, then up to 16 letters or spaces, a colon and a ticker of 1 to 5 capital letters. The untagged stories carry no tag that wider pattern would find.
+- Outside the registration, read by eye 2026-12-05: the 3 `name_mismatch` stories are 3 true matches the name step rejects. The text names the company by an abbreviation or a brand, and the roster's first non-legal-form word is a word of the long legal name. They are 3 of the 57 `production` G1 stories with a ticker-and-exchange hit (5.3%); `week1` has 26 such stories and 0 mismatches. The name step is unchanged: a rule changed after this reading would be fitted to these 3.
+- Outside the registration, 2026-12-05: the 55 G2 `one_company` stories (13 + 42) are 47 distinct (label set, CIK, UTC day) groups, the largest of 6 stories; in 15 of the 55 the first resolved tag stands after a line that starts with `About`. These are story counts, not event counts.
 
 Count 3:
 
@@ -1762,6 +1777,7 @@ Count 3:
 
 - `in_store`, `valid_only` and `visible` are equal in every column: every section the store holds for these companies was valid and in the daily index before the story. The index lag costs nothing here.
 - The whole loss is our own fetch: every document was fetched on or after 2026-12-02, so no `week1` story has a `held` section, and of the `production` stories only those observed after the fetch of their company's filing do.
+- `held` is the fetch time of the document, not the time its section was cut: the `sections` table has no time column. The store's last fetch was 2026-12-05T06:53:42Z and its file was last written 08:51:13Z. A `held` section is one whose source document we held at T; that the cut text existed at T is not shown.
 
 Count 4, at A:
 
@@ -1802,16 +1818,16 @@ Count 4, at A:
 
 Count 5:
 
-| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company (slots expected by chance) | top-10 slots that are named (slots expected by chance) |
+| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company, of all slots (slots expected by chance) | top-10 slots that are named, of all slots (slots expected by chance) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `week1` G1 `visible` | 276 | 0 | 4,999 / 5,007 / 5,038 | 18 | 7 | 14 | 17 | 2 | 14 of 260 (0.036) | 14 of 2,760 (0.042) |
+| `week1` G1 `visible` | 276 | 0 | 4,999 / 5,007 / 5,038 | 18 | 7 | 14 | 17 | 2 | 14 of 2,760 (0.036) | 14 of 2,760 (0.042) |
 | `week1` G1 `held` | 0 | 276 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
-| `week1` G2 `visible` | 138 | 0 | 4,999 / 5,006 / 5,038 | 8 | 4 | 7 | 8 | 1.5 | 7 of 140 (0.016) | 7 of 1,380 (0.016) |
+| `week1` G2 `visible` | 138 | 0 | 4,999 / 5,006 / 5,038 | 8 | 4 | 7 | 8 | 1.5 | 7 of 1,380 (0.016) | 7 of 1,380 (0.016) |
 | `week1` G2 `held` | 0 | 138 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
-| `production` G1 `visible` | 457 | 0 | 5,038 / 5,045 / 5,052 | 25 | 12 | 21 | 21 | 2 | 21 of 540 (0.05) | 28 of 4,570 (0.085) |
-| `production` G1 `held` | 326 | 131 | 632 / 2,380 / 5,052 | 10 | 6 | 7 | 7 | 1 | 7 of 410 (0.046) | 13 of 3,260 (0.081) |
-| `production` G2 `visible` | 301 | 0 | 5,038 / 5,045 / 5,052 | 23 | 12 | 19 | 19 | 1 | 19 of 440 (0.046) | 20 of 3,010 (0.048) |
-| `production` G2 `held` | 204 | 97 | 1,165 / 2,380 / 5,052 | 8 | 4 | 5 | 5 | 3 | 5 of 330 (0.035) | 6 of 2,040 (0.038) |
+| `production` G1 `visible` | 457 | 0 | 5,038 / 5,045 / 5,052 | 25 | 12 | 21 | 21 | 2 | 21 of 4,570 (0.05) | 28 of 4,570 (0.085) |
+| `production` G1 `held` | 326 | 131 | 632 / 2,380 / 5,052 | 10 | 6 | 7 | 7 | 1 | 7 of 3,260 (0.046) | 13 of 3,260 (0.081) |
+| `production` G2 `visible` | 301 | 0 | 5,038 / 5,045 / 5,052 | 23 | 12 | 19 | 19 | 1 | 19 of 3,010 (0.046) | 20 of 3,010 (0.048) |
+| `production` G2 `held` | 204 | 97 | 1,165 / 2,380 / 5,052 | 8 | 4 | 5 | 5 | 3 | 5 of 2,040 (0.035) | 6 of 2,040 (0.038) |
 
 
 - A story's company can have a `held` section in count 3 and no document in count 5: a description with no printed text is absent from the corpus (24 of 5,080 candidate filings have none: the reader prints one description per filer at A).
