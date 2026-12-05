@@ -20,6 +20,8 @@ pub const MAX_HEADING_WORDS: usize = 15;
 const INCORPORATED: [&str; 2] = ["incorporated by reference", "incorporated herein"];
 const QUOTES: [char; 4] = ['"', '\u{201c}', '\'', '\u{2018}'];
 const AMENDMENT: &str = "/A";
+const ITEM_WORDS: [&str; 2] = ["items", "item"];
+const LETTERED: &str = "lettered";
 const HTML_TAG: &[u8] = b"<html";
 
 /// One form family's rule: the item the section is, its headings and the items that may follow.
@@ -30,6 +32,17 @@ pub struct Rule {
     /// Each as [`normalized`] words joined by one space.
     pub headings: Vec<String>,
     pub next: Vec<String>,
+    /// The item has lettered parts (20-F `Item 4.A`): a letter set apart from the number names
+    /// a part of that item, and only a letter joined to it (`4A`) another item.
+    pub lettered_parts: bool,
+}
+
+impl Rule {
+    fn names_section(&self, words: &[String]) -> bool {
+        self.headings
+            .iter()
+            .any(|heading| *heading == words.join(" "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +88,7 @@ impl Rules {
                     item: String::new(),
                     headings: Vec::new(),
                     next: Vec::new(),
+                    lettered_parts: false,
                 });
                 continue;
             }
@@ -85,6 +99,7 @@ impl Rules {
                 "item" if words.len() == 1 && rule.item.is_empty() => rule.item = rest.to_owned(),
                 "heading" => rule.headings.push(normalized(rest).join(" ")),
                 "next" if rule.next.is_empty() => rule.next = words,
+                "parts" if rest == LETTERED && !rule.lettered_parts => rule.lettered_parts = true,
                 _ => return Err(refused("an unknown or repeated directive")),
             }
         }
@@ -220,6 +235,36 @@ fn is_item_number(word: &str) -> bool {
         && rest.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
+fn is_item_word(word: &str) -> bool {
+    ITEM_WORDS.contains(&word)
+}
+
+/// A block's [`normalized`] words with its item label in one spelling: `Item1A.`, `Item 1.A.`
+/// and `Item 1 A.` all read `item 1a`. With `lettered_parts` a letter set apart stays a word.
+fn heading_words(text: &str, lettered_parts: bool) -> Vec<String> {
+    let mut words = normalized(text);
+    let glued = words.first().and_then(|first| {
+        ITEM_WORDS.iter().find_map(|item| {
+            let number = first.strip_prefix(item)?;
+            is_item_number(number).then(|| [(*item).to_owned(), number.to_owned()])
+        })
+    });
+    if let Some(label) = glued {
+        words.splice(0..1, label);
+    }
+    let apart = !lettered_parts
+        && matches!(words.as_slice(), [first, number, letter, ..]
+            if is_item_word(first)
+                && is_item_number(number)
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+                && matches!(letter.as_bytes(), [only] if only.is_ascii_lowercase()));
+    if apart {
+        let letter = words.remove(2);
+        words[1].push_str(&letter);
+    }
+    words
+}
+
 /// The item a block heads, when its whole text is `Item <n> …` of at most [`MAX_HEADING_WORDS`].
 fn item_of(words: &[String]) -> Option<&str> {
     match words {
@@ -256,12 +301,22 @@ struct Read<'a> {
     rule: &'a Rule,
 }
 
-impl Read<'_> {
-    fn names_section(&self, words: &[String]) -> bool {
-        self.rule
-            .headings
+impl<'a> Read<'a> {
+    fn over(tokens: &'a Tokens, rule: &'a Rule) -> Self {
+        let words = tokens
+            .blocks
             .iter()
-            .any(|heading| *heading == words.join(" "))
+            .map(|block| heading_words(&block.text, rule.lettered_parts))
+            .collect();
+        Self {
+            tokens,
+            words,
+            rule,
+        }
+    }
+
+    fn names_section(&self, words: &[String]) -> bool {
+        self.rule.names_section(words)
     }
 
     /// The first block whose text ends after `at`: the block a tag at `at` sits in or precedes.
@@ -422,16 +477,7 @@ fn read<'a>(
 /// Both methods' spans, before the length refusals.
 pub fn methods(bytes: &[u8], form: &str, rules: &Rules) -> Result<Methods, Refusal> {
     let (rule, tokens) = read(bytes, form, false, rules)?;
-    let words = tokens
-        .blocks
-        .iter()
-        .map(|block| normalized(&block.text))
-        .collect();
-    let read = Read {
-        tokens: &tokens,
-        words,
-        rule,
-    };
+    let read = Read::over(&tokens, rule);
     Ok(Methods {
         contents_anchor: read.by_contents().and_then(Result::ok),
         heading: read.by_heading().ok(),
@@ -446,16 +492,7 @@ pub fn section(bytes: &[u8], form: &str, truncated: bool, rules: &Rules) -> Outc
         Ok(read) => read,
         Err(refusal) => return refused(refusal, None),
     };
-    let words = tokens
-        .blocks
-        .iter()
-        .map(|block| normalized(&block.text))
-        .collect();
-    let read = Read {
-        tokens: &tokens,
-        words,
-        rule,
-    };
+    let read = Read::over(&tokens, rule);
     let span = match read.by_contents().unwrap_or_else(|| read.by_heading()) {
         Ok(span) => span,
         Err(refusal) => return refused(refusal, None),

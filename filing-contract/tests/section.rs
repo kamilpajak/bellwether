@@ -391,3 +391,120 @@ fn a_section_of_150_words_is_cut_and_of_149_is_too_short() -> TestResult {
     );
     Ok(())
 }
+
+/// `start` lines, 300 words, `end` lines, 400 words, then Item 2 and 300 words.
+fn between(start: &str, end: &str) -> String {
+    format!(
+        "<html><body><p>PART I</p>{start}{}{end}{}<p>Item 2. Properties</p>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400),
+        prose("c", 300)
+    )
+}
+
+fn span(document: &str, form: &str) -> Result<Option<(Method, usize, usize)>, Refusal> {
+    let rules = Rules::committed().map_err(|_| Refusal::NoRuleForForm)?;
+    match section(document.as_bytes(), form, false, &rules) {
+        Outcome::Cut(cut) => Ok(Some((cut.span.method, cut.span.start, cut.span.end))),
+        Outcome::Refused { refusal, .. } => Err(refusal),
+    }
+}
+
+/// Each spelling of the 10-K's next label is item 1A and ends item 1. Measured 2026-12-05:
+/// 8 stored 10-K cuts ran through Risk Factors to a later item, and 7 were `overrun`.
+#[test]
+fn item_1_dot_a_however_it_is_spelled_ends_item_1() {
+    let spellings = [
+        "Item 1.A. Risk Factors",
+        "Item 1 A. Risk Factors",
+        "Item1A. Risk Factors",
+        "ITEM 1.A",
+        "Item 1-A Risk Factors",
+    ];
+    let ends: Vec<bool> = spellings
+        .iter()
+        .map(|spelling| {
+            let document = between("<p>Item 1. Business</p>", &format!("<p>{spelling}</p>"));
+            let end = span(&document, "10-K")
+                .ok()
+                .flatten()
+                .map(|placed| placed.2);
+            end.is_some() && end == at(&document, spelling)
+        })
+        .collect();
+    assert_eq!(ends, [true; 5]);
+}
+
+/// The contents method reads its entries the same way: the entry `Item 1.A.` is the next one.
+#[test]
+fn a_contents_entry_spelled_item_1_dot_a_is_the_next_entry() {
+    let entries = [
+        ("i1", "Item 1. Business"),
+        ("i1a", "Item 1.A. Risk Factors"),
+        ("i2", "Item 2. Properties"),
+    ];
+    let rows: String = entries
+        .iter()
+        .map(|(id, text)| format!("<tr><td><a href=\"#{id}\">{text}</a></td></tr>"))
+        .collect();
+    let body: String = entries
+        .iter()
+        .map(|(id, text)| format!("<div id=\"{id}\"><p>{text}</p></div>{}", prose(id, 300)))
+        .collect();
+    let document = format!("<html><body><table>{rows}</table>{body}</body></html>");
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .rfind("Item 1. Business")
+            .zip(document.rfind("Item 1.A."))
+            .map(|(start, end)| (Method::ContentsAnchor, start, end)))
+    );
+}
+
+/// The 20-F's item 4 has lettered parts, so `Item 4.A.` is a part of it and only the joined
+/// `Item 4A` or `ITEM4A` the next item (`parts lettered` in the rules file).
+#[test]
+fn in_a_20_f_item_4_dot_a_is_a_part_of_item_4_and_item_4a_ends_it() {
+    let ends: Vec<bool> = ["Item 4A. Unresolved Staff Comments", "ITEM4A UNRESOLVED STAFF COMMENTS"]
+        .iter()
+        .map(|next| {
+            let document = format!(
+                "<html><body><p>Item 4. Information on the Company</p><p>Item 4.A. History and Development of the Company</p>{}<p>Item 4 B. Business Overview</p>{}<p>{next}</p>{}<p>Item 5. Operating and Financial Review and Prospects</p>{}</body></html>",
+                prose("a", 200),
+                prose("b", 200),
+                prose("c", 50),
+                prose("d", 600)
+            );
+            let end = span(&document, "20-F").ok().flatten().map(|placed| placed.2);
+            end.is_some() && end == at(&document, next)
+        })
+        .collect();
+    assert_eq!(ends, [true; 2]);
+}
+
+/// `parts` takes `lettered` once and nothing else.
+#[test]
+fn a_parts_directive_reads_lettered_once_and_nothing_else() {
+    let read = |last: &str| {
+        Rules::parse(&format!(
+            "form 20-F\nitem 4\nheading item 4 information on the company\nnext 4a 5\n{last}"
+        ))
+        .map(|rules| {
+            rules
+                .rules
+                .iter()
+                .map(|rule| rule.lettered_parts)
+                .collect::<Vec<bool>>()
+        })
+        .map_err(|why| why.line)
+    };
+    assert_eq!(
+        [
+            read(""),
+            read("parts lettered\n"),
+            read("parts numbered\n"),
+            read("parts lettered\nparts lettered\n"),
+        ],
+        [Ok(vec![false]), Ok(vec![true]), Err(5), Err(6)]
+    );
+}
