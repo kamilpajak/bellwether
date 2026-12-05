@@ -739,13 +739,13 @@
   - the three-state field below, with "the current tag rule", as a recorded rule; code only when `derive` or stages 3–4 of the question chain exist;
   - no name-matching trial now;
   - the roster as a `derive` input in this document (§1, §4).
-- Not put to the owner (workflow findings, 2026-12-05): the placement below, one roster copy per story, the named error `no_roster_copy`, the empty-field rule, and the last three rejected rows.
+- Not put to the owner (workflow findings, 2026-12-05): the placement below, the named error `no_roster_copy`, the empty-field rule, and the last three rejected rows.
 - Placement: `derive`. The answer is a function of the snapshot row, the rule set and the roster copies named by their digests (§1, §4).
   - Rejected, `modelgate`: the rule calls no model.
   - Rejected, `vault`: an issuer is derived, not a fact a vendor stated.
 - Until `derive` has code the rule lives only in probes. Today that is trial 0's `probes/chain_census/probe.py` at `1cab7a1` (open PR #138, not merged 2026-12-05; its design section "Trial 0 of a question chain" is in that PR, not in this tree). The three states below have no code.
 - Reader: the question chain's issuer lookup, a proposal the owner has not approved. Trial 0's count of the company a story is tied to ("Count 2" in PR #138) is its census.
-- Roster copy: for each story, the newest copy whose valid time and observation time are both at or before that story's observation time (`roster_at` in `probe.py`, called once per story).
+- Roster copy, owner decision 2026-12-05: for each story, the newest copy whose valid time and observation time are both at or before that story's observation time (`roster_at` in `probe.py`, called once per story).
   - Rejected, one copy for the whole snapshot, the one visible at its cutoff: on the G2 set below, 300 of 301 stories were observed before the instant that copy counts from (2026-12-05T01:20Z), so each would read a roster from its own future. Measured 2026-12-05 with trial 0's `resolve_story`: 0 of the 301 change state, so no number below depends on the choice.
 - Which tag rule establishes the issuer: open. The owner accepted "the current tag rule" on 2026-12-05 without being told that two exist. `ticker-tag/1` and trial 0's rule differ (§3.5, "Prior coverage", the comparison table). Every number below uses trial 0's rule.
 - Trial 0's rule: a tag's ticker AND its exchange AND a name key, never the ticker alone.
