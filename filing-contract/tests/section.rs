@@ -463,6 +463,7 @@ fn item_1_dot_a_however_it_is_spelled_ends_item_1() {
         "Item1A. Risk Factors",
         "ITEM 1.A",
         "Item 1-A Risk Factors",
+        "Item 1A. A Summary of Our Risks",
     ];
     let ends: Vec<bool> = spellings
         .iter()
@@ -475,7 +476,25 @@ fn item_1_dot_a_however_it_is_spelled_ends_item_1() {
             end.is_some() && end == at(&document, spelling)
         })
         .collect();
-    assert_eq!(ends, [true; 5]);
+    assert_eq!(ends, [true; 6]);
+}
+
+/// A letter in parentheses is a paragraph of the item, not the next item. Measured 2026-12-05
+/// (section 12.4): 31 of the 33 such labels in the stored 10-K documents are paragraphs.
+#[test]
+fn a_letter_in_parentheses_is_a_paragraph_of_item_1_and_ends_nothing() {
+    let ends: Vec<bool> = ["Item 1(a). General Development of Business", "ITEM 1 (b)"]
+        .iter()
+        .map(|part| {
+            let document = between(&format!("<p>Item 1. Business</p><p>{part}</p>"), RISK);
+            let end = span(&document, "10-K")
+                .ok()
+                .flatten()
+                .map(|placed| placed.2);
+            end.is_some() && end == at(&document, "Item 1A.")
+        })
+        .collect();
+    assert_eq!(ends, [true; 2]);
 }
 
 /// The contents method reads its entries the same way: the entry `Item 1.A.` is the next one.
@@ -550,6 +569,49 @@ fn a_lone_label_before_a_sentence_still_ends_the_section() {
         span(&document, "10-K").map(|placed| placed.map(|placed| placed.2)),
         Ok(at(&document, "Item 1A.<"))
     );
+}
+
+/// The join takes the label and the one block after it. Measured 2026-12-05 (section 12.4): a
+/// join over an empty block between them cuts no stored document more and refuses one cut.
+#[test]
+fn a_label_and_a_title_with_a_block_between_them_are_not_joined() {
+    let document = between("<p>Item 1.</p><p>*</p><p>Business</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// Step 3a is the heading rule alone: a contents list split the same way links `Item 1.` and
+/// `Item 2.` and not Item 1A, so the contents method over the joined blocks would end at Item 2.
+#[test]
+fn the_second_pass_does_not_read_a_split_contents_list() {
+    let document = format!(
+        "<html><body><p><a href=\"#i1\">Item 1.</a></p><p>Business</p><p>3</p><p><a href=\"#i2\">Item 2. Properties</a></p><p>9</p><div id=\"i1\">{SPLIT_START}</div>{}{RISK}{}<div id=\"i2\"><p>Item 2. Properties</p></div>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400),
+        prose("c", 300)
+    );
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .rfind("Item 1.<")
+            .zip(at(&document, "Item 1A."))
+            .map(|(start, end)| (Method::Heading, start, end)))
+    );
+}
+
+/// `methods` gives structural check C5 the second pass's heading span, the span the cut has.
+#[test]
+fn the_heading_method_reports_the_second_passs_span() -> TestResult {
+    let document = between(SPLIT_START, RISK);
+    let rules = Rules::committed().map_err(|why| why.to_string())?;
+    let heading = methods(document.as_bytes(), "10-K", &rules)
+        .map_err(|why| format!("{why:?}"))?
+        .heading
+        .map(|span| (span.method, span.start, span.end));
+    assert_eq!(
+        (heading.is_some(), Ok(heading)),
+        (true, span(&document, "10-K"))
+    );
+    Ok(())
 }
 
 /// `parts` takes `lettered` once and nothing else.

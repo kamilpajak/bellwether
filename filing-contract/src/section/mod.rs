@@ -239,8 +239,17 @@ fn is_item_word(word: &str) -> bool {
     ITEM_WORDS.contains(&word)
 }
 
+/// `Item 1(a)`: the first character after the text's first number opens a parenthesis.
+fn letter_in_parentheses(text: &str) -> bool {
+    text.trim_start_matches(|character: char| !character.is_ascii_digit())
+        .trim_start_matches(|character: char| character.is_ascii_digit())
+        .trim_start()
+        .starts_with('(')
+}
+
 /// A block's [`normalized`] words with its item label in one spelling: `Item1A.`, `Item 1.A.`
-/// and `Item 1 A.` all read `item 1a`. With `lettered_parts` a letter set apart stays a word.
+/// and `Item 1 A.` all read `item 1a`. With `lettered_parts`, or in parentheses (`Item 1(a)`),
+/// a letter set apart stays a word.
 fn heading_words(text: &str, lettered_parts: bool) -> Vec<String> {
     let mut words = normalized(text);
     let glued = words.first().and_then(|first| {
@@ -257,7 +266,8 @@ fn heading_words(text: &str, lettered_parts: bool) -> Vec<String> {
             if is_item_word(first)
                 && is_item_number(number)
                 && number.bytes().all(|byte| byte.is_ascii_digit())
-                && matches!(letter.as_bytes(), [only] if only.is_ascii_lowercase()));
+                && matches!(letter.as_bytes(), [only] if only.is_ascii_lowercase()))
+        && !letter_in_parentheses(text);
     if apart {
         let letter = words.remove(2);
         words[1].push_str(&letter);
