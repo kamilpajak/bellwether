@@ -132,20 +132,30 @@ class Company(unittest.TestCase):
     def test_a_tag_is_an_exchange_and_an_upper_case_ticker_inside_a_short_parenthesis(self):
         text = "X (NYSE American: BORE; TSX: BRL) and y (nasdaq: acme) and z (NASDAQ: " + "A" * 130 + ")"
         self.assertEqual(probe.tags_of(text), [(2, "NYSE", "BORE"), (2, None, "BRL")])
+        split = probe.tags_of("(NYSE: BRK.B and NASDAQ: ACME, NYSE: 1234/OTC: ABCDEFGHIJ|NYSE: ABCDEFGHIJK)")
+        self.assertEqual(split, [(0, "NYSE", "BRK-B"), (0, "Nasdaq", "ACME"), (0, "OTC", "ABCDEFGHIJ")])
+        longest = "(" + "x" * 108 + "; NYSE: BORE)"
+        self.assertEqual([len(probe.tags_of(longest)), len(probe.tags_of(longest.replace("x;", "xx;")))], [1, 0])
 
     def test_the_exchange_words_map_to_the_rosters_four_values_or_to_none(self):
-        read = {words: probe.roster_exchange(words) for words in ("NYSE Arca", "AMEX", "NasdaqGS", "OTCQB", "Cboe BZX", "LSE")}
-        self.assertEqual(read, {"NYSE Arca": "NYSE", "AMEX": "NYSE", "NasdaqGS": "Nasdaq", "OTCQB": "OTC", "Cboe BZX": "CBOE", "LSE": None})
+        mapped = {"NYSE Arca": "NYSE", "AMEX": "NYSE", "NasdaqGS": "Nasdaq", "OTCQB": "OTC", "Pink Sheets": "OTC"}
+        mapped.update({"Cboe BZX": "CBOE", "BATS": "CBOE", "LSE": None, "Euronext NYSE": None})
+        mapped.update({"N.Y.S.E.": "NYSE", "NAS DAQ": "Nasdaq"})
+        self.assertEqual({words: probe.roster_exchange(words) for words in mapped}, mapped)
 
     def test_ticker_exchange_and_name_together_establish_one_company(self):
         self.assertEqual(self.resolve(ACME), {"class": "one_company", "ciks": ["1001"], "ticker_only": True})
+        lower = roster(rows=[[1001, "Acme Widgets Inc", "acme", "Nasdaq"]])
+        self.assertEqual(self.resolve(ACME, lower)["class"], "one_company")
 
     def test_a_ticker_on_the_right_exchange_under_another_name_is_a_mismatch_not_a_company(self):
         found = self.resolve("Zenith Robotics (NASDAQ: ACME) reports.")
         self.assertEqual(found, {"class": "name_mismatch", "ciks": [], "ticker_only": True})
+        self.assertEqual(self.resolve("Acmeology (NASDAQ: ACME) reports.")["class"], "name_mismatch")
 
     def test_the_name_must_stand_in_the_200_characters_before_the_tag(self):
-        self.assertEqual(self.resolve("Acme " + "x " * 120 + "(NASDAQ: ACME)")["class"], "name_mismatch")
+        found = [self.resolve("Acme" + " " * gap + "(NASDAQ: ACME)")["class"] for gap in (196, 197)]
+        self.assertEqual(found, ["one_company", "name_mismatch"])
 
     def test_each_unresolved_tag_has_its_reason_and_a_story_takes_the_first_in_the_registered_order(self):
         cases = {
@@ -165,13 +175,15 @@ class Company(unittest.TestCase):
     def test_a_name_of_legal_form_words_alone_resolves_nothing(self):
         copy = roster(rows=[[7, "The Trust Company Inc", "TTC", "NYSE"]])
         self.assertEqual(self.resolve("The Trust Company (NYSE: TTC)", copy)["class"], "name_mismatch")
+        self.assertEqual(probe.name_key("O Acme Inc"), "acme")
 
     def test_a_story_reads_the_newest_roster_copy_at_its_cutoff_and_none_received_later(self):
         cutoff = probe.micros(T)
         late = probe.Roster(roster(observed=shifted(1)))
         not_yet_valid = probe.Roster(roster(valid=shifted(1), observed=shifted(2)))
         old, new = probe.Roster(roster()), probe.Roster(roster(valid=shifted(-5), observed=shifted(0)))
-        self.assertIsNone(probe.roster_at([late, not_yet_valid], cutoff))
+        dated_ahead = probe.Roster(roster(valid=shifted(1)))
+        self.assertIsNone(probe.roster_at([late, not_yet_valid, dated_ahead], cutoff))
         self.assertIs(probe.roster_at([old, late, new], cutoff), new)
         self.assertEqual(probe.resolve_story(ACME, None)["class"], "no_roster_copy")
 
@@ -184,6 +196,7 @@ class Rungs(unittest.TestCase):
             "fetched after": ({"held_at": shifted(1)}, ["in_store", "valid_only", "visible"]),
             "observed after": ({"observed_at": shifted(1)}, ["in_store", "valid_only"]),
             "valid after": ({"valid_at": shifted(1), "observed_at": shifted(1)}, ["in_store"]),
+            "valid after, observed before": ({"valid_at": shifted(1)}, ["in_store"]),
         }
         for name, (changed, expected) in cases.items():
             one = probe.Filing(filing("f", 1001, **changed))
@@ -220,7 +233,7 @@ class Search(unittest.TestCase):
         return probe.Corpus(index, filings, rung), filings
 
     def test_tokens_are_lower_case_runs_and_lose_a_final_s_from_four_characters_on(self):
-        self.assertEqual(dict(probe.tokens_of("Widgets, GAS; Plants-2 plant")), {"widget": 1, "gas": 1, "plant": 2, "2": 1})
+        self.assertEqual(dict(probe.tokens_of("Widgets, GAS; Plants-2 plant plant")), {"widget": 1, "gas": 1, "plant": 3, "2": 1})
 
     def test_the_score_is_bm25_as_registered_and_a_tie_goes_to_the_lower_cik(self):
         records = [filing("a", 10, "widget widget plant"), filing("b", 2, "widget widget plant"), filing("c", 3, "gas field")]
@@ -283,7 +296,8 @@ class Search(unittest.TestCase):
         _, ranked = corpus.search(probe.tokens_of(ACME), cutoff, [])
         self.assertEqual(filings[ranked[0]].accession, "twin")
         plant = probe.plant_of("twin", ACME, cutoff)
-        self.assertEqual(corpus.search(probe.tokens_of(ACME), cutoff, [plant])[1][0], "twin")
+        size, ranked = corpus.search(probe.tokens_of(ACME), cutoff, [plant])
+        self.assertEqual((size, ranked[0]), (3, "twin"))
         result = census([story("a")], [filing("twin", 1001, ACME, **at)])
         self.assertEqual(result["sets"]["week1"]["count5"]["G1"]["held"]["own_section"]["rank_1"], 1)
         self.assertEqual((result["control"]["twin_ranks"], result["control"]["void"]), ([1, 1], False))
@@ -294,7 +308,45 @@ class Search(unittest.TestCase):
             with mock.patch.object(probe, "admitted", lambda counts_from, cutoff: True):
                 status, out, _ = run([path, "--format", "json"])
         control = json.loads(out)["control"]
-        self.assertEqual((status, control["void"], control["late_returned"] > 0), (probe.EXIT_CONTROL, True, True))
+        self.assertEqual((status, control["void"], control["late_returned"]), (probe.EXIT_CONTROL, True, 4))
+
+    def test_a_real_section_admitted_late_voids_the_run_though_no_plant_is_returned(self):
+        def everything(corpus: probe.Corpus, cutoff: int) -> None:
+            for one in corpus.queue:
+                corpus._set(one, True)
+
+        late = {"valid_at": shifted(86_400), "observed_at": shifted(86_400), "held_at": shifted(86_400)}
+        filings = [filing("late", 1001, ACME, **late), filing("fetched late", 1003, held_at=shifted(1)), filing("f", 1002)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = write_export(folder, [story("a")], filings)
+            status, clean, _ = run([path, "--json"])
+            with mock.patch.object(probe.Corpus, "advance", everything):
+                voided, out, _ = run([path, "--json"])
+        control = json.loads(out)["control"]
+        self.assertEqual((status, json.loads(clean)["control"]["late_sections"]), (probe.EXIT_OK, 0))
+        self.assertEqual((voided, control["late_returned"], control["late_sections"]), (probe.EXIT_CONTROL, 0, 3))
+
+    def test_a_twin_the_visibility_step_keeps_out_voids_the_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write_export(folder, [story("a")], [filing("f", 1001)])
+            with mock.patch.object(probe, "admitted", lambda counts_from, cutoff: counts_from < cutoff):
+                status, out, _ = run([path, "--json"])
+        control = json.loads(out)["control"]
+        self.assertEqual((status, control["twin_ranks"], control["twins_alone"]), (probe.EXIT_CONTROL, [None, None], 0))
+
+    def test_a_twin_with_no_other_document_is_counted_as_alone(self):
+        result = census([story("a")], [filing("f", 1001, held_at=shifted(1))])
+        self.assertEqual((result["control"]["twins"], result["control"]["twins_alone"]), (2, 1))
+        self.assertEqual(result["sets"]["week1"]["count5"]["G1"]["held"]["empty_corpus"], 1)
+
+    def test_the_own_section_is_ranked_among_all_and_fills_a_slot_only_in_the_top_ten(self):
+        seen = []
+        for better in (1, 9, 10):
+            rivals = [filing(str(n), 2000 + n, "acme widget plant today opened") for n in range(better)]
+            found = census([story("a")], [filing("own", 1001, "plant"), *rivals])["sets"]["week1"]["count5"]["G1"]["held"]
+            own = found["own_section"]
+            seen.append((own["median_rank"], own["rank_1"], own["top_10"], own["top_100"], found["top_slots"]["company"]))
+        self.assertEqual(seen, [(2, 0, 1, 1, 1), (10, 0, 1, 1, 1), (11, 0, 0, 1, 0)])
 
 
 class Census(unittest.TestCase):
@@ -310,11 +362,13 @@ class Census(unittest.TestCase):
         filing("0000000003-26-000001", 1003, "Cobalt holds cobalt", form="20-F"),
         filing("0000000004-26-000001", 1005, None, form="40-F", section="refused"),
         filing("0000000005-26-000001", 9999, "An unlisted widget maker"),
+        filing("0000000006-26-000001", 1005, None, form="10-K/A", period="2024-12-31", section="refused"),
     ]
 
     def test_the_ladder_shows_what_the_index_lag_and_our_late_fetch_cost(self):
         found = census(self.STORIES, self.FILINGS)["sets"]["week1"]
         self.assertEqual(found["count2"]["G1"]["classes"]["one_company"], 2)
+        self.assertEqual(found["count2"]["G1"]["ticker_only_would_tie"], 2)
         self.assertEqual(found["count2"]["G2"]["classes"], {**dict.fromkeys(probe.CLASSES, 0), "one_company": 1, "no_tag": 1})
         section = found["count3"]["G1"]
         self.assertEqual(section["stories_with_a_section"], {"in_store": 2, "valid_only": 2, "visible": 2, "held": 1})
@@ -326,6 +380,22 @@ class Census(unittest.TestCase):
         self.assertEqual(found["visible"]["own_section"]["in_corpus"], 2)
         self.assertEqual(found["held"]["corpus_size"], {"least": 3, "median": 3, "greatest": 3})
 
+    def test_company_and_named_slots_share_one_denominator_every_top_ten_slot(self):
+        several = story("both", ACME + " Borealis Mining (NYSE: BORE) supplies it.")
+        texts = {1001: "acme widget plant", 1002: "borealis mining widget", 1003: "cobalt widget"}
+        found = census([story("own"), several], [filing(str(cik), cik, text) for cik, text in texts.items()])
+        slots = found["sets"]["week1"]["count5"]["G1"]["held"]["top_slots"]
+        # Each story fills 3 slots of a corpus of 3: "own" has 1 company document, "both" names 2 and has none.
+        expected = {"all": 6, "company": 1, "company_by_chance": 1.0, "named": 3, "named_by_chance": 3.0}
+        self.assertEqual(slots, expected)
+        self.assertEqual(found["sets"]["week1"]["count5"]["G1"]["held"]["own_section"]["in_corpus"], 1)
+        self.assertEqual(found["sets"]["week1"]["count2"]["G1"]["distinct_ciks"], 1)
+
+    def test_a_truncated_state_is_counted_only_among_stories_with_no_tag(self):
+        cut = [{**story("tagged"), "state_truncated": True}, {**story("bare", "Widget demand rises."), "state_truncated": True}]
+        found = census(cut, [filing("f", 1001)])["sets"]["week1"]["count2"]["G1"]
+        self.assertEqual((found["classes"]["no_tag"], found["no_tag_truncated"]), (1, 1))
+
     def test_the_register_is_counted_by_exchange_and_form_with_both_large_company_proxies(self):
         found = census(self.STORIES, self.FILINGS)["count4"]
         side = found["roster_side"]
@@ -335,12 +405,14 @@ class Census(unittest.TestCase):
         self.assertEqual(side["NYSE"]["stored_and_no_description"], {"40-F": 1})
         self.assertEqual(side["NYSE"]["with_a_description"], {"10-K": 1})
         self.assertEqual(found["filings_side"]["10-K"], {"filers": 3, "in_roster": 2, "listed": 2, "not_in_roster": 1})
+        self.assertEqual(found["filings_side"]["20-F"], {"filers": 1, "in_roster": 1, "listed": 0, "not_in_roster": 0})
         self.assertEqual(found["large_proxies"]["roster_order"]["100"], {"ciks": 5, "with_a_description": 3})
 
     def test_a_10k_filed_60_days_after_its_period_is_early_and_61_is_not(self):
         early = filing("a", 1001, period="2025-12-31", valid_at="2026-03-01T12:00:00Z")
         late = filing("b", 1002, period="2025-12-31", valid_at="2026-03-02T12:00:00Z")
-        found = census(self.STORIES, [early, late])["count4"]["large_proxies"]["early_10k"]
+        other_form = filing("c", 1003, form="20-F", period="2025-12-31", valid_at="2026-03-01T12:00:00Z")
+        found = census(self.STORIES, [early, late, other_form])["count4"]["large_proxies"]["early_10k"]
         self.assertEqual(found, {"roster_ciks": 1, "listed_ciks": 1})
 
     def test_the_result_holds_no_story_text_company_name_or_accession(self):
@@ -384,7 +456,7 @@ class Export(unittest.TestCase):
                 "CREATE TABLE question_docs (question_version, file_sha256);"
                 "CREATE TABLE requests (idempotency_key, question_version, repeat_index, state_truncated, request_sha256);"
                 "CREATE TABLE labels (story_id, observed_at, seq, idempotency_key);"
-                "CREATE TABLE attempt_events (attempt_id, event, idempotency_key, response_sha256, outcome);"
+                "CREATE TABLE attempt_events (attempt_id, event, at, idempotency_key, response_sha256, outcome);"
             )
             db.execute("INSERT INTO question_docs VALUES (?, 'doc')", (export.QUESTION_VERSION,))
             for n, size in enumerate(("major", "minor")):
@@ -392,18 +464,21 @@ class Export(unittest.TestCase):
                 files[f"a{n}"] = {"answers": {key: {"probabilities": value} for key, value in answers(size, "issuer_own").items()}}
                 db.execute("INSERT INTO requests VALUES (?, ?, 0, 0, ?)", (f"k{n}", export.QUESTION_VERSION, f"q{n}"))
                 db.execute("INSERT INTO labels VALUES (?, ?, ?, ?)", (f"s{n}", T, n, f"k{n}"))
-                db.execute("INSERT INTO attempt_events VALUES (?, 'opened', ?, NULL, NULL)", (f"t{n}", f"k{n}"))
-                db.execute("INSERT INTO attempt_events VALUES (?, 'answered', NULL, ?, NULL)", (f"t{n}", f"a{n}"))
-                db.execute("INSERT INTO attempt_events VALUES (?, 'finalised', NULL, NULL, 'ok')", (f"t{n}", ))
+                db.execute("INSERT INTO attempt_events VALUES (?, 'opened', ?, ?, NULL, NULL)", (f"t{n}", T, f"k{n}"))
+                db.execute("INSERT INTO attempt_events VALUES (?, 'answered', ?, NULL, ?, NULL)", (f"t{n}", T, f"a{n}"))
+                done = (f"t{n}", shifted(60 * n))
+                db.execute("INSERT INTO attempt_events VALUES (?, 'finalised', ?, NULL, NULL, 'ok')", done)
             db.commit()
             db.close()
             for name, content in files.items():
                 (blobs / name).write_text(json.dumps(content))
-            stories, options = export.stories_of(export.Store(folder), "week1", shifted(1))
+            stories, options = export.stories_of(export.Store(folder), "week1", shifted(60))
             none_before, _ = export.stories_of(export.Store(folder), "week1", T)
+            unanswered_yet, _ = export.stories_of(export.Store(folder), "week1", shifted(59))
         self.assertEqual(options, OPTIONS)
         self.assertEqual([(s["story_id"], s["text"]) for s in stories], [("s0", "text 0"), ("s1", None)])
         self.assertEqual(none_before, [])
+        self.assertEqual([s["story_id"] for s in unanswered_yet], ["s0"])
 
     def test_a_reader_that_names_another_description_stops_the_export(self):
         with tempfile.TemporaryDirectory() as folder:

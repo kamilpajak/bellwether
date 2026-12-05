@@ -54,7 +54,7 @@ JOIN attempt_events o ON o.idempotency_key = l.idempotency_key AND o.event = 'op
 JOIN attempt_events a ON a.attempt_id = o.attempt_id AND a.event = 'answered'
 JOIN attempt_events f ON f.attempt_id = o.attempt_id AND f.event = 'finalised'
 WHERE r.question_version = '{version}' AND r.repeat_index = 0 AND f.outcome = 'ok'
-  AND l.observed_at < '{before}'
+  AND l.observed_at < '{before}' AND f.at <= '{before}'
 ORDER BY l.seq
 """
 QUESTIONS_SQL = "SELECT file_sha256 FROM question_docs WHERE question_version = '{version}'"

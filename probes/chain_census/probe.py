@@ -21,7 +21,7 @@ import statistics
 import sys
 import zoneinfo
 
-SCHEMA = "chain_census.result/1"
+SCHEMA = "chain_census.result/2"
 EXPORT_SCHEMA = "chain_census.export/1"
 REGISTRATION = "docs/design/architecture.md section 3.5, Trial 0 of a question chain"
 EXIT_OK = 0
@@ -144,7 +144,7 @@ def tags_of(text: str) -> list[tuple[int, str | None, str]]:
         for piece in PIECE_SPLIT.split(group.group(1)):
             read = TAG.match(piece)
             if read and re.search("[A-Z]", read.group(2)):
-                ticker = read.group(2).replace(".", "-").replace("/", "-")
+                ticker = read.group(2).replace(".", "-")
                 found.append((group.start(), roster_exchange(read.group(1)), ticker))
     return found
 
@@ -338,6 +338,12 @@ class Corpus:
                 self.best[filing.lowest] = filing
                 self._set(filing, True)
 
+    def late(self, cutoff: int) -> int:
+        """Admitted documents with a time of this rung after `cutoff`, read from the filing itself."""
+        times = ("valid", "observed", "held") if self.rung == "held" else ("valid", "observed")
+        admitted_docs = (f for doc, f in enumerate(self.index.filing) if self.eligible[doc])
+        return sum(1 for f in admitted_docs if any(getattr(f, time) > cutoff for time in times))
+
     def docs_of(self, ciks: set[str], by_cik: dict) -> set[int]:
         """The admitted documents whose filing has one of `ciks` among its filers."""
         found = (f.doc for cik in ciks for f in by_cik.get(cik, ()) if f.doc is not None)
@@ -500,7 +506,8 @@ def census(data: dict) -> dict:
         for cik in filing.ciks:
             by_cik[cik].append(filing)
     sets: dict = {}
-    control = {"late_plants": 0, "late_admitted": 0, "late_returned": 0, "twins": 0, "twin_ranks": []}
+    control = {"late_plants": 0, "late_admitted": 0, "late_returned": 0, "late_sections": 0}
+    control.update({"twins": 0, "twins_alone": 0, "twin_ranks": []})
     for name in meta["sets"]:
         stories = [s for s in data["stories"] if s["set"] == name]
         for story in stories:
@@ -527,9 +534,8 @@ def census(data: dict) -> dict:
                 rung: count_search(chosen, searched[rung]) for rung in SEARCH_RUNGS
             }
         sets[name] = result
-    control["void"] = control["late_returned"] > 0 or any(
-        rank is None or rank > TOP for rank in control["twin_ranks"]
-    )
+    leaked = control["late_returned"] + control["late_sections"]
+    control["void"] = leaked > 0 or any(rank is None or rank > TOP for rank in control["twin_ranks"])
     return {
         "schema": SCHEMA,
         "registration": REGISTRATION,
@@ -592,6 +598,7 @@ def search_all(index: Index, filings: list[Filing], by_cik: dict, passing: list[
         for story in passing:
             cutoff = story["t"]
             corpus.advance(cutoff)
+            control["late_sections"] += corpus.late(cutoff)
             late = plant_of("late", story["text"], cutoff + PLANT_OFFSET_US)
             size, ranked = corpus.search(story["query"], cutoff, [late])
             control["late_plants"] += 1
@@ -614,6 +621,7 @@ def search_all(index: Index, filings: list[Filing], by_cik: dict, passing: list[
                 twin = plant_of("twin", story["text"], cutoff)
                 _, again = corpus.search(story["query"], cutoff, [late, twin])
                 control["twins"] += 1
+                control["twins_alone"] += corpus.size == 0
                 control["late_returned"] += "late" in again
                 control["twin_ranks"].append(again.index("twin") + 1 if "twin" in again else None)
     return found
@@ -621,8 +629,7 @@ def search_all(index: Index, filings: list[Filing], by_cik: dict, passing: list[
 
 def count_search(stories: list[dict], found: dict) -> dict:
     sizes, ranks = [], []
-    empty = text_missing = slots = named = 0
-    resolved_slots = company_slots = named_resolved = own_in_corpus = 0
+    empty = text_missing = slots = named = company_slots = own_in_corpus = 0
     chance_company = chance_named = 0.0
     for story in stories:
         result = found[story["story_id"]]
@@ -634,11 +641,8 @@ def count_search(stories: list[dict], found: dict) -> dict:
         slots += result["top"]
         named += result["top_named"]
         chance_named += result["top"] * result["named_docs"] / result["size"]
-        if story["company"]["ciks"]:
-            resolved_slots += result["top"]
-            named_resolved += result["top_named"]
-            company_slots += result["top_own"]
-            chance_company += result["top"] * result["own_docs"] / result["size"]
+        company_slots += result["top_own"]
+        chance_company += result["top"] * result["own_docs"] / result["size"]
         if result["own_docs"]:
             own_in_corpus += 1
         if result["own_rank"] is not None:
@@ -660,12 +664,10 @@ def count_search(stories: list[dict], found: dict) -> dict:
         },
         "top_slots": {
             "all": slots,
-            "named_of_all": named,
-            "named_of_all_by_chance": round(chance_named, 3),
-            "of_stories_with_a_resolved_tag": resolved_slots,
             "company": company_slots,
             "company_by_chance": round(chance_company, 3),
-            "named": named_resolved,
+            "named": named,
+            "named_by_chance": round(chance_named, 3),
         },
     }
 
@@ -812,8 +814,8 @@ def render_human(result: dict) -> str:
                         own["rank_1"],
                         own["top_10"],
                         f"{own['median_rank']:g}" if own["median_rank"] is not None else "-",
-                        f"{slots['company']}/{slots['of_stories_with_a_resolved_tag']}",
-                        f"{slots['named_of_all']}/{slots['all']}",
+                        f"{slots['company']}/{slots['all']}",
+                        f"{slots['named']}/{slots['all']}",
                     ]
                 )
         header = ["gate", "rung", "searched", "empty", "corpus", "own in corpus", "rank1", "top10", "median", "company slots", "named slots"]
@@ -836,8 +838,9 @@ def render_human(result: dict) -> str:
     control = result["control"]
     out.append(
         f"control: late plants {control['late_plants']}, admitted {control['late_admitted']}, "
-        f"returned {control['late_returned']}; twins {control['twins']}, ranks {control['twin_ranks']}; "
-        f"void {control['void']}\n"
+        f"returned {control['late_returned']}; late real sections {control['late_sections']}; "
+        f"twins {control['twins']} ({control['twins_alone']} alone in the corpus), "
+        f"ranks {control['twin_ranks']}; void {control['void']}\n"
     )
     return "\n".join(out)
 
