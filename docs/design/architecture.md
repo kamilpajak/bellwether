@@ -6773,7 +6773,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Cost: 1.369216 USD in total, the sum of `usage.cost` over the 60 answers, none missing; 0.080543 per consensus document. The 200-document run by the registered construction: 0.080543 × 200 = 16.1086 USD. Against the estimate: 1.66 at 2.0 tokens per word.
   - Tokens per word, measured: prompt tokens ÷ the sample's 1,806,490 words = 1.678 (OpenAI) and 1.703 (DeepSeek). The tokens include the instructions and the line ids; 3 documents' words are estimates (the sample row).
 
-- `probes/section_cut/` is kept: it runs again at every `extract_version`.
+- `probes/section_cut/` is kept: it runs again at every `extract_version`; its boundary probe, below ("Where a cut starts and ends"), also when the fill ends.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
 - Test set, for a labelled run only (none is registered; option B, 2026-12-04), a seeded draw from stored filings outside the pool, with the 50 probe CIKs excluded: 120 10-K and 40 20-F with thresholds; 40 documents from filers the roster never listed, scored with no threshold. Amendments are in neither.
@@ -6859,6 +6859,74 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - A rule the readings show wrong is not changed after the count: the counts are published as counted with the error beside them, and a changed rule is a new registration with a new seed.
 - Reported per form family (the form less `/A`) and method, with the construction and the date.
 - Run, offline: `cargo run --release --manifest-path probes/section_cut/export/Cargo.toml -- <raw_dir> <list.tsv> <export_dir>`, then `python3 -B probes/section_cut/boundary.py --export <export_dir> --sheet <file>`, the readings written by hand, then the same with `--readings <file>`. The export, the sheet and the readings hold filing text or blob digests and stay outside the tree; the result holds counts only.
+- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04, to be run again when the fill ends.
+  - Construction: the 5,396 primary documents of the store copy of 2026-12-04T22:38:40Z (the table of version 2 above), each cut by `section()` of main at `2c3832d`, version 2, `extract_version` `d6daabfc…`; production still runs version 1. 3,707 cuts classified (1,853 `contents_anchor`, 1,854 `heading`); 1,689 refusals not classified. The export, the sheet, the readings and the result JSON are kept outside the tree.
+  - No threshold applies. The rule's measured error is in the third table and changes how the first two are read.
+
+  | start: family | method | cuts | `at_heading` | `in_contents` | `before_heading` | `after_heading` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,260 | 1,230 | 9 | 15 | 4 | 2 |
+  | 10-K | `heading` | 1,562 | 1,561 | 1 | 0 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 4 | 4 | 0 | 0 | 0 | 0 |
+  | 10-KT | `heading` | 7 | 7 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 589 | 579 | 0 | 4 | 3 | 3 |
+  | 20-F | `heading` | 285 | 285 | 0 | 0 | 0 | 0 |
+  | all | `contents_anchor` | 1,853 | 1,813 | 9 | 19 | 7 | 5 |
+  | all | `heading` | 1,854 | 1,853 | 1 | 0 | 0 | 0 |
+  | all | all | 3,707 | 3,666 | 10 | 19 | 7 | 5 |
+
+  | end: family | method | cuts | `at_next_item` | `runs_through`, a label | `runs_through`, titles alone | `stops_early` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,260 | 1,075 | 24 | 149 | 12 | 0 |
+  | 10-K | `heading` | 1,562 | 1,450 | 4 | 108 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 4 | 3 | 0 | 1 | 0 | 0 |
+  | 10-KT | `heading` | 7 | 7 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 589 | 554 | 32 | 0 | 3 | 0 |
+  | 20-F | `heading` | 285 | 274 | 10 | 1 | 0 | 0 |
+  | all | `contents_anchor` | 1,853 | 1,632 | 56 | 150 | 15 | 0 |
+  | all | `heading` | 1,854 | 1,731 | 14 | 109 | 0 | 0 |
+  | all | all | 3,707 | 3,363 | 70 | 259 | 15 | 0 |
+
+  | the sample: boundary | stratum | cuts | read | agreeing | the reading where it differs |
+  |---|---|---|---|---|---|
+  | start | `at_heading` | 3,666 | 20 | 20 | — |
+  | start | `in_contents` | 10 | 10 | 0 | 10 `at_heading`: the real heading right after the contents list |
+  | start | `before_heading` | 19 | 10 | 10 | — |
+  | start | `after_heading` | 7 | 7 | 6 | 1 `cannot_tell`: the body holds no heading of the item and the rule took a contents row for it |
+  | start | `cannot_tell` | 5 | 5 | 0 | 3 `before_heading`; 2 `at_heading` (headings `A. ITEM 4. …` and `Our Business`) |
+  | end | `at_next_item` | 3,363 | 20 | 20 | — |
+  | end | `runs_through`, a label | 70 | 10 | 9 | 1 `at_next_item`: the heading run through is the next page's running header |
+  | end | `runs_through`, titles alone | 259 | 10 | 0 | 10 `at_next_item`: a sub-heading inside the section (`Legal Proceedings`, `Properties`, `Cybersecurity`), the cut ending at Item 1A |
+  | end | `stops_early` | 15 | 10 | 10 | — |
+
+  - 102 readings. Weighted disagreement: start 0.0043, end 0.0718. The end's is the titles-alone stratum: 259 ÷ 3,707 = 0.0699.
+  - The titles-alone stratum is the limit named before the count. Its 259 cuts are not evidence of a wrong end; by the 10 read, none is.
+  - `in_contents` is a fault of the cluster rule, not of the cut. By script over the 10: the run reaching the heading holds no contents row of the section's item, so the list reads as two runs and the second, naming at least 8 items, runs on into the body.
+  - In the 20 `at_next_item` read, no block of at most 12 words inside the span reads as another item's heading, by eye and by a search for `item`, a number, `risk factors`, `unresolved`, `staff comments` and `financial review`.
+  - Starts, with what goes with each class:
+
+    | class | cuts | detail |
+    |---|---|---|
+    | `at_heading` | 3,666 | 35 start 1 to 3 blocks before the heading, all `contents_anchor`; 390 have another own heading earlier in the document (186 `contents_anchor`, 204 `heading`), not read apart: unknown whether those are contents rows the cluster rule missed |
+    | `before_heading` | 19 | all `contents_anchor`; 14 to 21,083 words before the heading, median 217; in the 10 read the start is a paragraph or a page header before the heading, and in 1 the 20-F's `PART I`, three items early |
+    | `after_heading` | 7 | all `contents_anchor`; 6 start at the block after the heading, no word skipped, the heading left out |
+    | by the readings | — | 22 starts before the heading (the 19 and 3 of the `cannot_tell`), if the 9 unread are as the 10 read; no start inside the contents list among the 10 the rule named |
+
+  - Ends, with what goes with each class:
+
+    | class | cuts | detail |
+    |---|---|---|
+    | `at_next_item`, 10-K and 10-KT | 2,535 | at Item 1A 2,519, 1B 9, 1C 3, 2 3, 7 1 |
+    | `at_next_item`, 20-F | 828 | at Item 4A 811, 5 14, `4B` 2, `3D` 1 (the filers' own numbering) |
+    | `runs_through`, a label, 10-K | 28 | 16 hold over 500 words from the first heading to the end, 12 at most 50; the first heading is Item 1A in 24 |
+    | `runs_through`, a label, 20-F | 42 | 41 hold at most 50 words (the "Unresolved Staff Comments" tail), 1 over 500 |
+    | `runs_through`, titles alone | 259 | the first title: `Legal Proceedings` 158, `Properties` 58, `Cybersecurity` 36, `Risk Factors` 6, 20-F `Unresolved Staff Comments` 1; the 6 `Risk Factors` were not in the sample and are unread |
+    | `stops_early` | 15 | all `contents_anchor` (12 10-K, 3 20-F); 68 to 580 words short, median 241; in the 10 read the end is the first block after a page number, the top of the page on which the next item starts |
+
+  - Against the counts above ("Wrong after version 2"): 17 10-K through Risk Factors there, 16 by a label over 500 words here plus up to 6 by title; 48 20-F tails there, 42 by a label here. The differences were not traced document by document.
+  - Not measured: an end that runs through a heading no label and no listed title reads, beyond the 20 `at_next_item` read; the reader was not blind.
+  - Mutations, 2026-12-05: 44 changes to `boundary.py`, one at a time, each red under `test_boundary.py` (68 tests, run by no gate); 6 were green on the first run and got a test each.
+  - After the count the result's `runs_through` detail was split by label and title; every other number of the first run is equal, compared field by field.
 
 ### 12.5 The reader
 
