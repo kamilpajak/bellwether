@@ -743,8 +743,8 @@
 - Placement: `derive`. The answer is a function of the snapshot row, the rule set and the roster copies named by their digests (§1, §4).
   - Rejected, `modelgate`: the rule calls no model.
   - Rejected, `vault`: an issuer is derived, not a fact a vendor stated.
-- Until `derive` has code the rule lives only in probes. Today that is trial 0's `probes/chain_census/probe.py` at `1cab7a1` (open PR #138, not merged 2026-12-05; its design section "Trial 0 of a question chain" is in that PR, not in this tree). The three states below have no code.
-- Reader: the question chain's issuer lookup, a proposal the owner has not approved. Trial 0's count of the company a story is tied to ("Count 2" in PR #138) is its census.
+- Until `derive` has code the rule lives only in probes. Today that is trial 0's `probes/chain_census/probe.py` at `1cab7a1` (design: §3.5, "Trial 0 of a question chain"). The three states below have no code.
+- Reader: the question chain's issuer lookup, a proposal the owner has not approved. Trial 0's count of the company a story is tied to ("Count 2" in §3.5, "Trial 0 of a question chain") is its census.
 - Roster copy, owner decision 2026-12-05: for each story, the newest copy whose valid time and observation time are both at or before that story's observation time (`roster_at` in `probe.py`, called once per story).
   - Rejected, one copy for the whole snapshot, the one visible at its cutoff: on the G2 set below, 300 of 301 stories were observed before the instant that copy counts from (2026-12-05T01:20Z), so each would read a roster from its own future. Measured 2026-12-05 with trial 0's `resolve_story`: 0 of the 301 change state, so no number below depends on the choice.
 - Which tag rule establishes the issuer: open. The owner accepted "the current tag rule" on 2026-12-05 without being told that two exist. `ticker-tag/1` and trial 0's rule differ (§3.5, "Prior coverage", the comparison table). Every number below uses trial 0's rule.
@@ -760,7 +760,7 @@
 
 - No roster copy visible at the story's observation time is a named error (`no_roster_copy`), never one of the three states.
 - `no_roster_match` and `not_established` are never written as an empty field: "we looked and found no listed issuer" and "we could not decide" stay different.
-- The G2 set: trial 0's story gate G2, not §8 row G2. Rule (PR #138): the top option of `category_significance` is `major` or `critical`, and the top option of `publisher_role` is `issuer_own`. 301 stories of trial 0's `production` label set, observed 2026-11-30T23:30:55Z to 2026-12-05T09:30:41Z. Recomputed 2026-12-05 with trial 0's `resolve_story` on its export at A = 2026-12-05T14:30Z; the 301 stories read 6 different roster copies, observed 2026-11-30 to 2026-12-05.
+- The G2 set: trial 0's story gate G2, not §8 row G2. Rule (§3.5, "Trial 0 of a question chain"): the top option of `category_significance` is `major` or `critical`, and the top option of `publisher_role` is `issuer_own`. 301 stories of trial 0's `production` label set, observed 2026-11-30T23:30:55Z to 2026-12-05T09:30:41Z. Recomputed 2026-12-05 with trial 0's `resolve_story` on its export at A = 2026-12-05T14:30Z; the 301 stories read 6 different roster copies, observed 2026-11-30 to 2026-12-05.
 
 | state | G2 stories |
 |---|---|
@@ -1231,7 +1231,7 @@ What ripple/3 does not fix:
 - The tag is the ticker alone. Rejected 2026-11-23, `FAMILY:TICKER`: on 975ce19 an alert written `(NYSE: SMQ)` and the company's own `(NASDAQ: SMQ)` were two tags and the release read 0 earlier stories; a US ticker is one company across these venues at one time.
 - `NYSE-MKT`, `OTC Markets` and `Other OTC` are spellings of the feeds' own ticker fields (`providers/open-web-feed/tests/fixtures/prn/sitemap_p1_1200.xml`, `gnw/rssfeed_0936_3_items.xml`); on 975ce19 each read as no tag.
 - No length limit on a group: on 975ce19 a group of 12 pairs, 132 bytes, read as no tag under a limit of 120.
-- Trial 0's tag rule (`probes/chain_census/probe.py` at `1cab7a1`, open PR #138), which the issuer counts of §3.3, "The issuer of a story", use, is not this rule. Found 2026-12-05 by reading both codes. Not reconciled; which one establishes the issuer is an owner question:
+- Trial 0's tag rule (`probes/chain_census/probe.py` at `1cab7a1`; §3.5, "Trial 0 of a question chain"), which the issuer counts of §3.3, "The issuer of a story", use, is not this rule. Found 2026-12-05 by reading both codes. Not reconciled; which one establishes the issuer is an owner question:
 
   | part | `ticker-tag/1` (`modelgate::coverage`) | trial 0 |
   |---|---|---|
