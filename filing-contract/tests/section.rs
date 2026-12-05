@@ -413,7 +413,7 @@ fn span(document: &str, form: &str) -> Result<Option<(Method, usize, usize)>, Re
 const SPLIT_START: &str = "<p>Item 1.</p><p>Business</p>";
 const RISK: &str = "<p>Item 1A. Risk Factors</p>";
 
-/// Step 3a. Measured 2026-12-05 over 5,396 stored documents: 129 `heading_not_found` are cut
+/// Step 3a. Measured 2026-12-05 over 5,396 stored documents: 128 `heading_not_found` are cut
 /// this way (section 12.4).
 #[test]
 fn a_heading_split_over_two_blocks_is_cut_by_the_second_pass() {
