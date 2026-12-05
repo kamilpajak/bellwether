@@ -6794,6 +6794,72 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 - `--section-text` is refused by name unless `--accept-unmeasured-cut` is passed (owner decision 2026-11-25, `FV-Q9`): `invalid_argument`, the suggestion argv with the flag added. Whether a `measured_by_model` row would lift that is decided if one is ever produced.
 - A failed run changes the method and the version, and the next run draws a new sample.
 
+**Where a cut starts and ends (`probes/section_cut/boundary.py`; registered 2026-12-05, before any count by it).**
+
+- Question: of the cuts `section()` makes, how many start at the item's own heading and end at the next item's heading, and where do the others start and end?
+- Why one fixed method: two earlier counts of wrong boundaries, by scripts of different constructions that are not kept, gave 22 early starts with 10 early ends, and 57.
+- No pass threshold. The counts describe and a later decision reads them; `cut_trust` stays `unmeasured`.
+- Counted: every listed document that `section()` of the checked-out tree cuts; a refused document is counted by its refusal and not classified. The result names the tree's `extract_version`.
+- Input: the blocks of `tokenize`, the cut's own tokenizer, that hold at least one word, exported with each span by `probes/section_cut/export/`. Known limit: a block the tokenizer joins or splits wrongly is wrong for the classifier too; only the item reading below is written apart from the cut's.
+- Every class is a rule a script applies to every cut. The item reading, wider than the cut's:
+
+  | term | rule |
+  |---|---|
+  | word | a run of letters and digits, lowercased |
+  | short block | at most 20 words (the cut's heading holds at most 15; 10-K Item 5's title is 17) |
+  | label | a short block starting `item` or `items`, then 1 or 2 digits and at most one letter; `Item1A` is split; a leading `PART I` to `PART IV` is dropped; `Items 1 and 2` names both items |
+  | letter set apart | `Item 1.A.`, `Item 4 A`: the lettered item only when the words after it, or the next block when the label stands alone, start with that item's title (10-K 1A, 1B, 1C, 7A, 9A, 9B, 9C; 20-F 4A "Unresolved Staff Comments"); else the numbered item. A letter in parentheses never joins |
+  | title alone | a short block whose words, less a leading item number and a trailing page number of at most 3 digits, are exactly: 10-K `business` (1), `business and properties` (1 and 2), `risk factors` (1A), `unresolved staff comments` (1B), `cybersecurity` (1C), `properties` (2), `legal proceedings` (3), `mine safety disclosures` (4); 20-F `information on the company` (4), `unresolved staff comments` (4A), `operating and financial review and prospects` (5) |
+  | item block | a label or a title alone |
+  | contents cluster | item blocks in a row naming at least 8 distinct items, with at most 3 blocks, each short, between two of them; the row ends before a block naming an item it already named, unless the item block before it named that item; every block from its first to its last is inside |
+  | own heading | an item block outside every cluster naming the section's item: 10-K 1, 20-F 4 |
+  | own items | the section's item; when an own heading names several items (`Items 1 and 2`), every item an own heading names |
+  | other heading | an item block outside every cluster naming no own item |
+  | furniture | at most 3 blocks of at most 10 words together, none an item block |
+
+- A start's class. B is the first block starting at or after the start byte. The first row that holds decides:
+
+  | class | rule | reported with it |
+  |---|---|---|
+  | `cannot_tell` | no block starts inside the span | — |
+  | `in_contents` | B is inside a contents cluster | — |
+  | `at_heading` | the first own heading inside the span is B, or only furniture lies between B and it | 0 or 1 to 3 blocks before it; whether another own heading stands before B |
+  | `before_heading` | the span holds an own heading further on, and none stands before B | the words before the heading |
+  | `cannot_tell` | the span holds an own heading further on, and another stands before B | — |
+  | `after_heading` | the span holds no own heading and one stands before B: text is skipped | the words between the nearest one and B (0, 1 to 50, over 50); whether another item's heading stands between |
+  | `cannot_tell` | no own heading inside the span or before B | — |
+
+- An end's class. N is the first block starting at or after the end byte. Inside the span, other headings are looked for after its own heading, or after B when it holds none. The first row that holds decides:
+
+  | class | rule | reported with it |
+  |---|---|---|
+  | `cannot_tell` | no block starts inside the span | — |
+  | `runs_through` | one or more other headings inside the span | each item, in order; whether one of them is a label or all are titles alone; the words from the first to the end (at most 50, 51 to 500, over 500) |
+  | `cannot_tell` | no other heading at or after N | — |
+  | `at_next_item` | the first other heading at or after N is N, or only furniture lies between N and it | the item; 0 or 1 to 3 blocks before it |
+  | `stops_early` | anything else: the cut stops before the section's last block | the words from N to that heading |
+
+- Known limits of the rule, written before any count:
+  - a heading neither a label nor a listed title reads is not seen: an `at_next_item` can hide a run through such a heading;
+  - a sub-heading inside the section that is a listed title (`Legal Proceedings`, `Properties`) reads as `runs_through`, so that class is split by label and by title alone;
+  - a contents list naming fewer than 8 items, or with a block over 20 words between its rows, is no cluster, and its row reads as an own heading;
+  - 8 item headings in a row in the body, each followed by at most 3 short blocks, read as a cluster.
+- The rule's own error, from a seeded sample read by eye:
+
+  | item | registered |
+  |---|---|
+  | strata | start: the 5 classes; end: `at_next_item`, `runs_through` with a label, `runs_through` by titles alone, `stops_early`, `cannot_tell` |
+  | order | each stratum by the sha256 of `filingvault-cut-boundary/1:`, then `start` or `end`, `:` and the blob's sha256, ascending |
+  | size | the first 20 of `at_heading` and of `at_next_item`, the first 10 of every other stratum, all when it holds fewer; at most 120 readings, each of one boundary |
+  | shown | the 8 blocks before the boundary block and the 6 from it on, 160 characters of each; for an end also every block of at most 12 words inside the span |
+  | reading | one class of the same list per boundary, by one reader who sees the rule's class |
+  | reported | per stratum its size, the number read and the number agreeing; per boundary the disagreement weighted by stratum size: the sum over strata of size ÷ all cuts × (1 − agreeing ÷ read) |
+
+  - Known limit: the reader is not blind, and 20 readings bound the error of a class of thousands loosely.
+  - A rule the readings show wrong is not changed after the count: the counts are published as counted with the error beside them, and a changed rule is a new registration with a new seed.
+- Reported per form family (the form less `/A`) and method, with the construction and the date.
+- Run, offline: `cargo run --release --manifest-path probes/section_cut/export/Cargo.toml -- <raw_dir> <list.tsv> <export_dir>`, then `python3 -B probes/section_cut/boundary.py --export <export_dir> --sheet <file>`, the readings written by hand, then the same with `--readings <file>`. The export, the sheet and the readings hold filing text or blob digests and stay outside the tree; the result holds counts only.
+
 ### 12.5 The reader
 
 - Built 2026-11-29 (§12.8 step 13); `filingvault schema` is the only source for its spelling: `filingvault filings show --at <instant> --store <dir> --rules <file> --lag-policy <file> [--through-seq <n>] [--cik <n>]... [--form <f>]... [--limit <n>] [--fields <list>] [--format human|json|ndjson]`
