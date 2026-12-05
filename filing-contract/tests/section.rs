@@ -391,3 +391,252 @@ fn a_section_of_150_words_is_cut_and_of_149_is_too_short() -> TestResult {
     );
     Ok(())
 }
+
+/// `start` lines, 300 words, `end` lines, 400 words, then Item 2 and 300 words.
+fn between(start: &str, end: &str) -> String {
+    format!(
+        "<html><body><p>PART I</p>{start}{}{end}{}<p>Item 2. Properties</p>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400),
+        prose("c", 300)
+    )
+}
+
+fn span(document: &str, form: &str) -> Result<Option<(Method, usize, usize)>, Refusal> {
+    let rules = Rules::committed().map_err(|_| Refusal::NoRuleForForm)?;
+    match section(document.as_bytes(), form, false, &rules) {
+        Outcome::Cut(cut) => Ok(Some((cut.span.method, cut.span.start, cut.span.end))),
+        Outcome::Refused { refusal, .. } => Err(refusal),
+    }
+}
+
+const SPLIT_START: &str = "<p>Item 1.</p><p>Business</p>";
+const RISK: &str = "<p>Item 1A. Risk Factors</p>";
+
+/// Step 3a. Measured 2026-12-05 over 5,396 stored documents: 128 `heading_not_found` are cut
+/// this way (section 12.4).
+#[test]
+fn a_heading_split_over_two_blocks_is_cut_by_the_second_pass() {
+    let ten_k = between(SPLIT_START, "<p>Item 1A.</p><p>Risk Factors</p>");
+    let twenty_f = format!(
+        "<html><body><p>ITEM 4.</p><p>INFORMATION ON THE COMPANY</p>{}<p>ITEM 4A.</p><p>UNRESOLVED STAFF COMMENTS</p>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400)
+    );
+    let heading = |document: &str, start: &str, end: &str| {
+        Ok(at(document, start)
+            .zip(at(document, end))
+            .map(|(start, end)| (Method::Heading, start, end)))
+    };
+    assert_eq!(
+        [span(&ten_k, "10-K"), span(&twenty_f, "20-F")],
+        [
+            heading(&ten_k, "Item 1.<", "Item 1A.<"),
+            heading(&twenty_f, "ITEM 4.<", "ITEM 4A.<")
+        ]
+    );
+}
+
+/// The second pass reads only a document the first refused as `heading_not_found`: here its
+/// joined blocks would hold a second candidate and refuse the cut as `ambiguous_start`.
+#[test]
+fn a_document_the_first_pass_cuts_has_the_same_span_with_a_split_heading_beside_it() {
+    let real = format!("<p>Item 1. Business</p>{}", prose("x", 10));
+    let alone = between(&real, RISK);
+    let beside = between(&format!("{SPLIT_START}<p>See below.</p>{real}"), RISK);
+    let moved = beside.len() - alone.len();
+    let shifted = span(&alone, "10-K")
+        .map(|placed| placed.map(|(method, start, end)| (method, start + moved, end + moved)));
+    assert_eq!(
+        (span(&beside, "10-K"), at(&beside, "Item 1. Business")),
+        (shifted, shifted.ok().flatten().map(|placed| placed.1))
+    );
+}
+
+/// Each spelling of the 10-K's next label is item 1A and ends item 1. Measured 2026-12-05:
+/// 8 stored 10-K cuts ran through Risk Factors to a later item, and 7 were `overrun`.
+#[test]
+fn item_1_dot_a_however_it_is_spelled_ends_item_1() {
+    let spellings = [
+        "Item 1.A. Risk Factors",
+        "Item 1 A. Risk Factors",
+        "Item1A. Risk Factors",
+        "ITEM 1.A",
+        "Item 1-A Risk Factors",
+        "Item 1A. A Summary of Our Risks",
+    ];
+    let ends: Vec<bool> = spellings
+        .iter()
+        .map(|spelling| {
+            let document = between("<p>Item 1. Business</p>", &format!("<p>{spelling}</p>"));
+            let end = span(&document, "10-K")
+                .ok()
+                .flatten()
+                .map(|placed| placed.2);
+            end.is_some() && end == at(&document, spelling)
+        })
+        .collect();
+    assert_eq!(ends, [true; 6]);
+}
+
+/// A letter in parentheses is a paragraph of the item, not the next item. Measured 2026-12-05
+/// (section 12.4): 32 of the 34 such labels in the stored 10-K documents are paragraphs.
+#[test]
+fn a_letter_in_parentheses_is_a_paragraph_of_item_1_and_ends_nothing() {
+    let ends: Vec<bool> = ["Item 1(a). General Development of Business", "ITEM 1 (b)"]
+        .iter()
+        .map(|part| {
+            let document = between(&format!("<p>Item 1. Business</p><p>{part}</p>"), RISK);
+            let end = span(&document, "10-K")
+                .ok()
+                .flatten()
+                .map(|placed| placed.2);
+            end.is_some() && end == at(&document, "Item 1A.")
+        })
+        .collect();
+    assert_eq!(ends, [true; 2]);
+}
+
+/// The contents method reads its entries the same way: the entry `Item 1.A.` is the next one.
+#[test]
+fn a_contents_entry_spelled_item_1_dot_a_is_the_next_entry() {
+    let entries = [
+        ("i1", "Item 1. Business"),
+        ("i1a", "Item 1.A. Risk Factors"),
+        ("i2", "Item 2. Properties"),
+    ];
+    let rows: String = entries
+        .iter()
+        .map(|(id, text)| format!("<tr><td><a href=\"#{id}\">{text}</a></td></tr>"))
+        .collect();
+    let body: String = entries
+        .iter()
+        .map(|(id, text)| format!("<div id=\"{id}\"><p>{text}</p></div>{}", prose(id, 300)))
+        .collect();
+    let document = format!("<html><body><table>{rows}</table>{body}</body></html>");
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .rfind("Item 1. Business")
+            .zip(document.rfind("Item 1.A."))
+            .map(|(start, end)| (Method::ContentsAnchor, start, end)))
+    );
+}
+
+/// The 20-F's item 4 has lettered parts, so `Item 4.A.` is a part of it and only the joined
+/// `Item 4A` or `ITEM4A` the next item (`parts lettered` in the rules file).
+#[test]
+fn in_a_20_f_item_4_dot_a_is_a_part_of_item_4_and_item_4a_ends_it() {
+    let ends: Vec<bool> = ["Item 4A. Unresolved Staff Comments", "ITEM4A UNRESOLVED STAFF COMMENTS"]
+        .iter()
+        .map(|next| {
+            let document = format!(
+                "<html><body><p>Item 4. Information on the Company</p><p>Item 4.A. History and Development of the Company</p>{}<p>Item 4 B. Business Overview</p>{}<p>{next}</p>{}<p>Item 5. Operating and Financial Review and Prospects</p>{}</body></html>",
+                prose("a", 200),
+                prose("b", 200),
+                prose("c", 50),
+                prose("d", 600)
+            );
+            let end = span(&document, "20-F").ok().flatten().map(|placed| placed.2);
+            end.is_some() && end == at(&document, next)
+        })
+        .collect();
+    assert_eq!(ends, [true; 2]);
+}
+
+/// A label of the section's own item with another title after it names nothing.
+#[test]
+fn a_lone_item_1_label_followed_by_an_unrelated_block_is_not_joined() {
+    let document = between("<p>Item 1.</p><p>Financial Statements</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// The first block must be a whole label: a title broken after its first words is not joined.
+#[test]
+fn a_block_holding_more_than_the_label_takes_no_title() {
+    let document = between("<p>Items 1 and 2. Business and</p><p>Properties</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// Only the section's own label takes a title: the next item's label stays a block of its own
+/// and ends the section, whatever follows it. Joined to the sentence it would head no item.
+#[test]
+fn a_lone_label_before_a_sentence_still_ends_the_section() {
+    let sentence =
+        "The risks below are not the only ones we face and each of them could harm our results";
+    let document = between(SPLIT_START, &format!("<p>Item 1A.</p><p>{sentence}</p>"));
+    assert_eq!(
+        span(&document, "10-K").map(|placed| placed.map(|placed| placed.2)),
+        Ok(at(&document, "Item 1A.<"))
+    );
+}
+
+/// The join takes the label and the one block after it. Measured 2026-12-05 (section 12.4): a
+/// join over an empty block between them cuts no stored document more and refuses one cut.
+#[test]
+fn a_label_and_a_title_with_a_block_between_them_are_not_joined() {
+    let document = between("<p>Item 1.</p><p>*</p><p>Business</p>", RISK);
+    assert_eq!(span(&document, "10-K"), Err(Refusal::HeadingNotFound));
+}
+
+/// Step 3a is the heading rule alone: a contents list split the same way links `Item 1.` and
+/// `Item 2.` and not Item 1A, so the contents method over the joined blocks would end at Item 2.
+#[test]
+fn the_second_pass_does_not_read_a_split_contents_list() {
+    let document = format!(
+        "<html><body><p><a href=\"#i1\">Item 1.</a></p><p>Business</p><p>3</p><p><a href=\"#i2\">Item 2. Properties</a></p><p>9</p><div id=\"i1\">{SPLIT_START}</div>{}{RISK}{}<div id=\"i2\"><p>Item 2. Properties</p></div>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 400),
+        prose("c", 300)
+    );
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .rfind("Item 1.<")
+            .zip(at(&document, "Item 1A."))
+            .map(|(start, end)| (Method::Heading, start, end)))
+    );
+}
+
+/// `methods` gives structural check C5 the second pass's heading span, the span the cut has.
+#[test]
+fn the_heading_method_reports_the_second_passs_span() -> TestResult {
+    let document = between(SPLIT_START, RISK);
+    let rules = Rules::committed().map_err(|why| why.to_string())?;
+    let heading = methods(document.as_bytes(), "10-K", &rules)
+        .map_err(|why| format!("{why:?}"))?
+        .heading
+        .map(|span| (span.method, span.start, span.end));
+    assert_eq!(
+        (heading.is_some(), Ok(heading)),
+        (true, span(&document, "10-K"))
+    );
+    Ok(())
+}
+
+/// `parts` takes `lettered` once and nothing else.
+#[test]
+fn a_parts_directive_reads_lettered_once_and_nothing_else() {
+    let read = |last: &str| {
+        Rules::parse(&format!(
+            "form 20-F\nitem 4\nheading item 4 information on the company\nnext 4a 5\n{last}"
+        ))
+        .map(|rules| {
+            rules
+                .rules
+                .iter()
+                .map(|rule| rule.lettered_parts)
+                .collect::<Vec<bool>>()
+        })
+        .map_err(|why| why.line)
+    };
+    assert_eq!(
+        [
+            read(""),
+            read("parts lettered\n"),
+            read("parts numbered\n"),
+            read("parts lettered\nparts lettered\n"),
+        ],
+        [Ok(vec![false]), Ok(vec![true]), Err(5), Err(6)]
+    );
+}
