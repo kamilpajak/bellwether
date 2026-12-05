@@ -1637,6 +1637,282 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - A story answered after the copy and still above the floor in the next cut is asked and paid for again.
 - Spend recorded after the copy is gone from the store, so `cost_micro_usd.total` and the total cap's check undercount by it; the vendor's own account is the record of that spend.
 
+#### Trial 0 of a question chain: a census of its controls and a no-model search baseline (registered 2026-12-05; descriptive, no pass condition; the chain's design is not approved)
+
+- Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
+- The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
+- Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again when the filings fill ends, and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
+
+| read before this registration | what |
+|---|---|
+| a critique of the chain proposal, 2026-12-05, from local notes | gate-passing stories of the first week under `ripple-shadow/3`: 276 (`major` or `critical`), 138 of them `issuer_own`; 26 and 14 carry a US exchange tag matched by ticker; 4 of the 14 had a section in the store; 2,492 of 6,011 NYSE or Nasdaq roster companies had a section on 2026-12-04 |
+| the filings store, while building the export, 2026-12-05 about 14:00Z | 7,189 `sections` rows of one `extract_version`; 5,215 documents with a cut; 6,678 filers in one reader call; 19 filers hold more than one cut original |
+| not read | any count of this registration on the production labels since 2026-11-30; any search result; any issuer resolved under the rule below |
+
+Inputs, all read-only:
+
+| input | rule |
+|---|---|
+| label set `week1` | the local copy kept from the ripple/3 validation ("ripple/3" above): every `labels` row whose request has `question_version` `d71ed865…75d2`, `repeat_index` 0 and outcome `ok`. 6,570 stories, observed 2026-11-23T19:00:13Z to 2026-11-30T14:06:34Z |
+| label set `production` | the production `modelgate` store, the same three conditions, `observed_at` before A. Its floor run started 2026-11-30T23:16:07Z |
+| a story in both sets | counted in `week1` only |
+| story | one `labels` row: `story_id`, `observed_at` (the cutoff T, an observation time). Near-duplicates and translations are not joined: the unit is the story, never the event |
+| story text | the `state` of the story's stored request: the body cut to 13,000 bytes, the text the model read. `state_truncated` is carried |
+| answers | read from the stored response bytes. The top option is the greatest probability; a tie goes to the option the question document lists first. A label missing `category_significance` or `publisher_role` is `not_answered` and passes no gate |
+| roster | every usable copy in the news store with its valid time (`Last-Modified`, else `Date`) and observation time (`received_at`), as `roster show` reads them. A story reads the newest copy whose two times are both at or before T |
+| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of the one `extract_version` present (two versions: a named abort), and the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
+| A | the fixed instant of a run, given on the command line and never in the future. First run: 2026-12-05T14:30:00Z |
+| day, week | the UTC day of `observed_at`; the ISO week (Monday first) of that day. First and last days of a set are partial and are marked |
+
+- The export writes one local file and nothing on the store's host: `sqlite3 -readonly` and `tar` to stdout over ssh. Story text, company names and accession numbers stay in that file and never enter the repository. The committed result holds aggregate counts only.
+- A missing input is a named abort, never an empty table.
+
+Count 1, the gate, two readings side by side; neither is "the" gate:
+
+| gate | rule |
+|---|---|
+| G1 | top option of `category_significance` is `major` or `critical` |
+| G2 | G1, and top option of `publisher_role` is `issuer_own` |
+
+- Reported per label set, per day and per week: labelled stories, `not_answered`, G1, G2.
+
+Count 2, the company a story is tied to, without ticker-only matching:
+
+| step | rule |
+|---|---|
+| tag | inside the story text, a parenthesis of at most 120 characters with no parenthesis inside it; split at `;` `,` `/` `\|` and the word `and`; a piece is a tag when it reads `<exchange words> : <ticker>`, the ticker being 1 to 10 of `A-Z 0-9 . -` with at least one letter |
+| exchange | the exchange words, upper-cased, spaces and dots removed: starting `NYSE`, or `AMEX` → roster `NYSE`; starting `NASDAQ` → `Nasdaq`; starting `OTC`, or `PINK` → `OTC`; starting `CBOE`, or `BATS` → `CBOE`. Anything else is `other_exchange` |
+| ticker | upper-cased, `.` and `/` read as `-` |
+| name | the roster row's name in lower-case runs of letters and digits; the first run of 2 or more characters that is not a legal-form word (the list is a constant of `probe.py`); it must be one of the runs in the 200 characters before the tag's `(` |
+| a tag is `resolved` | a row of the story's roster copy has that ticker AND that roster exchange AND passes the name step. Exactly one CIK among such rows |
+| a tag is not resolved | `ambiguous_rows` (more than one CIK), `name_mismatch` (ticker and exchange match, the name step fails), `exchange_differs` (the ticker is in the copy on another exchange only), `ticker_absent`, `other_exchange` |
+
+| story class | rule |
+|---|---|
+| `one_company` | its resolved tags name exactly one CIK: the company is established |
+| `several_companies` | its resolved tags name more than one CIK: ambiguous, no company is chosen |
+| `ambiguous_rows`, `name_mismatch`, `exchange_differs`, `ticker_absent`, `other_exchange` | no tag resolved; the story takes the first of these, in this order, that any of its tags has |
+| `no_tag` | no tag in the text |
+| `no_roster_copy` | no roster copy visible at T |
+
+- Under G2 the established company is read as the issuer. Under G1 it is only "the one company tagged": a research firm's release tags the company it writes about.
+- Reported per label set and gate: stories per class; distinct CIKs among `one_company`; `state_truncated` stories among `no_tag`; and, for contrast only, stories a ticker-only match would have tied to a roster row (any tag's ticker equal to any row's ticker).
+- Unknown and not settled here: whether the roster's `NYSE` rows include NYSE American listings. The exchange step assumes they do; `exchange_differs` shows the cost if they do not.
+
+Count 3, a business section for the established company at the story's cutoff:
+
+| term | rule |
+|---|---|
+| candidate filing | a filing whose form does not end `/A`, whose primary document (the `documents` row typed as the form) closed `usable`, and whose `sections` row for that document is `cut` |
+| the company's filings | candidate filings with the company's CIK among their `filers` rows (leading zeros dropped) |
+| valid time | `filings.valid_at`; for a day-dated filing the end of `valid_day` in `valid_tz` (`Datedness::visible_at`) |
+| observation time | `filings.observed_at`: under `vendor_archive`, the end of the index day in New York plus the measured lag of 86,741 s (§12.3). It is when a reader of the daily index could first have known the filing, not when we fetched it |
+| held time | `received_at` of the attempt that closed the primary document: our own fetch |
+
+| rung | a candidate filing counts when |
+|---|---|
+| `in_store` | it is in the store at A, whatever its times |
+| `valid_only` | valid time ≤ T. Observation time ignored |
+| `visible` | valid time ≤ T and observation time ≤ T: `Visibility::visible_at` on the store's two times |
+| `held` | `visible`, and held time ≤ T: nothing we had not fetched by T. The only rung a point-in-time reader of our own store could have used |
+
+- Reported per label set and gate, over `one_company` stories: stories and distinct CIKs with at least one filing on each rung. `valid_only` minus `held` is what the late backfill costs; `valid_only` minus `visible` is what the index lag costs.
+- The description on a rung is the greatest (period, valid time, accession) among the filings counted on it.
+
+Count 4, the register at A:
+
+| table | rule |
+|---|---|
+| roster side | the roster copy visible at A. Per `exchange` value as the file prints it (`none` for null) and for all rows: rows, distinct CIKs, CIKs that are a filer of any stored filing, CIKs with a `held` description at A split by its form, CIKs with a stored filing and no description split by the form of their newest filing. A CIK listed on two exchanges counts under each |
+| filings side | filers (lowest CIK) with a `held` description at A, per form: in the roster copy, on NYSE or Nasdaq, not in the copy |
+
+- "Large" cannot be defined from what we hold: no store carries a market value, a filer category or a revenue figure. Two proxies, each named as a proxy:
+
+| proxy | rule | what it bounds |
+|---|---|---|
+| early 10-K | roster CIKs whose `held` description at A is a `10-K` with a valid day (New York) at most 60 days after its `period` | 60 days is the large accelerated filer's deadline (Form 10-K, General Instruction A), so the count is an UPPER bound on such filers present: a smaller company may file early. Nothing for 20-F, which has one deadline for every size |
+| roster order | of the first 100 and the first 500 rows of the roster copy, CIKs with a `held` description at A | SEC does not document the file's order. It is reported as position in the file, not as size |
+
+Count 5, a search baseline with no model:
+
+| item | rule |
+|---|---|
+| queries | every G1 story (G2 is a subset, reported apart). The query is the story text, nothing masked |
+| corpus of a story, per rung (`visible`, `held`) | one document per filer (lowest CIK): the whole text of its description on that rung at T. A description whose text the export could not print is `text_missing` and absent |
+| tokens | lower-case runs of `a-z` and `0-9`; a final `s` dropped from a token of 4 or more characters |
+| score | BM25, `k1` 1.2, `b` 0.75, idf `ln(1 + (N − df + 0.5) / (df + 0.5))`; each distinct query token once; N, df and the mean length over that story's corpus only |
+| order | score descending, then lowest CIK ascending as a number; the top 10 |
+| "is the company" | a result whose filing has the story's established CIK among its filers |
+| "is named" | a result whose filing has, among its filers, any CIK a resolved tag of the story names |
+
+- Reported per label set, gate and rung: stories searched; stories with an empty corpus; corpus size (least, median, greatest); for `one_company` stories whose company is in the corpus, the rank of its own section (rank 1, top 10, top 100, median) as a sanity measure, never a success measure; of all top-10 slots, the share that is the company and the share that is named; and the same two shares expected from 10 documents drawn at random from the corpus.
+- This is the reference a later model stage must beat. Not measured here: passages instead of whole sections, masking of names, the "About" paragraph removed, embeddings.
+- The `visible` rung of this count is not point-in-time clean for our own store (a section fetched after the story can be returned). The `held` rung is.
+
+The control that must read as a failure:
+
+| control | rule |
+|---|---|
+| late plant | for every searched story, a synthetic section whose text is the story's own text, stamped valid, observed and held at T + 1 s, goes through the same visibility step. Returned for any story: the run exits 8 and every number of count 5 is void |
+| twin | the same text stamped T, searched for the first 20 stories by sha256 of `story_id`. It must be in the top 10 for each, and its rank is reported; otherwise a late plant that stays out proves nothing, and the run exits 8 |
+| named tests | `test_census.py`: `a_section_stamped_one_second_after_a_story_is_never_returned_for_it`, `the_same_section_stamped_at_the_story_is_returned_first`; each goes red when the comparison it guards is deleted |
+
+Amendments of 2026-12-05, made after the first run; the registration above is unchanged and each row says what the first run was produced under:
+
+| what | registered | now | first run |
+|---|---|---|---|
+| label set `production` (a rule change) | `observed_at` before A | `observed_at` before A, and the label's `finalised` event at or before A. The store is insert-only, so one A now names one label set whenever the export runs | produced under the registered rule. The added condition removes 0 of its 9,118 labels (one query on the production store, 2026-12-05); the export was not repeated |
+| control, real sections (an addition) | none | after every advance of a story's corpus, each admitted document's times are read from the filing itself (valid and observed; held too on `held`), not through the visibility step. One after T: exit 8 | produced without it. Re-computed on the same export: 0 over 1,466 searches |
+| count 5, the two slot shares (the report, not the rule) | "of all top-10 slots" | both shares over all top-10 slots of the searched stories | the first table gave the company share over the slots of stories with a resolved tag (`several_companies` stories included, which have no company). The table below is over all slots; no slot count changed |
+| ticker (no rule change) | `.` and `/` read as `-` | `/` can never be read as `-`: it splits the parenthesis first, so `X: AB/C` reads as ticker `AB`. The code keeps the `.` half only | 0 of the 733 G1 stories hold a tag whose ticker carries `/` (2026-12-05) |
+
+- Why the label-set condition: a label is written after its story is observed. Measured 2026-12-05 on the production store: a story observed 14:30:21Z has its `finalised` event at 14:46:22Z. Under the registered rule an export taken minutes after A and one taken later, with the same A, can hold different stories.
+- Why the second control: the late plant is compared inside the search and never passes through `Corpus.advance`, the step that admits real sections. Measured 2026-12-05 on a fixture: with `advance` replaced by "admit everything", a real section stamped T + 1 day is returned at rank 1 and the plant control reads 0 admitted, 0 returned. The late plant guards one comparison; the real-section control guards what the corpus holds.
+- Named test of the second control: `a_real_section_admitted_late_voids_the_run_though_no_plant_is_returned`.
+
+Results, first run, 2026-12-05. **Preliminary: the filings fill is not finished; re-run when it ends.**
+
+| run fact | value |
+|---|---|
+| A | 2026-12-05T14:30:00Z; the export ran at 14:30:08Z |
+| order | the registration was pushed as `a8a48b5`, the probe as `d214c94`; the counts below were produced after both. Before `d214c94`, one timing run over a shakedown export (A 14:10Z, written 14:15:00Z) wrote its output to `/dev/null`, unread. That export equals the final one in every line after the meta line (`cmp`, 2026-12-05), so the timing run computed every count that does not depend on A; that nobody read its output cannot be shown |
+| stories | 15,688: `week1` 6,570 (observed 2026-11-23T19:00:13Z to 2026-11-30T14:06:34Z), `production` 9,118 (2026-11-30T23:30:12Z to 2026-12-05T14:00:44Z); no story in both |
+| not covered | stories observed 2026-11-30T14:06:34Z to 23:30:12Z: no `ripple-shadow/3` label exists for them |
+| roster | 13 usable copies received by A, none received before its own valid time; the copy read at A was received 2026-12-05T01:20:04Z |
+| filings | 7,190 filings, fetched on four nights (2026-12-02 to 12-05); the reader's window at A is complete from 2026-02-24 to 2026-12-03; one `extract_version`, `bb239011…812c`; 5,080 candidate filings, 5,056 with printed text |
+| reader agreement | `filingvault filings show --at A` and `probe.py` name the same description for 6,678 of 6,678 filers; every printed text has its recorded digest |
+| control | 1,466 late plants (one per search): 0 admitted, 0 returned. 0 real sections admitted late. 80 twin searches: rank 1 in 80, but in 25 of them (the 20 of `week1` `held` and 5 of `production` `held`) the corpus is empty and the twin is the only document, so those 25 show nothing |
+| tests | 39, green under Python 3.9.6 and 3.14.7. 127 one-line mutations of `probe.py`, one at a time (2026-12-05): 126 turn a test red. The survivor: the mean length ignoring the plants, which moves only a twin's score. The 33 tests of the first run left 57 of the 118 that apply to that commit green |
+
+Count 1:
+
+| label set | day (UTC) | labelled | `not_answered` | G1 | G2 |
+|---|---|---|---|---|---|
+| `week1` | 2026-11-23 (partial) | 333 | 0 | 11 | 4 |
+| `week1` | 2026-11-24 | 2,191 | 0 | 103 | 58 |
+| `week1` | 2026-11-25 | 1,387 | 0 | 62 | 27 |
+| `week1` | 2026-11-26 | 842 | 0 | 41 | 17 |
+| `week1` | 2026-11-27 | 867 | 0 | 29 | 9 |
+| `week1` | 2026-11-28 | 109 | 0 | 2 | 2 |
+| `week1` | 2026-11-29 | 84 | 0 | 2 | 1 |
+| `week1` | 2026-11-30 (partial) | 757 | 0 | 26 | 20 |
+| `production` | 2026-11-30 (partial) | 68 | 0 | 2 | 2 |
+| `production` | 2026-12-01 | 2,846 | 0 | 121 | 92 |
+| `production` | 2026-12-02 | 2,360 | 0 | 109 | 76 |
+| `production` | 2026-12-03 | 2,493 | 0 | 145 | 94 |
+| `production` | 2026-12-04 | 1,267 | 0 | 77 | 36 |
+| `production` | 2026-12-05 (partial) | 84 | 0 | 3 | 1 |
+
+| label set | ISO week | labelled | G1 | G2 |
+|---|---|---|---|---|
+| `week1` | 2026-W48 | 5,813 | 250 | 118 |
+| `week1` | 2026-W49 | 757 | 26 | 20 |
+| `week1` | all | 6,570 | 276 of 6,570 (4.2%) | 138 of 6,570 (2.1%) |
+| `production` | 2026-W49 | 9,118 | 457 | 301 |
+| `production` | all | 9,118 | 457 of 9,118 (5.0%) | 301 of 9,118 (3.3%) |
+
+- ISO week 2026-W49 is split between the two sets, misses the uncovered hours of 2026-11-30 and ends at A on Saturday: no whole week of production labels exists yet.
+- Unknown: why 2026-12-04 has 1,267 labels against 2,360 to 2,846 on the three days before.
+
+Count 2:
+
+| count 2: story class | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| gate-passing stories | 276 | 138 | 457 | 301 |
+| `one_company` | 24 of 276 (8.7%) | 13 of 138 (9.4%) | 46 of 457 (10.1%) | 42 of 301 (14.0%) |
+| `several_companies` | 2 | 1 | 8 | 2 |
+| `ambiguous_rows` | 0 | 0 | 0 | 0 |
+| `name_mismatch` | 0 | 0 | 3 | 3 |
+| `exchange_differs` | 0 | 0 | 0 | 0 |
+| `ticker_absent` | 0 | 0 | 1 | 1 |
+| `other_exchange` | 4 | 2 | 8 | 8 |
+| `no_tag` | 246 of 276 (89.1%) | 122 of 138 (88.4%) | 391 of 457 (85.6%) | 245 of 301 (81.4%) |
+| `no_roster_copy` | 0 | 0 | 0 | 0 |
+| distinct CIKs among `one_company` | 17 | 13 | 36 | 33 |
+| `no_tag` stories with a truncated state | 24 | 3 | 36 | 5 |
+| contrast: a ticker-only match would tie | 27 | 15 | 58 | 48 |
+
+- The roster's `NYSE` assumption cost nothing on these stories: `exchange_differs` is 0 in all four columns.
+- Outside the registration, added after the first run as a check of the tag rule: 0 of the 637 `no_tag` G1 stories (246 + 391) hold, anywhere in the text and with or without a parenthesis, one of `NYSE`, `NASDAQ`, `Nasdaq`, `AMEX`, `OTC`, `OTCQB`, `OTCQX`, then up to 16 letters or spaces, a colon and a ticker of 1 to 5 capital letters. The untagged stories carry no tag that wider pattern would find.
+- Outside the registration, read by eye 2026-12-05: the 3 `name_mismatch` stories are 3 true matches the name step rejects. The text names the company by an abbreviation or a brand, and the roster's first non-legal-form word is a word of the long legal name. They are 3 of the 57 `production` G1 stories with a ticker-and-exchange hit (5.3%); `week1` has 26 such stories and 0 mismatches. The name step is unchanged: a rule changed after this reading would be fitted to these 3.
+- Outside the registration, 2026-12-05: the 55 G2 `one_company` stories (13 + 42) are 47 distinct (label set, CIK, UTC day) groups, the largest of 6 stories; in 15 of the 55 the first resolved tag stands after a line that starts with `About`. These are story counts, not event counts.
+
+Count 3:
+
+| count 3: stories / distinct CIKs | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| `one_company` | 24 / 17 | 13 / 13 | 46 / 36 | 42 / 33 |
+| with a section, `in_store` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `valid_only` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `visible` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `held` | 0 / 0 | 0 / 0 | 11 / 10 | 9 / 9 |
+| `held` as a share of all gate-passing stories | 0 of 276 (0.0%) | 0 of 138 (0.0%) | 11 of 457 (2.4%) | 9 of 301 (3.0%) |
+| `visible` as a share of all gate-passing stories | 18 of 276 (6.5%) | 8 of 138 (5.8%) | 25 of 457 (5.5%) | 23 of 301 (7.6%) |
+
+- `in_store`, `valid_only` and `visible` are equal in every column: every section the store holds for these companies was valid and in the daily index before the story. The index lag costs nothing here.
+- The whole loss is our own fetch: every document was fetched on or after 2026-12-02, so no `week1` story has a `held` section, and of the `production` stories only those observed after the fetch of their company's filing do.
+- `held` is the fetch time of the document, not the time its section was cut: the `sections` table has no time column. The store's last fetch was 2026-12-05T06:53:42Z and its file was last written 08:51:13Z. A `held` section is one whose source document we held at T; that the cut text existed at T is not shown.
+
+Count 4, at A:
+
+| count 4, roster side: `exchange` | rows | distinct CIKs | filers of a stored filing | description, 10-K | description, 10-KT | description, 20-F | any description | stored, no description |
+|---|---|---|---|---|---|---|---|---|
+| `CBOE` | 44 | 22 | 19 | 18 | 0 | 0 | 18 of 22 (81.8%) | 1 |
+| `NYSE` | 3,249 | 2,576 | 1,549 | 1,094 | 2 | 234 | 1,330 of 2,576 (51.6%) | 219 |
+| `Nasdaq` | 4,336 | 3,442 | 2,810 | 2,032 | 3 | 550 | 2,585 of 3,442 (75.1%) | 225 |
+| `OTC` | 2,545 | 2,009 | 885 | 582 | 6 | 131 | 719 of 2,009 (35.8%) | 166 |
+| `TXSE` | 14 | 10 | 4 | 4 | 0 | 0 | 4 of 10 (40.0%) | 0 |
+| `all` | 10,341 | 7,952 | 5,071 | 3,669 | 11 | 844 | 4,524 of 7,952 (56.9%) | 547 |
+| `none` | 153 | 151 | 14 | 11 | 0 | 3 | 14 of 151 (9.3%) | 0 |
+
+| stored and no description, all roster rows: form of the newest filing | CIKs |
+|---|---|
+| 10-K | 221 |
+| 10-K/A | 63 |
+| 10-KT | 1 |
+| 20-F | 124 |
+| 20-F/A | 14 |
+| 40-F | 112 |
+| 40-F/A | 12 |
+
+| count 4, filings side: form of the description | filers (lowest CIK) | in the roster copy | on NYSE or Nasdaq | not in the copy |
+|---|---|---|---|---|
+| 10-K | 4,180 | 3,665 | 3,120 | 515 |
+| 10-KT | 13 | 11 | 5 | 2 |
+| 20-F | 859 | 844 | 784 | 15 |
+
+| "large" proxy | value |
+|---|---|
+| early 10-K: roster CIKs whose description is a 10-K filed at most 60 days after its period | 1,319; on NYSE or Nasdaq 1,297 |
+| first 100 rows of the roster copy: CIKs with a description | 42 of 100 |
+| first 500 rows of the roster copy: CIKs with a description | 187 of 500 |
+
+- Unknown: how many large companies the store holds. The early 10-K count is an upper bound and the roster's order is not documented; neither is a count of large companies.
+- The window is complete from 2026-02-24: it holds the last week before the large accelerated filer's deadline for a 2025-12-31 year end (2026-03-02) and none of the weeks before it.
+
+Count 5:
+
+| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company, of all slots (slots expected by chance) | top-10 slots that are named, of all slots (slots expected by chance) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `week1` G1 `visible` | 276 | 0 | 4,999 / 5,007 / 5,038 | 18 | 7 | 14 | 17 | 2 | 14 of 2,760 (0.036) | 14 of 2,760 (0.042) |
+| `week1` G1 `held` | 0 | 276 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `week1` G2 `visible` | 138 | 0 | 4,999 / 5,006 / 5,038 | 8 | 4 | 7 | 8 | 1.5 | 7 of 1,380 (0.016) | 7 of 1,380 (0.016) |
+| `week1` G2 `held` | 0 | 138 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `production` G1 `visible` | 457 | 0 | 5,038 / 5,045 / 5,052 | 25 | 12 | 21 | 21 | 2 | 21 of 4,570 (0.05) | 28 of 4,570 (0.085) |
+| `production` G1 `held` | 326 | 131 | 632 / 2,380 / 5,052 | 10 | 6 | 7 | 7 | 1 | 7 of 3,260 (0.046) | 13 of 3,260 (0.081) |
+| `production` G2 `visible` | 301 | 0 | 5,038 / 5,045 / 5,052 | 23 | 12 | 19 | 19 | 1 | 19 of 3,010 (0.046) | 20 of 3,010 (0.048) |
+| `production` G2 `held` | 204 | 97 | 1,165 / 2,380 / 5,052 | 8 | 4 | 5 | 5 | 3 | 5 of 2,040 (0.035) | 6 of 2,040 (0.038) |
+
+
+- A story's company can have a `held` section in count 3 and no document in count 5: a description with no printed text is absent from the corpus (24 of 5,080 candidate filings have none: the reader prints one description per filer at A).
+- Nothing is masked, so the own-section ranks measure name and boilerplate overlap as much as business similarity.
+- Of the top-10 slots of every searched story, under 1% are a company the story tags; the rest are companies the story does not tag. What a later model stage must beat is this list, and nothing here says whether any of those companies is a fit.
+
+Unknown after this run: every count after the fill ends; the gate rate over a whole production week; the share of large companies; whether a story with no tag has an issuer some other source could establish.
+
+
 ### 3.6 `Brief` — `propose` to a person
 
 | field | notes |
@@ -6850,7 +7126,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Cost: 1.369216 USD in total, the sum of `usage.cost` over the 60 answers, none missing; 0.080543 per consensus document. The 200-document run by the registered construction: 0.080543 × 200 = 16.1086 USD. Against the estimate: 1.66 at 2.0 tokens per word.
   - Tokens per word, measured: prompt tokens ÷ the sample's 1,806,490 words = 1.678 (OpenAI) and 1.703 (DeepSeek). The tokens include the instructions and the line ids; 3 documents' words are estimates (the sample row).
 
-- `probes/section_cut/` is kept: it runs again at every `extract_version`.
+- `probes/section_cut/` is kept: it runs again at every `extract_version`; its boundary probe, below ("Where a cut starts and ends"), also when the fill ends.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
 - Test set, for a labelled run only (none is registered; option B, 2026-12-04), a seeded draw from stored filings outside the pool, with the 50 probe CIKs excluded: 120 10-K and 40 20-F with thresholds; 40 documents from filers the roster never listed, scored with no threshold. Amendments are in neither.
@@ -6870,6 +7146,176 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 - `filings show` prints `cut_trust` beside `description_from`: `status` `unmeasured` and the `structural` counts of the row of exactly that cut's `extract_version`, form and method, else null; a new version reads no counts with no step by anyone. `measured` is removed, its producer, a person's labels, gone (owner decision 2026-11-30); `measured_by_model` has no producer: option B (owner decision 2026-12-04).
 - `--section-text` is refused by name unless `--accept-unmeasured-cut` is passed (owner decision 2026-11-25, `FV-Q9`): `invalid_argument`, the suggestion argv with the flag added. Whether a `measured_by_model` row would lift that is decided if one is ever produced.
 - A failed run changes the method and the version, and the next run draws a new sample.
+
+**Where a cut starts and ends (`probes/section_cut/boundary.py`; registered 2026-12-05, before any count by it).**
+
+- Question: of the cuts `section()` makes, how many start at the item's own heading and end at the next item's heading, and where do the others start and end?
+- Why one fixed method: two earlier counts of wrong boundaries, by scripts of different constructions that are not kept, gave 22 early starts with 10 early ends, and 57.
+- No pass threshold. The counts describe and a later decision reads them; `cut_trust` stays `unmeasured`.
+- Counted: every listed document that `section()` of the checked-out tree cuts; a refused document is counted by its refusal and not classified. The result names the tree's `extract_version`.
+- Input: the blocks of `tokenize`, the cut's own tokenizer, that hold at least one word, exported with each span by `probes/section_cut/export/`. Known limit: a block the tokenizer joins or splits wrongly is wrong for the classifier too; only the item reading below is written apart from the cut's.
+- Every class is a rule a script applies to every cut. The item reading, wider than the cut's:
+
+  | term | rule |
+  |---|---|
+  | word | a run of letters and digits, lowercased |
+  | short block | at most 20 words (the cut's heading holds at most 15; 10-K Item 5's title is 17) |
+  | label | a short block starting `item` or `items`, then 1 or 2 digits and at most one letter; `Item1A` is split; a leading `PART I` to `PART IV` is dropped; `Items 1 and 2` names both items |
+  | letter set apart | `Item 1.A.`, `Item 4 A`: the lettered item only when the words after it, or the next block when the label stands alone, start with that item's title (10-K 1A, 1B, 1C, 7A, 9A, 9B, 9C; 20-F 4A "Unresolved Staff Comments"); else the numbered item. A letter in parentheses never joins |
+  | title alone | a short block whose words, less a leading item number and a trailing page number of at most 3 digits, are exactly: 10-K `business` (1), `business and properties` (1 and 2), `risk factors` (1A), `unresolved staff comments` (1B), `cybersecurity` (1C), `properties` (2), `legal proceedings` (3), `mine safety disclosures` (4); 20-F `information on the company` (4), `unresolved staff comments` (4A), `operating and financial review and prospects` (5) |
+  | item block | a label or a title alone |
+  | contents cluster | item blocks in a row naming at least 8 distinct items, with at most 3 blocks, each short, between two of them; the row ends before a block naming an item it already named, unless the item block before it named that item; every block from its first to its last is inside |
+  | own heading | an item block outside every cluster naming the section's item: 10-K 1, 20-F 4 |
+  | own items | the section's item; when an own heading names several items (`Items 1 and 2`), every item an own heading names |
+  | other heading | an item block outside every cluster naming no own item |
+  | furniture | at most 3 blocks of at most 10 words together, none an item block |
+
+- A start's class. B is the first block starting at or after the start byte. The first row that holds decides:
+
+  | class | rule | reported with it |
+  |---|---|---|
+  | `cannot_tell` | no block starts inside the span | — |
+  | `in_contents` | B is inside a contents cluster | — |
+  | `at_heading` | the first own heading inside the span is B, or only furniture lies between B and it | 0 or 1 to 3 blocks before it; whether another own heading stands before B |
+  | `before_heading` | the span holds an own heading further on, and none stands before B | the words before the heading |
+  | `cannot_tell` | the span holds an own heading further on, and another stands before B | — |
+  | `after_heading` | the span holds no own heading and one stands before B: text is skipped | the words between the nearest one and B (0, 1 to 50, over 50); whether another item's heading stands between |
+  | `cannot_tell` | no own heading inside the span or before B | — |
+
+- An end's class. N is the first block starting at or after the end byte. Inside the span, other headings are looked for after its own heading, or after B when it holds none. The first row that holds decides:
+
+  | class | rule | reported with it |
+  |---|---|---|
+  | `cannot_tell` | no block starts inside the span | — |
+  | `runs_through` | one or more other headings inside the span | each item, in order; whether one of them is a label or all are titles alone; the words from the first to the end (at most 50, 51 to 500, over 500) |
+  | `cannot_tell` | no other heading at or after N | — |
+  | `at_next_item` | the first other heading at or after N is N, or only furniture lies between N and it | the item; 0 or 1 to 3 blocks before it |
+  | `stops_early` | anything else: the cut stops before the section's last block | the words from N to that heading |
+
+- Known limits of the rule, written before any count:
+  - a heading neither a label nor a listed title reads is not seen: an `at_next_item` can hide a run through such a heading;
+  - a sub-heading inside the section that is a listed title (`Legal Proceedings`, `Properties`) reads as `runs_through`, so that class is split by label and by title alone;
+  - a contents list naming fewer than 8 items, or with a block over 20 words between its rows, is no cluster, and its row reads as an own heading;
+  - 8 item headings in a row in the body, each followed by at most 3 short blocks, read as a cluster.
+- The rule's own error, from a seeded sample read by eye:
+
+  | item | registered |
+  |---|---|
+  | strata | start: the 5 classes; end: `at_next_item`, `runs_through` with a label, `runs_through` by titles alone, `stops_early`, `cannot_tell` |
+  | order | each stratum by the sha256 of `filingvault-cut-boundary/1:`, then `start` or `end`, `:` and the blob's sha256, ascending |
+  | size | the first 20 of `at_heading` and of `at_next_item`, the first 10 of every other stratum, all when it holds fewer; at most 120 readings, each of one boundary |
+  | shown | the 8 blocks before the boundary block and the 6 from it on, 160 characters of each; for an end also every block of at most 12 words inside the span |
+  | reading | one class of the same list per boundary, by one reader who sees the rule's class |
+  | reported | per stratum its size, the number read and the number agreeing; per boundary the disagreement weighted by stratum size: the sum over strata of size ÷ all cuts × (1 − agreeing ÷ read) |
+
+  - Known limit: the reader is not blind, and 20 readings bound the error of a class of thousands loosely.
+  - A rule the readings show wrong is not changed after the count: the counts are published as counted with the error beside them, and a changed rule is a new registration with a new seed.
+- Reported per form family (the form less `/A`) and method, with the construction and the date.
+- Run, offline: `cargo run --release --manifest-path probes/section_cut/export/Cargo.toml -- <raw_dir> <list.tsv> <export_dir>`, then `python3 -B probes/section_cut/boundary.py --export <export_dir> --sheet <file>`, the readings written by hand, then the same with `--readings <file>`. The export, the sheet and the readings hold filing text or blob digests and stay outside the tree; the result holds counts only.
+- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04, to be run again when the fill ends.
+  - Construction: the 5,396 primary documents of the store copy of 2026-12-04T22:38:40Z (the table of version 2 above), each cut by `section()` of main at `2c3832d`, version 2, `extract_version` `d6daabfc…`; production still runs version 1. 3,707 cuts classified (1,853 `contents_anchor`, 1,854 `heading`); 1,689 refusals not classified. The export, the sheet, the readings and the result JSON are kept outside the tree.
+  - No threshold applies. The rule's measured error is in the third table and changes how the first two are read; "Read after the count", below, changes it again.
+
+  | start: family | method | cuts | `at_heading` | `in_contents` | `before_heading` | `after_heading` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,260 | 1,230 | 9 | 15 | 4 | 2 |
+  | 10-K | `heading` | 1,562 | 1,561 | 1 | 0 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 4 | 4 | 0 | 0 | 0 | 0 |
+  | 10-KT | `heading` | 7 | 7 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 589 | 579 | 0 | 4 | 3 | 3 |
+  | 20-F | `heading` | 285 | 285 | 0 | 0 | 0 | 0 |
+  | all | `contents_anchor` | 1,853 | 1,813 | 9 | 19 | 7 | 5 |
+  | all | `heading` | 1,854 | 1,853 | 1 | 0 | 0 | 0 |
+  | all | all | 3,707 | 3,666 | 10 | 19 | 7 | 5 |
+
+  | end: family | method | cuts | `at_next_item` | `runs_through`, a label | `runs_through`, titles alone | `stops_early` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,260 | 1,075 | 24 | 149 | 12 | 0 |
+  | 10-K | `heading` | 1,562 | 1,450 | 4 | 108 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 4 | 3 | 0 | 1 | 0 | 0 |
+  | 10-KT | `heading` | 7 | 7 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 589 | 554 | 32 | 0 | 3 | 0 |
+  | 20-F | `heading` | 285 | 274 | 10 | 1 | 0 | 0 |
+  | all | `contents_anchor` | 1,853 | 1,632 | 56 | 150 | 15 | 0 |
+  | all | `heading` | 1,854 | 1,731 | 14 | 109 | 0 | 0 |
+  | all | all | 3,707 | 3,363 | 70 | 259 | 15 | 0 |
+
+  | the sample: boundary | stratum | cuts | read | agreeing | the reading where it differs |
+  |---|---|---|---|---|---|
+  | start | `at_heading` | 3,666 | 20 | 20 | — |
+  | start | `in_contents` | 10 | 10 | 0 | 10 `at_heading`: the real heading right after the contents list |
+  | start | `before_heading` | 19 | 10 | 10 | — |
+  | start | `after_heading` | 7 | 7 | 6 | 1 `cannot_tell`: the body holds no heading of the item and the rule took a contents row for it |
+  | start | `cannot_tell` | 5 | 5 | 0 | 3 `before_heading`; 2 `at_heading` (headings `A. ITEM 4. …` and `Our Business`) |
+  | end | `at_next_item` | 3,363 | 20 | 20 | — |
+  | end | `runs_through`, a label | 70 | 10 | 9 | 1 `at_next_item`: the heading run through is the next page's running header |
+  | end | `runs_through`, titles alone | 259 | 10 | 0 | 10 `at_next_item`: a sub-heading inside the section (`Legal Proceedings`, `Properties`, `Cybersecurity`), the cut ending at Item 1A |
+  | end | `stops_early` | 15 | 10 | 10 | — |
+
+  - 102 readings. Weighted disagreement: start 0.0043, end 0.0718. The end's is the titles-alone stratum: 259 ÷ 3,707 = 0.0699.
+  - The 102 readings were written within 116 s of the sheet (file times 14:05:24Z and 14:07:20Z), from the sheet and two compacted views of it, by the party that wrote the rule.
+  - The titles-alone stratum is the limit named before the count. By the 10 read none of its 259 cuts is a wrong end; read whole after the count, 5 are (below).
+  - `in_contents` is a fault of the cluster rule, not of the cut. By script over the 10: the run reaching the heading holds no contents row of the section's item, so the list reads as two runs and the second, naming at least 8 items, runs on into the body.
+  - In the 20 `at_next_item` read, no block of at most 12 words inside the span reads as another item's heading, by eye and by a search for `item`, a number, `risk factors`, `unresolved`, `staff comments` and `financial review`. The stratum holds at least 9 wrong ends the 20 did not draw (below).
+  - Starts, with what goes with each class:
+
+    | class | cuts | detail |
+    |---|---|---|
+    | `at_heading` | 3,666 | 35 start 1 to 3 blocks before the heading, all `contents_anchor`; 390 have another own heading earlier in the document (186 `contents_anchor`, 204 `heading`). Listed after the count, the 12 of them with over 500 words between the two and no other item's heading: the earlier one is a one-word `Business` (7), the label or `Business` with a page number (2), the label alone (2), a cross-reference (1); 6 read in context are rows of a contents list no cluster holds or a bullet of a summary, and the start is right. The second reader (below) read 12 of the 390, 6 by seeded order, and found no late start. 378 are unread |
+    | `before_heading` | 19 | all `contents_anchor`; 14 to 21,083 words before the heading, median 217; in the 10 read the start is a paragraph or a page header before the heading, and in 1 the 20-F's `PART I`, three items early |
+    | `after_heading` | 7 | all `contents_anchor`; 6 start at the block after the heading, no word skipped, the heading left out |
+    | by the readings | — | 22 starts before the heading (the 19 and 3 of the `cannot_tell`), if the 9 unread are as the 10 read; no start inside the contents list among the 10 the rule named |
+
+  - Ends, with what goes with each class:
+
+    | class | cuts | detail |
+    |---|---|---|
+    | `at_next_item`, 10-K and 10-KT | 2,535 | at Item 1A 2,519, 1B 9, 1C 3, 2 3, 7 1 |
+    | `at_next_item`, 20-F | 828 | at Item 4A 811, 5 14, `4B` 2, `3D` 1 (the filers' own numbering) |
+    | `runs_through`, a label, 10-K | 28 | 16 hold over 500 words from the first heading to the end, 12 at most 50; the first heading is Item 1A in 24. All 28 read after the count (below): 2 of the 16 and 2 of the 12 are no run-through |
+    | `runs_through`, a label, 20-F | 42 | 41 hold at most 50 words (the "Unresolved Staff Comments" tail), 1 over 500, a tail too: its words are counted from the filer's own `ITEM 4D:` sub-heading |
+    | `runs_through`, titles alone | 259 | the first title: `Legal Proceedings` 158, `Properties` 58, `Cybersecurity` 36, `Risk Factors` 6, 20-F `Unresolved Staff Comments` 1; the 6 `Risk Factors` were not in the sample |
+    | `stops_early` | 15 | all `contents_anchor` (12 10-K, 3 20-F); 68 to 580 words short, median 241; in the 10 read the end is the first block after a page number, the top of the page on which the next item starts. The class is no count of early ends: 3 `heading` cuts end early in other classes (below) |
+
+  - Read after the count, 2026-12-05, in the review of the pull request and in its check. None of it is registered and every search was chosen after the classes were known: each number is a count of cuts found, a lower bound, and no rate.
+
+    | read | construction | found |
+    |---|---|---|
+    | a second sample | 60 cuts, both boundaries, 120 readings; seed `review-137/independent/1`, drawn by family, method and the rule's class; another reader, who saw the rule's class | start: `at_heading` 42 of 42 agree, `before_heading` 7 of 7, `after_heading` 4 of 4, `in_contents` 0 of 4 (all at the heading), `cannot_tell` 0 of 3 (2 before the heading, 1 at it). End: `at_next_item` 31 of 31, `stops_early` 8 of 8, a label 11 of 13 (2 cross-reference lines), titles alone 2 of 8 (6 end at the next item) |
+    | `runs_through`, a label, 10-K, all 28 | each read at every block the rule or a wider pattern takes for a heading of items 1 to 1C | 14 run through Risk Factors, 2,268 to 39,738 words, 13 from a labelled Item 1A and 1 from a `RISK FACTORS` with no label before a labelled Item 1B; 1 runs through 23,181 words from a heading typed `Item lA.` and is binned "at most 50", the tail being counted from the first heading the rule reads; 1 holds an Item 1A of 10 words; 8 hold only the first block of the next heading, 2 to 4 words; 4 are no run-through, 2 running page headers and 2 cross-reference lines |
+    | `runs_through`, a label, 20-F, all 42 | each listed with the heading run through and the block the cut ends at | 42 staff comments tails |
+    | titles alone, first title `Risk Factors`, all 6 | each read | 3 run through Risk Factors, 3,947, 8,087 and 14,182 words: `heading` cuts, the heading `1A. Risk Factors` or `RISK FACTORS` with no "Item", the end at Item 1B; 3 end at the Item 1A heading |
+    | titles alone, the other 253 | by script, the block each cut ends at; the 5 not ending at a labelled Item 1A read | 250 end at a labelled Item 1A heading, 2 of them behind a `Table of Contents` line; 1 ends at a `Risk Factors` heading with no label; 1 20-F keeps a staff comments tail of 10 words; 1 `heading` cut ends at an `Item 8` inside a sentence |
+    | `at_next_item`, all 3,363 | by script: a block of at most 15 words after the own heading that the rule reads as no other item's heading and that starts `item`, `ltem` or `1tem` with a digit or one of `i`, `l`, `o` after it, or is (10-K) `Risk Factors` or `Unresolved Staff Comments` behind at most 2 tokens of at most 3 characters, or holds (20-F) `unresolved staff comments`; 17 cuts named, each read | 7 run through a heading: 2 10-K, `ltem 1A.` with 9,051 words and `Item lA.` with 56; 5 20-F staff comments tails of 6 or 7 words, headed `4.E.`, `ITEM 4AUNRESOLVED…`, `ITEM 4.AUNRESOLVED…` (2) and `ITEM 4. UNRESOLVED…` |
+    | every end, 3,707 | by script, an N of at most 25 words where the block before it ends `see`, `refer to`, `included in`, `in`, `under`, `to`, `of`, `and`, a comma, a bracket or a quote, or N starts with a quote or a bracket, or the block after N starts in lower case; 4 ends named, each read | 3 `heading` cuts end at an item label inside a sentence, 35,466, 7,590 and 2,676 words before the next item's heading: 2 20-F classed `at_next_item`, 1 10-K classed titles alone. Version 2's `heading` method reads such a line as the next heading, and so does the rule |
+
+  - Wrong ends by those readings, with the rule's classes that hold them:
+
+    | wrong end | cuts | the rule's class |
+    |---|---|---|
+    | 10-K, through Risk Factors, over 500 words | 19 | 15 a label, 3 titles alone, 1 `at_next_item` |
+    | 10-K, through an Item 1A of 10 or 56 words | 2 | 1 a label, 1 `at_next_item` |
+    | 10-K, through the first block of the next heading, 2 to 4 words | 8 | a label |
+    | 20-F, keeps the staff comments tail, at most 31 words | 48 | 42 a label, 1 titles alone, 5 `at_next_item` |
+    | early, at the top of the page on which the next item starts | 15 | `stops_early`, all `contents_anchor`; 10 of 10 and 8 of 8 read agree |
+    | early, at an item label inside a sentence | 3 | 2 `at_next_item`, 1 titles alone; all `heading` |
+
+    - Not wrong in the two `runs_through` classes: 4 of the 70 by a label and 254 of the 259 by titles alone.
+    - Wrong inside `at_next_item`: at least 9 of 3,363, the 7 and 2 above. Neither sample drew one: 0 of 20 and 0 of 31.
+  - Against the counts above ("Wrong after version 2"): 17 10-K through Risk Factors there and 19 here, the 2 more being the headings typed with a letter for the digit, which neither construction there reads; 48 20-F tails there and 48 here. Matched by the counts and by the four word counts of the unlabelled headings, not blob by blob.
+  - Limits of the rule found after the count. Each is a hand-written block list run through `classify` on 2026-12-05 and classed `at_heading` and `at_next_item`:
+    - a start at a running page header `Item 1. Business` 2,800 words into the section; only the earlier-heading flag differs;
+    - a run through a heading typed `Item lA.` or `ITEM IA.`;
+    - a next heading joined to its first sentence in one block of 22 words;
+    - an end at a cross-reference line that starts with an item label;
+    - a block starting `Items 1 and 1A of this report` makes 1A an own item, and a run through Risk Factors then reads as right;
+    - a cut that is one row of a contents list of 7 items;
+    - a 20-F cut ending at the filer's own sub-heading `Item 4A. History and Development`.
+  - The item reading is separate code from the cut's and fails on the same inputs: both take a line starting with a label inside a sentence for a heading, and neither reads a label typed with a letter for a digit. A boundary both agree on is weak evidence that it is right.
+  - Not measured: the share of wrong ends inside `at_next_item`, where a heading none of the searches above matches stays unseen; the 5 starts the last search named, unread; the 378 `at_heading` above. Neither reader was blind.
+  - `boundary.py` was first committed with the counts (`b0e424a`), after the registration, and its last change, the split below, is after the first result. That the rule's code is the one that counted rests on the first result file, not on git: it equals the published one in every field but the split, whose two halves sum to its numbers.
+  - Mutations, 2026-12-05: 104 changes to `boundary.py`, one at a time, under `test_boundary.py` (91 tests, run by no gate): 101 red. The 3 green change no output for any input: a set-apart letter of more than one character names no listed item, the item an end is reported at is a tuple of one, and a lone number is no title with or without its leading number dropped. Of the 60 changes the review added, 41 were green under the first 68 tests and 6 of those moved class counts on this corpus (a dropped title `Legal Proceedings` moved 150 ends); 23 tests were added and the classifier was not changed.
+  - After the count the result's `runs_through` detail was split by label and title; every other number of the first run is equal, compared field by field.
 
 ### 12.5 The reader
 
