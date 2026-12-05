@@ -807,16 +807,16 @@ def render_human(result: dict) -> str:
                         rung,
                         found["searched"],
                         found["empty_corpus"],
-                        (found["corpus_size"] or {}).get("median", "-"),
+                        f"{found['corpus_size']['median']:g}" if found["corpus_size"] else "-",
                         own["in_corpus"],
                         own["rank_1"],
                         own["top_10"],
-                        own["median_rank"] if own["median_rank"] is not None else "-",
+                        f"{own['median_rank']:g}" if own["median_rank"] is not None else "-",
                         f"{slots['company']}/{slots['of_stories_with_a_resolved_tag']}",
                         f"{slots['named_of_all']}/{slots['all']}",
                     ]
                 )
-        header = ["gate", "rung", "searched", "empty", "corpus", "own", "rank1", "top10", "median", "company slots", "named slots"]
+        header = ["gate", "rung", "searched", "empty", "corpus", "own in corpus", "rank1", "top10", "median", "company slots", "named slots"]
         out.append(table(f"[{name}] count 5, lexical baseline", header, rows))
     register = result["count4"]
     forms = sorted({form for part in register["roster_side"].values() for form in part["with_a_description"]})

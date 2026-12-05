@@ -1683,7 +1683,142 @@ The control that must read as a failure:
 | twin | the same text stamped T, searched for the first 20 stories by sha256 of `story_id`. It must be in the top 10 for each, and its rank is reported; otherwise a late plant that stays out proves nothing, and the run exits 8 |
 | named tests | `test_census.py`: `a_section_stamped_one_second_after_a_story_is_never_returned_for_it`, `the_same_section_stamped_at_the_story_is_returned_first`; each goes red when the comparison it guards is deleted |
 
-Results: none yet.
+Results, first run, 2026-12-05. **Preliminary: the filings fill is not finished; re-run when it ends.**
+
+| run fact | value |
+|---|---|
+| A | 2026-12-05T14:30:00Z; the export ran at 14:30:08Z |
+| order | the registration was pushed as `a8a48b5`, the probe as `d214c94`; the counts below were produced after both. Before `d214c94`, one timing run over a shakedown export (A 14:10Z) wrote its output to `/dev/null`, unread |
+| stories | 15,688: `week1` 6,570 (observed 2026-11-23T19:00:13Z to 2026-11-30T14:06:34Z), `production` 9,118 (2026-11-30T23:30:12Z to 2026-12-05T14:00:44Z); no story in both |
+| not covered | stories observed 2026-11-30T14:06:34Z to 23:30:12Z: no `ripple-shadow/3` label exists for them |
+| roster | 13 usable copies received by A, none received before its own valid time; the copy read at A was received 2026-12-05T01:20:04Z |
+| filings | 7,190 filings, fetched on four nights (2026-12-02 to 12-05); the reader's window at A is complete from 2026-02-24 to 2026-12-03; one `extract_version`, `bb239011…812c`; 5,080 candidate filings, 5,056 with printed text |
+| reader agreement | `filingvault filings show --at A` and `probe.py` name the same description for 6,678 of 6,678 filers; every printed text has its recorded digest |
+| control | 1,466 late plants (one per search): 0 admitted, 0 returned. 80 twin searches: rank 1 in 80 |
+| tests | 33, green under Python 3.9.6 and 3.14.7; 24 one-line mutations of `probe.py`, each turns at least one named test red (2026-12-05) |
+
+Count 1:
+
+| label set | day (UTC) | labelled | `not_answered` | G1 | G2 |
+|---|---|---|---|---|---|
+| `week1` | 2026-11-23 (partial) | 333 | 0 | 11 | 4 |
+| `week1` | 2026-11-24 | 2,191 | 0 | 103 | 58 |
+| `week1` | 2026-11-25 | 1,387 | 0 | 62 | 27 |
+| `week1` | 2026-11-26 | 842 | 0 | 41 | 17 |
+| `week1` | 2026-11-27 | 867 | 0 | 29 | 9 |
+| `week1` | 2026-11-28 | 109 | 0 | 2 | 2 |
+| `week1` | 2026-11-29 | 84 | 0 | 2 | 1 |
+| `week1` | 2026-11-30 (partial) | 757 | 0 | 26 | 20 |
+| `production` | 2026-11-30 (partial) | 68 | 0 | 2 | 2 |
+| `production` | 2026-12-01 | 2,846 | 0 | 121 | 92 |
+| `production` | 2026-12-02 | 2,360 | 0 | 109 | 76 |
+| `production` | 2026-12-03 | 2,493 | 0 | 145 | 94 |
+| `production` | 2026-12-04 | 1,267 | 0 | 77 | 36 |
+| `production` | 2026-12-05 (partial) | 84 | 0 | 3 | 1 |
+
+| label set | ISO week | labelled | G1 | G2 |
+|---|---|---|---|---|
+| `week1` | 2026-W48 | 5,813 | 250 | 118 |
+| `week1` | 2026-W49 | 757 | 26 | 20 |
+| `week1` | all | 6,570 | 276 of 6,570 (4.2%) | 138 of 6,570 (2.1%) |
+| `production` | 2026-W49 | 9,118 | 457 | 301 |
+| `production` | all | 9,118 | 457 of 9,118 (5.0%) | 301 of 9,118 (3.3%) |
+
+- ISO week 2026-W49 is split between the two sets, misses the uncovered hours of 2026-11-30 and ends at A on Saturday: no whole week of production labels exists yet.
+- Unknown: why 2026-12-04 has 1,267 labels against 2,360 to 2,846 on the three days before.
+
+Count 2:
+
+| count 2: story class | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| gate-passing stories | 276 | 138 | 457 | 301 |
+| `one_company` | 24 of 276 (8.7%) | 13 of 138 (9.4%) | 46 of 457 (10.1%) | 42 of 301 (14.0%) |
+| `several_companies` | 2 | 1 | 8 | 2 |
+| `ambiguous_rows` | 0 | 0 | 0 | 0 |
+| `name_mismatch` | 0 | 0 | 3 | 3 |
+| `exchange_differs` | 0 | 0 | 0 | 0 |
+| `ticker_absent` | 0 | 0 | 1 | 1 |
+| `other_exchange` | 4 | 2 | 8 | 8 |
+| `no_tag` | 246 of 276 (89.1%) | 122 of 138 (88.4%) | 391 of 457 (85.6%) | 245 of 301 (81.4%) |
+| `no_roster_copy` | 0 | 0 | 0 | 0 |
+| distinct CIKs among `one_company` | 17 | 13 | 36 | 33 |
+| `no_tag` stories with a truncated state | 24 | 3 | 36 | 5 |
+| contrast: a ticker-only match would tie | 27 | 15 | 58 | 48 |
+
+- The roster's `NYSE` assumption cost nothing on these stories: `exchange_differs` is 0 in all four columns.
+- Outside the registration, added after the first run as a check of the tag rule: 0 of the 637 `no_tag` G1 stories (246 + 391) hold, anywhere in the text and with or without a parenthesis, one of `NYSE`, `NASDAQ`, `Nasdaq`, `AMEX`, `OTC`, `OTCQB`, `OTCQX`, then up to 16 letters or spaces, a colon and a ticker of 1 to 5 capital letters. The untagged stories carry no tag that wider pattern would find.
+
+Count 3:
+
+| count 3: stories / distinct CIKs | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| `one_company` | 24 / 17 | 13 / 13 | 46 / 36 | 42 / 33 |
+| with a section, `in_store` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `valid_only` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `visible` | 18 / 11 | 8 / 8 | 25 / 21 | 23 / 20 |
+| with a section, `held` | 0 / 0 | 0 / 0 | 11 / 10 | 9 / 9 |
+| `held` as a share of all gate-passing stories | 0 of 276 (0.0%) | 0 of 138 (0.0%) | 11 of 457 (2.4%) | 9 of 301 (3.0%) |
+| `visible` as a share of all gate-passing stories | 18 of 276 (6.5%) | 8 of 138 (5.8%) | 25 of 457 (5.5%) | 23 of 301 (7.6%) |
+
+- `in_store`, `valid_only` and `visible` are equal in every column: every section the store holds for these companies was valid and in the daily index before the story. The index lag costs nothing here.
+- The whole loss is our own fetch: every document was fetched on or after 2026-12-02, so no `week1` story has a `held` section, and of the `production` stories only those observed after the fetch of their company's filing do.
+
+Count 4, at A:
+
+| count 4, roster side: `exchange` | rows | distinct CIKs | filers of a stored filing | description, 10-K | description, 10-KT | description, 20-F | any description | stored, no description |
+|---|---|---|---|---|---|---|---|---|
+| `CBOE` | 44 | 22 | 19 | 18 | 0 | 0 | 18 of 22 (81.8%) | 1 |
+| `NYSE` | 3,249 | 2,576 | 1,549 | 1,094 | 2 | 234 | 1,330 of 2,576 (51.6%) | 219 |
+| `Nasdaq` | 4,336 | 3,442 | 2,810 | 2,032 | 3 | 550 | 2,585 of 3,442 (75.1%) | 225 |
+| `OTC` | 2,545 | 2,009 | 885 | 582 | 6 | 131 | 719 of 2,009 (35.8%) | 166 |
+| `TXSE` | 14 | 10 | 4 | 4 | 0 | 0 | 4 of 10 (40.0%) | 0 |
+| `all` | 10,341 | 7,952 | 5,071 | 3,669 | 11 | 844 | 4,524 of 7,952 (56.9%) | 547 |
+| `none` | 153 | 151 | 14 | 11 | 0 | 3 | 14 of 151 (9.3%) | 0 |
+
+| stored and no description, all roster rows: form of the newest filing | CIKs |
+|---|---|
+| 10-K | 221 |
+| 10-K/A | 63 |
+| 10-KT | 1 |
+| 20-F | 124 |
+| 20-F/A | 14 |
+| 40-F | 112 |
+| 40-F/A | 12 |
+
+| count 4, filings side: form of the description | filers (lowest CIK) | in the roster copy | on NYSE or Nasdaq | not in the copy |
+|---|---|---|---|---|
+| 10-K | 4,180 | 3,665 | 3,120 | 515 |
+| 10-KT | 13 | 11 | 5 | 2 |
+| 20-F | 859 | 844 | 784 | 15 |
+
+| "large" proxy | value |
+|---|---|
+| early 10-K: roster CIKs whose description is a 10-K filed at most 60 days after its period | 1,319; on NYSE or Nasdaq 1,297 |
+| first 100 rows of the roster copy: CIKs with a description | 42 of 100 |
+| first 500 rows of the roster copy: CIKs with a description | 187 of 500 |
+
+- Unknown: how many large companies the store holds. The early 10-K count is an upper bound and the roster's order is not documented; neither is a count of large companies.
+- The window is complete from 2026-02-24: it holds the last week before the large accelerated filer's deadline for a 2025-12-31 year end (2026-03-02) and none of the weeks before it.
+
+Count 5:
+
+| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company (slots expected by chance) | top-10 slots that are named (slots expected by chance) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `week1` G1 `visible` | 276 | 0 | 4,999 / 5,007 / 5,038 | 18 | 7 | 14 | 17 | 2 | 14 of 260 (0.036) | 14 of 2,760 (0.042) |
+| `week1` G1 `held` | 0 | 276 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `week1` G2 `visible` | 138 | 0 | 4,999 / 5,006 / 5,038 | 8 | 4 | 7 | 8 | 1.5 | 7 of 140 (0.016) | 7 of 1,380 (0.016) |
+| `week1` G2 `held` | 0 | 138 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `production` G1 `visible` | 457 | 0 | 5,038 / 5,045 / 5,052 | 25 | 12 | 21 | 21 | 2 | 21 of 540 (0.05) | 28 of 4,570 (0.085) |
+| `production` G1 `held` | 326 | 131 | 632 / 2,380 / 5,052 | 10 | 6 | 7 | 7 | 1 | 7 of 410 (0.046) | 13 of 3,260 (0.081) |
+| `production` G2 `visible` | 301 | 0 | 5,038 / 5,045 / 5,052 | 23 | 12 | 19 | 19 | 1 | 19 of 440 (0.046) | 20 of 3,010 (0.048) |
+| `production` G2 `held` | 204 | 97 | 1,165 / 2,380 / 5,052 | 8 | 4 | 5 | 5 | 3 | 5 of 330 (0.035) | 6 of 2,040 (0.038) |
+
+
+- A story's company can have a `held` section in count 3 and no document in count 5: a description with no printed text is absent from the corpus (24 of 5,080 candidate filings have none: the reader prints one description per filer at A).
+- Nothing is masked, so the own-section ranks measure name and boilerplate overlap as much as business similarity.
+- Of the top-10 slots of every searched story, under 1% are a company the story tags; the rest are companies the story does not tag. What a later model stage must beat is this list, and nothing here says whether any of those companies is a fit.
+
+Unknown after this run: every count after the fill ends; the gate rate over a whole production week; the share of large companies; whether a story with no tag has an issuer some other source could establish.
 
 
 ### 3.6 `Brief` — `propose` to a person
