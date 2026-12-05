@@ -1561,6 +1561,131 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - A story answered after the copy and still above the floor in the next cut is asked and paid for again.
 - Spend recorded after the copy is gone from the store, so `cost_micro_usd.total` and the total cap's check undercount by it; the vendor's own account is the record of that spend.
 
+#### Trial 0 of a question chain: a census of its controls and a no-model search baseline (registered 2026-12-05; descriptive, no pass condition; the chain's design is not approved)
+
+- Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
+- The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
+- Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again when the filings fill ends, and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
+
+| read before this registration | what |
+|---|---|
+| a critique of the chain proposal, 2026-12-05, from local notes | gate-passing stories of the first week under `ripple-shadow/3`: 276 (`major` or `critical`), 138 of them `issuer_own`; 26 and 14 carry a US exchange tag matched by ticker; 4 of the 14 had a section in the store; 2,492 of 6,011 NYSE or Nasdaq roster companies had a section on 2026-12-04 |
+| the filings store, while building the export, 2026-12-05 about 14:00Z | 7,189 `sections` rows of one `extract_version`; 5,215 documents with a cut; 6,678 filers in one reader call; 19 filers hold more than one cut original |
+| not read | any count of this registration on the production labels since 2026-11-30; any search result; any issuer resolved under the rule below |
+
+Inputs, all read-only:
+
+| input | rule |
+|---|---|
+| label set `week1` | the local copy kept from the ripple/3 validation ("ripple/3" above): every `labels` row whose request has `question_version` `d71ed865…75d2`, `repeat_index` 0 and outcome `ok`. 6,570 stories, observed 2026-11-23T19:00:13Z to 2026-11-30T14:06:34Z |
+| label set `production` | the production `modelgate` store, the same three conditions, `observed_at` before A. Its floor run started 2026-11-30T23:16:07Z |
+| a story in both sets | counted in `week1` only |
+| story | one `labels` row: `story_id`, `observed_at` (the cutoff T, an observation time). Near-duplicates and translations are not joined: the unit is the story, never the event |
+| story text | the `state` of the story's stored request: the body cut to 13,000 bytes, the text the model read. `state_truncated` is carried |
+| answers | read from the stored response bytes. The top option is the greatest probability; a tie goes to the option the question document lists first. A label missing `category_significance` or `publisher_role` is `not_answered` and passes no gate |
+| roster | every usable copy in the news store with its valid time (`Last-Modified`, else `Date`) and observation time (`received_at`), as `roster show` reads them. A story reads the newest copy whose two times are both at or before T |
+| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of the one `extract_version` present (two versions: a named abort), and the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
+| A | the fixed instant of a run, given on the command line and never in the future. First run: 2026-12-05T14:30:00Z |
+| day, week | the UTC day of `observed_at`; the ISO week (Monday first) of that day. First and last days of a set are partial and are marked |
+
+- The export writes one local file and nothing on the store's host: `sqlite3 -readonly` and `tar` to stdout over ssh. Story text, company names and accession numbers stay in that file and never enter the repository. The committed result holds aggregate counts only.
+- A missing input is a named abort, never an empty table.
+
+Count 1, the gate, two readings side by side; neither is "the" gate:
+
+| gate | rule |
+|---|---|
+| G1 | top option of `category_significance` is `major` or `critical` |
+| G2 | G1, and top option of `publisher_role` is `issuer_own` |
+
+- Reported per label set, per day and per week: labelled stories, `not_answered`, G1, G2.
+
+Count 2, the company a story is tied to, without ticker-only matching:
+
+| step | rule |
+|---|---|
+| tag | inside the story text, a parenthesis of at most 120 characters with no parenthesis inside it; split at `;` `,` `/` `\|` and the word `and`; a piece is a tag when it reads `<exchange words> : <ticker>`, the ticker being 1 to 10 of `A-Z 0-9 . -` with at least one letter |
+| exchange | the exchange words, upper-cased, spaces and dots removed: starting `NYSE`, or `AMEX` → roster `NYSE`; starting `NASDAQ` → `Nasdaq`; starting `OTC`, or `PINK` → `OTC`; starting `CBOE`, or `BATS` → `CBOE`. Anything else is `other_exchange` |
+| ticker | upper-cased, `.` and `/` read as `-` |
+| name | the roster row's name in lower-case runs of letters and digits; the first run of 2 or more characters that is not a legal-form word (the list is a constant of `probe.py`); it must be one of the runs in the 200 characters before the tag's `(` |
+| a tag is `resolved` | a row of the story's roster copy has that ticker AND that roster exchange AND passes the name step. Exactly one CIK among such rows |
+| a tag is not resolved | `ambiguous_rows` (more than one CIK), `name_mismatch` (ticker and exchange match, the name step fails), `exchange_differs` (the ticker is in the copy on another exchange only), `ticker_absent`, `other_exchange` |
+
+| story class | rule |
+|---|---|
+| `one_company` | its resolved tags name exactly one CIK: the company is established |
+| `several_companies` | its resolved tags name more than one CIK: ambiguous, no company is chosen |
+| `ambiguous_rows`, `name_mismatch`, `exchange_differs`, `ticker_absent`, `other_exchange` | no tag resolved; the story takes the first of these, in this order, that any of its tags has |
+| `no_tag` | no tag in the text |
+| `no_roster_copy` | no roster copy visible at T |
+
+- Under G2 the established company is read as the issuer. Under G1 it is only "the one company tagged": a research firm's release tags the company it writes about.
+- Reported per label set and gate: stories per class; distinct CIKs among `one_company`; `state_truncated` stories among `no_tag`; and, for contrast only, stories a ticker-only match would have tied to a roster row (any tag's ticker equal to any row's ticker).
+- Unknown and not settled here: whether the roster's `NYSE` rows include NYSE American listings. The exchange step assumes they do; `exchange_differs` shows the cost if they do not.
+
+Count 3, a business section for the established company at the story's cutoff:
+
+| term | rule |
+|---|---|
+| candidate filing | a filing whose form does not end `/A`, whose primary document (the `documents` row typed as the form) closed `usable`, and whose `sections` row for that document is `cut` |
+| the company's filings | candidate filings with the company's CIK among their `filers` rows (leading zeros dropped) |
+| valid time | `filings.valid_at`; for a day-dated filing the end of `valid_day` in `valid_tz` (`Datedness::visible_at`) |
+| observation time | `filings.observed_at`: under `vendor_archive`, the end of the index day in New York plus the measured lag of 86,741 s (§12.3). It is when a reader of the daily index could first have known the filing, not when we fetched it |
+| held time | `received_at` of the attempt that closed the primary document: our own fetch |
+
+| rung | a candidate filing counts when |
+|---|---|
+| `in_store` | it is in the store at A, whatever its times |
+| `valid_only` | valid time ≤ T. Observation time ignored |
+| `visible` | valid time ≤ T and observation time ≤ T: `Visibility::visible_at` on the store's two times |
+| `held` | `visible`, and held time ≤ T: nothing we had not fetched by T. The only rung a point-in-time reader of our own store could have used |
+
+- Reported per label set and gate, over `one_company` stories: stories and distinct CIKs with at least one filing on each rung. `valid_only` minus `held` is what the late backfill costs; `valid_only` minus `visible` is what the index lag costs.
+- The description on a rung is the greatest (period, valid time, accession) among the filings counted on it.
+
+Count 4, the register at A:
+
+| table | rule |
+|---|---|
+| roster side | the roster copy visible at A. Per `exchange` value as the file prints it (`none` for null) and for all rows: rows, distinct CIKs, CIKs that are a filer of any stored filing, CIKs with a `held` description at A split by its form, CIKs with a stored filing and no description split by the form of their newest filing. A CIK listed on two exchanges counts under each |
+| filings side | filers (lowest CIK) with a `held` description at A, per form: in the roster copy, on NYSE or Nasdaq, not in the copy |
+
+- "Large" cannot be defined from what we hold: no store carries a market value, a filer category or a revenue figure. Two proxies, each named as a proxy:
+
+| proxy | rule | what it bounds |
+|---|---|---|
+| early 10-K | roster CIKs whose `held` description at A is a `10-K` with a valid day (New York) at most 60 days after its `period` | 60 days is the large accelerated filer's deadline (Form 10-K, General Instruction A), so the count is an UPPER bound on such filers present: a smaller company may file early. Nothing for 20-F, which has one deadline for every size |
+| roster order | of the first 100 and the first 500 rows of the roster copy, CIKs with a `held` description at A | SEC does not document the file's order. It is reported as position in the file, not as size |
+
+Count 5, a search baseline with no model:
+
+| item | rule |
+|---|---|
+| queries | every G1 story (G2 is a subset, reported apart). The query is the story text, nothing masked |
+| corpus of a story, per rung (`visible`, `held`) | one document per filer (lowest CIK): the whole text of its description on that rung at T. A description whose text the export could not print is `text_missing` and absent |
+| tokens | lower-case runs of `a-z` and `0-9`; a final `s` dropped from a token of 4 or more characters |
+| score | BM25, `k1` 1.2, `b` 0.75, idf `ln(1 + (N − df + 0.5) / (df + 0.5))`; each distinct query token once; N, df and the mean length over that story's corpus only |
+| order | score descending, then lowest CIK ascending as a number; the top 10 |
+| "is the company" | a result whose filing has the story's established CIK among its filers |
+| "is named" | a result whose filing has, among its filers, any CIK a resolved tag of the story names |
+
+- Reported per label set, gate and rung: stories searched; stories with an empty corpus; corpus size (least, median, greatest); for `one_company` stories whose company is in the corpus, the rank of its own section (rank 1, top 10, top 100, median) as a sanity measure, never a success measure; of all top-10 slots, the share that is the company and the share that is named; and the same two shares expected from 10 documents drawn at random from the corpus.
+- This is the reference a later model stage must beat. Not measured here: passages instead of whole sections, masking of names, the "About" paragraph removed, embeddings.
+- The `visible` rung of this count is not point-in-time clean for our own store (a section fetched after the story can be returned). The `held` rung is.
+
+The control that must read as a failure:
+
+| control | rule |
+|---|---|
+| late plant | for every searched story, a synthetic section whose text is the story's own text, stamped valid, observed and held at T + 1 s, goes through the same visibility step. Returned for any story: the run exits 8 and every number of count 5 is void |
+| twin | the same text stamped T, searched for the first 20 stories by sha256 of `story_id`. It must be in the top 10 for each, and its rank is reported; otherwise a late plant that stays out proves nothing, and the run exits 8 |
+| named tests | `test_census.py`: `a_section_stamped_one_second_after_a_story_is_never_returned_for_it`, `the_same_section_stamped_at_the_story_is_returned_first`; each goes red when the comparison it guards is deleted |
+
+Results: none yet.
+
+
 ### 3.6 `Brief` — `propose` to a person
 
 | field | notes |
