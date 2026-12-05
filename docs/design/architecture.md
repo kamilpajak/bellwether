@@ -6179,6 +6179,8 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       | C: the whole binary, `--test-threads=1` | 300 | 0 red |
       | D: the whole binary, default threads, while the workspace suite's `cargo test` runs in a loop beside it | 300 | some red, at B's rate or above |
       | E: a copy of the lock file's descriptor kept open across the drop, in one thread | 1 | red on every run before the fix |
+      | F, added 2026-12-05 after A, B and D each had 0 red and before F's counts: 16 copies of the whole binary started together, 100 rounds | 1,600 | some red: the delay between a child's creation and its `exec` grows with the run queue |
+      | G, added with F: a scratch program, not committed, holds a real child 300 ms between `fork` and `exec` (`pre_exec`); its parent drops a lease 100 ms in and takes it again | 20 | refused on every run before the fix, and free once the child has passed `exec` |
 
     - The fix passes when the red construction with the most runs, repeated at 5 times its runs, has 0 red, and when removing the fix turns a named test red on every run.
 
