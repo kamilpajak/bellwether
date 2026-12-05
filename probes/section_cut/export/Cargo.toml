@@ -1,0 +1,12 @@
+# Its own workspace (the empty [workspace] below), outside bellwether's, as `probes/vendor_probe`:
+# no gate compiles it. It links the tree's `filing-contract`, so it exports the cut of the checkout.
+[package]
+name = "section_cut_export"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+filing-contract = { path = "../../../filing-contract" }
