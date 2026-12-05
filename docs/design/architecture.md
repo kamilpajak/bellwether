@@ -6168,6 +6168,19 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - Reproduced 2026-11-30 in the offline sandbox by holding an EXCLUSIVE transaction 6 s before the writer's first commit: the same error after 5.17 s (review 2026-11-30: 5.16 s). With the fix (the writer reports its first commit on a channel and sleeps 1 ms between commits; no polling connection) that widened case passed (review: 6.96 s).
     - A DEFERRED transaction held 6 s does not reproduce it: an uncommitted write holds only a RESERVED lock, which readers pass. Review 2026-11-30: the old test passed in 7.12 s.
     - Unwidened, 200 runs each beside 12 busy loops on a 10-core laptop, 2026-11-30: 200 of 200 green before the fix and 200 of 200 after; the race did not show locally without the widened lock.
+  - The test `services/newsvault/tests/ledger.rs::publishing_while_another_run_holds_the_lease_exits_seven` failed once in three full-suite runs in the offline sandbox on 2026-12-05 (`Error: LeaseHeld(<its own temporary store>/LOCK)` from the test's own `Committer::open`; the binary under test was not started); green in 3 reruns of that test binary. Cause: not yet measured.
+    - Hypothesis under test, written 2026-12-05 before any count below was produced: `fixture()` takes and drops the lease, and the test takes it again; a child another test thread starts in between holds a copy of the lock file's descriptor until its `exec`, and a `flock` lives until every descriptor of its open file description is closed.
+    - Rules, written 2026-12-05 before the counts. One run is one start of the `ledger` test binary; a run is red when that test is `FAILED` in it; any other red test is reported by name and not counted. Debug build, 10-core laptop, offline sandbox.
+
+      | construction | runs | the hypothesis expects |
+      |---|---|---|
+      | A: that test alone (`--exact`), through `cargo test` | 60 | 0 red: no other thread starts a child |
+      | B: the whole binary, default threads | 300 | some red |
+      | C: the whole binary, `--test-threads=1` | 300 | 0 red |
+      | D: the whole binary, default threads, while the workspace suite's `cargo test` runs in a loop beside it | 300 | some red, at B's rate or above |
+      | E: a copy of the lock file's descriptor kept open across the drop, in one thread | 1 | red on every run before the fix |
+
+    - The fix passes when the red construction with the most runs, repeated at 5 times its runs, has 0 red, and when removing the fix turns a named test red on every run.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
