@@ -480,7 +480,7 @@ fn item_1_dot_a_however_it_is_spelled_ends_item_1() {
 }
 
 /// A letter in parentheses is a paragraph of the item, not the next item. Measured 2026-12-05
-/// (section 12.4): 31 of the 33 such labels in the stored 10-K documents are paragraphs.
+/// (section 12.4): 32 of the 34 such labels in the stored 10-K documents are paragraphs.
 #[test]
 fn a_letter_in_parentheses_is_a_paragraph_of_item_1_and_ends_nothing() {
     let ends: Vec<bool> = ["Item 1(a). General Development of Business", "ITEM 1 (b)"]
