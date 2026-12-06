@@ -891,6 +891,116 @@ mod tests {
         Ok(())
     }
 
+    /// The per-IP gate is released by `Owed` while the host's lock and both copies stay held.
+    #[test]
+    fn a_gate_lock_released_by_owed_is_free_while_a_copy_of_its_descriptor_stays_open(
+    ) -> Result<(), String> {
+        let store = tempfile::tempdir().map_err(|why| why.to_string())?;
+        let host = HostKey::new(SEC).map_err(|why| why.to_string())?;
+        let source = SourceId::new("edgar_press");
+        let gates = Gates::of_a_call(
+            store.path(),
+            Some((&host, GATE_INTERVAL)),
+            Some((&source, PER_IP)),
+        )
+        .map_err(|why| why.to_string())?;
+        let at = |read: &str| read.parse::<DateTime<Utc>>().map_err(|why| why.to_string());
+        let half_on = at(HALF_A_HOST_INTERVAL_ON)?;
+        stamp_once(&gates.0, at(LAST_SEND)?).map_err(|why| why.to_string())?;
+        let mut locked = gates
+            .lock(&ThreadSleeper, &NO_DEADLINE)
+            .map_err(|why| why.to_string())?;
+        locked.lock_the_rest().map_err(|why| why.to_string())?;
+        let copies = locked
+            .held
+            .iter()
+            .map(|GateLock(file)| file.try_clone())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|why| why.to_string())?;
+        let owed = locked.stamp(&|| half_on);
+        let [_, SendGate { path, .. }] = gates.0.as_slice() else {
+            return Err("no per-IP gate".to_owned());
+        };
+        let free = open_for_update(path)
+            .map_err(|why| why.to_string())?
+            .try_lock()
+            .is_ok();
+        let copied = copies.len();
+        drop(locked);
+        drop(copies);
+        assert_eq!(
+            (owed, copied, free),
+            (Ok(Stamped::Owed(HALF_A_HOST_INTERVAL)), 2, true)
+        );
+        Ok(())
+    }
+
+    /// Gives up at once, after letting the holder go and seeing the waiting thread take the lock,
+    /// so the thread's `GateLock` is left in the channel or refused by it.
+    #[derive(Debug)]
+    struct GivesUpOnceGranted {
+        path: std::path::PathBuf,
+        holder: std::cell::RefCell<Option<std::fs::File>>,
+    }
+
+    impl crate::clock::Sleeper for GivesUpOnceGranted {
+        fn sleep(&self, _: Duration) {}
+
+        fn granted(
+            &self,
+            _: &mpsc::Receiver<crate::clock::LockAnswer>,
+            _: Duration,
+        ) -> Option<crate::clock::LockAnswer> {
+            drop(self.holder.borrow_mut().take());
+            // A probe that wins the lock first is another owner; it lets go and looks again.
+            while open_for_update(&self.path)
+                .is_ok_and(|probe| !matches!(probe.try_lock(), Err(TryLockError::WouldBlock)))
+            {
+                thread::yield_now();
+            }
+            None
+        }
+    }
+
+    /// `try_clone` is the copy of the descriptor a child holds; the waiting thread holds the lock.
+    #[test]
+    fn a_gate_lock_granted_after_its_caller_gave_up_is_free_while_a_copy_of_its_descriptor_stays_open(
+    ) -> Result<(), String> {
+        let store = tempfile::tempdir().map_err(|why| why.to_string())?;
+        let host = HostKey::new(SEC).map_err(|why| why.to_string())?;
+        let gate = SendGate::beside_the_store(store.path(), &BudgetScope::PerHost(host), A_TURN)
+            .map_err(|why| why.to_string())?;
+        let holder = open_for_update(&gate.path).map_err(|why| why.to_string())?;
+        holder.lock().map_err(|why| why.to_string())?;
+        let file = open_for_update(&gate.path).map_err(|why| why.to_string())?;
+        let copy = file.try_clone().map_err(|why| why.to_string())?;
+        let sleeper = GivesUpOnceGranted {
+            path: gate.path.clone(),
+            holder: std::cell::RefCell::new(Some(holder)),
+        };
+        let refused = super::lock_within(&gate.path, file, A_TURN, &sleeper, &NO_DEADLINE).err();
+        let (freed, free) = mpsc::channel();
+        let path = gate.path.clone();
+        // Not joined: a lock never released would hang the join where the timeout reports red.
+        let _waiter = thread::spawn(move || {
+            let locked = open_for_update(&path).map(|fresh| fresh.lock().is_ok());
+            freed.send(locked.is_ok_and(|locked| locked)).is_ok()
+        });
+        let free = free.recv_timeout(HUNG).unwrap_or(false);
+        drop(copy);
+        assert_eq!(
+            (refused, free),
+            (
+                Some(BudgetError::GateHeld {
+                    path: gate.path.clone(),
+                    waited: A_TURN,
+                }),
+                true
+            )
+        );
+        Ok(())
+    }
+
     /// Two clock reads a nanosecond-precise clock gives, a hair over one interval apart.
     const FIRST_SEND: &str = "2026-11-10T13:00:00.000000500Z";
     const A_HAIR_PAST_ONE_INTERVAL: &str = "2026-11-10T13:00:01.000000200Z";

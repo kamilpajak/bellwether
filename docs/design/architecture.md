@@ -6584,7 +6584,23 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
     - `news-provider`'s send gate holds each gate file's lock as a `budget::GateLock` since `fix/lease-followups` (2026-12-06), whose `Drop` unlocks before the close, as `vault_core::lease::Lease` does. Every path that lets a gate lock go uses it: `Locked` dropped, `Locked::stamp`'s `Owed` releasing the later gates, and `lock_within`'s waiting thread granted after its caller left (`clock::LockAnswer` carries the `GateLock`, so a lock left in the channel unlocks too). Before, these freed their `flock` by the close alone (review 2026-12-06).
       - Not `vault_core::lease::Lease`: §8 row FV1 forbids `news-provider` any dependency on `vault-core` (`repo_invariants::clients::tests::the_seam_and_the_sec_facts_crate_declare_no_store`), and a gate waits for its lock and reads and writes the file, which `Lease` does not.
-      - Test: `news_provider::budget::tests::a_dropped_gate_lock_is_free_while_a_copy_of_its_descriptor_stays_open`. Mutation 2026-12-06 over `cargo test --locked --no-fail-fast -p news-provider` in the offline sandbox, the unlock removed from `GateLock`'s `Drop`: red, that test alone of 230. Unguarded: the `Owed` release and the waiting thread's path have no test with a copy of the descriptor; they hold the same type.
+      - Tests, one per release path, each with a `try_clone` copy of the lock's descriptor open while it checks the lock is free:
+
+        | path | test in `news_provider::budget::tests` |
+        |---|---|
+        | `Locked` dropped | `a_dropped_gate_lock_is_free_while_a_copy_of_its_descriptor_stays_open` |
+        | `Owed` releasing the per-IP gate | `a_gate_lock_released_by_owed_is_free_while_a_copy_of_its_descriptor_stays_open` |
+        | waiting thread granted after its caller gave up | `a_gate_lock_granted_after_its_caller_gave_up_is_free_while_a_copy_of_its_descriptor_stays_open` |
+
+      - Mutations 2026-12-06, offline sandbox, `-p news-provider` with `--locked --no-fail-fast`:
+
+        | mutation | tests | red |
+        |---|---|---|
+        | unlock removed from `GateLock`'s `Drop` | all 232 | the three above, alone |
+        | `Owed`'s `held.truncate(kept)` removed | all 232 | the `Owed` test and `a_call_another_host_made_during_a_host_s_wait_is_still_owed_the_per_ip_interval` |
+        | waiting thread's `GateLock` leaked (`mem::forget` of a refused send and of the channel on give-up) | the late-grant test only | that test, after its 120 s wait |
+
+      - The late-grant test cannot tell a lock dropped from the channel from one dropped by a refused send; both are this path.
       - Production cannot reach the difference: no `src` file of `news-provider`, `newsvault`, `filingvault` or `providers/*` starts a child (scan of each file's lines above its first `#[cfg(test)]` for `Command::new`, `process::Command`, `.spawn()`, `fork` and `posix_spawn`, 2026-12-06: none). So a collect run releases its gate locks at the same moment as before, and the change does not alter how news is collected (§10 V5, owner decision 2026-12-04).
     - The four test workarounds of this mechanism, measured once `modelgate` takes the `vault_core` lease (`fix/modelgate-lease-unlock`). Rules written 2026-12-06 before any count below was produced:
 
