@@ -6644,13 +6644,25 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
           - Reproduced (24 named-red), and the fix passes (0 of 512). At before's own rate, 24 of 512, an unchanged test gives 0 of 512 with probability e^−24.
           - D1, 256 runs: 17 named-red, each `real` 2.14 to 3.60 s with `user` + `sys` at most 0.01 s; 175 green runs parsed, `after` − `before` 149 to 1,979 ms, none over 2,000 ms; 64 green runs whose line another test's output split, not parsed. D0, 32 starts: 31 parsed, `real` 0.01 to 0.03 s, `after` − `before` 13 to 40 ms; 1 green run not parsed.
-          - Cause, by those counts: the command does at most 10 ms of CPU work in any run; under 32 copies its wall time grows past the test's 2 s while that work does not. Whether the wait is the run queue or I/O was not separated. The fix removes the bound on the run's length: the test is about the deadline's arithmetic, not about a real-time limit, and asserts that arithmetic to the microsecond.
+          - Cause, by those counts: the command does at most 10 ms of CPU work in any run; under 32 copies its wall time grows past the test's 2 s while that work does not. The wait is not the run queue (Diagnostic S below); what it is was not identified. The fix removes the bound on the run's length: the test is about the deadline's arithmetic, not about a real-time limit, and asserts that arithmetic to the microsecond.
           - Mutations 2026-12-06 over `cargo test --locked --no-fail-fast -p filingvault --test cli` in the offline sandbox, `src/cli.rs` restored after each: `--deadline-after` not mapped to the deadline: red, this test alone of 23; its seconds read as minutes: red, alone; the deadline 1 s late: red, alone, and green on all 23 with `02c43f0`'s test, whose window let it through.
         - Diagnostic S, rules written 2026-12-06 after the review of #142 and before its counts; no pass rule for the fix, which these counts cannot change:
           - The command is this branch's `cargo test --no-run` build of `target/debug/filingvault`; its sha256 is recorded before and after the run. It runs alone, one start at a time under `/usr/bin/time -p` (`sections extract`, an empty store, `--deadline-after 780`), 60 starts per leg after 15 s of the leg's background load.
           - Legs: none; cpu, 40 Python processes in a busy loop, cores busy measured as their CPU seconds over the leg's wall time; fsync, 40 processes writing 4 KiB and calling `fsync` in a loop; execs, 31 loops starting the command's `schema`; copies, 31 loops of `02c43f0`'s `filingvault --test cli`.
           - The copies leg is the control: it reproduces the slowdown when its median `real` is 0.1 s or more. If it does not, nothing below is concluded.
           - "Kept off a CPU" (the hypothesis above) is refuted as the cause when the cpu leg has at least 9 cores busy and its maximum `real` is under 0.1 s. It is supported when the cpu leg's median `real` is 0.1 s or more. Anything else is reported as undecided.
+          - Counts, 2026-12-06 (UTC 14:38 to 14:40), by those rules, each leg under `run.py`, none killed; the command `916cb404…` before and after:
+
+            | leg | cores busy | `real` min / median / max (s) | `user` + `sys` max (s) |
+            |---|---|---|---|
+            | none | 0.4 | 0.00 / 0.00 / 0.45 | 0.01 |
+            | cpu | 9.1 | 0.00 / 0.01 / 0.02 | 0.00 |
+            | fsync | 5.7 | 0.00 / 0.00 / 0.05 | 0.00 |
+            | execs | 8.3 | 0.00 / 0.02 / 0.08 | 0.00 |
+            | copies | 2.6 | 0.14 / 0.49 / 0.99 | 0.02 |
+
+          - The control reproduces (median 0.49 s), and the run queue is refuted: 9.1 cores busy left every start at 0.02 s or less, while the copies slowed it with 2.6 cores busy. fsync and exec load did not reproduce it either; the cause is something else the copies do, not identified.
+          - The review's first run of these legs, earlier the same day, checked a shared `multiprocessing.Event` on every loop pass: its 40 spinners used 22.7 CPU seconds in 20 s, about 1.1 cores, so its cpu leg was not a CPU load. The cpu leg above checks it once per 5,000,000 passes: 196.3 CPU seconds in 20 s.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
