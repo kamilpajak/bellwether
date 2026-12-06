@@ -2,6 +2,7 @@
 //! lives. Which file, and in which directory, is the store's own layout.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
 use crate::LeaseError;
@@ -18,6 +19,13 @@ impl Drop for Lease {
     fn drop(&mut self) {
         // A refused unlock leaves the release to the close that follows.
         self.file.unlock().unwrap_or_default();
+    }
+}
+
+/// The lock file's descriptor: a store's test copies it as a child of the process would.
+impl AsFd for Lease {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.file.as_fd()
     }
 }
 
