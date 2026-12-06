@@ -3,11 +3,12 @@
 //! `Utc::now` is called here and nowhere else in the crate: `Wire::send` is handed a `&dyn Clock`
 //! and no other method takes one, so a provider cannot read an instant even by accident.
 
-use std::fs::File;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+
+use crate::budget::GateLock;
 
 pub trait Clock {
     fn now(&self) -> DateTime<Utc>;
@@ -33,8 +34,8 @@ pub trait Sleeper: std::fmt::Debug {
     fn granted(&self, queued: &Receiver<LockAnswer>, limit: Duration) -> Option<LockAnswer>;
 }
 
-/// What a thread queued for a gate file's lock sends back: the file, locked.
-pub type LockAnswer = std::io::Result<File>;
+/// What a thread queued for a gate file's lock sends back: the lock.
+pub type LockAnswer = std::io::Result<GateLock>;
 
 /// The process sleeper.
 #[derive(Debug, Clone, Copy, Default)]
