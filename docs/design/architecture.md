@@ -6573,6 +6573,23 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       - `filingvault`'s `tests/cli.rs::lease_after_the_run`, a 2 s retry added for 5 red of 33 runs (§12.8, step 13 as built).
       - `filingvault`'s `tests/backup.rs` `ONE_AT_A_TIME`, guarding a `vault_core` lease; kept.
     - Not reached by the fix: `modelgate`'s `Store` holds its own `flock` (`_lease: Option<File>`, `services/modelgate/src/store.rs`), not a `vault_core` lease, and frees it by the close alone. Measured 2026-12-06 on `d348ad0` with a scratch program, not committed: 16 threads each open, drop and open again a `Store` 2,000 times; 17,404 of 32,000 reopens `LeaseHeld` with 16 threads starting `/usr/bin/true` beside them, 0 of 32,000 with none (review that day: 16,955, 17,159 and 17,662 with them). Production cannot reach it: `modelgate`'s `src` starts no child.
+    - The four test workarounds of this mechanism, measured once `modelgate` takes the `vault_core` lease (`fix/modelgate-lease-unlock`). Rules written 2026-12-06 before any count below was produced:
+
+      | id | workaround | test binary | removed as |
+      |---|---|---|---|
+      | W1 | `services/modelgate/tests/backup.rs`, `ONE_AT_A_TIME` | `modelgate --test backup` | the mutex and every `alone()` deleted |
+      | W2 | `services/filingvault/tests/backup.rs`, `ONE_AT_A_TIME` | `filingvault --test backup` | the same |
+      | W3 | `services/filingvault/tests/cli.rs`, `lease_after_the_run`'s retry for 2 s | `filingvault --test cli` | `LEASE_TRIES` 0: the lease taken once |
+      | W4 | `services/newsvault/tests/snapshot.rs::a_snapshot_kept_out_by_the_lease_names_the_lock_as_the_store_does`, the lease held once | `newsvault --test snapshot` | the drop-and-retake it had before `286397d`: `store_at`, then `Committer::open` |
+
+      - One run is one start of the test binary: all its tests, default threads, debug build, 10-core laptop, offline sandbox (`run.py`). 16 copies are started together per round, as in F.
+      - A run is red when it prints a `FAILED` test or no `test result: ok`; it is lease-red when its output also names `LeaseHeld` or `lease_held`.
+      - Before: `9e13c34`, `main` before #140, with all four removed. No lease of either kind unlocks on drop there; its `modelgate` is this PR's base's. 320 runs per workaround (20 rounds).
+      - After: this PR with the workaround removed. 960 runs per workaround (60 rounds), 3 times before.
+      - A workaround is removed when before has at least 1 lease-red run and after has 0 red runs of any kind. After with any red run: kept. Before with no lease-red run: inconclusive, kept.
+      - What 0 of 960 rules out: a change that fixed nothing expects 3 times before's red; at 1 red of 320, 0 of 960 has probability e^−3 ≈ 0.05.
+      - Rounds are run one binary at a time, in chunks under `run.py`'s limit; a chunk killed or cut off is reported and not counted.
+      - Seconds per round of 16, the workarounds in place, not counted (2026-12-06): W1 8, W2 45, W3 14, W4 32.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
