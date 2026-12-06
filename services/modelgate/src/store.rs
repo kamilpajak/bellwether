@@ -172,7 +172,7 @@ pub struct Closed {
 pub struct Store {
     db: Connection,
     blobs: Option<PathBuf>,
-    /// Declared after `db`, so the database closes before the lease is let go.
+    /// Dropped after `db`; no test holds that order (architecture.md section 12.2).
     _lease: Option<Lease>,
 }
 
@@ -229,10 +229,10 @@ impl Store {
     /// transaction or between a blob and its row. `LOCK` is opened without write access: the
     /// backup mounts the store read-only. No `LOCK` or no database is `None`.
     pub fn leased_read(root: &Path) -> Result<Option<Self>, StoreError> {
-        let lock_path = root.join(LOCK_FILE);
-        if !lock_path.is_file() || !root.join(DB_FILE).is_file() {
+        if !root.join(DB_FILE).is_file() {
             return Ok(None);
         }
+        let lock_path = root.join(LOCK_FILE);
         let Some(lease) = Lease::hold_to_copy(&lock_path).map_err(refused(&lock_path))? else {
             return Ok(None);
         };
@@ -1063,10 +1063,13 @@ mod tests {
             Ok(Some(reader)) => Some(copied(reader)?),
             _ => None,
         };
-        drop(reader);
-        let writer_again = Store::open(root.path());
+        let read = reader.map(|reader| reader.is_some());
+        let written_again = Store::open(root.path()).map(drop);
         drop((writers_copy, readers_copy));
-        assert!(writer_again.is_ok(), "{:?}", writer_again.err());
+        assert!(
+            matches!((&read, &written_again), (Ok(true), Ok(()))),
+            "{read:?} {written_again:?}"
+        );
         Ok(())
     }
 
