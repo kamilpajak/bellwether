@@ -6623,7 +6623,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
           | before | 512 | 10 | 3, each in `filings_show_needs_no_contact_or_pace_root_and_changes_no_byte_of_the_store` | 7 |
           | after | 512 | 10 | 0 | 10 |
 
-        - One-sided Fisher exact p for 10 against 7 of 512: 0.31. This PR is not named a cause; W3 stays removed. The deadline test's 2 s window fails under that load on either side.
+        - One-sided Fisher exact p for 10 against 7 of 512: 0.31. This PR is not named a cause; W3 stays removed. The deadline test's 2 s window failed under that load on either side, until `fix/lease-followups` (below).
       - The deadline test's cause (`fix/lease-followups`). Rules written 2026-12-06 before any count below was produced:
         - Hypothesis: no sleep and no lease. `from_after` ≥ 778 holds only while the test's `after` read is at most 2 s past the command's own start read, so the test bounds the whole run of a spawned command by 2 s of wall clock; 32 copies of the binary on a 10-core laptop keep the command off a CPU past that.
         - Before: `02c43f0` (`main` after #141). After: `fix/lease-followups` with the test asserting `before` ≤ `deadline` − 780 s ≤ `after`, `before` cut to the microseconds `deadline` is printed in; no bound on the run's length.
@@ -6632,6 +6632,17 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
         - Diagnostic D, no pass rule: before's test with the command started under `/usr/bin/time -p` and one added line printing `after` − `before` in ms and the command's `real`, `user` and `sys`, on every run. D1: 8 rounds of 32 copies of that binary alone (256 runs). D0: 32 starts of it one at a time, no other load.
           - The hypothesis expects every named-red run of D1 to show `real` over 2 s with `user` + `sys` under 1 s (the wait grows, not the work), and every D0 run `real` under 1 s. A named-red run with `user` + `sys` of 1 s or more, or a D0 run at 1 s or more, refutes it.
         - Added 2026-12-06 after chunk 1 and before any counted chunk: each test binary starts `target/debug/filingvault` by a path fixed when it was built, so both sides start whatever was built there last. Chunk 1 (4 pairs) started a build of a mutation (the deadline 1 s late) and is not counted: before 0 named-red of 128, after 106 of 128. The command's sha256 is recorded before and after each chunk; a chunk whose command is not the build of this branch's `src` is not counted. Chunk 2 (4 pairs) started a `cargo build` of it, which leaves out the `loopback-only` dev feature: every run of both sides red in `the_binary_the_tests_spawn_sends_to_loopback_only`, named-red before 2 of 128, after 0 of 128; not counted. Counted chunks start the `cargo test --no-run` build of `5d03575`, sha256 `8cdc27e2a8624a66…`, each saved test binary green alone first (23 of 23).
+        - Counts, 2026-12-06 (UTC 13:07 to 13:39), by those rules; chunks 3 to 6, none killed or cut off, the command `8cdc27e2…` before and after each:
+
+          | side | runs | red | lease-red | named-red | named-red per chunk |
+          |---|---|---|---|---|---|
+          | before (`02c43f0`) | 512 | 24 | 0 | 24 | 6, 1, 16, 1 |
+          | after (`5d03575`) | 512 | 0 | 0 | 0 | 0, 0, 0, 0 |
+
+          - Reproduced (24 named-red), and the fix passes (0 of 512). At before's own rate, 24 of 512, an unchanged test gives 0 of 512 with probability e^−24.
+          - D1, 256 runs: 17 named-red, each `real` 2.14 to 3.60 s with `user` + `sys` at most 0.01 s; 175 green runs parsed, `after` − `before` 149 to 1,979 ms, none over 2,000 ms; 64 green runs whose line another test's output split, not parsed. D0, 32 starts: 31 parsed, `real` 0.01 to 0.03 s, `after` − `before` 13 to 40 ms; 1 green run not parsed.
+          - Cause, by those counts: the command does at most 10 ms of CPU work in any run; under 32 copies its wall time grows past the test's 2 s while that work does not. Whether the wait is the run queue or I/O was not separated. The fix removes the bound on the run's length: the test is about the deadline's arithmetic, not about a real-time limit, and asserts that arithmetic to the microsecond.
+          - Mutations 2026-12-06 over `cargo test --locked --no-fail-fast -p filingvault --test cli` in the offline sandbox, `src/cli.rs` restored after each: `--deadline-after` not mapped to the deadline: red, this test alone of 23; its seconds read as minutes: red, alone; the deadline 1 s late: red, alone, and green on all 23 with `02c43f0`'s test, whose window let it through.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
