@@ -6568,9 +6568,21 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - Where the copy comes from: std 1.99.1 opens every file with `O_CLOEXEC` (`library/std/src/sys/fs/unix.rs`, `File::open_c`), so the copy dies at the child's `exec`. On macOS `Command` spawns through `posix_spawn` when no `pre_exec` closure is set (`sys/process/unix/unix.rs`); XNU's `posix_spawn` copies the descriptor table in `fork1(..., PROC_CREATE_SPAWN, ...)` and closes close-on-exec descriptors later, in `fdt_exec` (`bsd/kern/kern_exec.c`, xnu-12377.1.9). Linux has the same window between `clone` and `execve`; not run there.
     - Production cannot reach it at this commit: no `src` file of any member names `std::process::Command` but `repo-invariants`, whose `cargo metadata` call takes no lease, so no production process starts a child and a lease is never copied into one (`grep` over every member's `src`, 2026-12-05). The symptom it would have: a run refused with exit 7 `lease_held` while no run holds the lease. In a test binary, where test threads start the binary under test, it is reached.
     - The mechanism was named first on 2026-11-24, unmeasured, in `services/modelgate/tests/backup.rs`'s `ONE_AT_A_TIME` comment (commit `bb0effb`: `Store::open` met `LeaseHeld` in 1 of 11 runs). That mutex, `filingvault`'s copy of it (commit `4215a74`, 2026-12-01), `filingvault`'s 2 s lease retry and `snapshot.rs`'s hold-once were measured by W1 to W4 below: three removed, `filingvault`'s mutex kept.
-    - `modelgate`'s `Store` takes the `vault_core` lease since `fix/modelgate-lease-unlock` (2026-12-06): both leased doors, `Store::open` and `Store::leased_read`, through `Lease::take` and `Lease::hold_to_copy`; the field is declared after the connection, so the database closes before the unlock. `StoreError` and its `LeaseHeld` and `Io` refusals are unchanged, and `read_only` takes no lease.
+    - `modelgate`'s `Store` takes the `vault_core` lease since `fix/modelgate-lease-unlock` (2026-12-06): both leased doors, `Store::open` and `Store::leased_read`, through `Lease::take` and `Lease::hold_to_copy`. The lease field is declared after the connection, so it drops last; no test holds that order (review 2026-12-06: the field moved first, `cargo test -p modelgate` green, 108 of 108, and 16 writers on one store refused 31,447 of 32,000 opens against 31,472 unmoved, no other error). `StoreError` and its `LeaseHeld` and `Io` refusals are unchanged, and `read_only` takes no lease.
       - Test: `modelgate::store::tests::a_dropped_store_frees_its_lease_while_a_copy_of_the_lock_descriptor_stays_open`, the copy made through `Lease`'s `AsFd`. Mutations 2026-12-06 over `cargo test --locked --no-fail-fast -p modelgate -p vault-core --lib` in the offline sandbox, the file restored after each: the unlock removed from `Lease`'s `Drop`: red, that test and `vault-core`'s; `store.rs` back to its own `File` lease with that test added: red, that test alone (85 passed).
+      - Since the review (2026-12-06) the test also asserts that `leased_read` gave a reader. Mutation that day, `leased_read` returning `Ok(None)` once it holds the lease: red, this test and the two MG19 store tests; before the assertion, this test stayed green. Both mutations above were run again on the amended test: red, as above.
+      - `Lease`'s `AsFd` has this test as its only reader (`git grep`, 2026-12-06).
+    - `leased_read` checks for the database file alone; `hold_to_copy`'s `None` is its "no `LOCK`" answer. Reached by `tests/backup.rs::a_snapshot_is_refused_under_a_writers_lease_and_verify_names_a_missing_or_altered_blob` (a restored copy: a database and no `LOCK`). Mutation 2026-12-06, that `None` made an `Io` error: red, that test alone of `cargo test -p modelgate`'s 108; with the `is_file` check on `LOCK` that `2837288` had, the same mutation was green on all 108.
     - Before it, `modelgate`'s `Store` held its own `flock` (`_lease: Option<File>`) and freed it by the close alone. Measured 2026-12-06 on `d348ad0` with a scratch program, not committed: 16 threads each open, drop and open again a `Store` 2,000 times; 17,404 of 32,000 reopens `LeaseHeld` with 16 threads starting `/usr/bin/true` beside them, 0 of 32,000 with none (review that day: 16,955, 17,159 and 17,662 with them). Production cannot reach it: `modelgate`'s `src` starts no child.
+      - Review of #141, 2026-12-06, the same program extended, load average 15 to 25: 16 threads × 2,000 loops, 16 spawner threads; before is `store.rs` of `a119ff3`, after is `2837288`.
+
+        | loop | before: `LeaseHeld` / attempts | after | other errors |
+        |---|---|---|---|
+        | open, drop, open again | 30,457 / 32,000 | 0 / 32,000 | 0 |
+        | open, drop, `leased_read`, drop, open | 60,082 / 64,000 | 0 / 64,000 | 0 |
+        | `user_version` 99, then `open` and `leased_read`, each failing after its lease | 60,209 / 64,000 | 0 / 64,000, each `SchemaVersion` | 0 |
+
+    - `news-provider`'s send gate (`budget.rs`, `Locked { held: Vec<File> }`, and `lock_within`) frees its `flock`s by the close alone, the same shape; not switched and not measured (review 2026-12-06).
     - The four test workarounds of this mechanism, measured once `modelgate` takes the `vault_core` lease (`fix/modelgate-lease-unlock`). Rules written 2026-12-06 before any count below was produced:
 
       | id | workaround | test binary | removed as |
@@ -6604,6 +6616,14 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
         - Red and lease-red as above; named-red: that test among the run's failures.
         - This PR is named a cause of that test's failures when after's named-red exceeds before's with one-sided Fisher exact p < 0.05; otherwise it is not.
         - Any lease-red run on after puts W3 back.
+        - Counts, 2026-12-06 (UTC 11:06 to 11:28), by those rules; 4 chunks, none killed or cut off:
+
+          | side | runs | red | lease-red | named-red |
+          |---|---|---|---|---|
+          | before | 512 | 10 | 3, each in `filings_show_needs_no_contact_or_pace_root_and_changes_no_byte_of_the_store` | 7 |
+          | after | 512 | 10 | 0 | 10 |
+
+        - One-sided Fisher exact p for 10 against 7 of 512: 0.31. This PR is not named a cause; W3 stays removed. The deadline test's 2 s window fails under that load on either side.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
