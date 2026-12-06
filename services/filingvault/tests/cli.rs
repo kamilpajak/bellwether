@@ -7,6 +7,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use chrono::SubsecRound;
 use filingvault::error::ErrorCode;
 use filingvault::store::LOCK;
 use serde_json::Value;
@@ -1105,21 +1106,25 @@ fn the_collect_and_the_extract_report_their_cgroups_cpu_time_or_why_not() -> Tes
     Ok(())
 }
 
+/// `deadline` as printed, in microseconds.
+const DEADLINE_DIGITS: u16 = 6;
+const DEADLINE_AFTER: i64 = 780;
+
 /// The extract unit's `--deadline-after 780` is the command's start plus 780 s, printed as
-/// `deadline`. Mutations 2026-12-02, each survived every other test of the crate and is red here:
-/// the option not mapped to the run's deadline; its seconds read as minutes.
+/// `deadline`. Mutations 2026-12-02, each red here alone: the option not mapped to the run's
+/// deadline; its seconds read as minutes. No bound on the run's length (architecture.md §12.2).
 #[test]
 fn extract_deadline_after_is_the_commands_start_plus_the_seconds() -> TestResult {
     let temp = TempDir::new()?;
     let store = temp.path().join("store");
-    let before = chrono::Utc::now();
+    let before = chrono::Utc::now().trunc_subsecs(DEADLINE_DIGITS);
     let out = filingvault(&[
         "sections",
         "extract",
         "--store",
         text(&store),
         "--deadline-after",
-        "780",
+        &DEADLINE_AFTER.to_string(),
         "--format",
         "json",
     ])?;
@@ -1127,15 +1132,11 @@ fn extract_deadline_after_is_the_commands_start_plus_the_seconds() -> TestResult
     let report: Value = serde_json::from_slice(&out.stdout)?;
     let deadline =
         chrono::DateTime::parse_from_rfc3339(report["deadline"].as_str().unwrap_or_default())?;
-    let from_before = (deadline.to_utc() - before).num_seconds();
-    let from_after = (deadline.to_utc() - after).num_seconds();
+    let start = deadline.to_utc() - chrono::TimeDelta::seconds(DEADLINE_AFTER);
     assert_eq!(
-        (
-            out.status.code(),
-            (779..=781).contains(&from_before),
-            (778..=780).contains(&from_after)
-        ),
-        (Some(0), true, true)
+        (out.status.code(), before <= start && start <= after),
+        (Some(0), true),
+        "{before} {start} {after}"
     );
     Ok(())
 }
