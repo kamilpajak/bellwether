@@ -26,6 +26,7 @@ workspace = true
 
 [dev-dependencies]
 # `functions` for the store's drop-order test: SQLite drops a function's closure as it closes the
-# connection. A dev-dependency's feature, so a release build is unchanged.
+# connection. A release build is unchanged; a workspace-wide `cargo test` links every crate's
+# test build, `target/debug/filingvault` included, to one rusqlite with `functions` (2026-12-06).
 rusqlite = { version = "0.42.0", features = ["backup", "functions"] }
 tempfile = "3.27.0"
