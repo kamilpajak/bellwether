@@ -6,10 +6,19 @@ use std::path::Path;
 
 use crate::LeaseError;
 
-/// A held lease. Dropping it closes the lock file, which releases the `flock`.
+/// A held lease. Dropping it unlocks the `flock` before the lock file is closed: closing alone
+/// frees it only once no copy of the descriptor is left, and a child of this process holds one
+/// from its creation to its `exec` (architecture.md section 12.2, the `ledger` lease flake).
 #[derive(Debug)]
 pub struct Lease {
-    _file: File,
+    file: File,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // A refused unlock leaves the release to the close that follows.
+        self.file.unlock().unwrap_or_default();
+    }
 }
 
 impl Lease {
@@ -37,7 +46,7 @@ impl Lease {
 
     fn locked(lease: File, lock: &Path) -> Result<Self, LeaseError> {
         match lease.try_lock() {
-            Ok(()) => Ok(Self { _file: lease }),
+            Ok(()) => Ok(Self { file: lease }),
             Err(TryLockError::WouldBlock) => Err(LeaseError::LeaseHeld(lock.to_path_buf())),
             Err(TryLockError::Error(failure)) => Err(LeaseError::Io(failure)),
         }
@@ -71,6 +80,20 @@ mod tests {
         );
         drop(held);
         assert!(Lease::take(&lock).is_ok());
+        Ok(())
+    }
+
+    /// `try_clone` is the copy of the descriptor a child holds from its creation to its `exec`.
+    #[test]
+    fn a_dropped_lease_is_free_while_a_copy_of_its_descriptor_stays_open() -> TestResult {
+        let temp = TempDir::new()?;
+        let lock = temp.path().join(LOCK);
+        let held = Lease::take(&lock)?;
+        let copy = held.file.try_clone()?;
+        drop(held);
+        let taken_again = Lease::take(&lock);
+        drop(copy);
+        assert!(taken_again.is_ok(), "{taken_again:?}");
         Ok(())
     }
 

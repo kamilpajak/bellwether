@@ -6521,6 +6521,58 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - Reproduced 2026-11-30 in the offline sandbox by holding an EXCLUSIVE transaction 6 s before the writer's first commit: the same error after 5.17 s (review 2026-11-30: 5.16 s). With the fix (the writer reports its first commit on a channel and sleeps 1 ms between commits; no polling connection) that widened case passed (review: 6.96 s).
     - A DEFERRED transaction held 6 s does not reproduce it: an uncommitted write holds only a RESERVED lock, which readers pass. Review 2026-11-30: the old test passed in 7.12 s.
     - Unwidened, 200 runs each beside 12 busy loops on a 10-core laptop, 2026-11-30: 200 of 200 green before the fix and 200 of 200 after; the race did not show locally without the widened lock.
+  - The test `services/newsvault/tests/ledger.rs::publishing_while_another_run_holds_the_lease_exits_seven` failed once in three full-suite runs in the offline sandbox on 2026-12-05 (`Error: LeaseHeld(<its own temporary store>/LOCK)` from the test's own `Committer::open`; the binary under test was not started); green in 3 reruns of that test binary. Cause, measured 2026-12-05 by the rules below: the hypothesis below. Fixed in `vault_core::lease::Lease`'s `Drop`, which unlocks the `flock` before the close.
+    - Hypothesis under test, written 2026-12-05 before any count below was produced: `fixture()` takes and drops the lease, and the test takes it again; a child another test thread starts in between holds a copy of the lock file's descriptor until its `exec`, and a `flock` lives until every descriptor of its open file description is closed.
+    - Rules, written 2026-12-05 before the counts. One run is one start of the `ledger` test binary; a run is red when that test is `FAILED` in it; any other red test is reported by name and not counted. Debug build, 10-core laptop, offline sandbox.
+
+      | construction | runs | the hypothesis expects |
+      |---|---|---|
+      | A: that test alone (`--exact`), through `cargo test` | 60 | 0 red: no other thread starts a child |
+      | B: the whole binary, default threads | 300 | some red |
+      | C: the whole binary, `--test-threads=1` | 300 | 0 red |
+      | D: the whole binary, default threads, while the workspace suite's `cargo test` runs in a loop beside it | 300 | some red, at B's rate or above |
+      | E: a copy of the lock file's descriptor kept open across the drop, in one thread | 1 | red on every run before the fix |
+      | F, added 2026-12-05 after A, B and D each had 0 red and before F's counts: 16 copies of the whole binary started together, 100 rounds | 1,600 | some red: the delay between a child's creation and its `exec` grows with the run queue |
+      | G, added with F: a scratch program, not committed, holds a real child 300 ms between `fork` and `exec` (`pre_exec`); its parent drops a lease 100 ms in and takes it again | 20 | refused on every run before the fix, and free once the child has passed `exec` |
+
+    - The fix passes when the red construction with the most runs, repeated at 5 times its runs, has 0 red, and when removing the fix turns a named test red on every run.
+    - Counts, 2026-12-05 (UTC 13:55 to 23:01), by those rules; F's runs are chunks of 25 to 30 rounds under `run.py`'s 580 s limit:
+
+      | construction | build | runs | red |
+      |---|---|---|---|
+      | A | before the fix | 60 | 0 |
+      | B | before the fix | 300 | 0 |
+      | C | not run: B, the construction it controls, had 0 red | 0 | - |
+      | D | before the fix | 300 | 0; the loop beside it: 3 suites, each red in `services/modelgate/tests/deploy.rs::a_signalled_run_exits_130_and_leaves_no_cut` alone (`INT` and `QUIT` exit 2; `sh` starts a background job with both ignored), not counted |
+      | E: `vault-core`'s `lease::tests::a_dropped_lease_is_free_while_a_copy_of_its_descriptor_stays_open` with the `Drop` removed | mutated: the fix's commit without its `Drop` (the test does not exist before the fix) | 25 | 25 |
+      | E, the same test | with the fix | 21 | 0 |
+      | F, the registered 100 rounds | before the fix | 1,600 | 1 |
+      | F, repeated twice on the parent of the fix | before the fix | 3,200 | 4 (3, then 1) |
+      | F | with the fix | 8,160 | 0 |
+      | F, an earlier repeat; one chunk of 480 killed at 580 s and one cut off, neither counted | with the fix | 7,200 | 0 |
+      | G, run twice | before the fix | 40 | 40 refused; free again 192 to 205 ms after the drop, the child's 300 ms less the 100 ms before it |
+      | G, run twice | with the fix | 40 | 0 refused |
+
+    - F before the fix: 5 red of 4,800 runs, 0.10%. With the fix, 0 of 8,160, which is 5.1 times F's 1,600, so the pass rule above is met.
+    - What 0 of 8,160 rules out, computed 2026-12-06 (Poisson, 5 red the only input): a fix that changed nothing gives it with probability 0.0002 at the point rate 0.10%, and 0.063 at the exact 95% lower bound for 5 events (1.62 of 4,800, 0.034%). F alone is weak evidence; the race below is the strong one.
+    - B and D each expected some red and had 0 of 300. At F's 0.10% each expected 0.3 red, so neither had the power to refute the hypothesis; F was added for that reason.
+    - Outside the rules, review 2026-12-06 (offline sandbox, 10-core laptop): F as registered on the fix's parent, 0 red of 1,600 (5 of 6,400 pooled with the counts above). A scratch program, not committed, in which 16 threads start `/usr/bin/true` through `Command::output` (the `posix_spawn` path the tests take) while 16 threads take, drop and take again a `vault_core` lease 20,000 times each:
+
+      | build | spawner threads | retakes | children started | refused |
+      |---|---|---|---|---|
+      | before the fix, 4 runs (3 by the review, 1 re-run) | 16 | 1,280,000 | 97,916 in the re-run | 14,636 (3,744 / 3,724 / 3,615 / 3,553) |
+      | before the fix | 0 | 320,000 | 0 | 0 |
+      | with the fix, 5 runs (3 by the review, 2 re-runs: the review's binary, and one rebuilt on `d348ad0`) | 16 | 1,600,000 | 20,471 and 20,651 in the re-runs | 0 |
+
+      - Fewer children start with the fix because a refused retake slept 50 ms; at the parent's re-run rate, 3,553 refused per 97,916 children, 20,471 children predict about 740 refused, and none came.
+    - Where the copy comes from: std 1.99.1 opens every file with `O_CLOEXEC` (`library/std/src/sys/fs/unix.rs`, `File::open_c`), so the copy dies at the child's `exec`. On macOS `Command` spawns through `posix_spawn` when no `pre_exec` closure is set (`sys/process/unix/unix.rs`); XNU's `posix_spawn` copies the descriptor table in `fork1(..., PROC_CREATE_SPAWN, ...)` and closes close-on-exec descriptors later, in `fdt_exec` (`bsd/kern/kern_exec.c`, xnu-12377.1.9). Linux has the same window between `clone` and `execve`; not run there.
+    - Production cannot reach it at this commit: no `src` file of any member names `std::process::Command` but `repo-invariants`, whose `cargo metadata` call takes no lease, so no production process starts a child and a lease is never copied into one (`grep` over every member's `src`, 2026-12-05). The symptom it would have: a run refused with exit 7 `lease_held` while no run holds the lease. In a test binary, where test threads start the binary under test, it is reached.
+    - The mechanism was named first on 2026-11-24, unmeasured, in `services/modelgate/tests/backup.rs`'s `ONE_AT_A_TIME` comment (commit `bb0effb`: `Store::open` met `LeaseHeld` in 1 of 11 runs); the workaround there and in `services/filingvault/tests/backup.rs` (commit `4215a74`, 2026-12-01) runs that binary's tests one at a time.
+    - The same shape, not measured again with the fix:
+      - `tests/snapshot.rs`'s drop-and-retake, red 3 of 8 (§5.1's `snapshot` `details` bullet).
+      - `filingvault`'s `tests/cli.rs::lease_after_the_run`, a 2 s retry added for 5 red of 33 runs (§12.8, step 13 as built).
+      - `filingvault`'s `tests/backup.rs` `ONE_AT_A_TIME`, guarding a `vault_core` lease; kept.
+    - Not reached by the fix: `modelgate`'s `Store` holds its own `flock` (`_lease: Option<File>`, `services/modelgate/src/store.rs`), not a `vault_core` lease, and frees it by the close alone. Measured 2026-12-06 on `d348ad0` with a scratch program, not committed: 16 threads each open, drop and open again a `Store` 2,000 times; 17,404 of 32,000 reopens `LeaseHeld` with 16 threads starting `/usr/bin/true` beside them, 0 of 32,000 with none (review that day: 16,955, 17,159 and 17,662 with them). Production cannot reach it: `modelgate`'s `src` starts no child.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
