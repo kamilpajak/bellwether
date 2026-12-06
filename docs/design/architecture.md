@@ -6624,6 +6624,13 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
           | after | 512 | 10 | 0 | 10 |
 
         - One-sided Fisher exact p for 10 against 7 of 512: 0.31. This PR is not named a cause; W3 stays removed. The deadline test's 2 s window fails under that load on either side.
+      - The deadline test's cause (`fix/lease-followups`). Rules written 2026-12-06 before any count below was produced:
+        - Hypothesis: no sleep and no lease. `from_after` ≥ 778 holds only while the test's `after` read is at most 2 s past the command's own start read, so the test bounds the whole run of a spawned command by 2 s of wall clock; 32 copies of the binary on a 10-core laptop keep the command off a CPU past that.
+        - Before: `02c43f0` (`main` after #141). After: `fix/lease-followups` with the test asserting `before` ≤ `deadline` − 780 s ≤ `after`, `before` cut to the microseconds `deadline` is printed in; no bound on the run's length.
+        - Loop: the count above's (`ab.sh`), the same rules for red, lease-red and named-red: one pair is one round of 32 copies of `filingvault --test cli` per side, the side that goes first alternating; 16 pairs, 512 runs a side, 4 pairs a chunk under `run.py`. A chunk killed or cut off is reported and not counted; any other red test is reported by name and not counted.
+        - Reproduced when before has at least 1 named-red run. The fix passes when after has 0 named-red runs of 512. At the count above's before rates (7 and 10 of 512), an unchanged test gives 0 of 512 with probability e^−7 ≈ 0.0009 or less.
+        - Diagnostic D, no pass rule: before's test with the command started under `/usr/bin/time -p` and one added line printing `after` − `before` in ms and the command's `real`, `user` and `sys`, on every run. D1: 8 rounds of 32 copies of that binary alone (256 runs). D0: 32 starts of it one at a time, no other load.
+          - The hypothesis expects every named-red run of D1 to show `real` over 2 s with `user` + `sys` under 1 s (the wait grows, not the work), and every D0 run `real` under 1 s. A named-red run with `user` + `sys` of 1 s or more, or a D0 run at 1 s or more, refutes it.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
