@@ -25,4 +25,7 @@ vault-core = { path = "../../vault-core" }
 workspace = true
 
 [dev-dependencies]
+# `functions` for the store's drop-order test: SQLite drops a function's closure as it closes the
+# connection. A dev-dependency's feature, so a release build is unchanged.
+rusqlite = { version = "0.42.0", features = ["backup", "functions"] }
 tempfile = "3.27.0"
