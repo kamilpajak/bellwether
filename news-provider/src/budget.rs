@@ -552,20 +552,32 @@ impl Gates {
     }
 }
 
+/// One gate file's lock, held until dropped. Dropping unlocks the `flock` before the file is
+/// closed: closing alone frees it only once no copy of the descriptor is left, and a child of this
+/// process holds one from its creation to its `exec` (architecture.md section 12.2).
+#[derive(Debug)]
+pub struct GateLock(File);
+
+impl Drop for GateLock {
+    fn drop(&mut self) {
+        // A refused unlock leaves the release to the close that follows.
+        self.0.unlock().unwrap_or_default();
+    }
+}
+
 /// `file` locked, waited for in the kernel's queue for at most `patience` or `LOCK_SHARE` of what
 /// `left` says is left of the run, whichever is less; not at all when that is nothing. A thread
 /// waits there in the caller's place, since `flock` takes no limit and polling `try_lock` keeps no
-/// place in the queue; granted the lock after the caller left, the thread drops the file and so
-/// the lock.
+/// place in the queue; granted the lock after the caller left, the thread drops the lock.
 fn lock_within(
     path: &Path,
     file: File,
     patience: Duration,
     wait: &dyn Sleeper,
     left: &dyn Fn() -> Option<Duration>,
-) -> Result<File, BudgetError> {
+) -> Result<GateLock, BudgetError> {
     match file.try_lock() {
-        Ok(()) => return Ok(file),
+        Ok(()) => return Ok(GateLock(file)),
         Err(TryLockError::WouldBlock) => {}
         Err(TryLockError::Error(why)) => return Err(unusable(path, "locked", &why)),
     }
@@ -579,7 +591,7 @@ fn lock_within(
     }
     let (granted, waiting) = mpsc::channel();
     thread::Builder::new()
-        .spawn(move || drop(granted.send(file.lock().map(|()| file))))
+        .spawn(move || drop(granted.send(file.lock().map(|()| GateLock(file)))))
         .map_err(|why| unusable(path, "waited for on a thread", &why))?;
     match wait.granted(&waiting, patience) {
         Some(Ok(file)) => Ok(file),
@@ -588,11 +600,10 @@ fn lock_within(
     }
 }
 
-/// The gates of one call and the locks held on the first of them, until dropped: closing a file
-/// releases its lock, as the kernel does for a process that died holding it.
+/// The gates of one call and the locks held on the first of them, until dropped.
 pub(crate) struct Locked<'gates> {
     gates: &'gates [SendGate],
-    held: Vec<File>,
+    held: Vec<GateLock>,
     wait: &'gates dyn Sleeper,
     left: &'gates dyn Fn() -> Option<Duration>,
     /// The run's deadline: no stamp is written for a clock read after it.
@@ -625,7 +636,7 @@ impl Locked<'_> {
         self.lock_the_rest()?;
         let now = clock().trunc_subsecs(STAMP_DIGITS);
         let (mut owed, mut kept) = (TimeDelta::zero(), 0);
-        for (at, (gate, file)) in self.gates.iter().zip(&self.held).enumerate() {
+        for (at, (gate, GateLock(file))) in self.gates.iter().zip(&self.held).enumerate() {
             let mut file: &File = file;
             let mut held = String::new();
             // A second try reads the same open file, which the first left at its end.
@@ -658,7 +669,7 @@ impl Locked<'_> {
                 left: Duration::ZERO,
             });
         }
-        for (gate, file) in self.gates.iter().zip(&self.held) {
+        for (gate, GateLock(file)) in self.gates.iter().zip(&self.held) {
             let mut file: &File = file;
             file.set_len(0)
                 .map_err(|why| unusable(&gate.path, "truncated", &why))?;
@@ -728,7 +739,8 @@ mod tests {
     use chrono::{DateTime, Utc};
 
     use super::{
-        open_for_update, BudgetError, BudgetScope, Gates, Hold, HostKey, Pace, SendGate, Stamped,
+        open_for_update, BudgetError, BudgetScope, GateLock, Gates, Hold, HostKey, Pace, SendGate,
+        Stamped,
     };
     use crate::clock::ThreadSleeper;
     use crate::request::SourceId;
@@ -846,6 +858,36 @@ mod tests {
             ),
             (refused_by_name, true, true)
         );
+        Ok(())
+    }
+
+    /// `try_clone` is the copy of the descriptor a child holds from its creation to its `exec`.
+    #[test]
+    fn a_dropped_gate_lock_is_free_while_a_copy_of_its_descriptor_stays_open() -> Result<(), String>
+    {
+        let store = tempfile::tempdir().map_err(|why| why.to_string())?;
+        let host = HostKey::new(SEC).map_err(|why| why.to_string())?;
+        let gate = [
+            SendGate::beside_the_store(store.path(), &BudgetScope::PerHost(host), A_TURN)
+                .map_err(|why| why.to_string())?,
+        ];
+        let locked =
+            SendGate::lock(&gate, &ThreadSleeper, &NO_DEADLINE).map_err(|why| why.to_string())?;
+        let copies = locked
+            .held
+            .iter()
+            .map(|GateLock(file)| file.try_clone())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|why| why.to_string())?;
+        drop(locked);
+        let [SendGate { path, .. }] = &gate;
+        let free = open_for_update(path)
+            .map_err(|why| why.to_string())?
+            .try_lock()
+            .is_ok();
+        let copied = copies.len();
+        drop(copies);
+        assert_eq!((copied, free), (1, true));
         Ok(())
     }
 

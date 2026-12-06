@@ -172,7 +172,8 @@ pub struct Closed {
 pub struct Store {
     db: Connection,
     blobs: Option<PathBuf>,
-    /// Dropped after `db`; no test holds that order (architecture.md section 12.2).
+    /// Dropped after `db`, so the database closes before the unlock (architecture.md section
+    /// 12.2): `tests::a_dropped_store_closes_its_database_while_its_lease_is_still_held`.
     _lease: Option<Lease>,
 }
 
@@ -848,10 +849,15 @@ fn create(db: &Connection) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use std::os::fd::AsFd;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
 
-    use super::{Store, StoreError, BLOB_DIR, DB_FILE, TABLES, USER_VERSION};
+    use super::{
+        Lease, LeaseError, Store, StoreError, BLOB_DIR, DB_FILE, LOCK_FILE, TABLES, USER_VERSION,
+    };
     use crate::coverage::{PriorCoverage, WindowCount};
     use chrono::{DateTime, Utc};
+    use rusqlite::functions::FunctionFlags;
     use rusqlite::Connection;
     use tempfile::TempDir;
 
@@ -1070,6 +1076,54 @@ mod tests {
             matches!((&read, &written_again), (Ok(true), Ok(()))),
             "{read:?} {written_again:?}"
         );
+        Ok(())
+    }
+
+    /// Dropped by SQLite while it closes the connection it was handed to, as a function's closure.
+    struct CloseProbe {
+        lock: PathBuf,
+        held: Arc<Mutex<Option<bool>>>,
+    }
+
+    impl Drop for CloseProbe {
+        fn drop(&mut self) {
+            let held = matches!(Lease::take(&self.lock), Err(LeaseError::LeaseHeld(_)));
+            if let Ok(mut seen) = self.held.lock() {
+                *seen = Some(held);
+            }
+        }
+    }
+
+    /// Drops `store`: whether `lock` was held when its database closed, `None` if it never closed.
+    fn held_at_close(
+        store: Store,
+        lock: &Path,
+    ) -> Result<Option<bool>, Box<dyn std::error::Error>> {
+        let held = Arc::new(Mutex::new(None));
+        let probe = CloseProbe {
+            lock: lock.to_path_buf(),
+            held: Arc::clone(&held),
+        };
+        store.db.create_scalar_function(
+            "close_probe",
+            0,
+            FunctionFlags::SQLITE_UTF8,
+            move |_| Ok(!probe.lock.as_os_str().is_empty()),
+        )?;
+        drop(store);
+        let seen = *held.lock().map_err(|_| "a probe panicked")?;
+        Ok(seen)
+    }
+
+    #[test]
+    fn a_dropped_store_closes_its_database_while_its_lease_is_still_held() -> TestResult {
+        let root = TempDir::new()?;
+        seeded(&root)?;
+        let lock = root.path().join(LOCK_FILE);
+        let writer = held_at_close(Store::open(root.path())?, &lock)?;
+        let reader = Store::leased_read(root.path())?.ok_or("no store")?;
+        let reader = held_at_close(reader, &lock)?;
+        assert_eq!((writer, reader), (Some(true), Some(true)));
         Ok(())
     }
 
