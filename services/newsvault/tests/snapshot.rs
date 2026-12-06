@@ -304,9 +304,11 @@ fn details_and_suggestions(answered: &Output) -> (Value, Value) {
 #[test]
 fn a_snapshot_kept_out_by_the_lease_names_the_lock_as_the_store_does() -> TestResult {
     let root = tempfile::TempDir::new()?;
-    let writer = Committer::open(root.path(), &RunId::new("a-collect"))?;
-    let held = snapshot(root.path(), &root.path().join(COPY), &[])?;
-    drop(writer);
+    store_at(root.path())?;
+    let held = {
+        let _writer = Committer::open(root.path(), &RunId::new("a-collect"))?;
+        snapshot(root.path(), &root.path().join(COPY), &[])?
+    };
     let (details, suggestions) = details_and_suggestions(&held);
     assert_eq!(
         (details, suggestions.as_array().map(Vec::len)),

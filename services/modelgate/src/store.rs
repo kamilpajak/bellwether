@@ -3,7 +3,7 @@
 //! `docs/design/architecture.md` section 8 row MG9.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,8 @@ use canon::FileDigest;
 use chrono::{DateTime, Utc};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use vault_core::lease::Lease;
+use vault_core::LeaseError;
 
 use crate::cap::Spent;
 use crate::coverage::{PriorCoverage, WindowCount};
@@ -121,6 +123,13 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> StoreError + '_ {
     }
 }
 
+fn refused(lock: &Path) -> impl Fn(LeaseError) -> StoreError + '_ {
+    move |failure| match failure {
+        LeaseError::LeaseHeld(_) => StoreError::LeaseHeld(lock.to_path_buf()),
+        LeaseError::Io(why) => io(lock)(why),
+    }
+}
+
 #[must_use]
 pub fn stamp(at: DateTime<Utc>) -> String {
     at.format(INSTANT_FORMAT).to_string()
@@ -163,7 +172,8 @@ pub struct Closed {
 pub struct Store {
     db: Connection,
     blobs: Option<PathBuf>,
-    _lease: Option<File>,
+    /// Dropped after `db`; no test holds that order (architecture.md section 12.2).
+    _lease: Option<Lease>,
 }
 
 impl Store {
@@ -172,17 +182,7 @@ impl Store {
         let blobs = root.join(BLOB_DIR);
         std::fs::create_dir_all(&blobs).map_err(io(&blobs))?;
         let lock_path = root.join(LOCK_FILE);
-        let lease = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(io(&lock_path))?;
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(StoreError::LeaseHeld(lock_path)),
-            Err(TryLockError::Error(why)) => return Err(io(&lock_path)(why)),
-        }
+        let lease = Lease::take(&lock_path).map_err(refused(&lock_path))?;
         let path = root.join(DB_FILE);
         let db = connect(&path, OpenFlags::default())?;
         db.pragma_update(None, "synchronous", "FULL")?;
@@ -229,16 +229,13 @@ impl Store {
     /// transaction or between a blob and its row. `LOCK` is opened without write access: the
     /// backup mounts the store read-only. No `LOCK` or no database is `None`.
     pub fn leased_read(root: &Path) -> Result<Option<Self>, StoreError> {
-        let lock_path = root.join(LOCK_FILE);
-        if !lock_path.is_file() || !root.join(DB_FILE).is_file() {
+        if !root.join(DB_FILE).is_file() {
             return Ok(None);
         }
-        let lease = File::open(&lock_path).map_err(io(&lock_path))?;
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(StoreError::LeaseHeld(lock_path)),
-            Err(TryLockError::Error(why)) => return Err(io(&lock_path)(why)),
-        }
+        let lock_path = root.join(LOCK_FILE);
+        let Some(lease) = Lease::hold_to_copy(&lock_path).map_err(refused(&lock_path))? else {
+            return Ok(None);
+        };
         let mut store = Self::read_only(root)?;
         // Under `LOCK` a locked database is a writer that took no lease: refused, not waited for.
         store.db.busy_timeout(std::time::Duration::ZERO)?;
@@ -850,6 +847,8 @@ fn create(db: &Connection) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsFd;
+
     use super::{Store, StoreError, BLOB_DIR, DB_FILE, TABLES, USER_VERSION};
     use crate::coverage::{PriorCoverage, WindowCount};
     use chrono::{DateTime, Utc};
@@ -1041,6 +1040,36 @@ mod tests {
         );
         drop(reader);
         Store::open(root.path())?;
+        Ok(())
+    }
+
+    /// A copy of `LOCK`'s descriptor is what a child of this process holds from its creation to
+    /// its `exec`: closing alone frees the `flock` only once no copy is left (architecture.md
+    /// section 12.2, the `ledger` lease flake).
+    #[test]
+    fn a_dropped_store_frees_its_lease_while_a_copy_of_the_lock_descriptor_stays_open() -> TestResult
+    {
+        let root = TempDir::new()?;
+        seeded(&root)?;
+        let copied = |store: &Store| match store._lease.as_ref() {
+            Some(lease) => lease.as_fd().try_clone_to_owned(),
+            None => Err(std::io::Error::other("no lease")),
+        };
+        let writer = Store::open(root.path())?;
+        let writers_copy = copied(&writer)?;
+        drop(writer);
+        let reader = Store::leased_read(root.path());
+        let readers_copy = match &reader {
+            Ok(Some(reader)) => Some(copied(reader)?),
+            _ => None,
+        };
+        let read = reader.map(|reader| reader.is_some());
+        let written_again = Store::open(root.path()).map(drop);
+        drop((writers_copy, readers_copy));
+        assert!(
+            matches!((&read, &written_again), (Ok(true), Ok(()))),
+            "{read:?} {written_again:?}"
+        );
         Ok(())
     }
 

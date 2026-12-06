@@ -14,8 +14,8 @@ use vault_core::lease::Lease;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A child one test spawns holds, until its exec, a copy of each descriptor open here, a store's
-/// locked `LOCK` among them: the reason of `services/modelgate/tests/backup.rs`'s `ONE_AT_A_TIME`.
+/// Runs this binary's tests one at a time. Without it, before `vault_core`'s lease unlocked on
+/// drop: 0 red of 320 runs, so not shown needed or unneeded (architecture.md section 12.2, W2).
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn alone() -> std::sync::MutexGuard<'static, ()> {
