@@ -6599,6 +6599,11 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
         - At before's rate, a change that fixed nothing expects in 960 runs: W1 33 red, W3 9, W4 438. 0 red then has probability e^−33, e^−9 ≈ 0.0001 and e^−438.
         - W2 without its mutex ran 0 lease-red of 320 even before #140. Why its binary does not show the race was not looked for.
+      - Review of #141, 2026-12-06: `filingvault --test cli` at 32 copies a round was red only in `extract_deadline_after_is_the_commands_start_plus_the_seconds` (`(Some(0), true, false)` at `tests/cli.rs:1132`: the command took over its 2 s window), 51 runs of about 640 on this PR and 0 of 256 on before; none lease-red. Rules for one more count, written before it was produced:
+        - Before is the W rules' `9e13c34` binary; after is this PR's. One pair is one round of 32 copies of each, the side that goes first alternating; 16 pairs (512 runs a side), 4 pairs a chunk.
+        - Red and lease-red as above; named-red: that test among the run's failures.
+        - This PR is named a cause of that test's failures when after's named-red exceeds before's with one-sided Fisher exact p < 0.05; otherwise it is not.
+        - Any lease-red run on after puts W3 back.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
