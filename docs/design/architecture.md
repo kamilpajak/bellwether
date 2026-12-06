@@ -6191,7 +6191,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       | B | before the fix | 300 | 0 |
       | C | not run: B, the construction it controls, had 0 red | 0 | - |
       | D | before the fix | 300 | 0; the loop beside it: 3 suites, each red in `services/modelgate/tests/deploy.rs::a_signalled_run_exits_130_and_leaves_no_cut` alone (`INT` and `QUIT` exit 2; `sh` starts a background job with both ignored), not counted |
-      | E: `vault-core`'s `lease::tests::a_dropped_lease_is_free_while_a_copy_of_its_descriptor_stays_open` with the `Drop` removed | before the fix | 25 | 25 |
+      | E: `vault-core`'s `lease::tests::a_dropped_lease_is_free_while_a_copy_of_its_descriptor_stays_open` with the `Drop` removed | mutated: the fix's commit without its `Drop` (the test does not exist before the fix) | 25 | 25 |
       | E, the same test | with the fix | 21 | 0 |
       | F, the registered 100 rounds | before the fix | 1,600 | 1 |
       | F, repeated twice on the parent of the fix | before the fix | 3,200 | 4 (3, then 1) |
@@ -6200,10 +6200,26 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       | G, run twice | before the fix | 40 | 40 refused; free again 192 to 205 ms after the drop, the child's 300 ms less the 100 ms before it |
       | G, run twice | with the fix | 40 | 0 refused |
 
-    - F before the fix: 5 red of 4,800 runs, 0.10%. With the fix, 0 of 8,160, which is 5.1 times F's 1,600; at 0.10% a fix that changed nothing gives 0 red in 8,160 with probability about 0.0002.
+    - F before the fix: 5 red of 4,800 runs, 0.10%. With the fix, 0 of 8,160, which is 5.1 times F's 1,600, so the pass rule above is met.
+    - What 0 of 8,160 rules out, computed 2026-12-06 (Poisson, 5 red the only input): a fix that changed nothing gives it with probability 0.0002 at the point rate 0.10%, and 0.063 at the exact 95% lower bound for 5 events (1.62 of 4,800, 0.034%). F alone is weak evidence; the race below is the strong one.
+    - B and D each expected some red and had 0 of 300. At F's 0.10% each expected 0.3 red, so neither had the power to refute the hypothesis; F was added for that reason.
+    - Outside the rules, review 2026-12-06 (offline sandbox, 10-core laptop): F as registered on the fix's parent, 0 red of 1,600 (5 of 6,400 pooled with the counts above). A scratch program, not committed, in which 16 threads start `/usr/bin/true` through `Command::output` (the `posix_spawn` path the tests take) while 16 threads take, drop and take again a `vault_core` lease 20,000 times each:
+
+      | build | spawner threads | retakes | children started | refused |
+      |---|---|---|---|---|
+      | before the fix, 4 runs (3 by the review, 1 re-run) | 16 | 1,280,000 | 97,916 in the re-run | 14,636 (3,744 / 3,724 / 3,615 / 3,553) |
+      | before the fix | 0 | 320,000 | 0 | 0 |
+      | with the fix, 5 runs (3 by the review, 2 re-runs: the review's binary, and one rebuilt on `d348ad0`) | 16 | 1,600,000 | 20,471 and 20,651 in the re-runs | 0 |
+
+      - Fewer children start with the fix because a refused retake slept 50 ms; at the parent's re-run rate, 3,553 refused per 97,916 children, 20,471 children predict about 740 refused, and none came.
     - Where the copy comes from: std 1.99.1 opens every file with `O_CLOEXEC` (`library/std/src/sys/fs/unix.rs`, `File::open_c`), so the copy dies at the child's `exec`. On macOS `Command` spawns through `posix_spawn` when no `pre_exec` closure is set (`sys/process/unix/unix.rs`); XNU's `posix_spawn` copies the descriptor table in `fork1(..., PROC_CREATE_SPAWN, ...)` and closes close-on-exec descriptors later, in `fdt_exec` (`bsd/kern/kern_exec.c`, xnu-12377.1.9). Linux has the same window between `clone` and `execve`; not run there.
     - Production cannot reach it at this commit: no `src` file of any member names `std::process::Command` but `repo-invariants`, whose `cargo metadata` call takes no lease, so no production process starts a child and a lease is never copied into one (`grep` over every member's `src`, 2026-12-05). The symptom it would have: a run refused with exit 7 `lease_held` while no run holds the lease. In a test binary, where test threads start the binary under test, it is reached.
-    - The same shape, not measured again with the fix: `tests/snapshot.rs`'s drop-and-retake, red 3 of 8 (§5.1's `snapshot` `details` bullet), and `filingvault`'s `tests/cli.rs::lease_after_the_run`, a 2 s retry added for 5 red of 33 runs (§12.8, step 13 as built).
+    - The mechanism was named first on 2026-11-24, unmeasured, in `services/modelgate/tests/backup.rs`'s `ONE_AT_A_TIME` comment (commit `bb0effb`: `Store::open` met `LeaseHeld` in 1 of 11 runs); the workaround there and in `services/filingvault/tests/backup.rs` (commit `4215a74`, 2026-12-01) runs that binary's tests one at a time.
+    - The same shape, not measured again with the fix:
+      - `tests/snapshot.rs`'s drop-and-retake, red 3 of 8 (§5.1's `snapshot` `details` bullet).
+      - `filingvault`'s `tests/cli.rs::lease_after_the_run`, a 2 s retry added for 5 red of 33 runs (§12.8, step 13 as built).
+      - `filingvault`'s `tests/backup.rs` `ONE_AT_A_TIME`, guarding a `vault_core` lease; kept.
+    - Not reached by the fix: `modelgate`'s `Store` holds its own `flock` (`_lease: Option<File>`, `services/modelgate/src/store.rs`), not a `vault_core` lease, and frees it by the close alone. Measured 2026-12-06 on `d348ad0` with a scratch program, not committed: 16 threads each open, drop and open again a `Store` 2,000 times; 17,404 of 32,000 reopens `LeaseHeld` with 16 threads starting `/usr/bin/true` beside them, 0 of 32,000 with none (review that day: 16,955, 17,159 and 17,662 with them). Production cannot reach it: `modelgate`'s `src` starts no child.
 
 - Deploy runbook for step 7 (owner decision 2026-11-25: the move, once, with the timers stopped). Run 2026-11-26 for v0.9.0 (the run record below the table). The operator's, as the VPS user, from a checkout of the tagged commit. The image comes before the units: a unit of this step started with an older image exits 2 on the unknown option, and this image started by the old units keeps the store as its pace root.
 
