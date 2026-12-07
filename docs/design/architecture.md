@@ -2913,6 +2913,66 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 - One real run, 2026-11-23 09:25Z, from the development Mac into a scratch store, release under review: exit 0; robots `present`, `rules`; the file `usable`, 10,399 rows, sha256 `9551d90d…`, the digest the source evaluation read at 08:57Z; `Last-Modified` Fri 2026-11-20 21:53:43 GMT; pace files `edgar_press.per-ip` and `www.sec.gov.per-host`; `roster show --at` exit 0 naming that copy.
 - Unguarded: no test sends the real request to SEC, and the image's TLS to SEC has not run (only on the VPS); a CIK's history across copies is not computed (no reader diffs two copies); the unit has not run on the VPS.
 
+**The Massive probe: can Massive Stocks Basic be `marketvault`'s daily price source (registered 2026-12-07 before any request; not run).**
+
+- Why: `marketvault` has no price source. The owner opened a free personal Massive (formerly Polygon) Stocks Basic account on 2026-12-07. This probe asks what that plan returns, before any code depends on it.
+- Licence rules, Massive terms as read 2026-12-07, owner accepted:
+
+  | rule | what it means here |
+  |---|---|
+  | no publication of prices or returns of individual stocks | this repository is public: no price, no per-stock return and no per-stock agreement flag in any commit, PR or document |
+  | the data is not fed to a language model | the probe script computes everything on the development Mac and prints only counts, shares, yes/no answers, timestamps and field names |
+  | storage only while the licence lasts | raw responses stay on the development Mac in a mode 700 directory outside the repository and outside any backup copied to the VPS |
+
+- What may be recorded here after the run: row counts, coverage shares, `k of n` agreement counts, field names present or absent, HTTP statuses, bar times (UTC) and session-window counts, the earliest date served, payload digests. Never a price, a volume, a return or a per-ticker flag.
+- Credential: `MASSIVE_API_KEY`, read by the probe script from an env file on the development Mac; never printed, never logged, never committed. Every saved request line has `apiKey` removed.
+- Pace: one request at a time, at least 13 s apart (Basic allows 5 a minute), at most 40 requests. `User-Agent` names the project and carries no personal data.
+- Stop rule: a second 429, 403 or 5xx ends the run. A 403 on a request marked "403 expected" below is an answer, not a stop: the plan says it does not serve that date.
+- The script answered one question and will not run again, so it is not kept under `probes/` (CONTRIBUTING rule 3). Its sha256 goes into the results with the run.
+
+**Inputs fixed before the request.**
+
+- Roster: the newest usable `newsvault roster` copy (SEC `company_tickers_exchange.json`) on the VPS at the run, read with `sqlite3 -readonly`; its sha256 goes into the results. 15 roster attempts stood there on 2026-12-07, newest received 2026-12-07T01:20:04Z.
+  - Ticker match: exact, and again with SEC's class separator `-` read as Massive's `.` (`BRK-B` and `BRK.B`). Both numbers are reported. Exchange is the copy's `exchange` value (`Nasdaq`, `NYSE`, `OTC`, `CBOE`, empty).
+- PQC wave: the 31 US tickers named in the case file's company list (`collect/companies.csv`, 106 rows, development Mac): LAES, NET, SAIQ, WQEY, IBM, IONQ, ARQQ, PANW, BTQ, QBTS, FFIV, ENB, ZENA, RDWR, RDWCF (OTC), LMT, QXL, ATEN, IGCRF (OTC), RHNO (OTC), CHAR (the acquiring SPAC's ticker), QUIK, GIXI, LSCC, NTSK, QNT, BB, RGTI, QNC, IDAI, CSCO.
+- Press moves for 2026-12-03, close to close, from one web-search summary, not checked against any primary source. The figures are per-stock returns, so they stay on the development Mac: `press-2026-12-03.csv`, 25 rows, sha256 `f8d25ea8d609748ccb6753b70ff49d44a2ca649f227054c2d1383242bef4c59a`, frozen 2026-12-07 before any request.
+  - The 23 press tickers: LAES, WQEY, ARQQ, BTQ, QNC (ticker uncertain in the summary), QUIK, RDWR, IBM, IONQ, RGTI, QBTS, QUBT, PANW, CRWD, FTNT, NET, OKTA, CIBR, BUG, IBIT, AXP, BAC, JPM. 4 figures are marked approximate in the summary (CIBR, AXP, BAC, JPM).
+  - Market proxies: SPY against the S&P 500, QQQ against the Nasdaq (the summary names the index, not which Nasdaq index).
+
+**Questions and the requests, at most 40.** Host `api.massive.com`; every grouped-daily request is `GET /v2/aggs/grouped/locale/us/market/stocks/{date}`.
+
+| # | question | requests | count |
+|---|---|---|---|
+| Q1 | coverage of the market, of the roster by exchange, of the 31 PQC tickers; whether `include_otc` adds the OTC names | grouped daily, `adjusted=false&include_otc=true` and `adjusted=true&include_otc=true`, for 2026-11-30, 12-01, 12-02, 12-03, 12-04; plus 2026-12-03 `adjusted=false&include_otc=false`. 2026-12-07 is today's session and is not asked: Basic serves a day after it ends in New York | 11 |
+| Q2 | does a published daily bar change after its first fetch | 2026-12-04 `adjusted=false&include_otc=true` again, as the run's last request; its first fetch is Q1's. Both receive times are recorded | 1 |
+| Q3 | do Massive's 12-02 to 12-03 changes agree with the press | none: computed from Q1's `adjusted=true` 12-02 and 12-03 rows (adjusted, so a split between the two days does not count as a move) | 0 |
+| Q4 | which identifiers ticker details carry | `GET /v3/reference/tickers/{ticker}` for IBM (NYSE), LAES (Nasdaq, foreign issuer), ARQQ (Nasdaq, foreign issuer), RHNO (OTC), SPY (ETF); WBA (taken private in August 2025; date from memory, not checked) with `date=2025-08-01`; and `GET /v3/reference/tickers?ticker=WBA&active=false` for `delisted_utc` | 7 |
+| Q5 | do minute bars show sessions outside 09:30–16:00 New York | `GET /v2/aggs/ticker/{T}/range/1/minute/2026-12-03/2026-12-03?adjusted=false&sort=asc&limit=50000` for IONQ and IBM; `…/IBM/range/1/minute/2026-12-06/2026-12-07…` for the overnight session into 2026-12-07 (403 expected: the current day) | 3 |
+| Q6 | are splits and dividends served, with which fields | `GET /v3/reference/splits?limit=10`, `GET /v3/reference/dividends?limit=10`; on a 404, once each `GET /stocks/v1/splits?limit=10`, `GET /stocks/v1/dividends?limit=10` | 2 to 4 |
+| Q7 | the earliest date grouped daily serves | binary search over trading days between 2023-12-04 (assumed not served) and 2026-11-30 (served), `adjusted=false&include_otc=false`; first midpoint 2025-05-30; 4 requests, so the answer is a bracket of about 50 trading days (403 expected) | 4 |
+| | total | | 28 to 30 |
+
+- Q1 reports, per date and variant: row count. For 2026-12-03 `adjusted=false&include_otc=true`: roster tickers present, as `k of n` per exchange value and for `Nasdaq`+`NYSE` together, exact and with the separator rule; PQC tickers present, `k of 31`, and how many of the 3 OTC ones; the same two shares under `include_otc=false`. Also the smallest `Nasdaq`+`NYSE` share over the five dates.
+- Q2 reports: the two row counts; whether the payload digests match; the count of tickers whose row hash (sha256 over every field of the row) differs, appears or disappears. The two fetches are minutes apart within one run, not hours; a second run hours later is a new registration.
+- Q3 reports: `agree` (the absolute difference to the press figure at most 0.5 percentage points), `disagree`, or `missing` (absent on either day), as counts over the 23 press tickers, and the same for the 2 proxies. Per-ticker answers stay on the Mac.
+- Q4 reports, per ticker: HTTP status, and present or absent for `cik`, `composite_figi`, `share_class_figi`, `list_date`, `delisted_utc`, `share_class_shares_outstanding`, `weighted_shares_outstanding`, `market_cap`, `primary_exchange`, `type`, `active`. No value.
+- Q5 reports, per request: HTTP status, the earliest and latest bar time in UTC, and the bar count in each New York window: overnight 20:00–04:00, pre-market 04:00–09:30, regular 09:30–16:00, after-hours 16:00–20:00.
+- Q6 reports: HTTP status per request and the field names of the first row.
+- Q7 reports: each date asked, its status and its row count; the bracket that holds the earliest served date.
+
+**Decision rules, fixed now.**
+
+| rule | outcome |
+|---|---|
+| Q1 `Nasdaq`+`NYSE` roster coverage at least 95% (separator rule, 2026-12-03) AND Q3 `agree` on at least 19 of the 23 press tickers (80%, `missing` counted as not agreeing) | Massive Basic is accepted as `marketvault`'s daily source. Either part missed: not accepted, and the record names the part |
+| Q1 `OTC` roster coverage under `include_otc=true` at least 80% | OTC names come from Massive too. Below it: OTC is handled separately and has no source today |
+| Q2: same row count and 0 changed row hashes | "no change seen within the run", which does not show that bars are final. Any change: bars are stored per fetch under the fetch's observation time and never overwritten |
+| Q3 proxies | reported only; they decide nothing (an ETF is not its index) |
+| Q4 `cik` and `composite_figi` present on at least 5 of the 6 tickers | the CIK join for bars before the first roster copy (2026-11-23) goes through Massive reference tickers. Fewer: those bars have no CIK join, a named gap |
+| Q5 bars outside 09:30–16:00 New York on 2026-12-03 | extended hours are recorded as a separate session. None: no such session is recorded. The overnight session is recorded separately only if bars fall in 20:00–04:00 New York |
+| Q6 both endpoints 200 with an execution date (splits) and an ex-dividend date (dividends) | splits and dividends come from Massive. Otherwise a named gap, and the adjuster refuses those windows |
+| Q7 bracket | the backfill starts at the bracket's upper end; nothing before it is filled from another source |
+
 **The vendor's timeouts and body limit, the first an assumption and the second now measured.**
 
 - Timeouts: one unmeasured value, `VENDOR_PATIENCE` in `providers/sec-edgar/src/lib.rs`.
