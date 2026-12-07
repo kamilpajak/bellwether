@@ -513,6 +513,12 @@ class Export(unittest.TestCase):
         self.assertEqual(ran.call_args.args[0][1:3], ["sections", "extract"])
         self.assertIn("--dry-run", ran.call_args.args[0])
 
+    def test_a_dry_run_that_names_no_version_aborts_by_name(self):
+        done = mock.Mock(returncode=0, stdout=b'{"planned": 0}', stderr=b"")
+        with mock.patch.object(export.subprocess, "run", return_value=done), self.assertRaises(probe.Refused) as raised:
+            export.binary_version("filingvault", pathlib.Path("store"))
+        self.assertEqual(raised.exception.code, "input_unparseable")
+
 
 OLD_VERSION = "b" * 64
 NEW_VERSION = "d" * 64

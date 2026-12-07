@@ -261,11 +261,14 @@ def binary_version(binary: str, root: pathlib.Path) -> tuple[str, int]:
     if done.returncode != 0:
         detail = done.stderr.decode(errors="replace").strip()[:300]
         raise probe.Refused("reader_failed", f"sections extract --dry-run exited {done.returncode}: {detail}")
-    report = json.loads(done.stdout)
-    version = report.get("extract_version")
-    if not isinstance(version, str) or len(version) != VERSION_DIGITS:
+    try:
+        report = json.loads(done.stdout)
+    except ValueError as why:
+        raise probe.Refused("input_unparseable", f"sections extract --dry-run printed no JSON: {why}") from why
+    version, planned = report.get("extract_version"), report.get("planned")
+    if not isinstance(version, str) or len(version) != VERSION_DIGITS or not isinstance(planned, int):
         raise probe.Refused("input_unparseable", f"sections extract --dry-run named no extract_version: {version!r}")
-    return version, int(report["planned"])
+    return version, planned
 
 
 def filing_records(root: pathlib.Path, at: str, version: str) -> tuple[dict[str, dict], int]:
