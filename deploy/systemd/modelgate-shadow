@@ -17,7 +17,7 @@ esac
 # services/newsvault/tests/deploy.rs holds that inside the gap the other units leave.
 cut_bound=180
 cut_kill=30
-# The owner's ceiling on the whole shadow's spend, USD: architecture.md D6 (30 since 2026-12-07).
+# The owner's ceiling on the whole shadow's spend, USD: architecture.md D6.
 total_ceiling=30
 vault="$HOME/.bellwether/vault"
 store="$HOME/.bellwether/modelgate"
