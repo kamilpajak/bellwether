@@ -1304,6 +1304,21 @@ mod tests {
         Ok(())
     }
 
+    /// `unparseable` alone ends the run with exit 8, the input of `ModelgateShadowFailed` (K12).
+    /// Mutation 2026-12-07, `closed_unusable` counting `Empty` only: red here and in no other test.
+    #[test]
+    fn an_unparseable_answer_alone_ends_the_run_with_exit_eight() -> TestResult {
+        let bench = Bench::new()?;
+        let stub = Stub::scripted(vec![status(200, "<html>not an answer</html>")]);
+        let snapshot = cut(&three_stories()[..1], CUTOFF)?;
+        let done = bench.go(&bench.args(snapshot.path()), &stub)?;
+        assert_eq!(at(&done.envelope, "/requests/unparseable"), 1);
+        assert_eq!(at(&done.envelope, "/requests/failed"), 0);
+        assert_eq!(done.exit, 8);
+        assert_eq!(at(&done.envelope, "/exit/error_code"), "unusable_answer");
+        Ok(())
+    }
+
     /// A 2xx body that carries a vendor error is a failed attempt: nothing is labelled, the run
     /// exits 8 and a later run asks again. Mutation 2026-11-23, the `error` arm of
     /// `response::read` removed: red (exit code `unusable_answer`, run two sends nothing).
