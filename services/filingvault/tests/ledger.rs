@@ -2069,3 +2069,94 @@ fn the_forward_gauge_counts_a_failed_day_and_a_rewritten_day_with_nothing_open()
     );
     Ok(())
 }
+
+const THIRD_RUN: &str = "2026-11-14T06:10:00Z";
+
+fn failed_again(store: &Path, at: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(checked(store, at)?.report["open_filings_failed_again"].clone())
+}
+
+/// `open_filings_failed_again` counts an open filing on which two collect runs each closed a
+/// `transient_failure`, by its document or by its manifest; not after the first run, not as of a
+/// read between the two, and not once a third run closed it.
+#[test]
+fn an_open_filing_two_runs_failed_counts_and_one_run_or_a_close_does_not() -> TestResult {
+    let document = TempDir::new()?;
+    let failing = listing_of(&["2026-11-10"]).replacing(&fastly_document(), Reply::Transport);
+    run(document.path(), &failing, RUN)??;
+    let after_one = failed_again(document.path(), "2026-11-12T12:00:00Z")?;
+    run(document.path(), &failing, NEXT_RUN)??;
+    let between = failed_again(document.path(), "2026-11-12T12:00:00Z")?;
+    let after_two = failed_again(document.path(), "2026-11-13T12:00:00Z")?;
+    run(document.path(), &listing_of(&["2026-11-10"]), THIRD_RUN)??;
+    let closed = failed_again(document.path(), "2026-11-14T12:00:00Z")?;
+    let manifest = TempDir::new()?;
+    let failing =
+        listing_of(&["2026-11-10"]).replacing(&manifest_url("1517413", FASTLY), Reply::Transport);
+    run(manifest.path(), &failing, RUN)??;
+    run(manifest.path(), &failing, NEXT_RUN)??;
+    assert_eq!(
+        (
+            after_one,
+            between,
+            after_two,
+            closed,
+            failed_again(manifest.path(), "2026-11-13T12:00:00Z")?,
+        ),
+        (
+            serde_json::json!(0),
+            serde_json::json!(0),
+            serde_json::json!(1),
+            serde_json::json!(0),
+            serde_json::json!(1),
+        )
+    );
+    Ok(())
+}
+
+/// Two runs each failing a different filing count none (the second first listed by the second
+/// run), and so does one run failing two files of one filing: runs per filing, not failures.
+#[test]
+fn two_filings_failing_once_each_or_two_files_failing_in_one_run_count_none() -> TestResult {
+    let later = "2026-11-11";
+    let fastly_later = document_url("1517413", &FASTLY.replace("-26-", "-11-"));
+    let two = TempDir::new()?;
+    run(
+        two.path(),
+        &listing_of(&["2026-11-10"]).replacing(&fastly_document(), Reply::Transport),
+        RUN,
+    )??;
+    run(
+        two.path(),
+        &listing_of(&["2026-11-10", later])
+            .replacing(&index_url(later), Reply::Status(OK, distinct_index(later)))
+            .replacing(&fastly_later, Reply::Transport),
+        NEXT_RUN,
+    )??;
+    let read = checked(two.path(), "2026-11-13T12:00:00Z")?;
+    let files = TempDir::new()?;
+    let unavailable = || Reply::Status(503, b"Service Unavailable".to_vec());
+    let both = with_bitmine(listing_of(&["2026-11-10"]), str::to_owned)
+        .replacing(&bitmine_url(BITMINE_PRIMARY), unavailable())
+        .replacing(&bitmine_url(BITMINE_EX21), unavailable());
+    run(files.path(), &both, RUN)??;
+    let failures = rows(
+        files.path(),
+        "SELECT count(*) FROM attempts WHERE verdict = 'transient_failure'",
+    )?;
+    assert_eq!(
+        (
+            read.report["open_filings"]["count"].clone(),
+            read.report["open_filings_failed_again"].clone(),
+            failures,
+            failed_again(files.path(), "2026-11-12T12:00:00Z")?,
+        ),
+        (
+            serde_json::json!(1),
+            serde_json::json!(0),
+            vec!["2".to_owned()],
+            serde_json::json!(0),
+        )
+    );
+    Ok(())
+}

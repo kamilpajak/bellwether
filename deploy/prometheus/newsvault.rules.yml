@@ -244,6 +244,15 @@ groups:
         annotations:
           summary: filingvault holds {{ $value }} forward index days that are not complete; ledger check names them.
 
+      # An open filing on which two collect runs each closed a transient failure (section 12.2):
+      # each run asks every open filing again, so a failure that is transient closes at the next.
+      - alert: FilingvaultFilingFailedAgain
+        expr: max(filingvault_open_filings_failed_again) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault holds {{ $value }} open filings on which two collect runs each got a transient failure; ledger check lists the open filings with their last attempts.
+
       # The ledger read the collect unit writes after each run; the threshold is
       # FilingvaultCollectMissed's, as the read follows the run's end.
       - alert: FilingvaultCoverageStale
