@@ -3126,7 +3126,23 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 | B: at least 7 of 8 historical answers carry a `cik` equal to the SEC CIK above | backfill bars join to a CIK through Massive's as-of reference data. Fewer: the join is a named gap. A `cik` that differs from SEC's counts as not returned |
 | B: the other counts | reported only |
 
-**Results:** not yet run.
+**Results.**
+
+- A: not yet run.
+- B: run 2026-12-07 15:12:38 to 15:18:02 UTC by `probe.py cik` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 15:18:07 UTC.
+- B requests: 25 (registered 24 to 32), all HTTP 200; 0 errors counted; stop rule not fired. The `active=false` fallback ran once (`KDLY`: no row at 2025-06-02 without it).
+
+| B count | result |
+|---|---|
+| historical answer carries a `cik` | 8 of 8 |
+| that `cik` equals the SEC CIK | 8 of 8 |
+| historical answer differs from the 2026-11-20 answer | 8 of 8 (7 have no row on 2026-11-20; `PARA` has a row on both dates) |
+| `cik=` answer lists the ticker on SEC's list | 7 of 7 (`PARA`'s `cik=` answer has 0 rows) |
+| `cik`, `composite_figi`, `share_class_figi`, `ticker`, `name`, `active` present in the historical row | 8 of 8 |
+
+- B decision (rule: at least 7 of 8): backfill bars join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`). This replaces Q4's "named gap" for bars before 2026-11-23.
+- Limit: 8 hand-picked candidates, change dates partly from memory (table above); the 8 of 8 is not a rate for all 466 sessions.
+- Limit: without `active=false`, 1 of 8 historical tickers returned no row; a join asks with the fallback.
 
 **The vendor's timeouts and body limit, the first an assumption and the second now measured.**
 
