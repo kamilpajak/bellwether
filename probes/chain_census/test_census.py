@@ -490,6 +490,60 @@ class Export(unittest.TestCase):
                 export.write_filings(io.StringIO(), records, shown, "2026-07-01T00:00:00Z")
         self.assertEqual(raised.exception.code, "register_disagrees")
 
+    def test_the_named_extract_version_is_read_and_another_versions_rows_are_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = filings_store(folder, {OLD_VERSION: "cut", NEW_VERSION: "refused"})
+            records, bound = export.filing_records(root, T, NEW_VERSION)
+        self.assertEqual(bound, 1)
+        self.assertEqual(records["a1"]["section"], "refused")
+
+    def test_a_named_extract_version_with_no_row_aborts_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = filings_store(folder, {OLD_VERSION: "cut"})
+            with self.assertRaises(probe.Refused) as raised:
+                export.filing_records(root, T, NEW_VERSION)
+        self.assertEqual(raised.exception.code, "extract_version_absent")
+
+    def test_the_version_is_the_one_the_binarys_dry_run_names(self):
+        report = json.dumps({"extract_version": NEW_VERSION, "planned": 3}).encode()
+        done = mock.Mock(returncode=0, stdout=report, stderr=b"")
+        with mock.patch.object(export.subprocess, "run", return_value=done) as ran:
+            named = export.binary_version("filingvault", pathlib.Path("store"))
+        self.assertEqual(named, (NEW_VERSION, 3))
+        self.assertEqual(ran.call_args.args[0][1:3], ["sections", "extract"])
+        self.assertIn("--dry-run", ran.call_args.args[0])
+
+    def test_a_dry_run_that_names_no_version_aborts_by_name(self):
+        done = mock.Mock(returncode=0, stdout=b'{"planned": 0}', stderr=b"")
+        with mock.patch.object(export.subprocess, "run", return_value=done), self.assertRaises(probe.Refused) as raised:
+            export.binary_version("filingvault", pathlib.Path("store"))
+        self.assertEqual(raised.exception.code, "input_unparseable")
+
+
+OLD_VERSION = "b" * 64
+NEW_VERSION = "d" * 64
+
+
+def filings_store(folder: str, verdicts: dict[str, str]) -> pathlib.Path:
+    """One filing whose primary document has a `sections` row per version given."""
+    db = sqlite3.connect(pathlib.Path(folder, "filings.sqlite3"))
+    db.executescript(
+        "CREATE TABLE filings (accession, form, period, valid_at, valid_day, valid_tz, observed_at, lowest_cik);"
+        "CREATE TABLE filers (accession, cik);"
+        "CREATE TABLE documents (accession, type, seq);"
+        "CREATE TABLE attempts (seq, received_at, closed_at, verdict, raw_blob);"
+        "CREATE TABLE sections (raw_blob, form, extract_version, verdict, text_sha256);"
+    )
+    db.execute("INSERT INTO filings VALUES ('a1', '10-K', '2025-12-31', ?, NULL, NULL, ?, '1001')", (EARLY, EARLY))
+    db.execute("INSERT INTO filers VALUES ('a1', '1001')")
+    db.execute("INSERT INTO documents VALUES ('a1', '10-K', 1)")
+    db.execute("INSERT INTO attempts VALUES (1, ?, ?, 'usable', 'blob')", (EARLY, EARLY))
+    for version, verdict in verdicts.items():
+        db.execute("INSERT INTO sections VALUES ('blob', '10-K', ?, ?, NULL)", (version, verdict))
+    db.commit()
+    db.close()
+    return pathlib.Path(folder)
+
 
 if __name__ == "__main__":
     unittest.main()

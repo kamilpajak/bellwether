@@ -1642,7 +1642,7 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
 - The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
 - Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
-- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again once the owner decides which `extract_version` it reads ("Run again 2026-12-07", below), and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again for counts 3 to 5 after the fill under cut version 2 ("Run again 2026-12-07", below), and on any change of the gate text, the tag rule or the cut's `extract_version`.
 - Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
 
 | read before this registration | what |
@@ -1662,7 +1662,7 @@ Inputs, all read-only:
 | story text | the `state` of the story's stored request: the body cut to 13,000 bytes, the text the model read. `state_truncated` is carried |
 | answers | read from the stored response bytes. The top option is the greatest probability; a tie goes to the option the question document lists first. A label missing `category_significance` or `publisher_role` is `not_answered` and passes no gate |
 | roster | every usable copy in the news store with its valid time (`Last-Modified`, else `Date`) and observation time (`received_at`), as `roster show` reads them. A story reads the newest copy whose two times are both at or before T |
-| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of the one `extract_version` present (two versions: a named abort), and the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
+| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of one named `extract_version`: the one the `filingvault` built from the checked-out `filing-contract` names (`sections extract --dry-run`), also passed to `filings show --extract-version`. Rows of any other version are ignored; no row of the named version: a named abort, `extract_version_absent`. Owner decision 2026-12-07; registered before it: the one version present, two a named abort (`two_extract_versions`), which ended the run of 2026-12-07. Held primary documents with no row of the named version are counted (`uncut_under_version`) and are no candidate. Then the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
 | A | the fixed instant of a run, given on the command line and never in the future. First run: 2026-12-05T14:30:00Z |
 | day, week | the UTC day of `observed_at`; the ISO week (Monday first) of that day. First and last days of a set are partial and are marked |
 
@@ -1922,7 +1922,8 @@ Run again 2026-12-07, after cut version 2's deploy and the fill: **aborted by th
 | the fill | 9,039 filings, every primary document `usable`; 14 listed filings without a filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings open, index days 2025-09-17 and 2025-09-18 |
 | not run | counts 3, 4 and 5, the late plant, the twin and the real-section control |
 
-- The rule change the probe needs, not applied (owner question): read the rows of one named version, the `extract_version` of the checked-out `filing-contract`, which `filings show --extract-version` already takes; abort when that version has no row. Without it the probe cannot run after any version change, which is one of its registered reasons to run.
+- The version rule is changed by the owner's decision of 2026-12-07: the Inputs table's filings row. Named tests: `the_named_extract_version_is_read_and_another_versions_rows_are_ignored` and `a_named_extract_version_with_no_row_aborts_by_name`; with the earlier rule restored, both go red (2026-12-07).
+- Not run again under that rule as of 2026-12-07. The local copy kept from this run holds the filings store only (taken 2026-12-07T18:05Z; 9,038 rows of `d6daabfc…`). The story and roster reads behind counts 1 and 2 below were not kept, and counts 3 to 5 need them.
 - Counts 1 and 2 read no filing. Computed 2026-12-07 outside the registered run, at the same A: `stories_of`, `rosters_of`, `gates_of`, `resolve_story`, `count_gate` and `count_company` of the same tree over the same read-only reads, with no filings step. 15 roster copies received by A, none refused; the newest received 2026-12-07T01:20:04Z.
 - `week1` equals the first run in every cell of counts 1 and 2: a check of the reads.
 
@@ -1957,7 +1958,7 @@ Run again 2026-12-07, after cut version 2's deploy and the fill: **aborted by th
 | contrast: a ticker-only match would tie | 58 | 70 | 48 | 52 |
 
 - The added stories are the 1,769 labels observed after the first run's A: they add 6 G1 and 2 G2 established companies.
-- Unknown after this run: every count of 3, 4 and 5 after the fill and under version 2, until the owner decides the version rule.
+- Unknown after this run: every count of 3, 4 and 5 after the fill and under version 2, until a run under the rule of 2026-12-07.
 
 
 ### 3.6 `Brief` — `propose` to a person
