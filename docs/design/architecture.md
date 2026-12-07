@@ -987,7 +987,7 @@ The key:
 - `cx_magnitude_size` is a ratio alone. Rejected 2026-11-23, "or the text calls it material" inside `small` and `large`: "5% of its workforce in a substantial restructuring" fitted both, and `cx_issuer_calls_it_material` already asks for the word.
 - `no_base` is the answer for an amount with nothing to set it against, such as an offering stated in dollars alone. `not_stated` is the only reading of an absent magnitude; `cx_magnitude_stated` is dropped in ripple/3 (C10).
 - The boundary, a tenth of what the event is a part of, was written 2026-11-23 before any answer and is fitted to nothing. It is one boundary for every base: a 9% cut of a full-year outlook reads `small` (D20).
-- `kp_successor_named` stays beside `cx_interim_successor_named`: both true is a contradiction (K7). `kp_linked_to_investigation_or_dispute` and `cx_investigation_open` ask different things, and no combination of the two contradicts.
+- `kp_successor_named` stays beside `cx_interim_successor_named`; both true is not a contradiction, and K7 no longer counts it (removed 2026-12-07, owner: 3 of 3 such W texts name an interim person in one role and a permanent person in another). `kp_linked_to_investigation_or_dispute` and `cx_investigation_open` ask different things, and no combination of the two contradicts.
 - Examples: `services/modelgate/tests/fixtures/ripple-shadow-3.examples.json`, 20 synthetic stories, each with the options its author expects, and each with one expected `spillover_channel`. Hand-written; no model has read them; comparing a build's answers with them is not built.
   - Carried from `ripple-shadow-1.examples.json` (2026-11-30): `source_role`, `stance_to_category` and `spillover_effect` renamed to the ripple/3 ids, their `neutral` and `cannot_tell` read as `none`; a reading of a ripple/3 question added only where the text leaves one answer.
 
@@ -1163,6 +1163,7 @@ One `none` against v1 merged in code (O; then the 656 K3 stories, each repeat):
 
 - On the two ties the repeats move 0.6–1.1 pp and the versions differ by 2.4–4.0 pp.
 - E6b's pass is inside the noise: the 656 stories give 20.93% and 20.65%, above 20%.
+- E6b in production, W (2026-12-01..07): 1,920 of 9,260 (20.73%, 95% CI 19.91-21.56), z 1.17 against O's 19.92%; not distinguishable from 20% or from O, so no action (owner 2026-12-07). The ≤ 20% limit is a validation criterion, not a D10 threshold.
 - E6b's −10.5 pp is one option and the partner exclusion together. No run separates them, and the 0.56 USD that could buy one is not spent.
 
 K3, its first measurement: r0 against `--repeat-index 1 --sample-only`, the same request bytes, 656 stories (575 in O):
@@ -1308,24 +1309,34 @@ What the shadow measures. A number is read per `question_version` and never acro
 
 | # | measurement | how | kills or changes the plan |
 |---|---|---|---|
-| K1 | frequency of category events | stories per week: `publisher_role` `issuer_own`, `content_kind` `new_fact`, `scope` `whole_category`, `category_stance` not `none` | owner: not set |
+| K1 | frequency of category events | stories per week: `publisher_role` `issuer_own`, `content_kind` `new_fact`, `scope` `whole_category`, `category_stance` not `none` | proposed, not adopted (owner 2026-12-07): below 50 a week, two weeks running, re-plans the category layer (sources or definition); tested on 2026-12-08..14, counted one story per copy group. Seen before proposing: W 207 (1.9%; 48-65 a weekday), VAL O 78 (1.3%), VAL T 91 (1.4%) |
 | K2 | frequency of adverse issuer events | stories per week with an adverse class, `issuer_own`, per class | owner: not set |
 | K3 | repeat noise | `--repeat-index 1` and `2` on the sample: top-option flip rate, mean absolute probability difference. First measured 2026-11-30, repeat 1 only ("ripple/3") | owner: not set |
 | K4 | determinism | share of byte-identical responses to byte-identical requests, with the gap between the sends: a repeat seconds later may be a cache hit | none; decides whether repeats continue |
 | K5 | order sensitivity | a second document with another option order, on the sample | owner: not set |
 | K6 | wording sensitivity | a reworded document on the sample | owner: not set |
-| K7 | self-consistency | `category_stance` against the `st_*` nouls; `event_class` against `ev_*`; `kp_successor_named` and `cx_interim_successor_named` both true; a signed `spillover_channel` against `effect_on_others`, counted apart for the opposite sign, `none` and `mixed` ("The channel to other companies"); `state_action` with `cx_state_body_acts_against` false. Not a check: a signed channel with `scope` `issuer_only` (in the case review the companies reached were mostly absent from the text); `kp_linked_to_investigation_or_dispute` with `cx_investigation_open`, where all four combinations are valid (the link may be a dispute; an investigation may concern no person) | owner: not set |
+| K7 | self-consistency | `category_stance` against the `st_*` nouls; `event_class` against `ev_*`; a signed `spillover_channel` against `effect_on_others`, counted apart for the opposite sign, `none` and `mixed` ("The channel to other companies"); `state_action` with `cx_state_body_acts_against` false. Not a check: a signed channel with `scope` `issuer_only` (in the case review the companies reached were mostly absent from the text); `kp_linked_to_investigation_or_dispute` with `cx_investigation_open`, where all four combinations are valid (the link may be a dispute; an investigation may concern no person); `kp_successor_named` with `cx_interim_successor_named`, removed 2026-12-07 (owner): both yes on 3 of 10,819 W labels, and each of the 3 texts names an interim person in one role and a permanent person in another; each question reads the whole text, so it cannot tell the roles apart | deferred (direction out of scope, owner 2026-12-07). Seen on W: stance against `st_*` 62.0% (1,640 of 2,644), `event_class` against `ev_*` 12.8% (177 of 1,383), opposite-sign channel 2.5% (86 of 3,390), `state_action` 31.3% (96 of 307) |
 | K8 | class list fit | share of `publisher_role` `issuer_own` + `content_kind` `new_fact` stories whose `event_class` is `routine_or_promotional`. Not the measure of `ripple-shadow/1`, which read `any_listed_event_fits` below one half: never compared across the two | none; a high share revises the list (a new version) |
 | K9 | noise share | share of `publisher_role` `third_party_solicitation` and `not_a_company_event` | none; sizes the gate |
-| K10 | time | label lag p50, p90 | owner: not set |
-| K11 | cost | vendor cost per story against the estimate | owner: the yearly budget |
-| K12 | instrument health | `failed`, `empty`, `unparseable`, `not_answered`, `truncated`, `answered_by_another_id` | a build that stops answering |
+| K10 | time | label lag p50, p90 | daily p90 ≤ 30 min (owner 2026-12-07); above it, raise the per-run limit or the cadence. Seen on W: daily p90 15.7-16.1 min, max 35.7 min on 12-01, when two runs stopped at `limit` |
+| K11 | cost | vendor cost per story against the estimate | ≤ 350 µUSD per request in a day and ≤ 4.0 USD a week (owner 2026-12-07); above either, look for a price change or longer texts. The total cap's runway under 14 days alerts the owner: `ModelgateShadowTotalCapRunwayShort`, added in a separate PR. Seen: W mean 307.1 µUSD (daily 304.5-308.9), W 3.318 USD; 3.448 USD in the 7 days to 2026-12-07 18:04Z, 9.311 USD of 15 left, about 19 days at that rate |
+| K12 | instrument health | `failed`, `empty`, `unparseable`, `not_answered`, `truncated`, `answered_by_another_id` | any `failed`, `empty`, `unparseable`, `not_answered` or `answered_by_another_id`: alert at once; `truncated` above 8% of a day's stories: stop and look (owner 2026-12-07). Seen on W: 0 of each over 10,804 requests; `truncated` 2.3-6.2% a day, 5.0% over W |
 | K13 | hand check | the owner labels 50 sampled shadow stories blind for `scope`, `issuer_effect`, `category_stance`, `issuer_significance`, `category_significance`, `spillover_channel`, `effect_on_others` | owner: not set |
-| K14 | frequency of asymmetric events | stories per week: `publisher_role` `issuer_own`, `issuer_significance` `none` or `minor`, and `category_significance` `major` or `critical` | owner: not set |
+| K14 | frequency of asymmetric events | stories per week: `publisher_role` `issuer_own`, `issuer_significance` `none` or `minor`, and `category_significance` `major` or `critical` | proposed, not adopted (owner 2026-12-07): below 25 a week, two weeks running, acts as K1; tested on 2026-12-08..14, counted one story per copy group. Seen before proposing: W 134 (1.2%), VAL O 50 (0.8%), VAL T 56 (0.9%) |
 | K15 | reach of prior coverage | share of `no_tag` and of `several_tags`; per window `none`, `some`, `none_for_a_tag`, `incomplete`. A window count on a large company is mostly law-firm alerts until a split by `publisher_role` exists | none; a high `no_tag` share revises the grammar (a new `coverage_version`) |
-| K16 | frequency of each channel | stories per week per `spillover_channel` option but `none_of_these` and `cannot_tell`, `content_kind` `new_fact`, split by `publisher_role` and by `event_class`: an outlook change of any size reads a demand option | owner: not set |
+| K16 | frequency of each channel | stories per week per `spillover_channel` option but `none_of_these` and `cannot_tell`, `content_kind` `new_fact`, split by `publisher_role` and by `event_class`: an outlook change of any size reads a demand option | deferred (direction out of scope, owner 2026-12-07) |
 
 - K1 to K9, K13, K14 and K16 need the answers read out of the blobs; no command does that yet. The envelope carries K10 to K12 and K15 per run.
+- D10, decided 2026-12-07 by the owner ("zgadzam sei z rekomendacjami"), for `ripple-shadow/3`:
+  - W, the first production week, is calibration only: no threshold is read against W. Every threshold above was written after W was read.
+  - W: labels with `observed_at` on UTC days 2026-12-01..07, 10,819 labels and 10,804 requests; 12-07 to the last run's cutoff, 17:46Z. Read from a read-only dump of the store taken 2026-12-07 18:04Z; requests and cost per UTC day of `finalised.at`.
+  - VAL: `ripple-shadow/3` asked of T in the validation; O is T from seq 6896 ("ripple/3").
+  - Adopted now: K10, K11 and K12, operational only.
+  - K12's `failed`, `empty` and `unparseable` already alert: each ends the run with exit 8 (`partial_shadow`, `unusable_answer`), and `ModelgateShadowFailed` fires on it.
+  - No alert rule reads K10, the K11 per-request and weekly limits, `not_answered`, `answered_by_another_id` or `truncated` yet: they are read from the envelope by hand (runbook step 11).
+  - K1 and K14: proposed, tested on 2026-12-08..14, data nobody has read; not adopted. A copy group is labels sharing a request, near copies (5-word shingle Jaccard ≥ 0.9 on the sent text) and translations (anchor-set Jaccard ≥ 0.5 across detected languages), joined by union-find; the first sighting is kept, within and across weeks.
+  - K7, K16 and every threshold on direction or sign (stance, effect, channel): deferred (direction out of scope, owner 2026-12-07).
+  - K2, K3, K5, K6, K13: not set.
 - What ripple/3 drops from the K rows (C9 to C13, "ripple/3"): K7's checks of `event_class` against `any_listed_event_fits` (1,237 of 6,570 contradictions under `ripple-shadow/1`), of `category_significance` against `names_a_category_of_companies`, of `cx_magnitude_stated` against `cx_magnitude_size` (1,628 of 6,570), and of `rival_weakened` against `cause_scope` (3 of 93); and K8's definition.
 - K8 as now defined, 2026-11-30 (T, top option): `ripple-shadow/1` 1,304 of 3,605 (36.2%), `ripple-shadow/3` 1,156 of 3,432 (33.7%); `ripple-shadow/1`'s own K8 on T was 645 (17.9%).
 - "How much has already moved" reads returns and is not a shadow measurement.
@@ -1375,7 +1386,7 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
 | D7 | two HTTP owners (edits row R4) | proposed by this change, so merging it is the yes; reversible by removing the crate and the second allowlist name | merged, PR #72 |
 | D8 | this section's rule change | proposed by this change, so merging it is the yes | merged, PR #72 |
 | D9 | start point | forward only: no `--from-seq` | open; the wrapper passes `--from-seq` only beside `--dry-run` |
-| D10 | the K thresholds, per question version, with a minimum number of sessions | before the first paid call | open: the shadow may start, and no threshold is written. A K number is not read against the plan until its threshold is in the table |
+| D10 | the K thresholds, per question version, with a minimum number of sessions | before the first paid call | decided 2026-12-07 for `ripple-shadow/3` ("What the shadow measures"): W (2026-12-01..07) is calibration only; K10, K11 and K12 adopted; K1 and K14 proposed and tested on 2026-12-08..14; K7, K16 and direction deferred. A K number is not read against the plan until its threshold is in the table |
 | D11 | cadence | every 30 minutes, between the collect slots | the shadow may start; built at :16 and :46 UTC |
 | D12 | one paid smoke call | yes; it must settle the first five "Not verified" bullets | runbook step 7 |
 | D13 | new sources | none before the shadow ends | open |
