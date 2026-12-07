@@ -691,11 +691,14 @@ tests:
               summary: no copy of the filingvault store has reached Nextcloud for over 2 days, or none ever.
 
   # A ledger read at t=0 with no day open, then one at 1 h with two: open from 1 h; the read is
-  # fresh at 93,600 s and stale at 94,200 s.
+  # fresh at 93,600 s and stale at 94,200 s. Two labelled series, as a scrape adds instance and
+  # job: without max() the alert carries those labels and the case goes red.
   - interval: 5m
     input_series:
-      - series: 'filingvault_forward_days_not_complete'
+      - series: 'filingvault_forward_days_not_complete{instance="a",job="node"}'
         values: '0x11 2x400'
+      - series: 'filingvault_forward_days_not_complete{instance="b",job="node"}'
+        values: '0x11 1x400'
       - series: 'filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}'
         values: '0x400'
     alert_rule_test:
@@ -720,17 +723,28 @@ tests:
             exp_annotations:
               summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
 
-  # A ledger read after one failing run reads 0, the read after the second failing run reads 1,
-  # the read after a third run that closed it reads 0: quiet, firing, quiet.
+  # A ledger read after one failing run reads 0, the read after the second failing run reads above 0,
+  # the read after a third run that closed it reads 0: quiet, firing, quiet. Two labelled series,
+  # 1 and 1 from 24 h, 1 and 0 from 36 h: a bare selector keeps their labels, sum() reads 2 and
+  # min() is quiet at 36 h, so only max() is green.
   - interval: 5m
     input_series:
-      - series: 'filingvault_open_filings_failed_again'
+      - series: 'filingvault_open_filings_failed_again{instance="a",job="node"}'
         values: '0x287 1x287 0x287'
+      - series: 'filingvault_open_filings_failed_again{instance="b",job="node"}'
+        values: '0x287 1x143 0x431'
     alert_rule_test:
       - eval_time: 23h55m
         alertname: FilingvaultFilingFailedAgain
         exp_alerts: []
       - eval_time: 24h
+        alertname: FilingvaultFilingFailedAgain
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault holds 1 open filings on which two collect runs each got a transient failure; ledger check lists the open filings with their last attempts.
+      - eval_time: 36h
         alertname: FilingvaultFilingFailedAgain
         exp_alerts:
           - exp_labels:
