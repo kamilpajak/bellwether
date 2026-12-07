@@ -186,7 +186,8 @@ groups:
         annotations:
           summary: a cost cap refused a call in the last modelgate shadow run; nothing is labelled until the cap's scope ends or the timer is stopped.
 
-      # 80% of the total cap, chosen 2026-11-23 before any spend: at 15 USD it leaves 3 USD.
+      # 80% of the total cap, chosen 2026-11-23 before any spend: at the 30 USD cap of 2026-12-07
+      # it fires at 24 USD and leaves 6.
       - alert: ModelgateShadowSpendNearTotalCap
         expr: |
           max(modelgate_shadow_spent_micro_usd{scope="total"}) / 1e6
@@ -195,6 +196,23 @@ groups:
           severity: warning
         annotations:
           summary: the modelgate store has spent {{ $value }} USD, at least 80% of its total cap.
+
+      # Days left of the total cap at the last 7 days' mean daily spend, under 14 (2026-12-07).
+      # The `and` drops a zero spend, whose division gives +Inf or NaN. With under 7 days of
+      # samples the mean is low and the runway long; ModelgateShadowStale covers no samples.
+      - alert: ModelgateShadowTotalCapRunwayShort
+        expr: |
+          (
+            max(modelgate_shadow_cap_micro_usd{scope="total"})
+            - max(modelgate_shadow_spent_micro_usd{scope="total"})
+          )
+          / (max(increase(modelgate_shadow_spent_micro_usd{scope="total"}[7d])) / 7)
+          < 14
+          and max(increase(modelgate_shadow_spent_micro_usd{scope="total"}[7d])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: the modelgate store's total cap runs out in {{ $value | printf "%.1f" }} days at the last 7 days' mean daily spend.
 
       # The gate's store: its answers were produced once, at observation time. The threshold is
       # NewsvaultBackupStale's (2 x 86,400 s + TimeoutStartSec 1,800 s + 90 s stop timeout).

@@ -451,11 +451,11 @@ tests:
       - series: 'modelgate_shadow_cost_cap_reached'
         values: '0x119 1x120'
       - series: 'modelgate_shadow_spent_micro_usd{scope="total"}'
-        values: '11999999x119 12000000x120'
+        values: '23999999x119 24000000x120'
       - series: 'modelgate_shadow_spent_micro_usd{scope="day"}'
         values: '14000000x240'
       - series: 'modelgate_shadow_cap_micro_usd{scope="total"}'
-        values: '15000000x240'
+        values: '30000000x240'
       - series: 'modelgate_shadow_cap_micro_usd{scope="day"}'
         values: '1000000x240'
     alert_rule_test:
@@ -492,7 +492,7 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: the modelgate store has spent 12 USD, at least 80% of its total cap.
+              summary: the modelgate store has spent 24 USD, at least 80% of its total cap.
       - eval_time: 2h26m
         alertname: ModelgateShadowStale
         exp_alerts: []
@@ -503,6 +503,59 @@ tests:
               severity: critical
             exp_annotations:
               summary: no modelgate shadow run has ended at exit 0 for over 86 min, or none ever.
+
+  # Runway: 30 USD cap, 1.2 USD a day spent from t=0. At 10 d, 18 USD left is 15 days; at 12 d,
+  # 15.6 USD left is 13 days.
+  - interval: 1h
+    input_series:
+      - series: 'modelgate_shadow_spent_micro_usd{scope="total"}'
+        values: '0+50000x400'
+      - series: 'modelgate_shadow_cap_micro_usd{scope="total"}'
+        values: '30000000x400'
+    alert_rule_test:
+      - eval_time: 10d
+        alertname: ModelgateShadowTotalCapRunwayShort
+        exp_alerts: []
+      - eval_time: 12d
+        alertname: ModelgateShadowTotalCapRunwayShort
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: the modelgate store's total cap runs out in 13.0 days at the last 7 days' mean daily spend.
+
+  # Runway with no spend over 7 days: none at all, and a flat 5.69 USD. Then 5.69 USD flat over a
+  # cap lowered to 5 USD: -0.69 USD ÷ 0 is -Inf, below 14 unless the zero spend is dropped.
+  - interval: 1h
+    input_series:
+      - series: 'modelgate_shadow_spent_micro_usd{scope="total"}'
+        values: '0x400'
+      - series: 'modelgate_shadow_cap_micro_usd{scope="total"}'
+        values: '30000000x400'
+    alert_rule_test:
+      - eval_time: 8d
+        alertname: ModelgateShadowTotalCapRunwayShort
+        exp_alerts: []
+  - interval: 1h
+    input_series:
+      - series: 'modelgate_shadow_spent_micro_usd{scope="total"}'
+        values: '5690000x400'
+      - series: 'modelgate_shadow_cap_micro_usd{scope="total"}'
+        values: '30000000x400'
+    alert_rule_test:
+      - eval_time: 8d
+        alertname: ModelgateShadowTotalCapRunwayShort
+        exp_alerts: []
+  - interval: 1h
+    input_series:
+      - series: 'modelgate_shadow_spent_micro_usd{scope="total"}'
+        values: '5690000x400'
+      - series: 'modelgate_shadow_cap_micro_usd{scope="total"}'
+        values: '5000000x400'
+    alert_rule_test:
+      - eval_time: 8d
+        alertname: ModelgateShadowTotalCapRunwayShort
+        exp_alerts: []
 
   # No shadow run ever is stale, not silent.
   - interval: 1h
