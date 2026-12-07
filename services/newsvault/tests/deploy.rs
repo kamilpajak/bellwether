@@ -2821,6 +2821,7 @@ fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
         "ShadowStale",
         "ShadowCostCapReached",
         "ShadowSpendNearTotalCap",
+        "ShadowTotalCapRunwayShort",
         "BackupStale",
         "BackupFailed",
     ]
