@@ -198,8 +198,8 @@ groups:
           summary: the modelgate store has spent {{ $value }} USD, at least 80% of its total cap.
 
       # Days left of the total cap at the last 7 days' mean daily spend, under 14 (2026-12-07).
-      # The `and` drops a zero spend, whose division gives +Inf or NaN. With under 7 days of
-      # samples the mean is low and the runway long; ModelgateShadowStale covers no samples.
+      # The `and` drops a zero spend: spent above a lowered cap over zero is -Inf, below 14. With
+      # under 7 days of samples the mean is low and the runway long; ModelgateShadowStale covers none.
       - alert: ModelgateShadowTotalCapRunwayShort
         expr: |
           (
