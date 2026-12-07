@@ -1655,7 +1655,7 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
 - The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
 - Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
-- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again for counts 3 to 5 after the fill under cut version 2 ("Run again 2026-12-07", below), and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again on any change of the gate text, the tag rule or the cut's `extract_version`.
 - Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
 
 | read before this registration | what |
@@ -1925,20 +1925,23 @@ Count 5:
 
 Unknown after this run: every count after the fill ends; the gate rate over a whole production week; the share of large companies; whether a story with no tag has an issuer some other source could establish.
 
-Run again 2026-12-07, after cut version 2's deploy and the fill: **aborted by the registered rule; counts 3, 4 and 5 not produced.**
+Run again 2026-12-07, after cut version 2's deploy and the fill: **the first export aborted under the registered version rule; under the owner's rule of 2026-12-07, run at the same A with every count and control.**
 
 | run fact | value |
 |---|---|
-| A | 2026-12-07T18:00:00Z; `export.py` of main at `d577be9` started 18:05:38Z |
-| exit | 2, `two_extract_versions`, after the filings store was copied. The registration's filings row: "two versions: a named abort" |
+| A | 2026-12-07T18:00:00Z |
+| first export | `export.py` of main at `d577be9`, started 18:05:38Z: exit 2, `two_extract_versions`, after the filings store was copied. The registration's filings row then: "two versions: a named abort" |
+| second export | `export.py` and `probe.py` of main at `5214495` (the rule of 2026-12-07), export started 20:51:02Z: exit 0 and exit 0. `extract_version` named by the dry run: `d6daabfc…`, `uncut_under_version` 0 |
+| inputs of the second export | the filings copy of the first export (taken 18:05Z), not fetched again; the modelgate and news databases read again 2026-12-07 20:49:53Z to 20:50:13Z by `sqlite3 -readonly .dump` over ssh, and the 11,420 modelgate and 6 news blobs the export reads by `tar -cf -` to stdout. Both reads are bounded by A (labels: `observed_at` before A, `finalised` at or before A; rosters: `received_at` at or before A), so a read after A names the same set. The export ran over these local copies: `export()` unchanged, with every store read locally and `copy_filings` returning the kept copy |
 | the two versions | `bb239011…`: 9,038 `sections` rows (6,815 cut, 2,223 refused). `d6daabfc…`: 9,038 rows (7,022 cut, 2,016 refused), written by the deploy of version 2 on 2026-12-07 from 10:18Z. The deploy keeps the earlier version's rows |
 | the fill | 9,039 filings, every primary document `usable`; 14 listed filings without a filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings open, index days 2025-09-17 and 2025-09-18 |
-| not run | counts 3, 4 and 5, the late plant, the twin and the real-section control |
+| filings | 9,039 filings at `through_seq` 24,375; 6,835 candidate filings, 6,382 with printed text |
+| reader agreement | `filings show --at A` and `probe.py` name the same description for 7,885 of 7,885 filers; every printed text has its recorded digest |
+| control | 1,652 late plants (one per G1 story and rung, empty corpus included): 0 admitted, 0 returned. 0 real sections admitted late. 80 twin searches: rank 1 in 80, but in 24 of them (the 20 of `week1` `held` and 4 of `production` `held`) the corpus is empty and the twin is the only document, so those 24 show nothing. Not void |
 
 - The version rule is changed by the owner's decision of 2026-12-07: the Inputs table's filings row. Named tests: `the_named_extract_version_is_read_and_another_versions_rows_are_ignored` and `a_named_extract_version_with_no_row_aborts_by_name`; with the earlier rule restored, both go red (2026-12-07).
-- Not run again under that rule as of 2026-12-07. The local copy kept from this run holds the filings store only (taken 2026-12-07T18:05Z; 9,038 rows of `d6daabfc…`). The story and roster reads behind counts 1 and 2 below were not kept, and counts 3 to 5 need them.
-- Counts 1 and 2 read no filing. Computed 2026-12-07 outside the registered run, at the same A: `stories_of`, `rosters_of`, `gates_of`, `resolve_story`, `count_gate` and `count_company` of the same tree over the same read-only reads, with no filings step. 15 roster copies received by A, none refused; the newest received 2026-12-07T01:20:04Z.
-- `week1` equals the first run in every cell of counts 1 and 2: a check of the reads.
+- Counts 1 and 2 below were first computed 2026-12-07 outside the registered run, with the probe's own functions and no filings step. The second export gives the same value in every cell of counts 1 and 2 for both label sets: a check of the second reads. 15 roster copies received by A, none refused; the newest received 2026-12-07T01:20:04Z.
+- `week1` equals the first run in every cell of counts 1 and 2.
 
 | count 1, `production`: day (UTC) | labelled | `not_answered` | G1 | G2 |
 |---|---|---|---|---|
@@ -1971,7 +1974,66 @@ Run again 2026-12-07, after cut version 2's deploy and the fill: **aborted by th
 | contrast: a ticker-only match would tie | 58 | 70 | 48 | 52 |
 
 - The added stories are the 1,769 labels observed after the first run's A: they add 6 G1 and 2 G2 established companies.
-- Unknown after this run: every count of 3, 4 and 5 after the fill and under version 2, until a run under the rule of 2026-12-07.
+
+| count 3: stories / distinct CIKs | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| `one_company` | 24 / 17 | 13 / 13 | 52 / 39 | 44 / 34 |
+| with a section, `in_store`, `valid_only` and `visible` (equal) | 23 / 16 | 13 / 13 | 47 / 34 | 40 / 30 |
+| with a section, `held` | 0 / 0 | 0 / 0 | 17 / 14 | 11 / 11 |
+| `held` as a share of all gate-passing stories | 0 of 276 (0.0%) | 0 of 138 (0.0%) | 17 of 550 (3.1%) | 11 of 346 (3.2%) |
+| `visible` as a share of all gate-passing stories | 23 of 276 (8.3%) | 13 of 138 (9.4%) | 47 of 550 (8.5%) | 40 of 346 (11.6%) |
+
+- First run, same columns: `visible` 18, 8, 25 and 23 stories; `held` 0, 0, 11 and 9. `week1` still has no `held` section: every document was fetched on or after 2026-12-02.
+- The index lag again costs nothing: `in_store`, `valid_only` and `visible` are equal in every column.
+
+| count 4, roster side at A: `exchange` | rows | distinct CIKs | filers of a stored filing | description, 10-K | description, 10-KT | description, 20-F | any description | stored, no description |
+|---|---|---|---|---|---|---|---|---|
+| `CBOE` | 44 | 22 | 21 | 19 | 0 | 0 | 19 of 22 (86.4%) | 2 |
+| `NYSE` | 3,249 | 2,576 | 2,138 | 1,664 | 2 | 264 | 1,930 of 2,576 (74.9%) | 208 |
+| `Nasdaq` | 4,336 | 3,442 | 3,205 | 2,451 | 3 | 641 | 3,095 of 3,442 (89.9%) | 110 |
+| `OTC` | 2,545 | 2,009 | 986 | 665 | 6 | 161 | 832 of 2,009 (41.4%) | 154 |
+| `TXSE` | 14 | 10 | 10 | 10 | 0 | 0 | 10 of 10 (100.0%) | 0 |
+| `all` | 10,341 | 7,952 | 6,129 | 4,735 | 11 | 973 | 5,719 of 7,952 (71.9%) | 410 |
+| `none` | 153 | 151 | 17 | 14 | 0 | 3 | 17 of 151 (11.3%) | 0 |
+
+- The roster copy read at A: valid 2026-12-04T21:03:27Z, received 2026-12-07T01:20:04Z.
+
+| stored and no description, all roster rows: form of the newest filing | CIKs |
+|---|---|
+| 10-K | 159 |
+| 10-K/A | 17 |
+| 10-KT | 1 |
+| 20-F | 79 |
+| 20-F/A | 4 |
+| 40-F | 137 |
+| 40-F/A | 13 |
+
+| count 4, filings side: form of the description | filers (lowest CIK) | in the roster copy | on NYSE or Nasdaq | not in the copy |
+|---|---|---|---|---|
+| 10-K | 5,365 | 4,717 | 4,098 | 648 |
+| 10-KT | 13 | 11 | 5 | 2 |
+| 20-F | 1,000 | 973 | 905 | 27 |
+
+| "large" proxy | value |
+|---|---|
+| early 10-K: roster CIKs whose description is a 10-K filed at most 60 days after its period | 2,213; on NYSE or Nasdaq 2,166 |
+| first 100 rows of the roster copy: CIKs with a description | 80 of 100 |
+| first 500 rows of the roster copy: CIKs with a description | 387 of 500 |
+
+| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company, of all slots (slots expected by chance) | top-10 slots that are named, of all slots (slots expected by chance) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `week1` G1 `visible` | 276 | 0 | 6,323 / 6,331 / 6,362 | 23 | 8 | 15 | 21 | 4 | 15 of 2,760 (0.036) | 15 of 2,760 (0.044) |
+| `week1` G1 `held` | 0 | 276 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `week1` G2 `visible` | 138 | 0 | 6,323 / 6,330 / 6,362 | 13 | 4 | 8 | 12 | 5 | 8 of 1,380 (0.021) | 8 of 1,380 (0.022) |
+| `week1` G2 `held` | 0 | 138 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `production` G1 `visible` | 550 | 0 | 6,362 / 6,370 / 6,378 | 47 | 24 | 36 | 42 | 1 | 36 of 5,500 (0.074) | 46 of 5,500 (0.138) |
+| `production` G1 `held` | 419 | 131 | 650 / 2,477 / 6,378 | 16 | 7 | 10 | 13 | 3.5 | 10 of 4,190 (0.054) | 19 of 4,190 (0.117) |
+| `production` G2 `visible` | 346 | 0 | 6,362 / 6,370 / 6,378 | 40 | 23 | 32 | 36 | 1 | 32 of 3,460 (0.063) | 33 of 3,460 (0.071) |
+| `production` G2 `held` | 249 | 97 | 1,202 / 2,477 / 6,378 | 10 | 4 | 6 | 7 | 5.5 | 6 of 2,490 (0.037) | 7 of 2,490 (0.043) |
+
+- 453 of 6,835 candidate filings have no printed text (first run: 24 of 5,080): the reader prints one description per filer at A, and a filer with several cut filings has one printed. Such a filing is absent from count 5's corpus, so a story can have a `held` section in count 3 and its own section absent in count 5 (`production` G1 `held`: 17 stories in count 3, 16 in the corpus).
+- Of the top-10 slots of every searched story, under 1% are a company the story tags (greatest: 46 of 5,500, 0.84%), as in the first run.
+- Unknown after this run: the share of large companies; whether a story with no tag has an issuer some other source could establish; whether a cut section existed at T (the `held` rung reads the fetch time, as in the first run).
 
 
 ### 3.6 `Brief` — `propose` to a person
