@@ -720,6 +720,30 @@ tests:
             exp_annotations:
               summary: no filingvault ledger read has been written for over a day, or none of this schema; the coverage gauges are not current.
 
+  # A ledger read after one failing run reads 0, the read after the second failing run reads 1,
+  # the read after a third run that closed it reads 0: quiet, firing, quiet.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_open_filings_failed_again'
+        values: '0x287 1x287 0x287'
+    alert_rule_test:
+      - eval_time: 23h55m
+        alertname: FilingvaultFilingFailedAgain
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: FilingvaultFilingFailedAgain
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault holds 1 open filings on which two collect runs each got a transient failure; ledger check lists the open filings with their last attempts.
+      - eval_time: 48h
+        alertname: FilingvaultFilingFailedAgain
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+
   # A copy of the filings store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
   # alerts by its own unit label and the vault backup's alert stays quiet.
   - interval: 5m

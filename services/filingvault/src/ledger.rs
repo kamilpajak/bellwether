@@ -25,14 +25,18 @@ pub const LEDGER_SCHEMA: &str = "filingvault.ledger/2";
 /// `ledger check --format prometheus`: the gauges node-exporter reads (section 12.2's alerts).
 pub const PROM_SCHEMA: &str = "filingvault.prom/1";
 /// Each gauge is the report field of the same name, prefixed `filingvault_`.
-pub const GAUGES: [&str; 6] = [
+pub const GAUGES: [&str; 7] = [
     "forward_days_not_complete",
     "forward_closed",
     "backfill_days_not_complete",
     "blob_raw_bytes",
     "blob_stored_bytes",
     "sections_cut_through_timestamp_seconds",
+    "open_filings_failed_again",
 ];
+/// An open filing counts in `open_filings_failed_again` once this many collect runs each closed a
+/// `transient_failure` on it: one run asks every open filing again (section 12.2's alerts).
+pub const FAILED_RUNS_AGAIN: u64 = 2;
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
 pub const FORWARD_GRACE_DAYS: u64 = 3;
 pub const ANSWER_IS_NO: u8 = 1;
@@ -352,6 +356,15 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     )?;
     let last_run = store::last_run(&db, &until)?;
     let open = store::open_filings_at(&db, &until, &days.closed)?;
+    let failed_runs = store::transient_failure_runs_at(&db, &until)?;
+    let failed_again = open
+        .iter()
+        .filter(|filing| {
+            failed_runs
+                .get(&filing.accession)
+                .is_some_and(|runs| *runs >= FAILED_RUNS_AGAIN)
+        })
+        .count();
     let mut listed_open = Vec::with_capacity(open.len().min(asked.limit));
     for filing in open.iter().take(asked.limit) {
         listed_open.push(json!({
@@ -411,6 +424,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "sections_cut_through_timestamp_seconds": cut_through,
         "last_run": last_run,
         "open_filings": {"count": open.len(), "limit": asked.limit, "filings": listed_open},
+        "open_filings_failed_again": failed_again,
         "exit": exit,
     });
     Ok(Checked { report, exit })
