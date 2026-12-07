@@ -2913,7 +2913,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 - One real run, 2026-11-23 09:25Z, from the development Mac into a scratch store, release under review: exit 0; robots `present`, `rules`; the file `usable`, 10,399 rows, sha256 `9551d90d…`, the digest the source evaluation read at 08:57Z; `Last-Modified` Fri 2026-11-20 21:53:43 GMT; pace files `edgar_press.per-ip` and `www.sec.gov.per-host`; `roster show --at` exit 0 naming that copy.
 - Unguarded: no test sends the real request to SEC, and the image's TLS to SEC has not run (only on the VPS); a CIK's history across copies is not computed (no reader diffs two copies); the unit has not run on the VPS.
 
-**The Massive probe: can Massive Stocks Basic be `marketvault`'s daily price source (registered 2026-12-07 before any request; not run).**
+**The Massive probe: can Massive Stocks Basic be `marketvault`'s daily price source (registered 2026-12-07 before any request; run 2026-12-07, results below).**
 
 - Why: `marketvault` has no price source. The owner opened a free personal Massive (formerly Polygon) Stocks Basic account on 2026-12-07. This probe asks what that plan returns, before any code depends on it.
 - Licence rules, Massive terms as read 2026-12-07, owner accepted:
@@ -2972,6 +2972,92 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | Q5 bars outside 09:30–16:00 New York on 2026-12-03 | extended hours are recorded as a separate session. None: no such session is recorded. The overnight session is recorded separately only if bars fall in 20:00–04:00 New York |
 | Q6 both endpoints 200 with an execution date (splits) and an ex-dividend date (dividends) | splits and dividends come from Massive. Otherwise a named gap, and the adjuster refuses those windows |
 | Q7 bracket | the backfill starts at the bracket's upper end; nothing before it is filled from another source |
+
+**Results, run 2026-12-07 13:01:45Z to 13:08:24Z from the development Mac.**
+
+- Script sha256 `bc0b02bf1628ac6260e1c20d442032d16d6b525f368b3d55266d16fea3a97398` (Python 3.14.7, stdlib only); the key went in an `Authorization: Bearer` header, so no request line carried it; it appears in no saved body.
+- Roster: the copy received 2026-12-07T01:20:04Z, sha256 `a64333df6113dceaa173695b7efae3bf1c19701838c2eb19f4e941f0789d9b5a`, 10,341 rows, 10,341 distinct tickers; exchange values `Nasdaq` 4,336, `NYSE` 3,249, `OTC` 2,545, empty 153, `CBOE` 44, `TXSE` 14 (`TXSE` was not named at registration).
+- Requests: 28 of at most 40; 26 answered 200 and 2 answered 403, both on Q7 dates marked "403 expected"; no 429, no 5xx, no stop.
+- Q7's first midpoint was the registered 2025-05-30; the script's own NYSE calendar (750 trading days) puts the exact midpoint at 2025-06-03. Later midpoints are that calendar's.
+
+Q1, grouped daily row counts:
+
+| date | `adjusted=false&include_otc=true` | `adjusted=true&include_otc=true` | `adjusted=false&include_otc=false` |
+|---|---|---|---|
+| 2026-11-30 | 16,991 | 16,991 | not asked |
+| 2026-12-01 | 16,895 | 16,895 | not asked |
+| 2026-12-02 | 16,838 | 16,838 | not asked |
+| 2026-12-03 | 16,902 | 16,902 | 12,717 |
+| 2026-12-04 | 16,768 | 16,768 | not asked |
+
+Q1, roster coverage on 2026-12-03, `adjusted=false`:
+
+| exchange | n | `include_otc=true` exact | `include_otc=true` separator rule | `include_otc=false` separator rule |
+|---|---|---|---|---|
+| `Nasdaq` | 4,336 | 3,854 | 3,854 (88.88%) | 3,853 |
+| `NYSE` | 3,249 | 2,688 | 2,709 (83.38%) | 2,709 |
+| `Nasdaq`+`NYSE` | 7,585 | 6,542 | **6,563 (86.53%)** | 6,562 (86.51%) |
+| `OTC` | 2,545 | 1,138 | **1,138 (44.72%)** | 0 |
+| `CBOE` | 44 | 44 | 44 | 44 |
+| `TXSE` | 14 | 11 | 11 | 11 |
+| empty | 153 | 2 | 2 | 0 |
+
+- `Nasdaq`+`NYSE` share, separator rule, `include_otc=true`, by date: 86.06%, 85.89%, 86.54%, 86.53%, 85.72%; the smallest is **85.72%** (2026-12-04).
+- PQC tickers present: 29 of 31 with `include_otc=true` (1 of the 3 OTC ones; RDWCF and RHNO absent); 28 of 31 with `include_otc=false` (0 of 3 OTC).
+- 9,144 Massive rows on 2026-12-03 (`include_otc=true`) match no roster ticker under either rule.
+- Not registered, decides nothing: the 1,022 `Nasdaq`+`NYSE` roster tickers absent on 2026-12-03 are 506 with a `-` (left after the `.` rule), 348 of 5 characters ending in `W`, `U` or `R`, and 168 other.
+
+- Q2: both fetches 16,768 rows, received 13:03:49Z and 13:08:24Z (4 min 35 s apart); payload digests differ, the `results` arrays are identical; 0 tickers changed, appeared or disappeared.
+- Q3: of the 23 press tickers, **23 agree**, 0 disagree, 0 missing (all 23 also within 1 pp); the 2 proxies: 1 agree, 1 disagree. No ticker had two rows on either day.
+
+Q4, ticker details (presence only):
+
+| request | status | `cik` | `composite_figi` | `share_class_figi` | `list_date` | `delisted_utc` | outstanding / weighted / `market_cap` |
+|---|---|---|---|---|---|---|---|
+| IBM | 200 | yes | yes | yes | yes | no | yes / yes / yes |
+| LAES | 200 | yes | no | no | yes | no | yes / yes / yes |
+| ARQQ | 200 | yes | no | no | yes | no | yes / yes / yes |
+| RHNO | 200 | no | yes | yes | no | no | no / no / no |
+| SPY | 200 | yes | yes | yes | yes | no | yes / no / no |
+| WBA `date=2025-08-01` | 200 | yes | yes | yes | yes | no | yes / yes / yes |
+| WBA `active=false` list, 1 row | 200 | yes | yes | yes | no | **yes** | no / no / no |
+
+- `primary_exchange`, `type` and `active` are present on all 7. `cik` and `composite_figi` together: **3 of 6** (IBM, SPY, WBA at 2025-08-01).
+
+Q5, minute bars:
+
+| request | status | rows | first bar UTC | last bar UTC | 20:00–04:00 | 04:00–09:30 | 09:30–16:00 | 16:00–20:00 |
+|---|---|---|---|---|---|---|---|---|
+| IONQ 2026-12-03 | 200 | 955 | 2026-12-03T09:00 | 2026-12-04T00:59 | 0 | 330 | 390 | 235 |
+| IBM 2026-12-03 | 200 | 689 | 2026-12-03T09:00 | 2026-12-04T00:56 | 0 | 244 | 390 | 55 |
+| IBM 2026-12-06 to 12-07 | 200, vendor status `DELAYED` | 0 | none | none | 0 | 0 | 0 | 0 |
+
+- The third request answered 200 with no bars, not the 403 expected.
+- Q6: `/v3/reference/splits` 200, first row `execution_date`, `id`, `split_from`, `split_to`, `ticker`; `/v3/reference/dividends` 200, first row `cash_amount`, `currency`, `dividend_type`, `ex_dividend_date`, `frequency`, `id`, `pay_date`, `record_date`, `ticker`; no `/stocks/v1` fallback asked.
+
+Q7, grouped daily `adjusted=false&include_otc=false`:
+
+| date | status | rows |
+|---|---|---|
+| 2025-05-30 | 200 | 10,958 |
+| 2024-08-30 | 403 `NOT_AUTHORIZED`, "past historical entitlements" | 0 |
+| 2025-01-15 | 200 | 10,743 |
+| 2024-11-05 | 403 `NOT_AUTHORIZED` | 0 |
+
+- The earliest served date lies after 2024-11-05 and at or before 2025-01-15, a bracket of 47 trading days.
+
+**Decision rules applied.**
+
+| rule | measured | outcome |
+|---|---|---|
+| daily source | `Nasdaq`+`NYSE` 86.53% (needs 95%); Q3 23 of 23 agree (needs 19) | **not accepted**: the coverage part is missed; the agreement part is met |
+| OTC | 44.72% (needs 80%) | OTC is handled separately and has no source today |
+| Q2 | same row count, 0 changed rows | "no change seen within the run"; bars are not shown final |
+| Q3 proxies | 1 agree, 1 disagree | reported only |
+| Q4 | 3 of 6 (needs 5) | bars before 2026-11-23 have no CIK join through Massive: a named gap |
+| Q5 | 2026-12-03 bars in 04:00–09:30 and 16:00–20:00; none in 20:00–04:00 | extended hours are recorded as a separate session; no overnight session is recorded |
+| Q6 | both 200, `execution_date` and `ex_dividend_date` present | splits and dividends come from Massive |
+| Q7 | bracket 2024-11-05 to 2025-01-15 | the backfill starts at 2025-01-15; nothing before it is filled from another source |
 
 **The vendor's timeouts and body limit, the first an assumption and the second now measured.**
 
