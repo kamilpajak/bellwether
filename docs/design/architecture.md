@@ -1642,7 +1642,7 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
 - The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
 - Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
-- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again when the filings fill ends, and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again once the owner decides which `extract_version` it reads ("Run again 2026-12-07", below), and on any change of the gate text, the tag rule or the cut's `extract_version`.
 - Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
 
 | read before this registration | what |
@@ -1911,6 +1911,53 @@ Count 5:
 - Of the top-10 slots of every searched story, under 1% are a company the story tags; the rest are companies the story does not tag. What a later model stage must beat is this list, and nothing here says whether any of those companies is a fit.
 
 Unknown after this run: every count after the fill ends; the gate rate over a whole production week; the share of large companies; whether a story with no tag has an issuer some other source could establish.
+
+Run again 2026-12-07, after cut version 2's deploy and the fill: **aborted by the registered rule; counts 3, 4 and 5 not produced.**
+
+| run fact | value |
+|---|---|
+| A | 2026-12-07T18:00:00Z; `export.py` of main at `d577be9` started 18:05:38Z |
+| exit | 2, `two_extract_versions`, after the filings store was copied. The registration's filings row: "two versions: a named abort" |
+| the two versions | `bb239011…`: 9,038 `sections` rows (6,815 cut, 2,223 refused). `d6daabfc…`: 9,038 rows (7,022 cut, 2,016 refused), written by the deploy of version 2 on 2026-12-07 from 10:18Z. The deploy keeps the earlier version's rows |
+| the fill | 9,039 filings, every primary document `usable`; 14 listed filings without a filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings open, index days 2025-09-17 and 2025-09-18 |
+| not run | counts 3, 4 and 5, the late plant, the twin and the real-section control |
+
+- The rule change the probe needs, not applied (owner question): read the rows of one named version, the `extract_version` of the checked-out `filing-contract`, which `filings show --extract-version` already takes; abort when that version has no row. Without it the probe cannot run after any version change, which is one of its registered reasons to run.
+- Counts 1 and 2 read no filing. Computed 2026-12-07 outside the registered run, at the same A: `stories_of`, `rosters_of`, `gates_of`, `resolve_story`, `count_gate` and `count_company` of the same tree over the same read-only reads, with no filings step. 15 roster copies received by A, none refused; the newest received 2026-12-07T01:20:04Z.
+- `week1` equals the first run in every cell of counts 1 and 2: a check of the reads.
+
+| count 1, `production`: day (UTC) | labelled | `not_answered` | G1 | G2 |
+|---|---|---|---|---|
+| 2026-11-30 (partial) | 68 | 0 | 2 | 2 |
+| 2026-12-01 | 2,846 | 0 | 121 | 92 |
+| 2026-12-02 | 2,360 | 0 | 109 | 76 |
+| 2026-12-03 | 2,493 | 0 | 145 | 94 |
+| 2026-12-04 | 1,267 | 0 | 77 | 36 |
+| 2026-12-05 | 152 | 0 | 14 | 9 |
+| 2026-12-06 | 88 | 0 | 5 | 3 |
+| 2026-12-07 (partial) | 1,613 | 0 | 77 | 34 |
+| ISO week 2026-W49 | 9,274 | 0 | 473 (5.1%) | 312 (3.4%) |
+| all, observed 2026-11-30T23:30:12Z to 2026-12-07T17:35:13Z | 10,887 | 0 | 550 (5.1%) | 346 (3.2%) |
+
+- 2026-W49 is the first whole ISO week of `production` labels but for the hours of 2026-11-30 no `ripple-shadow/3` label covers ("not covered", above).
+- Every day before the first run's A is unchanged; 2026-12-05 grew from 84 to 152 after that A. Still unknown: why 2026-12-04 has 1,267.
+
+| count 2, `production` | G1, first run | G1, 2026-12-07 | G2, first run | G2, 2026-12-07 |
+|---|---|---|---|---|
+| gate-passing stories | 457 | 550 | 301 | 346 |
+| `one_company` | 46 (10.1%) | 52 (9.5%) | 42 (14.0%) | 44 (12.7%) |
+| `several_companies` | 8 | 13 | 2 | 3 |
+| `name_mismatch` | 3 | 4 | 3 | 4 |
+| `ticker_absent` | 1 | 1 | 1 | 1 |
+| `other_exchange` | 8 | 8 | 8 | 8 |
+| `no_tag` | 391 (85.6%) | 472 (85.8%) | 245 (81.4%) | 286 (82.7%) |
+| `ambiguous_rows`, `exchange_differs`, `no_roster_copy` | 0 | 0 | 0 | 0 |
+| distinct CIKs among `one_company` | 36 | 39 | 33 | 34 |
+| `no_tag` stories with a truncated state | 36 | 42 | 5 | 5 |
+| contrast: a ticker-only match would tie | 58 | 70 | 48 | 52 |
+
+- The added stories are the 1,769 labels observed after the first run's A: they add 6 G1 and 2 G2 established companies.
+- Unknown after this run: every count of 3, 4 and 5 after the fill and under version 2, until the owner decides the version rule.
 
 
 ### 3.6 `Brief` — `propose` to a person
@@ -7430,7 +7477,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Cost: 1.369216 USD in total, the sum of `usage.cost` over the 60 answers, none missing; 0.080543 per consensus document. The 200-document run by the registered construction: 0.080543 × 200 = 16.1086 USD. Against the estimate: 1.66 at 2.0 tokens per word.
   - Tokens per word, measured: prompt tokens ÷ the sample's 1,806,490 words = 1.678 (OpenAI) and 1.703 (DeepSeek). The tokens include the instructions and the line ids; 3 documents' words are estimates (the sample row).
 
-- `probes/section_cut/` is kept: it runs again at every `extract_version`; its boundary probe, below ("Where a cut starts and ends"), also when the fill ends.
+- `probes/section_cut/` is kept: it runs again at every `extract_version`, its boundary probe ("Where a cut starts and ends", below) too.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
 - Test set, for a labelled run only (none is registered; option B, 2026-12-04), a seeded draw from stored filings outside the pool, with the 50 probe CIKs excluded: 120 10-K and 40 20-F with thresholds; 40 documents from filers the roster never listed, scored with no threshold. Amendments are in neither.
@@ -7516,7 +7563,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - A rule the readings show wrong is not changed after the count: the counts are published as counted with the error beside them, and a changed rule is a new registration with a new seed.
 - Reported per form family (the form less `/A`) and method, with the construction and the date.
 - Run, offline: `cargo run --release --manifest-path probes/section_cut/export/Cargo.toml -- <raw_dir> <list.tsv> <export_dir>`, then `python3 -B probes/section_cut/boundary.py --export <export_dir> --sheet <file>`, the readings written by hand, then the same with `--readings <file>`. The export, the sheet and the readings hold filing text or blob digests and stay outside the tree; the result holds counts only.
-- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04, to be run again when the fill ends.
+- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04; counted again after the fill, 2026-12-07 (below).
   - Construction: the 5,396 primary documents of the store copy of 2026-12-04T22:38:40Z (the table of version 2 above), each cut by `section()` of main at `2c3832d`, version 2, `extract_version` `d6daabfc…`; production still runs version 1. 3,707 cuts classified (1,853 `contents_anchor`, 1,854 `heading`); 1,689 refusals not classified. The export, the sheet, the readings and the result JSON are kept outside the tree.
   - No threshold applies. The rule's measured error is in the third table and changes how the first two are read; "Read after the count", below, changes it again.
 
@@ -7620,6 +7667,65 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - `boundary.py` was first committed with the counts (`b0e424a`), after the registration, and its last change, the split below, is after the first result. That the rule's code is the one that counted rests on the first result file, not on git: it equals the published one in every field but the split, whose two halves sum to its numbers.
   - Mutations, 2026-12-05: 104 changes to `boundary.py`, one at a time, under `test_boundary.py` (91 tests, run by no gate): 101 red. The 3 green change no output for any input: a set-apart letter of more than one character names no listed item, the item an end is reported at is a tuple of one, and a lone number is no title with or without its leading number dropped. Of the 60 changes the review added, 41 were green under the first 68 tests and 6 of those moved class counts on this corpus (a dropped title `Legal Proceedings` moved 150 ends); 23 tests were added and the classifier was not changed.
   - After the count the result's `runs_through` detail was split by label and title; every other number of the first run is equal, compared field by field.
+- Counted again 2026-12-07, after cut version 2's deploy and the fill. Same rule, same code, same seed: `boundary.py` and `export/` of main at `d577be9`, unchanged since the first count.
+  - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-07T18:05Z: 9,038 primary documents, each blob's sha256 checked, 0 mismatches. Each cut by `section()` of the tree, `extract_version` `d6daabfc…`. The export equals the store's own version 2 rows (written by the deploy of 2026-12-07, 10:18Z) in verdict, refusal, method and both bytes, 9,038 of 9,038. 7,022 cuts classified (2,707 `contents_anchor`, 4,315 `heading`); 2,016 refusals not classified (10-K 1,636, 10-KT 3, 20-F 198, 40-F 179).
+  - The fill at the copy: 9,039 filings, every primary document `usable`; 14 listed filings have no filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings still open, index days 2025-09-17 and 2025-09-18.
+
+  | start: family | method | cuts | `at_heading` | `in_contents` | `before_heading` | `after_heading` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,944 | 1,884 | 22 | 26 | 8 | 4 |
+  | 10-K | `heading` | 3,937 | 3,932 | 5 | 0 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 5 | 5 | 0 | 0 | 0 | 0 |
+  | 10-KT | `heading` | 10 | 10 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 758 | 747 | 0 | 5 | 3 | 3 |
+  | 20-F | `heading` | 368 | 368 | 0 | 0 | 0 | 0 |
+  | all | `contents_anchor` | 2,707 | 2,636 | 22 | 31 | 11 | 7 |
+  | all | `heading` | 4,315 | 4,310 | 5 | 0 | 0 | 0 |
+  | all | all | 7,022 | 6,946 | 27 | 31 | 11 | 7 |
+
+  | end: family | method | cuts | `at_next_item` | `runs_through`, a label | `runs_through`, titles alone | `stops_early` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,944 | 1,681 | 39 | 202 | 22 | 0 |
+  | 10-K | `heading` | 3,937 | 3,688 | 10 | 239 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 5 | 4 | 0 | 1 | 0 | 0 |
+  | 10-KT | `heading` | 10 | 9 | 0 | 1 | 0 | 0 |
+  | 20-F | `contents_anchor` | 758 | 715 | 38 | 1 | 4 | 0 |
+  | 20-F | `heading` | 368 | 354 | 13 | 1 | 0 | 0 |
+  | all | `contents_anchor` | 2,707 | 2,400 | 77 | 204 | 26 | 0 |
+  | all | `heading` | 4,315 | 4,051 | 23 | 241 | 0 | 0 |
+  | all | all | 7,022 | 6,451 | 100 | 445 | 26 | 0 |
+
+  | the sample: boundary | stratum | cuts | read | agreeing | the reading where it differs |
+  |---|---|---|---|---|---|
+  | start | `at_heading` | 6,946 | 20 | 20 | — |
+  | start | `in_contents` | 27 | 10 | 0 | 10 `at_heading`: the real heading right after the contents list |
+  | start | `before_heading` | 31 | 10 | 10 | — |
+  | start | `after_heading` | 11 | 10 | 9 | 1 `cannot_tell`, the one of the first count |
+  | start | `cannot_tell` | 7 | 7 | 0 | 4 `before_heading`; 3 `at_heading` (among them `A. ITEM 4. …` and `Our Business` twice) |
+  | end | `at_next_item` | 6,451 | 20 | 20 | — |
+  | end | `runs_through`, a label | 100 | 10 | 9 | 1 `at_next_item`: the heading run through is the next page's running header, a document the first draw did not hold |
+  | end | `runs_through`, titles alone | 445 | 10 | 0 | 10 `at_next_item`: a sub-heading inside the section (`Properties`, `Cybersecurity`, `Legal Proceedings`), the cut ending at Item 1A |
+  | end | `stops_early` | 26 | 10 | 8 | 2 `at_next_item`: the Item 1A heading typed `ITEM IA.` (27,295 words to the heading the rule reads) and `TEM 1A.` behind a `Table of Contents` line (9,267 words) |
+
+  - 107 readings. Weighted disagreement: start 0.0050, end 0.0655. The end's is still the titles-alone stratum: 445 ÷ 7,022 = 0.0634.
+  - 61 of the 107 are the first count's readings, carried over: the same blob, the same export line and the same blocks. 46 were read 2026-12-07 from the sheet by the party that ran the count, who saw the rule's class.
+  - Against the first count:
+
+    | quantity | 2026-12-05, corpus of 2026-12-04 | 2026-12-07, after the fill |
+    |---|---|---|
+    | documents | 5,396 | 9,038 |
+    | cuts: `contents_anchor`, `heading` | 1,853, 1,854 | 2,707, 4,315 |
+    | refusals | 1,689 | 2,016 |
+    | starts `at_heading` | 3,666 of 3,707 (98.9%) | 6,946 of 7,022 (98.9%) |
+    | ends `at_next_item` | 3,363 of 3,707 (90.7%) | 6,451 of 7,022 (91.9%) |
+    | ends `runs_through`: a label, titles alone | 70, 259 | 100, 445 |
+    | ends `stops_early` | 15 | 26 |
+    | weighted disagreement: start, end | 0.0043, 0.0718 | 0.0050, 0.0655 |
+
+  - Why they moved: only the 3,642 documents the fill added. Each of the 5,396 earlier documents gives the same export line as on 2026-12-05, so its classes are the same. The deploy of version 2 moves nothing here: both counts cut with the tree's version 2.
+  - The added documents: 3,315 cut (10-K 3,059, 10-KT 4, 20-F 252) and 327 refused (10-K 202, 10-KT 1, 20-F 60, 40-F 64), 91.0% cut against 68.7% of the earlier 5,396; 2,461 of the 3,315 by `heading`.
+  - The wrong ends named under "Read after the count" are inside this corpus too. The added documents were searched for none of them, so the lower bounds there are not raised.
+  - Not read: the label run-throughs over many items, 2 of them (one through items 1A to 7, one from Item 7 through items 1A to 6); the 853 `at_heading` cuts with another own heading earlier; every stratum past its seeded draw.
 
 ### 12.5 The reader
 
