@@ -41,6 +41,7 @@ SETS = ("week1", "production")
 ROSTER_SOURCE = "roster"
 ROSTER_FIELDS = ["cik", "name", "ticker", "exchange"]
 EXIT_TRANSIENT = 7
+VERSION_DIGITS = 64
 SSH_TIMEOUT_S = 1800
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -252,19 +253,34 @@ def copy_filings(store: Store, work: pathlib.Path) -> pathlib.Path:
     return root
 
 
-def filing_records(root: pathlib.Path, at: str) -> tuple[dict[str, dict], str, int]:
-    """Every stored filing by accession, the one extract version, and the attempt bound at `at`."""
+def binary_version(binary: str, root: pathlib.Path) -> tuple[str, int]:
+    """The `extract_version` compiled into `filingvault` from the checked-out `filing-contract`,
+    and how many held primary documents have no `sections` row under it, by a dry run."""
+    argv = [binary, "sections", "extract", "--store", str(root), "--dry-run", "--format", "json"]
+    done = subprocess.run(argv, capture_output=True, check=False)
+    if done.returncode != 0:
+        detail = done.stderr.decode(errors="replace").strip()[:300]
+        raise probe.Refused("reader_failed", f"sections extract --dry-run exited {done.returncode}: {detail}")
+    report = json.loads(done.stdout)
+    version = report.get("extract_version")
+    if not isinstance(version, str) or len(version) != VERSION_DIGITS:
+        raise probe.Refused("input_unparseable", f"sections extract --dry-run named no extract_version: {version!r}")
+    return version, int(report["planned"])
+
+
+def filing_records(root: pathlib.Path, at: str, version: str) -> tuple[dict[str, dict], int]:
+    """Every stored filing by accession under the named extract version, and the attempt bound at `at`."""
     local = sqlite3.connect(f"file:{root / 'filings.sqlite3'}?mode=ro", uri=True)
     local.row_factory = sqlite3.Row
-    versions = [row[0] for row in local.execute("SELECT DISTINCT extract_version FROM sections")]
-    if len(versions) != 1:
-        raise probe.Refused("two_extract_versions", f"the store holds {len(versions)} extract versions")
+    rows = local.execute("SELECT count(*) FROM sections WHERE extract_version = ?", (version,)).fetchone()[0]
+    if rows == 0:
+        raise probe.Refused("extract_version_absent", f"the store holds no sections row of extract_version {version[:8]}")
     closed = probe.stamp(probe.micros(at))
     bound = local.execute("SELECT max(seq) FROM attempts WHERE closed_at <= ?", (closed,)).fetchone()[0]
     if bound is None:
         raise probe.Refused("input_missing", f"no attempt closed by {at}")
     records: dict[str, dict] = {}
-    for row in local.execute(FILINGS_SQL, (versions[0],)):
+    for row in local.execute(FILINGS_SQL, (version,)):
         if row["accession"] in records:
             raise probe.Refused("input_unparseable", "a filing holds two primary documents")
         held = row["verdict"] == "usable" and row["received_at"] is not None and row["received_at"] <= closed
@@ -285,7 +301,7 @@ def filing_records(root: pathlib.Path, at: str) -> tuple[dict[str, dict], str, i
             "text": None,
         }
     local.close()
-    return records, versions[0], bound
+    return records, bound
 
 
 def show(binary: str, root: pathlib.Path, at: str, version: str, bound: int, into: pathlib.Path) -> int:
@@ -378,7 +394,8 @@ def export(at: str, out_path: pathlib.Path) -> int:
         seen.update(story["story_id"] for story in found)
     copies, refused = rosters_of(news, at, work)
     root = copy_filings(filings, work)
-    records, version, bound = filing_records(root, at)
+    version, uncut = binary_version(binary, root)
+    records, bound = filing_records(root, at, version)
     shown = work / "filings-show.ndjson"
     status = show(binary, root, at, version, bound, shown)
 
@@ -397,7 +414,7 @@ def export(at: str, out_path: pathlib.Path) -> int:
         out.writelines(json.dumps(line) + "\n" for line in [*copies, *stories])
         counted = write_filings(out, records, shown, at)
         lines = {"roster": len(copies), "story": len(stories), "filing": len(records)}
-        facts = {**counted, "through_seq": bound, "show_exit": status, "roster_copies_refused": refused}
+        facts = {**counted, "through_seq": bound, "show_exit": status, "roster_copies_refused": refused, "uncut_under_version": uncut}
         out.write(json.dumps({"type": "summary", "lines": lines, "filings": facts}) + "\n")
     digest = hashlib.sha256(out_path.read_bytes()).hexdigest()
     pathlib.Path(f"{out_path}.sha256").write_text(f"{digest}  {out_path.name}\n", encoding="utf-8")
