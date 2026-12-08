@@ -2104,9 +2104,20 @@ Trial A, implementation details (written with the code, 2026-12-08; no bar, seed
 | A-2 masks | runs of ≥ 2 characters of every roster row of the CIK (legal words kept) and of its tickers, removed before tokenising. Query: roster copy at T. Sections and passages: each filer CIK, roster copy at the export's A |
 | A-2 passages | a block is a line of the section text. Consecutive blocks joined by `\n` while ≤ 3,500 B; a block over 3,500 B is cut at its last space before the limit |
 | A-2 scoring | both arms on the masked text, `visible` rung at T. Best-passage: BM25 with N, df and mean length over the admitted passages; a filer's score is its best passage's. recall@10 over queries whose issuer has a section on the rung (`no_target` apart); a section scoring 0 is a miss |
-| A-3 flag | (E1 group, CIK): the CIK's Trial 0 name key, ≥ 4 characters, equals a lower-case `a-z 0-9` run of the first sighting's text, roster copy at T; no stemming. In the seed the CIK has no leading zeros. Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
+| A-3 flag | (E1 group, CIK): the roster name of a row at T with its legal words (Trial 0's list) dropped, as lower-case `a-z 0-9` runs of ≥ 4 characters together, stands in the first sighting's text as consecutive runs; no stemming. Rejected: Trial 0's one-run name key, which on W's 1,137 E1 groups flagged 182,754 pairs, 161 a group (dry run 2026-12-08). In the seed the CIK has no leading zeros. Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
 | A-4 language | W's rule: stop-word share over 11 languages, then script and diacritic rules |
 | A-5 | Trial 0's count-5 story-text search over every E1 first sighting, both rungs. Void when a late plant is returned, a late real section is admitted, or any twin ranks other than 1 (Trial 0 voided only above 10). Exit 8 when void |
+
+Dry run on W (code check only, not a Trial A result; 2026-12-08, window 2026-12-01..07 from the local modelgate copy of 2026-12-07T18:04Z, export at A = 2026-12-07T18:00Z, 21 min on one core):
+
+| check | W |
+|---|---|
+| strata | E1 ∩ G2 336, E1 ∖ G2 801, outside `issuer_own` 6,998, outside other 2,182, G2 ∖ E1 0, E1 at 0.25 936: W's numbers above |
+| A-1 | median ratio 0.389; 192 of 1,137 groups ≥ 0.95 (16.9%); the filings fill of 2026-12-05..07 was still being fetched |
+| A-2 | 7,661 `issuer_own` first sightings, 1,981 `one_company`, 765 no About, 140 no target; of 1,076: recall@10 0.8625 whole section, 0.8755 best passage; rank 1: 808 and 811 |
+| A-3 | 6,564 flags on 1,092 groups; 100 drawn, not labelled |
+| A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
+| A-5 | 2,274 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
 
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 

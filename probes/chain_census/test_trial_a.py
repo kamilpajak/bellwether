@@ -265,20 +265,24 @@ class KnownItem(unittest.TestCase):
 
 
 class NamedFlag(unittest.TestCase):
-    def test_a_flag_is_a_name_key_of_four_or_more_characters_standing_as_a_whole_token(self):
-        text = "Acme and Cob and Borealismining announced a deal."
+    def test_a_flag_is_the_name_less_legal_words_standing_as_consecutive_runs(self):
+        text = "Acme Widgets and Cob and Borealis announced a deal with Acme."
         result, drawn = run_trial([story("s", 1, text, major=0.9)], [filing("f1", 1001)])
         self.assertEqual([(d["group_id"], d["cik"]) for d in drawn], [("s", "1001")])
         self.assertEqual(result["a3"]["flags"], 1)
 
+    def test_a_name_key_under_four_characters_flags_nothing(self):
+        self.assertIsNone(trial_a.flag_key("Cob Trust"))
+        self.assertEqual(trial_a.flag_key("Acme Widgets Inc"), ("acme", "widgets"))
+
     def test_flags_are_drawn_by_the_seeded_digest_and_only_on_e1_groups(self):
-        stories = [story(f"s{n}", n, f"Acme and Borealis report {n}", major=0.9) for n in range(3)] + [story("x", 9, "Acme Borealis x", major=0.0)]
+        stories = [story(f"s{n}", n, f"Acme Widgets and Borealis Mining report {n}", major=0.9) for n in range(3)] + [story("x", 9, "Acme Widgets Borealis Mining x", major=0.0)]
         _, drawn = run_trial(stories, [filing("f1", 1001)])
         expected = sorted((trial_a.a3_digest(f"s{n}", cik), f"s{n}", cik) for n in range(3) for cik in ("1001", "1002"))
         self.assertEqual([(d["group_id"], d["cik"]) for d in drawn], [(g, c) for _, g, c in expected])
 
     def test_precision_of_0_90_lets_the_flag_exclude_and_a_label_set_must_match_the_draw(self):
-        stories = [story(f"s{n}", n, f"Acme said item {n}", major=0.9) for n in range(10)]
+        stories = [story(f"s{n}", n, f"Acme Widgets said item {n}", major=0.9) for n in range(10)]
         labels = {(f"s{n}", "1001"): ("named" if n else "not_named") for n in range(10)}
         result, _ = run_trial(stories, [filing("f1", 1001)], labels)
         self.assertEqual((result["a3"]["precision"], result["a3"]["may_exclude"]), (0.9, True))

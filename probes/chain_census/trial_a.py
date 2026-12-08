@@ -320,14 +320,31 @@ A3_BAR = 0.90
 A3_VERDICTS = ("named", "not_named")
 
 
-def flag_keys(roster: probe.Roster) -> dict[str, set[str]]:
-    """Name key (Trial 0's: the first non-legal run of 2 or more characters) of 4 or more characters → CIKs."""
-    keys: dict[str, set[str]] = collections.defaultdict(set)
+def flag_key(name: str) -> tuple[str, ...] | None:
+    """The name with its legal words dropped, as lower-case runs; None under 4 characters."""
+    runs = tuple(run for run in probe.RUN.findall(name.lower()) if run not in probe.LEGAL)
+    return runs if sum(len(run) for run in runs) >= FLAG_KEY_MIN else None
+
+
+def flag_keys(roster: probe.Roster) -> dict[str, dict[tuple[str, ...], set[str]]]:
+    """First run → name key → CIKs."""
+    keys: dict = collections.defaultdict(lambda: collections.defaultdict(set))
     for cik, name, _ticker, _exchange in roster.rows:
-        key = probe.name_key(name or "")
-        if key is not None and len(key) >= FLAG_KEY_MIN:
-            keys[key].add(str(int(cik)))
+        key = flag_key(name or "")
+        if key is not None:
+            keys[key[0]][key].add(str(int(cik)))
     return keys
+
+
+def named_ciks(text: str, keys: dict) -> set[str]:
+    """CIKs whose name key stands in the text as consecutive runs."""
+    runs = probe.RUN.findall(text.lower())
+    found: set[str] = set()
+    for n, run in enumerate(runs):
+        for key, ciks in keys.get(run, {}).items():
+            if tuple(runs[n : n + len(key)]) == key:
+                found.update(ciks)
+    return found
 
 
 def a3_digest(group_id: str, cik: str) -> str:
@@ -581,9 +598,7 @@ def check_a3(firsts: list[dict], rosters: list[probe.Roster], labels: dict | Non
             continue
         keys = keys_of.setdefault(id(roster), flag_keys(roster))
         names = {str(int(c)): name for c, name, _, _ in roster.rows}
-        runs = set(probe.RUN.findall(first["text"].lower()))
-        ciks = {cik for key in runs & keys.keys() for cik in keys[key]}
-        for cik in ciks:
+        for cik in sorted(named_ciks(first["text"], keys), key=int):
             flags.append({"group_id": first["group_id"], "cik": cik, "name": names[cik], "digest": a3_digest(first["group_id"], cik)})
     drawn = sorted(flags, key=lambda flag: flag["digest"])[:A3_DRAW]
     result = {
