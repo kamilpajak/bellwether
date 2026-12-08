@@ -80,6 +80,7 @@ def write_window(start_text: str, end_text: str, out_path: pathlib.Path, now: dt
         raise probe.Refused("invalid_argument", f"--to {end_text} is not after --from {start_text}")
     if end > probe.micros(now.isoformat()):
         raise probe.Refused("window_open", f"--to {end_text} is after now: the window is not closed")
+    export.refuse_blind(start, end, now)
     root = os.environ.get(STORE_VAR, "").strip()
     if not root:
         raise probe.Refused("input_missing", f"environment variable {STORE_VAR} is not set")
