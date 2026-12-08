@@ -46,6 +46,9 @@ SSH_TIMEOUT_S = 1800
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 RULES = REPO / "services/filingvault/rules/filingvault.rules.json"
+# The linking trials' test window (architecture §3.5, "Linking trials A-D") is unread until it closes.
+BLIND_FROM = "2026-12-08T00:00:00Z"
+BLIND_UNTIL = "2026-12-15T00:00:00Z"
 LAG_POLICY = REPO / "services/filingvault/policy/observation-lag.json"
 
 LABELS_SQL = """
@@ -367,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, help="the local NDJSON file to write")
     args = parser.parse_args(argv)
     try:
-        return export(args.at, pathlib.Path(args.out))
+        return export(args.at, pathlib.Path(args.out), dt.datetime.now(dt.timezone.utc))
     except probe.Refused as why:
         retryable = why.status == EXIT_TRANSIENT
         error = {"code": why.code, "message": str(why), "retryable": retryable, "details": {}, "suggestions": []}
@@ -375,10 +378,17 @@ def main(argv: list[str] | None = None) -> int:
         return why.status
 
 
-def export(at: str, out_path: pathlib.Path) -> int:
-    now = dt.datetime.now(dt.timezone.utc)
+def refuse_blind(start: int, end: int, now: dt.datetime) -> None:
+    """Refuses a read of stories observed in [start, end) that reaches the test window before it closes."""
+    lower, upper = probe.micros(BLIND_FROM), probe.micros(BLIND_UNTIL)
+    if start < upper and end > lower and probe.micros(now.isoformat()) < upper:
+        raise probe.Refused("window_blind", f"the read reaches stories observed from {BLIND_FROM}, unread until {BLIND_UNTIL}")
+
+
+def export(at: str, out_path: pathlib.Path, now: dt.datetime) -> int:
     if probe.micros(at) > probe.micros(now.isoformat()):
         raise probe.Refused("invalid_argument", f"--at {at} is after now")
+    refuse_blind(0, probe.micros(at), now)
     # Stored instants carry microseconds; text order is time order only between equal shapes.
     at = probe.stamp(probe.micros(at))
     target, binary = needed(SSH_VAR), needed(BINARY_VAR)
