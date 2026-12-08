@@ -2075,7 +2075,7 @@ Definitions:
 | E1 | P ≥ 0.20, any publisher |
 | E1 at 0.25 | P ≥ 0.25; read from the same labels (F-6) |
 | G2 | any story of the group has top option `major` or `critical` of `category_significance` AND top option `issuer_own` of `publisher_role` (W's construction: 336 groups); a tie goes to the option listed first |
-| fields read | the filter code reads `category_significance` and `publisher_role` only. A test fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel` |
+| fields read | the filter code, not yet written, reads `category_significance` and `publisher_role` only; it ships with a test that fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel`. No such test exists today |
 
 Guards for every trial: own store; production stores read-only; no send within 2 minutes of :00 or :30; stop on `cost_cap_reached`, a changed route slug or price, or 3 `failed` in a row; a second reader recomputes every verdict with its own code; no label, draw or bar reads a price.
 
