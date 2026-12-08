@@ -2075,7 +2075,7 @@ Definitions:
 | E1 | P ≥ 0.20, any publisher |
 | E1 at 0.25 | P ≥ 0.25; read from the same labels (F-6) |
 | G2 | any story of the group has top option `major` or `critical` of `category_significance` AND top option `issuer_own` of `publisher_role` (W's construction: 336 groups); a tie goes to the option listed first |
-| fields read | the filter code, not yet written, reads `category_significance` and `publisher_role` only; it ships with a test that fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel`. No such test exists today |
+| fields read | the filter code (`probes/chain_census/trial_a.py`, `E1_READS`) reads `category_significance` and `publisher_role` only. `test_e1_and_g2_read_significance_and_role_and_no_other_answer` fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel` (red on revert 2026-12-08: a read of `category_stance` added to `passes_e1`). `window.py` writes only those two answers into its file, and `trial_a.py` refuses a file holding another (`input_schema_mismatch`) |
 
 Guards for every trial: own store; production stores read-only; no send within 2 minutes of :00 or :30; stop on `cost_cap_reached`, a changed route slug or price, or 3 `failed` in a row; a second reader recomputes every verdict with its own code; no label, draw or bar reads a price.
 
@@ -2088,6 +2088,25 @@ Guards for every trial: own store; production stores read-only; no send within 2
 | A-3 named flag | 100 `named_in_story` flags (a roster name key, N-legal, ≥ 4 characters, as a token run in the text) on test-window E1 groups, drawn by lowest `sha256("link-a3/1:" + group_id + ":" + cik)` (added at registration) | an agent reads each: is the company really named? Precision ≥ 90%: the flag may exclude; else it is reported and never excludes |
 | A-4 grouping | test-window stories | report redundant share = (stories in groups − groups) ÷ stories, and first-sighting language |
 | A-5 controls | as Trial 0: late plant at T + 1 s, twin at T for the first 20 groups by sha256 of `group_id`, real sections admitted late | plants returned 0; twins rank 1 in every non-empty corpus; late real sections 0. Otherwise the run is void |
+
+Trial A, implementation details (written with the code, 2026-12-08; no bar, seed or population above changed):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/window.py` writes the window's stories from a modelgate store (`WINDOW_MODELGATE`, `WINDOW_SSH` when remote); `trial_a.py <window> <export>` reads it and a Trial 0 `export.py` file for rosters and filings; `test_trial_a.py` |
+| window | stories with `observed_at` in [from, to). `window.py` refuses `window_open` when `to` is after now. The export's A must be at or after the window's last story, else `census_before_window` |
+| `group_id` | the `story_id` of the group's first sighting. Equal `seq` is broken by `story_id` |
+| copy group | MinHash coefficients = W's draw (numpy `default_rng(20261130)`), kept as constants; a band bucket of more than 400 stories gives no candidate pair (W's code). Checked on W: the same 10,317 groups, member for member, and the same first sightings |
+| P | a first sighting with no `category_significance` answer has no P and is not E1 (`not_answered`) |
+| A-1 corpus size | Trial 0's search corpus on the rung: one document per lowest CIK, with printed text. A group whose `visible` corpus is empty enters as ratio 0 and is counted (`visible_empty`) |
+| A-2 population | first sightings of every window group (not E1 only) whose top `publisher_role` is `issuer_own` and whose Trial 0 class is `one_company` |
+| A-2 About paragraph | the first non-empty line after a line `About …` of ≤ 120 characters whose runs hold the company's Trial 0 name key; else the only such line; else `no_about` |
+| A-2 masks | runs of ≥ 2 characters of every roster row of the CIK (legal words kept) and of its tickers, removed before tokenising. Query: roster copy at T. Sections and passages: each filer CIK, roster copy at the export's A |
+| A-2 passages | a block is a line of the section text. Consecutive blocks joined by `\n` while ≤ 3,500 B; a block over 3,500 B is cut at its last space before the limit |
+| A-2 scoring | both arms on the masked text, `visible` rung at T. Best-passage: BM25 with N, df and mean length over the admitted passages; a filer's score is its best passage's. recall@10 over queries whose issuer has a section on the rung (`no_target` apart); a section scoring 0 is a miss |
+| A-3 flag | (E1 group, CIK): the CIK's Trial 0 name key, ≥ 4 characters, equals a lower-case `a-z 0-9` run of the first sighting's text, roster copy at T; no stemming. In the seed the CIK has no leading zeros. Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
+| A-4 language | W's rule: stop-word share over 11 languages, then script and diacritic rules |
+| A-5 | Trial 0's count-5 story-text search over every E1 first sighting, both rungs. Void when a late plant is returned, a late real section is admitted, or any twin ranks other than 1 (Trial 0 voided only above 10). Exit 8 when void |
 
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 
