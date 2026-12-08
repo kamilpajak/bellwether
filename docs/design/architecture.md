@@ -2093,31 +2093,31 @@ Trial A, implementation details (written with the code, 2026-12-08; no bar, seed
 
 | item | rule |
 |---|---|
-| code | `probes/chain_census/window.py` writes the window's stories from a modelgate store (`WINDOW_MODELGATE`, `WINDOW_SSH` when remote); `trial_a.py <window> <export>` reads it and a Trial 0 `export.py` file for rosters and filings; `test_trial_a.py` |
-| window | stories with `observed_at` in [from, to). `window.py` refuses `window_open` when `to` is after now. The export's A must be at or after the window's last story, else `census_before_window` |
+| code | `probes/chain_census/window.py` writes the window's stories from a modelgate store (`WINDOW_MODELGATE`, `WINDOW_SSH` when remote); `trial_a.py <window> <export>` reads it and a Trial 0 `export.py` file for rosters and filings; `test_trial_a.py`, 51 tests. 38 mutations of the registered constants and rules, each red on at least one named test (2026-12-09) |
+| window | stories with `observed_at` in [from, to). The test window's registered end 2026-12-14T23:59:59Z is read as `to` = 2026-12-15T00:00:00Z, so it also holds the fraction of the last second. `window.py` refuses `window_open` when `to` is after now. `window.py` and `export.py` refuse `window_blind` when the read reaches stories observed from 2026-12-08T00:00:00Z while now is before 2026-12-15T00:00:00Z; the extension 2026-12-15..21 has no such guard, and `trial_a.py` has no clock. The export's A must be at or after the window's last story, else `census_before_window` |
 | `group_id` | the `story_id` of the group's first sighting. Equal `seq` is broken by `story_id` |
 | copy group | MinHash coefficients = W's draw (numpy `default_rng(20261130)`), kept as constants; a band bucket of more than 400 stories gives no candidate pair (W's code). Checked on W: the same 10,317 groups, member for member, and the same first sightings |
-| P | a first sighting with no `category_significance` answer has no P and is not E1 (`not_answered`) |
-| A-1 corpus size | Trial 0's search corpus on the rung: one document per lowest CIK, with printed text. A group whose `visible` corpus is empty enters as ratio 0 and is counted (`visible_empty`) |
+| P | summed in decimal from the stored values, as written. A float sum read 0.18 + 0.02 as below 0.20 and dropped one W group (vault `seq` 20663, `issuer_own`, a group of 1): W holds 1,138 E1 groups under the written rule; the calibration above (162.4 a day × 7 = 1,137) used the float sum (2026-12-09). E1 at 0.25 is 936 either way. Needs the owner's acceptance before 2026-12-15. A first sighting with no `category_significance` answer has no P and is not E1 (`not_answered`) |
+| A-1 corpus size | Trial 0's search corpus on the rung: one document per lowest CIK, with printed text. A group whose `visible` corpus is empty enters as ratio 0 and is counted (`visible_empty`). The export lists only filings the store has fetched by A, so a filing never fetched is in neither rung, and the ratio depends on the A chosen, which the registration does not fix. On the export at A = 2026-12-07T18:00Z all 9,039 filing lines had a fetch time; 2,657 (2,016 `refused` cuts, 641 `cut` with no text) are in neither rung |
 | A-2 population | first sightings of every window group (not E1 only) whose top `publisher_role` is `issuer_own` and whose Trial 0 class is `one_company` |
 | A-2 About paragraph | the first non-empty line after a line `About …` of ≤ 120 characters whose runs hold the company's Trial 0 name key; else the only such line; else `no_about` |
 | A-2 masks | runs of ≥ 2 characters of every roster row of the CIK (legal words kept) and of its tickers, removed before tokenising. Query: roster copy at T. Sections and passages: each filer CIK, roster copy at the export's A |
 | A-2 passages | a block is a line of the section text. Consecutive blocks joined by `\n` while ≤ 3,500 B; a block over 3,500 B is cut at its last space before the limit |
 | A-2 scoring | both arms on the masked text, `visible` rung at T. Best-passage: BM25 with N, df and mean length over the admitted passages; a filer's score is its best passage's. recall@10 over queries whose issuer has a section on the rung (`no_target` apart); a section scoring 0 is a miss |
-| A-3 flag | (E1 group, CIK): the roster name of a row at T with its legal words (Trial 0's list) dropped, as lower-case `a-z 0-9` runs of ≥ 4 characters together, stands in the first sighting's text as consecutive runs; no stemming. Rejected: Trial 0's one-run name key, which on W's 1,137 E1 groups flagged 182,754 pairs, 161 a group (dry run 2026-12-08). In the seed the CIK has no leading zeros. Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
+| A-3 flag | (E1 group, CIK): the roster name of a row at T with its legal words (Trial 0's list) dropped, as lower-case `a-z 0-9` runs of ≥ 4 characters together, stands in the first sighting's text as consecutive runs; no stemming. Rejected: Trial 0's one-run name key, which on W's 1,137 E1 groups flagged 182,754 pairs, 161 a group (dry run 2026-12-08). In the seed the CIK has no leading zeros. 220 of the 10,341 rows of the roster copy observed 2026-12-07T01:20Z have no key (under 4 characters left after legal words) and are never flagged; no CIK in that copy has 2 names. The key is narrower than the registration's "a roster name key", and A-3's bar reads precision only, so it needs the owner's acceptance before 2026-12-15. Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
 | A-4 language | W's rule: stop-word share over 11 languages, then script and diacritic rules |
 | A-5 | Trial 0's count-5 story-text search over every E1 first sighting, both rungs. Void when a late plant is returned, a late real section is admitted, or any twin ranks other than 1 (Trial 0 voided only above 10). Exit 8 when void |
 
-Dry run on W (code check only, not a Trial A result; 2026-12-08, window 2026-12-01..07 from the local modelgate copy of 2026-12-07T18:04Z, export at A = 2026-12-07T18:00Z, 21 min on one core):
+Dry run on W (code check only, not a Trial A result; 2026-12-09, P in decimal, window 2026-12-01..07 from the local modelgate copy of 2026-12-07T18:04Z, export at A = 2026-12-07T18:00Z, 21 min on one core):
 
 | check | W |
 |---|---|
-| strata | E1 ∩ G2 336, E1 ∖ G2 801, outside `issuer_own` 6,998, outside other 2,182, G2 ∖ E1 0, E1 at 0.25 936: W's numbers above |
-| A-1 | median ratio 0.389; 192 of 1,137 groups ≥ 0.95 (16.9%); the filings fill of 2026-12-05..07 was still being fetched |
+| strata | E1 ∩ G2 336, E1 ∖ G2 802, outside `issuer_own` 6,997, outside other 2,182, G2 ∖ E1 0, E1 at 0.25 936. W's numbers above, but for the one group the float sum dropped |
+| A-1 | median ratio 0.389; 192 of 1,138 groups ≥ 0.95 (16.9%); the filings fill of 2026-12-05..07 was still being fetched |
 | A-2 | 7,661 `issuer_own` first sightings, 1,981 `one_company`, 765 no About, 140 no target; of 1,076: recall@10 0.8625 whole section, 0.8755 best passage; rank 1: 808 and 811 |
-| A-3 | 6,564 flags on 1,092 groups; 100 drawn, not labelled |
+| A-3 | 6,571 flags on 1,093 groups; 100 drawn, not labelled |
 | A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
-| A-5 | 2,274 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
+| A-5 | 2,276 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
 
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 
