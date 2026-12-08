@@ -6,12 +6,15 @@ Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import io
 import json
 import os
 import pathlib
 import sqlite3
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 import export
@@ -33,6 +36,8 @@ ROWS = [
     [1003, "Cob Trust", "COB", "OTC"],
 ]
 FILLER = " ".join(f"word{n}" for n in range(60))
+LATER = "2026-06-03T00:00:00.000000Z"
+DYNAMO = [1004, "Dynamo Turbines Inc", "DYNA", "NYSE"]
 
 
 def shifted(seconds: int, base: str = T) -> str:
@@ -91,17 +96,31 @@ def window_file(folder: str, stories: list[dict]) -> str:
     return write_lines(folder, "window.ndjson", [meta, *stories, {"type": "summary", "lines": {"story": len(stories)}}])
 
 
-def census_file(folder: str, filings: list[dict], at: str = END) -> str:
+def roster(at: str = EARLY, rows: list | None = None) -> dict:
+    return {"type": "roster", "valid_at": at, "observed_at": at, "rows": ROWS if rows is None else rows}
+
+
+def census_file(folder: str, filings: list[dict], at: str = END, rosters: list[dict] | None = None) -> str:
     meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": at, "sets": ["production"], "options": OPTIONS}
-    roster = {"type": "roster", "valid_at": EARLY, "observed_at": EARLY, "rows": ROWS}
-    lines = {"roster": 1, "story": 0, "filing": len(filings)}
-    return write_lines(folder, "census.ndjson", [meta, roster, *filings, {"type": "summary", "lines": lines}])
+    rosters = rosters or [roster()]
+    lines = {"roster": len(rosters), "story": 0, "filing": len(filings)}
+    return write_lines(folder, "census.ndjson", [meta, *rosters, *filings, {"type": "summary", "lines": lines}])
 
 
-def run_trial(stories: list[dict], filings: list[dict], labels: dict | None = None, at: str = END) -> tuple[dict, list]:
+def run_trial(stories: list[dict], filings: list[dict], labels: dict | None = None, at: str = END, rosters: list[dict] | None = None) -> tuple[dict, list]:
     with tempfile.TemporaryDirectory() as folder:
         read = trial_a.read_window(window_file(folder, stories))
-        return trial_a.trial_a(read, census_file(folder, filings, at), labels)
+        return trial_a.trial_a(read, census_file(folder, filings, at, rosters), labels)
+
+
+def void_by(**raised):
+    def search_all(index, filings, by_cik, stories, control):
+        for key, value in raised.items():
+            control[key] += value
+        control["twins"] += 1
+        control["twin_ranks"].append(1)
+
+    return mock.patch.object(probe, "search_all", side_effect=search_all)
 
 
 class Recorder(dict):
@@ -134,6 +153,19 @@ class EntryFilter(unittest.TestCase):
         self.assertTrue(trial_a.passes_e1(answers(major=0.15, critical=0.05)))
         self.assertFalse(trial_a.passes_e1(answers(major=0.15, critical=0.0499)))
         self.assertFalse(trial_a.passes_e1({**answers(), probe.SIGNIFICANCE: {"minor": 0.95, "none": 0.05}}))
+
+    def test_p_is_summed_as_written_so_0_18_plus_0_02_reaches_the_cut(self):
+        self.assertTrue(trial_a.passes_e1(answers(major=0.18, critical=0.02)))
+        self.assertTrue(trial_a.passes_e1(answers(major=0.24, critical=0.01), trial_a.E1_CUT_READ_BESIDE))
+
+    def test_the_cut_read_beside_is_0_25_inclusive(self):
+        self.assertTrue(trial_a.passes_e1(answers(major=0.27), trial_a.E1_CUT_READ_BESIDE))
+        self.assertFalse(trial_a.passes_e1(answers(major=0.2499), trial_a.E1_CUT_READ_BESIDE))
+
+    def test_a_group_outside_e1_is_stratified_by_its_first_sightings_role(self):
+        stories = [story("a", 1, "one text"), story("b", 2, "two text"), story("c", 3, "other words", role="third_party_research")]
+        cells = trial_a.strata(trial_a.prepare({"meta": {"options": OPTIONS}, "stories": stories})["firsts"])
+        self.assertEqual((cells["outside E1, issuer_own"], cells["outside E1, not issuer_own"]), (2, 1))
 
     def test_an_unanswered_story_has_no_p_and_is_not_e1(self):
         self.assertIsNone(trial_a.p_major_critical({probe.ROLE: {"issuer_own": 1.0}}))
@@ -170,6 +202,23 @@ class Grouping(unittest.TestCase):
         changed = " ".join(w if n % 6 else "x" for n, w in enumerate(words))
         groups = trial_a.copy_groups([story("s1", 1, FILLER), story("s2", 2, changed)])
         self.assertEqual(len(groups), 2)
+
+    def test_a_shingle_is_five_words(self):
+        self.assertEqual(trial_a.shingles("A b c d e f"), frozenset({zlib.crc32(b"a b c d e"), zlib.crc32(b"b c d e f")}))
+
+    def test_near_copies_join_at_jaccard_0_9_and_not_below(self):
+        words = [f"w{n}" for n in range(200)]
+
+        def changed(*at: int) -> str:
+            return " ".join("x" if n in at else w for n, w in enumerate(words))
+
+        base = " ".join(words)
+        for text, joined in ((changed(50, 150), True), (changed(40, 100, 160), False)):
+            first, second = trial_a.shingles(base), trial_a.shingles(text)
+            jaccard = len(first & second) / len(first | second)
+            self.assertTrue(0.9 <= jaccard < 0.95 if joined else 0.8 <= jaccard < 0.9)
+            groups = trial_a.copy_groups([story("s1", 1, base), story("s2", 2, text)])
+            self.assertEqual(len(groups), 1 if joined else 2)
 
     def test_the_minhash_coefficients_are_ws_seeded_draw(self):
         try:
@@ -215,11 +264,23 @@ class HeldAgainstVisible(unittest.TestCase):
         self.assertFalse(trial_a.a1_summary([1.0] * 8 + [0.5] * 2)["pass"])
         self.assertTrue(trial_a.a1_summary([0.95] * 10)["pass"])
         self.assertFalse(trial_a.a1_summary([0.9499] * 10)["pass"])
+        self.assertFalse(trial_a.a1_summary([1.0] * 87 + [0.5] * 13)["pass"])
+
+    def test_a_group_with_an_empty_visible_corpus_enters_as_ratio_0(self):
+        result, _ = run_trial([story("s", 1, self.ACME, major=0.9)], [filing("f1", 1001, observed_at=shifted(1))])
+        a1 = result["a1"]
+        self.assertEqual((a1["groups"], a1["visible_empty"], a1["median_ratio"]), (1, 1, 0.0))
 
     def test_an_export_taken_before_the_windows_last_story_is_refused(self):
         with self.assertRaises(probe.Refused) as raised:
             run_trial([story("s", 1, self.ACME, major=0.9)], [filing("f1", 1001)], at=shifted(-1))
         self.assertEqual(raised.exception.code, "census_before_window")
+
+    def test_an_export_at_the_instant_of_the_last_story_is_read(self):
+        result, _ = run_trial([story("s", 1, self.ACME, major=0.9)], [filing("f1", 1001)], at=T)
+        self.assertEqual(result["census"]["at"], T)
+        with self.assertRaises(probe.Refused):
+            run_trial([story("s", 1, self.ACME, major=0.9)], [filing("f1", 1001)], at=probe.stamp(probe.micros(T) - 1))
 
 
 class KnownItem(unittest.TestCase):
@@ -240,6 +301,7 @@ class KnownItem(unittest.TestCase):
         block = "a" * 2000
         self.assertEqual(trial_a.passages_of(f"{block}\n{block}\n\n"), [block, block])
         self.assertEqual(trial_a.passages_of("x\ny\n"), ["x\ny"])
+        self.assertEqual(len(trial_a.passages_of("a" * 1800 + "\n" + "b" * 1800)), 2)
         long = ("word " * 1000).strip()
         cut = trial_a.passages_of(long)
         self.assertTrue(all(len(p.encode()) <= trial_a.PASSAGE_BYTES for p in cut))
@@ -257,6 +319,37 @@ class KnownItem(unittest.TestCase):
         self.assertEqual((a2["issuer_own"], a2["one_company"], a2["queries"], a2["scored"]), (1, 1, 1, 1))
         self.assertEqual(a2["whole_section"]["rank_1"], 1)
         self.assertEqual(a2["best_passage"]["recall_at_10"], 1.0)
+
+    def test_a2_reads_the_visible_rung_so_a_section_fetched_after_t_is_a_target(self):
+        sections = [filing("f1", 1001, "gaskets for industrial pumps", held_at=shifted(1))]
+        result, _ = run_trial([story("s", 1, self.RELEASE)], sections)
+        self.assertEqual((result["a2"]["no_target"], result["a2"]["scored"]), (0, 1))
+
+    def test_a2_takes_issuer_own_one_company_stories_only(self):
+        two = self.RELEASE.replace("opened a plant.", "and Borealis Mining Corp (NYSE: BORE) opened a plant.")
+        cases = ((story("s", 1, self.RELEASE, role="third_party_research"), (0, 0)), (story("s", 1, two), (1, 0)))
+        for given, expected in cases:
+            result, _ = run_trial([given], [filing("f1", 1001)])
+            self.assertEqual((result["a2"]["issuer_own"], result["a2"]["one_company"]), expected)
+
+    def test_the_query_masks_the_issuers_names(self):
+        firsts = trial_a.prepare({"meta": {"options": OPTIONS}, "stories": [{**story("s", 1, self.RELEASE), "t": probe.micros(T)}]})["firsts"]
+        queries, _, _ = trial_a.a2_queries(firsts, [probe.Roster(roster())])
+        self.assertEqual(queries[0]["query"], probe.tokens_of("makes industrial and gaskets for pumps."))
+
+    def test_a_section_is_masked_by_the_roster_copy_at_the_exports_instant(self):
+        renamed = [[1001, "Acme Gaskets Inc", "ACME", "Nasdaq"]]
+        rosters = [roster(EARLY, [[1001, "Acme Inc", "ACME", "Nasdaq"]]), roster(LATER, renamed)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = census_file(folder, [filing("f1", 1001, "Acme Gaskets makes pumps")], rosters=rosters)
+            data = trial_a.read_census(path, set(), set(probe.tokens_of("gaskets pumps")))
+        self.assertEqual(set(data["passages"].posting), set(probe.tokens_of("pumps")))
+
+    def test_a_section_is_masked_by_its_names_and_not_left_whole(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = census_file(folder, [filing("f1", 1001, "Acme Widgets makes pumps")])
+            data = trial_a.read_census(path, set(), set(probe.tokens_of("widgets pumps")))
+        self.assertEqual(set(data["index_a2"].posting), set(probe.tokens_of("pumps")))
 
     def test_a_section_the_visible_rung_keeps_out_is_no_target(self):
         sections = [filing("f1", 1001, "gaskets for industrial pumps", observed_at=shifted(1))]
@@ -281,6 +374,27 @@ class NamedFlag(unittest.TestCase):
         expected = sorted((trial_a.a3_digest(f"s{n}", cik), f"s{n}", cik) for n in range(3) for cik in ("1001", "1002"))
         self.assertEqual([(d["group_id"], d["cik"]) for d in drawn], [(g, c) for _, g, c in expected])
 
+    def test_the_a3_digest_is_the_registered_seed_over_group_and_unpadded_cik(self):
+        self.assertEqual(trial_a.a3_digest("s0", "1001"), "9a1a2607b9fe1a18fa2b40f77a2868cd96f40b9b2d2d6190a17df9ceecaccf9d")
+
+    def test_100_flags_are_drawn_by_lowest_digest_and_a_precision_under_0_90_does_not_exclude(self):
+        stories = [story(f"s{n}", n, f"Acme Widgets and Borealis Mining report {n}", major=0.9) for n in range(51)]
+        flags = [(f"s{n}", cik) for n in range(51) for cik in ("1001", "1002")]
+        expected = sorted(flags, key=lambda f: hashlib.sha256(f"link-a3/1:{f[0]}:{f[1]}".encode()).hexdigest())[:100]
+        result, drawn = run_trial(stories, [filing("f1", 1001)])
+        self.assertEqual((result["a3"]["flags"], [(d["group_id"], d["cik"]) for d in drawn]), (102, expected))
+        for named, excludes in ((89, False), (90, True)):
+            labels = {flag: ("named" if n < named else "not_named") for n, flag in enumerate(expected)}
+            result, _ = run_trial(stories, [filing("f1", 1001)], labels)
+            self.assertEqual(result["a3"]["may_exclude"], excludes)
+
+    def test_a_flag_reads_the_roster_copy_at_t_and_not_a_later_one(self):
+        rosters = [roster(), roster(LATER, [*ROWS, DYNAMO])]
+        result, _ = run_trial([story("s", 1, "Dynamo Turbines won an order", major=0.9)], [filing("f1", 1001)], rosters=rosters)
+        self.assertEqual(result["a3"]["flags"], 0)
+        result, _ = run_trial([story("s", 1, "Dynamo Turbines won an order", at=LATER, major=0.9)], [filing("f1", 1001)], rosters=rosters)
+        self.assertEqual(result["a3"]["flags"], 1)
+
     def test_precision_of_0_90_lets_the_flag_exclude_and_a_label_set_must_match_the_draw(self):
         stories = [story(f"s{n}", n, f"Acme Widgets said item {n}", major=0.9) for n in range(10)]
         labels = {(f"s{n}", "1001"): ("named" if n else "not_named") for n in range(10)}
@@ -295,6 +409,14 @@ class NamedFlag(unittest.TestCase):
         self.assertEqual(raised.exception.code, "a3_labels_mismatch")
 
 
+class Language(unittest.TestCase):
+    def test_a_first_sighting_in_french_is_counted_as_fr(self):
+        text = "le marché de la société est pour les clients et du travail dans la ville au moment " * 3
+        stories = [story("s", 1, text)]
+        prepared = trial_a.prepare({"meta": {"options": OPTIONS}, "stories": stories})
+        self.assertEqual(trial_a.check_a4(stories, prepared["groups"], prepared["firsts"])["first_sighting_language"], {"fr": 1})
+
+
 class Controls(unittest.TestCase):
     def test_controls_hold_on_a_clean_run(self):
         stories = [story(f"s{n}", n, f"widget plant {n}", major=0.9) for n in range(3)]
@@ -304,6 +426,10 @@ class Controls(unittest.TestCase):
         self.assertEqual(set(a5["twin_ranks"]), {1})
         self.assertFalse(a5["void"])
 
+    def test_the_controls_search_every_e1_group_and_not_only_those_at_0_25(self):
+        result, _ = run_trial([story("s", 1, "widget plant", major=0.22)], [filing("f1", 1001)])
+        self.assertEqual(result["a5"]["late_plants"], 2)
+
     def test_a_twin_ranked_second_voids_the_run_though_trial_0_would_pass_it(self):
         def second(index, filings, by_cik, stories, control):
             control["twins"] += 1
@@ -312,6 +438,26 @@ class Controls(unittest.TestCase):
         with mock.patch.object(probe, "search_all", side_effect=second):
             result, _ = run_trial([story("s", 1, "widget plant", major=0.9)], [filing("f1", 1001)])
         self.assertTrue(result["a5"]["void"])
+
+    def test_a_returned_late_plant_or_a_late_real_section_voids_the_run(self):
+        for key in ("late_returned", "late_sections"):
+            with void_by(**{key: 1}):
+                result, _ = run_trial([story("s", 1, "widget plant", major=0.9)], [filing("f1", 1001)])
+            self.assertTrue(result["a5"]["void"], key)
+
+    def test_a_void_run_exits_8(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [window_file(folder, [story("s", 1, "widget plant", major=0.9)]), census_file(folder, [filing("f1", 1001)])]
+            with void_by(late_sections=1), mock.patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(trial_a.main([*paths, "--json"]), probe.EXIT_CONTROL)
+
+    def test_the_twins_are_the_20_groups_of_lowest_sha256_of_group_id(self):
+        stories = [story(f"s{n}", n, f"widget plant number{n}", major=0.9) for n in range(25)]
+        lowest = sorted(stories, key=lambda s: hashlib.sha256(s["story_id"].encode()).hexdigest())[:20]
+        with mock.patch.object(probe, "plant_of", wraps=probe.plant_of) as planted:
+            run_trial(stories, [filing("f1", 1001)])
+        twins = {call.args[1] for call in planted.call_args_list if call.args[0] == "twin"}
+        self.assertEqual(twins, {s["text"] for s in lowest})
 
 
 class Window(unittest.TestCase):
@@ -361,6 +507,20 @@ class Window(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
             window.write_window(START, END, pathlib.Path("unused"), now)
         self.assertEqual(raised.exception.code, "window_open")
+
+    def test_a_window_reaching_the_test_window_before_it_closes_is_refused_before_any_store_is_read(self):
+        cases = ((dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc), "window_blind"), (dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc), "input_missing"))
+        for now, code in cases:
+            with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
+                window.write_window("2026-12-07T00:00:00Z", "2026-12-08T06:00:00Z", pathlib.Path("unused"), now)
+            self.assertEqual(raised.exception.code, code)
+
+    def test_an_export_reaching_the_test_window_before_it_closes_is_refused_before_any_store_is_read(self):
+        now = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
+        for at, code in (("2026-12-08T00:00:00.000001Z", "window_blind"), ("2026-12-08T00:00:00Z", "input_missing")):
+            with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
+                export.export(at, pathlib.Path("unused"), now)
+            self.assertEqual(raised.exception.code, code)
 
     def test_a_window_file_with_an_answer_e1_does_not_read_is_refused(self):
         extra = story("s", 1, "text", read={**answers(), "category_stance": {"x": 1.0}})
