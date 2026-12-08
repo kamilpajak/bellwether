@@ -2035,6 +2035,182 @@ Run again 2026-12-07, after cut version 2's deploy and the fill: **the first exp
 - Of the top-10 slots of every searched story, under 1% are a company the story tags (greatest: 46 of 5,500, 0.84%), as in the first run.
 - Unknown after this run: the share of large companies; whether a story with no tag has an issuer some other source could establish; whether a cut section existed at T (the `held` rung reads the fetch time, as in the first run).
 
+#### Linking trials A-D: entry filter E1, labelled sets and bars (registered 2026-12-08, before any story observed from 2026-12-08T00:00:00Z was read; owner decisions D1-D6 of 2026-12-08)
+
+- Status: a registration. The bars below are fixed now and are not changed after a result is seen. Nothing here builds stages 2-4; their code stays unwritten until R-1 passes or the owner picks a fallback.
+- Scope (owner, 2026-12-07): linking companies to news only. No filter, field, bar or source here predicts up or down. A price move is never a label, a truth or a way to pick a candidate.
+- Source: the owner-reviewed proposal of 2026-12-08 (local, sha256 `2419acb9…a2a5`), with D1-D6 applied. A threshold not in that proposal is not added here; the constructions it left open are marked "added at registration".
+- Calibration only: the 260 groups labelled in W (60 under `link-pre/1` from G2, 200 under `link-recall/1` from outside G2) chose E1 and the bars. None of them is a test result, and no bar below is read on them.
+- W = `ripple-shadow/3` stories observed 2026-12-01..07: 10,317 copy groups. Test window: stories observed 2026-12-08T00:00:00Z to 2026-12-14T23:59:59Z; one extension 2026-12-15..21.
+
+Owner decisions, 2026-12-08:
+
+| # | decision |
+|---|---|
+| D1 | a research report, survey, forecast or market measurement about a group of firms is NOT a category event, UNLESS it announces a concrete new event (e.g. a plant fire, an export ban); then that event counts and is judged like any other. Written into rubric `link-pre/2` with two worked examples each way |
+| D2 | entry filter G2 is replaced by E1; the cut 0.25 is read beside it at no cost |
+| D3 | Trial B as designed: agents label 200 E1 groups and 600 outside; the owner about 80-90 groups |
+| D4 | no new external source now; first the 0-USD A-6b yield census |
+| D5 | cross-story deduplication by a stage-4 verdict cache, not an event key |
+| D6 | budgets: Trial C 1.50 USD; Trial D 0.75 USD a day, 3.0 a week, 8.0 total, apart from the shadow's 30 USD |
+
+Calibration numbers the choice rests on (post-stratified on W's three stratum sizes; bootstrap 5,000 draws within strata, 2.5-97.5 percentile; seed 20261208; computed 2026-12-08). The D1 column is the one that now applies:
+
+| filter | groups a day | recall, as read | precision, as read | recall, D1 | precision, D1 | events caught of 13 |
+|---|---|---|---|---|---|---|
+| G2 | 48.0 | 0.18 (0.08-0.53) | 0.167 | 0.27 (0.11-1.00) | 0.167 | 8 |
+| E1 at 0.20 | 162.4 | 0.80 (0.48-1.00) | 0.183 | 0.72 (0.33-1.00) | 0.116 (0.034-0.222) | 11 |
+| E1 at 0.25 | 133.7 | 0.81 (0.47-1.00) | 0.231 | 0.73 (0.35-1.00) | 0.145 | 11 |
+
+- "As read" = both blind labellers say `category`. The evidence is thin: E1's gain over G2 rests on 4 outside-G2 stories, 2 of them research releases that D1 now reads as `not_category`.
+
+Definitions:
+
+| term | rule |
+|---|---|
+| story | a `ripple-shadow/3` label (question version `d71ed865…`), repeat 0, outcome `ok`, `observed_at` in the window |
+| copy group | union-find over the window's stories of (a) stories sharing one request and (b) near copies: 5-word shingles of the sent `state`, MinHash LSH 16×4, Jaccard ≥ 0.9 between different requests. The construction that built W's 10,317 groups. Translations are not joined |
+| first sighting | the group's story with the lowest vault `seq` |
+| P | sum of the stored probabilities of options `major` and `critical` of `category_significance` in the first sighting's response |
+| E1 | P ≥ 0.20, any publisher |
+| E1 at 0.25 | P ≥ 0.25; read from the same labels (F-6) |
+| G2 | any story of the group has top option `major` or `critical` of `category_significance` AND top option `issuer_own` of `publisher_role` (W's construction: 336 groups); a tie goes to the option listed first |
+| fields read | the filter code reads `category_significance` and `publisher_role` only. A test fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel` |
+
+Guards for every trial: own store; production stores read-only; no send within 2 minutes of :00 or :30; stop on `cost_cap_reached`, a changed route slug or price, or 3 `failed` in a row; a second reader recomputes every verdict with its own code; no label, draw or bar reads a price.
+
+##### Trial A: offline checks (0 USD)
+
+| check | population | bar, written now |
+|---|---|---|
+| A-1 `held` vs `visible` | E1 groups of the test window, first sighting, T = its `observed_at` | ratio = `held` corpus size ÷ `visible` corpus size (Trial 0 rungs). Pass: median ≥ 0.95 AND ≥ 90% of groups ≥ 0.95. Missed: the fetch lags; fixed before Trial C |
+| A-2 known item | query: the About paragraph of tagged `issuer_own` stories, names masked; target: the issuer's own section on the `visible` rung | report recall@10, whole-section BM25 vs best-passage BM25 (passages ≤ 3,500 B, cut at block ends, filer names masked). Report only. Not point-in-time clean; chooses nothing |
+| A-3 named flag | 100 `named_in_story` flags (a roster name key, N-legal, ≥ 4 characters, as a token run in the text) on test-window E1 groups, drawn by lowest `sha256("link-a3/1:" + group_id + ":" + cik)` (added at registration) | an agent reads each: is the company really named? Precision ≥ 90%: the flag may exclude; else it is reported and never excludes |
+| A-4 grouping | test-window stories | report redundant share = (stories in groups − groups) ÷ stories, and first-sighting language |
+| A-5 controls | as Trial 0: late plant at T + 1 s, twin at T for the first 20 groups by sha256 of `group_id`, real sections admitted late | plants returned 0; twins rank 1 in every non-empty corpus; late real sections 0. Otherwise the run is void |
+
+A-6b, yield census of agency documents (0 USD, read-only; D4):
+
+| item | rule |
+|---|---|
+| documents | every Federal Register document of every type (rules, proposed rules, notices, presidential documents) with publication date 2026-12-08..14, from its public API, with its publication date and public-inspection date or time |
+| endpoint record | per endpoint: HTTP status, format, key needed or not, timestamp granularity (date vs time). Federal Register, Congress.gov, regulations.gov, SEC EDGAR 8-K Atom, Sejm API. Record only for the four besides the Federal Register; no source decision is read from them here |
+| when (added at registration) | documents pulled from 2026-12-15T00:00Z; the citing check from 2026-12-22T00:00Z, after the 7 days of stories it needs |
+| sample | if the window holds more than 200 documents, the 200 with the lowest `sha256("link-a6b/1:" + document_number)` (seed added at registration); otherwise all |
+| label | two blind agent labellers, rubric `link-pre/2` (the proposal named `link-pre/1`; D1 came after it), input = title, type, action, agencies and abstract as returned. `category` = both agents (added at registration). These agents never label Trial B, and nothing they read is shown to a Trial B labeller (added at registration) |
+| cited (added at registration) | a stream story cites a document when it reports the same act. Per category document: exact pass on its document number, docket ID or RIN in the stories' text; then BM25 over stories observed from its publication date to 7 days after, query = title + agency names, top 20 read by an agent not labelling Trial B |
+| lead (added at registration) | first citing story's `observed_at` minus the document's public-inspection instant when the API gives a time. When only a date is given, the lead is counted in New York calendar days, and "≥ 24 h" means ≥ 2 days: a date is never folded into a midnight instant |
+| business days | 5 (2026-12-08, 09, 10, 11, 14) |
+
+| measure | bar, written now |
+|---|---|
+| (i) category documents a business day | report |
+| (ii) category documents no stream story cites within 7 days, a business day | estimated as (Wilson 95% bounds of k ÷ n in the sample) × window documents ÷ 5 (construction added at registration) |
+| (iii) median lead, document to first citing story, over cited category documents | report |
+| decision | add the Federal Register only if the Wilson lower bound of (ii) ≥ 1 a business day OR median (iii) ≥ 24 h. Otherwise no source; E1 alone. No cited category document: (iii) is not met |
+
+Callers of A-6b (pacing and contact added at registration, consistent with the repo's existing callers):
+
+| host | rule |
+|---|---|
+| SEC | one request at a time, at least 110 ms apart (§8 row R19's SEC rows); User-Agent = the SEC contact (`BELLWETHER_SEC_CONTACT` or the file its `_FILE` twin names), value never printed or logged; at most 5 requests |
+| every other host | one request at a time, at least 7 s apart per host (open-web-feed's floor, §8 row R19); `robots.txt` read first, a disallowed path not asked; the same contact in the User-Agent; Federal Register at most 50 requests, each other endpoint at most 5 |
+| key | no key is requested or created. An answer asking for one is recorded as "key needed" and the endpoint is not asked again |
+| stop | a second 429, 403 or 5xx from one host ends that host |
+| output | aggregate counts, statuses and field names only; document texts stay outside the repository. The script's sha256 goes into the result |
+
+##### Trial B: the entry filter on fresh stories (0 USD, agent labels; D3)
+
+| stratum (first sighting) | W size | labelled |
+|---|---|---|
+| E1 ∩ G2 | 336 | 80 |
+| E1 ∖ G2 | 801 | 120 |
+| outside E1, top `publisher_role` ≠ `issuer_own` | 2,182 | 300 |
+| outside E1, top `publisher_role` = `issuer_own` | 6,998 | 300 |
+| G2 ∖ E1 (added at registration; expected ≤ 1% of G2, F-3) | — | all |
+
+- Draw: within each stratum, the groups with the lowest `sha256("link-entry/2:" + group_id)`. Stratum sizes are counted over the whole test window before any text is read.
+- G2 ∖ E1 groups are labelled in full and enter R-1g as their own stratum, so G2's recall is not estimated with the outside rate (added at registration).
+- Rubric: `link-pre/2`, sha256 `b4e557d85fa13cbe61f7cc02b1ba9a3eb8bec729cf9ad33f96146a179be15d44`, sealed 2026-12-08T16:41:01Z. It is `link-pre/1` (sha256 `431caec3…eea9e`) plus option A (the event the text reports OR an outside event it cites) and the D1 ruling, with worked examples.
+- Labellers: two blind agents, each labels every drawn group. Input: the first sighting's `state` (≤ 13,000 B) only. No v3 answer, no stratum, no price, no web or fetch tool, no later story, no other labeller's labels.
+- `unsure` counts as not `category` in every reading, and its count per stratum is reported (added at registration).
+- Same-event marks (F-5; construction added at registration): after both labellers finish, one further agent reads the `category` groups and marks pairs that report the same event; events = connected components.
+
+Owner check (seeds added at registration; the owner sees one list in digest order, blind to agent labels and stratum):
+
+| set | rule |
+|---|---|
+| inside | 15 of the 200 E1 groups, lowest `sha256("link-owner/2:" + group_id)`; if fewer than 5 are agent positives (either agent `category`), the last non-positives are replaced by the next positives in digest order until 5 |
+| flagged | every group either agent labels `category`, in any stratum |
+| audit | 30 outside groups neither agent flagged, lowest `sha256("link-owner-out/2:" + group_id)` |
+
+- Agents count as truth only if, for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 (binary: `category` vs not) AND the agent labels `category` on ≥ 70% of owner-`category` groups. Otherwise only the owner's labels count. The κ population and per-agent reading are added at registration.
+- Where the owner labelled a group, the owner's label replaces the agents' in both readings (added at registration).
+
+Estimator:
+
+- Per stratum, rate of `category` with Jeffreys Beta(k + 0.5, n − k + 0.5); 20,000 Monte Carlo draws (seed 20261208, added at registration) × the test-window stratum sizes; interval = 2.5-97.5 percentile.
+- Read under "both agents `category`" AND under "either agent `category`". The conservative result counts (rule added at registration): a pass needs a pass under both; a kill under either kills; G2 counts as killed (R-1g) only when killed under both.
+
+| bar | measure | pass (written now) | kill | in between |
+|---|---|---|---|---|
+| R-1 recall | E1's share of all category groups | lower bound ≥ 0.50 | upper bound < 0.50 | extend once (below); still between: the owner chooses E1, E1+ or option (c) |
+| R-1g validity | the same estimator for G2's share | upper bound < 0.50: G2 is killed | — | G2 not killed: R-1 is reported `cannot_discriminate`, whatever E1 scored |
+| F-1 precision | E1's weighted inside rate | report point and interval | upper bound < 0.06 | — |
+| F-3 G2 kept | test-window G2 groups inside E1 | ≥ 99% | < 95%: E1 becomes E1 OR G2 | — |
+| F-4 stream | E1 groups a day (test-window groups ÷ 7) | ≤ 300 | > 300: the cost table is redone before Trial C | — |
+| F-5 events | distinct events among category groups | report | — | — |
+| F-6 cut 0.25 | R-1 and F-1 at P ≥ 0.25 on the same labels | report only; never changes the cut in this trial | — | — |
+
+- Extension: 300 more outside `issuer_own` groups from stories observed 2026-12-15..21, same seed prefix. R-1 is then read over the 14-day population: stratum sizes counted over both weeks, the `issuer_own` outside rate from its 600 labels, the other rates from the first week's labels (construction added at registration).
+- Fallbacks: E1+ = E1 OR publisher in {research, association, regulator, public body}; option (c) = one dedicated question on the whole stream about an event the text cites, about 0.10 USD a day, untested below 6,146 input tokens.
+- Operating characteristics (simulated 2026-12-08, 300 trials each, W stratum sizes, scenario truths from calibration):
+
+| scenario | true E1 recall | true G2 recall | P(R-1 pass) | P(R-1 kill) | P(G2 killed) |
+|---|---|---|---|---|---|
+| calibration, as read | 0.73 | 0.20 | 0.76 | 0.00 | 1.00 |
+| surveys ruled `not` (D1) | 0.63 | 0.27 | 0.16 | 0.00 | 0.92 |
+| outside twice as rich | 0.57 | 0.15 | 0.12 | 0.00 | 1.00 |
+| outside like the G2 failure | 0.47 | 0.13 | 0.00 | 0.07 | 1.00 |
+| weak E1 inside | 0.51 | 0.30 | 0.01 | 0.03 | 0.77 |
+
+- Read plainly: under D1 the calibration truth passes R-1 in 16% of trials and ends `inconclusive` in the rest. R-1 almost never passes a bad E1 and rarely kills one.
+- Rejected: 150 + 150 outside (passes 0.32 at calibration truth); the old bar "pass ≤ 2 of 200, kill ≥ 7" (kills 0.24 of the time at the measured outside rate 2.5%; a pass allows recall near 0.39, exact binomial).
+
+##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
+
+- Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
+- Minimum: ≥ 20 distinct events. Expected about 18 under D1 (category groups in the inside sample × 12 ÷ 16, W's events per group). Below 20: 200 more inside groups from 2026-12-15..21 are labelled (agents, 0 USD) before any send.
+- Sends are group-atomic: every arm of a group completes before the next starts. L9 is read after the first 50 stage-4 requests.
+- Verdict cache (D5): a later category reuses an earlier one's verdicts when keyword Jaccard ≥ 0.3 AND its BM25 top 10 shares ≥ 6 of 10 filers AND it is observed within 7 days of the earlier T; per (candidate filer, earlier category); the earliest group's `observed_at` is T; never merged after the fact, a later match stored as `also_matches`.
+- L4, L5c and L7 are read per event (one vote per event). A pass needs the Wilson lower bound above the kill line; a kill needs the upper bound below the pass line.
+
+| bar | measure | pass (written now) | if missed |
+|---|---|---|---|
+| L1 | drafts parse; names a company | ≥ 95%; ≤ 5% | prompt rejected |
+| L2 | `no_category` on label-`not_category`; a category on label-`category`; links per `not_category` group | ≥ 75%; ≥ 80%; ≤ 1.0 | prompt rejected |
+| L3 | blind reader: stage-2 category matches the sealed one; shuffled control | ≥ 60%; ≤ 15% | stop stage 2 |
+| L4 | new-link precision@5, `category` arm vs `story_text` arm, per-event sign test | ≥ 25% AND ≥ `story_text` + 10 pp | drop stage 2; owner decides |
+| L4o | oracle arm (labeller's phrase) vs stage-2 arm precision@5 | report | — |
+| L5a | `linked` on random controls | ≤ 5% | kill |
+| L5b | `linked` on near negatives labelled `no` | ≤ 20% | owner decides |
+| L5c | precision; pooled recall, `category` arm | ≥ 70%; ≥ 60% | stop |
+| L5e | stage-4 (`typesafe/jev-1.13-20260917`) `linked` precision vs "rank ≤ k" at equal link count | stage 4 ≥ rank rule + 10 pp | stage 4 dropped |
+| L6 | a repeat changes `event_concerns_business` | ≤ 3% | stop |
+| L7 | events with ≥ 1 correct new link | Wilson lower > 20% (n = 20: ≥ 8) | under 20% point: kill |
+| L8 | correct new links inside the `issuer_peer` top 20 | report; at ≥ 80% the owner decides | — |
+| L9 | µUSD per stage-4 request, after 50 | ≤ 200 | stop; cost table redone |
+| L10 | controls | as A-5 | void |
+| L11 | cache joins the labellers call two events; same-event pairs the cache missed | wrong ≤ 10% of joins; missed reported | cache off |
+
+- Pair label `yes`: the event changes something the passage names (product sold, input bought, customer group, rule or certification depended on); "same broad industry" alone is `no`. Its three worked examples per answer are committed before Trial C, not here.
+
+##### Trial D: two weeks forward (only after Trial C passes)
+
+- E1, cache on, 1 draw, 1 random control per category call. Caps 0.75 USD a day, 3.0 a week, 8.0 total (D6), apart from the shadow's 30 USD.
+- Agents label 10% of groups; the owner checks 10. R-1 is read again on a fresh stratified outside sample of 600.
+- Kill: L5a > 5% on ≥ 100 controls (Wilson lower bound > 5%); 3 days at the day cap; R-1 upper bound < 0.50.
+
 
 ### 3.6 `Brief` — `propose` to a person
 
