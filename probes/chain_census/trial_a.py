@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import array
 import collections
+import decimal
 import hashlib
 import itertools
 import json
@@ -29,21 +30,22 @@ REGISTRATION = "docs/design/architecture.md section 3.5, Linking trials A-D"
 # ---- entry filter E1 and G2: the only answers read --------------------------------------------
 
 E1_READS = (probe.SIGNIFICANCE, probe.ROLE)
-E1_CUT = 0.20
-E1_CUT_READ_BESIDE = 0.25
+E1_CUT = "0.20"
+E1_CUT_READ_BESIDE = "0.25"
 
 
-def p_major_critical(answers) -> float | None:
-    """P: the stored probabilities of `major` and `critical` summed; None when unanswered."""
+def p_major_critical(answers) -> decimal.Decimal | None:
+    """P: the stored probabilities of `major` and `critical` summed as written, in decimal; None
+    when unanswered. A float sum read 0.18 + 0.02 as 0.19999999999999998 and dropped W's seq 20663."""
     probabilities = answers.get(probe.SIGNIFICANCE)
     if not probabilities:
         return None
-    return sum(probabilities.get(option, 0.0) for option in probe.PASSING)
+    return sum((decimal.Decimal(repr(probabilities.get(option, 0.0))) for option in probe.PASSING), decimal.Decimal(0))
 
 
-def passes_e1(answers, cut: float = E1_CUT) -> bool:
+def passes_e1(answers, cut: str = E1_CUT) -> bool:
     p = p_major_critical(answers)
-    return p is not None and p >= cut
+    return p is not None and p >= decimal.Decimal(cut)
 
 
 def top_role(answers, orders: dict) -> str | None:
