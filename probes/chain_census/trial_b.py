@@ -69,11 +69,28 @@ def parts(block: str) -> tuple[str, ...]:
     return tuple(block.split("+"))
 
 
+def nested(one: pathlib.Path, other: pathlib.Path) -> bool:
+    """The two folders are one, or one holds the other."""
+    one, other = one.resolve(), other.resolve()
+    return one == other or one in other.parents or other in one.parents
+
+
 def refuse_key_beside(out: pathlib.Path, key_out: pathlib.Path) -> None:
     """A labeller is given its batch folder; the key must not be in it, nor hold it."""
-    batches, key = out.resolve(), key_out.resolve()
-    if batches == key or batches in key.parents or key in batches.parents:
+    if nested(out, key_out):
         raise probe.Refused("key_beside_batches", f"the key folder {key_out} and the batch folder {out} must not contain one another")
+
+
+def refuse_list_beside_inputs(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path) -> None:
+    """The owner is given the list folder: no draw key, batch or agent label file may be in it or
+    hold it. The labellers are given the batch folder: the list's key must not be in it or hold it."""
+    refuse_key_beside(out, key_out)
+    for key_path, batch_path, label_paths in draws:
+        for path in (key_path, batch_path, *label_paths):
+            if nested(out, pathlib.Path(path).parent):
+                raise probe.Refused("list_beside_inputs", f"the owner's list folder {out} and the folder of {path} must not contain one another")
+        if nested(key_out, pathlib.Path(batch_path).parent):
+            raise probe.Refused("key_beside_batches", f"the owner list's key folder {key_out} and the batch folder of {batch_path} must not contain one another")
 
 
 # ---- the window and the clock ----------------------------------------------------------------
@@ -307,7 +324,7 @@ def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[d
 def run_owner(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path) -> dict:
     """One owner list over the test block's draw and, when given, the extension's; a later list
     over the extension alone audits the extension's own non-positives."""
-    refuse_key_beside(out, key_out)
+    refuse_list_beside_inputs(draws, out, key_out)
     read = [read_draw(*one) for one in draws]
     blocks = [meta["block"] for meta, *_ in read]
     joined = len(read) == 2 and blocks[0] == "test" and "extension" in parts(blocks[1])
@@ -383,8 +400,8 @@ def main(argv: list[str] | None = None) -> int:
     owning.add_argument("batch", help="a batch file of the same draw, for the texts")
     owning.add_argument("labels", nargs=2, help="per agent, TSV of group_id then category|not_category|unsure")
     owning.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw's key, batch and labels, joined into the same list")
-    owning.add_argument("--out", required=True, help="a folder for the owner's list")
-    owning.add_argument("--key-out", required=True, help="a folder for the owner list's key, outside --out and not holding it")
+    owning.add_argument("--out", required=True, help="a folder for the owner's list, apart from every input file's folder")
+    owning.add_argument("--key-out", required=True, help="a folder for the owner list's key, apart from --out and from the batch's folder")
     for sub in (drawing, owning):
         sub.add_argument("--format", choices=("human", "json"), default="human")
         sub.add_argument("--json", action="store_const", const="json", dest="format")

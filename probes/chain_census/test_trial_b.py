@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -311,7 +312,8 @@ class OwnerCheck(unittest.TestCase):
             out = pathlib.Path(folder, "out")
             run_draw(window_file(folder, stories), "test", folder, True, now)
             ids = [json.loads(line)["group_id"] for line in (out / "batch-agent-1.ndjson").read_text().splitlines()]
-            labels = [write_lines(folder, f"l{n}.tsv", []) for n in range(2)]
+            pathlib.Path(folder, "labels").mkdir()
+            labels = [write_lines(str(pathlib.Path(folder, "labels")), f"l{n}.tsv", []) for n in range(2)]
             for path in labels:
                 pathlib.Path(path).write_text("".join(f"{g}\tnot_category\n" for g in ids))
             result = run_owner([(str(pathlib.Path(folder, "key", "key.ndjson")), str(out / "batch-agent-1.ndjson"), labels)], folder)
@@ -495,6 +497,50 @@ class KeyFolder(unittest.TestCase):
         self.assertEqual((listed, keyed), (["owner-batch.ndjson"], ["owner-key.ndjson"]))
         self.assertEqual(raised.exception.code, "key_beside_batches")
 
+    def test_a_key_folder_named_by_another_path_to_the_batch_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            real = pathlib.Path(folder, "real")
+            real.mkdir()
+            pathlib.Path(folder, "link").symlink_to(real)
+            relative = pathlib.Path(os.path.relpath(real))
+            for out, key in ((real, real / ".." / "real"), (real, pathlib.Path(folder, "link")), (relative, real)):
+                with self.assertRaises(probe.Refused) as raised:
+                    trial_b.refuse_key_beside(out, key)
+                self.assertEqual(raised.exception.code, "key_beside_batches", (out, key))
+
+    def test_the_owner_list_folder_is_refused_at_or_around_a_draw_key_batch_or_label_folder(self):
+        made = trial_b.draw(population(), "test", week1())
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            key, batch, labels = apart_draw(folder, made)
+            for given in (key, batch, labels[0], labels[1]):
+                for out in (pathlib.Path(given).parent, pathlib.Path(given).parent / "list", pathlib.Path(folder)):
+                    with self.assertRaises(probe.Refused) as raised:
+                        trial_b.run_owner([(key, batch, labels)], out, pathlib.Path(elsewhere, "owner-key"))
+                    self.assertEqual(raised.exception.code, "list_beside_inputs", (given, out))
+            written = sorted(p.name for p in [*pathlib.Path(folder).rglob("owner-*"), *pathlib.Path(elsewhere).rglob("*")])
+        self.assertEqual(written, [])
+
+    def test_the_owner_list_key_is_refused_at_the_batch_folder_and_allowed_beside_the_draw_key(self):
+        made = trial_b.draw(population(), "test", week1())
+        with tempfile.TemporaryDirectory() as folder:
+            key, batch, labels = apart_draw(folder, made)
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_owner([(key, batch, labels)], pathlib.Path(folder, "owner"), pathlib.Path(batch).parent)
+            done = trial_b.run_owner([(key, batch, labels)], pathlib.Path(folder, "owner"), pathlib.Path(key).parent)
+        self.assertEqual(raised.exception.code, "key_beside_batches")
+        self.assertEqual(done["exit"], probe.EXIT_OK)
+
+
+def apart_draw(folder: str, made: dict) -> tuple[str, str, list[str]]:
+    """`write_draw`'s four files, each in a folder of its own."""
+    key, batch, labels = write_draw(folder, "made", made, "test", ({}, {}))
+    moved = []
+    for n, path in enumerate((key, batch, *labels)):
+        target = pathlib.Path(folder, f"in-{n}")
+        target.mkdir()
+        moved.append(str(pathlib.Path(path).rename(target / pathlib.Path(path).name)))
+    return moved[0], moved[1], moved[2:]
+
 
 class R1Sizes(unittest.TestCase):
     def test_week_2_sizes_group_week_2_alone_and_the_two_week_grouping_is_the_sensitivity(self):
@@ -512,6 +558,16 @@ class R1Sizes(unittest.TestCase):
         self.assertEqual(result["strata"]["r1_sensitivity"]["outside E1, issuer_own"], 1)
         self.assertEqual(result["groups"], 1)
         self.assertEqual(meta["strata"], result["strata"])
+
+    def test_a_week_2_story_observed_at_2026_12_15t00z_is_in_both_size_readings(self):
+        stories = [
+            story("w1", 1, "a story only week one holds " * 6, "2026-12-14T23:59:59.999999Z"),
+            story("w2-first", 2, "a story observed as week two opens " * 6, "2026-12-15T00:00:00.000000Z"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            result = run_draw(two_week_window(folder, stories), "extension", folder, False, AFTER_ALL)
+        self.assertEqual(result["strata"]["r1_main"]["outside E1, issuer_own"], 1)
+        self.assertEqual(result["strata"]["r1_sensitivity"]["outside E1, issuer_own"], 1)
 
     def test_the_test_block_reads_one_grouping_for_both(self):
         stories = [story(f"s{n}", n, f"distinct text number {n} " * 8, "2026-12-10T00:00:00.000000Z") for n in range(3)]
