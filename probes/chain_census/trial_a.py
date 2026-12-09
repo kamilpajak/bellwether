@@ -372,7 +372,12 @@ def read_window(path: str) -> dict:
     meta, stories, summary = None, [], None
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            record = json.loads(line)
+            try:
+                record = json.loads(line)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                raise probe.Refused("input_unparseable", f"{path}: a line is not one JSON object")
             kind = record.get("type")
             if kind == "meta":
                 if record.get("schema") != WINDOW_SCHEMA:

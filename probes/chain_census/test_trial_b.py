@@ -5,8 +5,10 @@ Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
+import io
 import json
 import pathlib
 import tempfile
@@ -115,6 +117,15 @@ class Draw(unittest.TestCase):
             self.assertEqual(sorted(drawn, key=entry), members[: len(drawn)])
 
 
+    def test_a_week_2_block_takes_a_first_sighting_at_2026_12_15t00z_and_none_at_2026_12_22t00z(self):
+        span = (probe.micros(trial_b.FORWARD_FROM), probe.micros(trial_b.FORWARD_TO))
+        edge = [first("at-start", "outside E1, issuer_own", trial_b.FORWARD_FROM), first("at-end", "outside E1, issuer_own", trial_b.FORWARD_TO)]
+        before = first("before", "outside E1, issuer_own")
+        before["t"] = span[0] - 1
+        made = trial_b.draw(edge + [before], "extension", span)
+        self.assertEqual(set(made["drawn"]), {"at-start"})
+
+
 class Batches(unittest.TestCase):
     def test_a_batch_line_holds_the_group_id_and_the_text_and_nothing_else(self):
         made = trial_b.draw(population(), "test", week1())
@@ -174,6 +185,31 @@ class Refusals(unittest.TestCase):
             self.assertEqual(raised.exception.code, "window_not_registered", block)
         span = trial_b.block_range(self.meta(TEST_FROM, WEEK2_TO), "extension", False, AFTER_ALL)
         self.assertEqual(span, (probe.micros("2026-12-15T00:00:00Z"), probe.micros(WEEK2_TO)))
+
+    def test_both_week_2_blocks_read_the_two_week_window_and_first_sightings_from_2026_12_15(self):
+        for block in ("extension", "trial-c-forward"):
+            span = trial_b.block_range(self.meta(TEST_FROM, WEEK2_TO), block, False, AFTER_ALL)
+            self.assertEqual(span, (probe.micros("2026-12-15T00:00:00Z"), probe.micros(WEEK2_TO)), block)
+
+    def test_a_window_file_whose_first_line_is_not_json_is_refused_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "w.ndjson")
+            path.write_text("not json\n")
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.read_meta(str(path))
+            self.assertEqual((raised.exception.code, raised.exception.status), ("input_unparseable", probe.EXIT_USAGE))
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                status = trial_b.main(["draw", str(path), "--block", "test", "--out", str(pathlib.Path(folder, "out"))])
+        self.assertEqual((status, json.loads(said.getvalue())["error"]["code"]), (probe.EXIT_USAGE, "input_unparseable"))
+
+    def test_a_story_line_that_is_not_json_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = window_file(folder, [story("s1", 1, "one text " * 8)])
+            lines = pathlib.Path(path).read_text().splitlines()
+            pathlib.Path(path).write_text("\n".join([lines[0], "{not json", *lines[1:]]) + "\n")
+            with self.assertRaises(probe.Refused) as raised:
+                trial_a.read_window(path)
+        self.assertEqual(raised.exception.code, "input_unparseable")
 
     def test_the_test_window_is_the_blind_window_export_py_guards(self):
         self.assertEqual(trial_b.BLOCKS["test"][0], (export.BLIND_FROM, export.BLIND_UNTIL))
@@ -259,7 +295,7 @@ class OwnerCheck(unittest.TestCase):
                 trial_b.read_labels(str(path), {"a"})
             self.assertEqual(raised.exception.code, "input_unparseable")
 
-    def test_the_owner_list_is_one_list_with_text_only_in_link_owner_2_order(self):
+    def test_the_owner_list_is_one_list_with_text_only_in_link_owner_list_1_order(self):
         stories = [story(f"s{n}", n, f"distinct text number {n} " * 8, major=0.3) for n in range(4)]
         now = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
         with tempfile.TemporaryDirectory() as folder:
@@ -269,11 +305,136 @@ class OwnerCheck(unittest.TestCase):
             labels = [write_lines(folder, f"l{n}.tsv", []) for n in range(2)]
             for path in labels:
                 pathlib.Path(path).write_text("".join(f"{g}\tnot_category\n" for g in ids))
-            result = trial_b.run_owner(str(out / "key.ndjson"), str(out / "batch-agent-1.ndjson"), labels, out)
+            result = trial_b.run_owner([(str(out / "key.ndjson"), str(out / "batch-agent-1.ndjson"), labels)], out)
             lines = [json.loads(line) for line in (out / "owner-batch.ndjson").read_text().splitlines()]
         self.assertEqual(result["sets"], {"inside": 4, "flagged": 0, "audit": 0})
-        self.assertEqual([line["group_id"] for line in lines], by_seed("link-owner/2:", ids))
+        self.assertEqual([line["group_id"] for line in lines], by_seed("link-owner-list/1:", ids))
         self.assertEqual({tuple(sorted(line)) for line in lines}, {("group_id", "text")})
+
+
+def write_draw(folder: str, name: str, made: dict, block: str, labels: tuple[dict, dict], default: str = "not_category") -> tuple[str, str, list[str]]:
+    """A draw's key, batch and two label files as `run_owner` reads them; unnamed groups get `default`."""
+    base = pathlib.Path(folder, name)
+    base.mkdir()
+    meta = {"type": "meta", "schema": trial_b.KEY_SCHEMA, "block": block, "calibration": False}
+    key = write_lines(str(base), "key.ndjson", [meta] + [trial_b.key_line(g, e) for g, e in made["drawn"].items()])
+    batch = write_lines(str(base), "batch.ndjson", trial_b.batch_lines(made["drawn"], "agent-1"))
+    paths = []
+    for n, given in enumerate(labels):
+        path = base / f"labels-{n}.tsv"
+        path.write_text("".join(f"{g}\t{given.get(g, default)}\n" for g in made["drawn"]))
+        paths.append(str(path))
+    return key, batch, paths
+
+
+def week2_draw() -> dict:
+    return trial_b.draw(population(at="2026-12-16T00:00:00Z", tag="w2-"), "extension", (probe.micros(trial_b.FORWARD_FROM), probe.micros(trial_b.FORWARD_TO)))
+
+
+def owner_key_lines(folder: str) -> list[dict]:
+    return [json.loads(line) for line in pathlib.Path(folder, "owner", "owner-key.ndjson").read_text().splitlines()]
+
+
+class OwnerRun(unittest.TestCase):
+    def setUp(self):
+        self.made = trial_b.draw(population(), "test", week1())
+        groups = owner_key(self.made)
+        self.outside = sorted(g for g, r in groups.items() if r["stratum"] in trial_b.OUTSIDE)
+
+    def flagged(self, labels: tuple[dict, dict]) -> set[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            trial_b.run_owner([write_draw(folder, "test", self.made, "test", labels)], pathlib.Path(folder, "owner"))
+            return {line["group_id"] for line in owner_key_lines(folder) if "flagged" in line["sets"]}
+
+    def test_a_group_either_agent_labels_category_is_flagged(self):
+        one, two = self.outside[0], self.outside[1]
+        self.assertEqual(self.flagged(({one: "category"}, {two: "category"})), {one, two})
+
+    def test_unsure_from_both_agents_is_not_a_positive(self):
+        self.assertEqual(self.flagged(({self.outside[0]: "unsure"}, {self.outside[0]: "unsure"})), set())
+
+    def test_the_owner_list_does_not_put_the_inside_set_at_its_head(self):
+        with tempfile.TemporaryDirectory() as folder:
+            trial_b.run_owner([write_draw(folder, "test", self.made, "test", ({}, {}))], pathlib.Path(folder, "owner"))
+            lines = owner_key_lines(folder)
+        head = [line for line in lines[: trial_b.OWNER_INSIDE] if "inside" in line["sets"]]
+        self.assertEqual(len(lines), trial_b.OWNER_INSIDE + trial_b.OWNER_AUDIT)
+        self.assertLess(len(head), trial_b.OWNER_INSIDE)
+
+    def test_the_extension_joins_flagged_and_adds_no_audit_or_inside_group(self):
+        week2 = week2_draw()
+        positive = sorted(week2["drawn"])[:3]
+        with tempfile.TemporaryDirectory() as folder:
+            test = write_draw(folder, "test", self.made, "test", ({}, {}))
+            extension = write_draw(folder, "extension", week2, "extension", ({g: "category" for g in positive}, {}))
+            trial_b.run_owner([test], pathlib.Path(folder, "alone"))
+            alone = {line["group_id"]: line["sets"] for line in map(json.loads, pathlib.Path(folder, "alone", "owner-key.ndjson").read_text().splitlines())}
+            both = trial_b.run_owner([test, extension], pathlib.Path(folder, "owner"))
+            joined = {line["group_id"]: line["sets"] for line in owner_key_lines(folder)}
+            only = trial_b.run_owner([extension], pathlib.Path(folder, "only"))
+        self.assertEqual(both["sets"], {"inside": 15, "flagged": 3, "audit": 30})
+        self.assertEqual(joined, {**alone, **{g: ["flagged"] for g in positive}})
+        self.assertEqual(only["sets"], {"inside": 0, "flagged": 3, "audit": 0})
+
+    def test_a_trial_c_forward_draw_has_no_owner_list(self):
+        made = trial_b.draw(population(at="2026-12-16T00:00:00Z"), "trial-c-forward", (probe.micros(trial_b.FORWARD_FROM), probe.micros(trial_b.FORWARD_TO)))
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_owner([write_draw(folder, "fwd", made, "trial-c-forward", ({}, {}))], pathlib.Path(folder, "owner"))
+        self.assertEqual(raised.exception.code, "block_not_owned")
+
+    def test_the_owner_pool_roles_are_registered_g2_not_e1_and_extension_only(self):
+        lone = {"group_id": "x", "stratum": "outside E1, issuer_own"}
+        for role, flagged in ((trial_b.G2_NOT_E1, ["x"]), (trial_b.EXTENSION, ["x"]), (trial_b.FORWARD, []), (trial_b.TOP_UP, [])):
+            self.assertEqual(trial_b.owner_sets({"x": {**lone, "roles": [role]}}, {"x"})["flagged"], flagged, role)
+        audit = trial_b.owner_sets({"x": {**lone, "roles": [trial_b.G2_NOT_E1]}}, set())["audit"]
+        self.assertEqual(audit, ["x"])
+
+    def test_two_test_draws_two_extension_draws_or_one_group_in_both_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            test = write_draw(folder, "test", self.made, "test", ({}, {}))
+            twice = write_draw(folder, "again", self.made, "extension", ({}, {}))
+            extension = write_draw(folder, "extension", week2_draw(), "extension", ({}, {}))
+            for draws, code in (([test, test], "blocks_mismatch"), ([extension, test], "blocks_mismatch"), ([test, twice], "groups_overlap")):
+                with self.assertRaises(probe.Refused) as raised:
+                    trial_b.run_owner(draws, pathlib.Path(folder, "owner"))
+                self.assertEqual(raised.exception.code, code)
+
+    def test_a_batch_of_other_groups_than_the_key_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key, batch, labels = write_draw(folder, "test", self.made, "test", ({}, {}))
+            lines = pathlib.Path(batch).read_text().splitlines()
+            pathlib.Path(batch).write_text("\n".join(lines[1:]) + "\n")
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_owner([(key, batch, labels)], pathlib.Path(folder, "owner"))
+        self.assertEqual(raised.exception.code, "labels_mismatch")
+
+    def test_a_label_file_naming_one_group_twice_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "labels.tsv")
+            path.write_text("a\tcategory\na\tnot_category\n")
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.read_labels(str(path), {"a"})
+        self.assertEqual(raised.exception.code, "input_unparseable")
+
+    def test_a_key_or_batch_line_that_is_not_json_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key, batch, labels = write_draw(folder, "test", self.made, "test", ({}, {}))
+            for path in (key, batch):
+                kept = pathlib.Path(path).read_text()
+                pathlib.Path(path).write_text(kept + "not json\n")
+                with self.assertRaises(probe.Refused) as raised:
+                    trial_b.run_owner([(key, batch, labels)], pathlib.Path(folder, "owner"))
+                self.assertEqual(raised.exception.code, "input_unparseable", path)
+                pathlib.Path(path).write_text(kept)
+
+    def test_a_folder_already_holding_an_owner_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            draw = write_draw(folder, "test", self.made, "test", ({}, {}))
+            trial_b.run_owner([draw], pathlib.Path(folder, "owner"))
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_owner([draw], pathlib.Path(folder, "owner"))
+        self.assertEqual(raised.exception.code, "output_exists")
 
 
 if __name__ == "__main__":

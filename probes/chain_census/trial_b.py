@@ -47,7 +47,11 @@ POSITIVE = "category"
 # The owner check (registered 2026-12-08).
 OWNER_INSIDE_SEED, OWNER_INSIDE, OWNER_INSIDE_POSITIVES = "link-owner/2:", 15, 5
 OWNER_AUDIT_SEED, OWNER_AUDIT = "link-owner-out/2:", 30
+OWNER_AUDIT_ROLES = (REGISTERED, G2_NOT_E1)
 OWNER_POOL_ROLES = (REGISTERED, G2_NOT_E1, EXTENSION)
+OWNER_BLOCKS = ("test", "extension")
+# Added at implementation: `link-owner/2` order put the inside set at the head of the list.
+OWNER_LIST_SEED = "link-owner-list/1:"
 
 
 def digest(seed: str, group_id: str) -> str:
@@ -57,12 +61,22 @@ def digest(seed: str, group_id: str) -> str:
 # ---- the window and the clock ----------------------------------------------------------------
 
 
+def record(line: str, path: str) -> dict:
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        raise probe.Refused("input_unparseable", f"{path}: a line is not one JSON object")
+    return parsed
+
+
 def read_meta(path: str) -> dict:
     """The window file's first line only, so a refused window has no story read."""
     if not os.path.exists(path):
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
     with open(path, encoding="utf-8") as handle:
-        meta = json.loads(handle.readline() or "{}")
+        meta = record(handle.readline() or "{}", path)
     if meta.get("type") != "meta" or meta.get("schema") != trial_a.WINDOW_SCHEMA:
         raise probe.Refused("input_schema_mismatch", f"window schema {meta.get('schema')!r}")
     return meta
@@ -185,11 +199,13 @@ def read_key(path: str) -> tuple[dict, dict[str, dict]]:
     meta, groups = None, {}
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            record = json.loads(line)
-            if record.get("type") == "meta":
-                meta = record
+            parsed = record(line, path)
+            if parsed.get("type") == "meta":
+                meta = parsed
+            elif isinstance(parsed.get("group_id"), str) and isinstance(parsed.get("roles"), list):
+                groups[parsed["group_id"]] = parsed
             else:
-                groups[record["group_id"]] = record
+                raise probe.Refused("input_unparseable", f"{path}: a key line is neither the meta nor a group")
     if meta is None or meta.get("schema") != KEY_SCHEMA:
         raise probe.Refused("input_schema_mismatch", "the key holds no meta line of the key schema")
     return meta, groups
@@ -212,10 +228,13 @@ def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
 
 def owner_sets(groups: dict[str, dict], positive: set[str]) -> dict[str, list[str]]:
     """inside: 15 registered E1 groups by `link-owner/2`, the last non-positives replaced by the
-    next positives until 5; flagged: every positive of R-1's draw; audit: 30 outside non-positives
-    by `link-owner-out/2`."""
-    pool = {g: r for g, r in groups.items() if set(r["roles"]) & set(OWNER_POOL_ROLES)}
-    inside_pool = sorted((g for g, r in pool.items() if r["stratum"] in INSIDE), key=lambda g: digest(OWNER_INSIDE_SEED, g))
+    next positives until 5; flagged: every positive of R-1's draw and the extension; audit: 30
+    outside non-positives of the test block by `link-owner-out/2`, so an extension adds none."""
+
+    def has(group_id: str, roles: tuple[str, ...]) -> bool:
+        return bool(set(groups[group_id]["roles"]) & set(roles))
+
+    inside_pool = sorted((g for g in groups if has(g, (REGISTERED,)) and groups[g]["stratum"] in INSIDE), key=lambda g: digest(OWNER_INSIDE_SEED, g))
     chosen = inside_pool[:OWNER_INSIDE]
     missing = OWNER_INSIDE_POSITIVES - sum(1 for g in chosen if g in positive)
     if missing > 0:
@@ -223,26 +242,53 @@ def owner_sets(groups: dict[str, dict], positive: set[str]) -> dict[str, list[st
         others = [g for g in chosen if g not in positive]
         dropped = set(others[len(others) - len(further) :])
         chosen = [g for g in chosen if g not in dropped] + further
-    audit_pool = sorted((g for g, r in pool.items() if r["stratum"] in OUTSIDE and g not in positive), key=lambda g: digest(OWNER_AUDIT_SEED, g))
-    return {"inside": chosen, "flagged": sorted(g for g in pool if g in positive), "audit": audit_pool[:OWNER_AUDIT]}
+    audit_pool = sorted((g for g in groups if has(g, OWNER_AUDIT_ROLES) and groups[g]["stratum"] in OUTSIDE and g not in positive), key=lambda g: digest(OWNER_AUDIT_SEED, g))
+    flagged = sorted(g for g in groups if has(g, OWNER_POOL_ROLES) and g in positive)
+    return {"inside": chosen, "flagged": flagged, "audit": audit_pool[:OWNER_AUDIT]}
 
 
-def run_owner(key_path: str, batch_path: str, label_paths: list[str], out: pathlib.Path) -> dict:
+def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[dict, dict[str, dict], dict[str, str], set[str]]:
+    """One draw's key, texts and positives: a group either agent labels `category`."""
     meta, groups = read_key(key_path)
+    if meta.get("block") not in OWNER_BLOCKS:
+        raise probe.Refused("block_not_owned", f"{key_path}: the owner reads the blocks {', '.join(OWNER_BLOCKS)}, not {meta.get('block')!r}")
     if not os.path.exists(batch_path):
         raise probe.Refused("input_absent", f"{batch_path} does not exist", probe.EXIT_ABSENT)
+    texts: dict[str, str] = {}
     with open(batch_path, encoding="utf-8") as handle:
-        texts = {line["group_id"]: line["text"] for line in map(json.loads, handle)}
+        for line in handle:
+            parsed = record(line, batch_path)
+            if not isinstance(parsed.get("group_id"), str) or not isinstance(parsed.get("text"), str):
+                raise probe.Refused("input_unparseable", f"{batch_path}: a batch line is not a group_id and a text")
+            texts[parsed["group_id"]] = parsed["text"]
     if set(texts) != set(groups):
         raise probe.Refused("labels_mismatch", "the batch and the key hold different groups")
     labels = [read_labels(path, set(groups)) for path in label_paths]
     positive = {g for g in groups if any(one[g] == POSITIVE for one in labels)}
+    return meta, groups, texts, positive
+
+
+def run_owner(draws: list[tuple[str, str, list[str]]], out: pathlib.Path) -> dict:
+    """One owner list over the test block's draw and, when given, the extension's."""
+    read = [read_draw(*one) for one in draws]
+    blocks = [meta["block"] for meta, *_ in read]
+    if len(read) > 1 and (blocks != list(OWNER_BLOCKS) or len({meta["calibration"] for meta, *_ in read}) > 1):
+        raise probe.Refused("blocks_mismatch", f"the owner list joins a test draw and an extension draw of one kind, not {blocks}")
+    groups: dict[str, dict] = {}
+    texts: dict[str, str] = {}
+    positive: set[str] = set()
+    for _, more, more_texts, more_positive in read:
+        if set(more) & set(groups):
+            raise probe.Refused("groups_overlap", "a group is in both draws")
+        groups.update(more)
+        texts.update(more_texts)
+        positive |= more_positive
     sets = owner_sets(groups, positive)
     members: dict[str, list[str]] = collections.defaultdict(list)
     for name, chosen in sets.items():
         for group_id in chosen:
             members[group_id].append(name)
-    order = sorted(members, key=lambda g: digest(OWNER_INSIDE_SEED, g))
+    order = sorted(members, key=lambda g: digest(OWNER_LIST_SEED, g))
     names = ("owner-batch.ndjson", "owner-key.ndjson")
     if any((out / name).exists() for name in names):
         raise probe.Refused("output_exists", f"{out} already holds an owner list")
@@ -251,13 +297,12 @@ def run_owner(key_path: str, batch_path: str, label_paths: list[str], out: pathl
         names[0]: write_new(out / names[0], [{"group_id": g, "text": texts[g]} for g in order]),
         names[1]: write_new(out / names[1], [{"group_id": g, "sets": members[g]} for g in order]),
     }
-    inside_positive = sum(1 for g in sets["inside"] if g in positive)
     return {
         "schema": SCHEMA,
-        "block": meta["block"],
-        "calibration": meta["calibration"],
+        "block": "+".join(blocks),
+        "calibration": read[0][0]["calibration"],
         "sets": {name: len(chosen) for name, chosen in sets.items()},
-        "inside_positives": inside_positive,
+        "inside_positives": sum(1 for g in sets["inside"] if g in positive),
         "groups": len(order),
         "files": files,
         "exit": probe.EXIT_OK,
@@ -294,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     owning.add_argument("key", help="key.ndjson of a draw")
     owning.add_argument("batch", help="a batch file of the same draw, for the texts")
     owning.add_argument("labels", nargs=2, help="per agent, TSV of group_id then category|not_category|unsure")
+    owning.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw's key, batch and labels, joined into the same list")
     owning.add_argument("--out", required=True)
     for sub in (drawing, owning):
         sub.add_argument("--format", choices=("human", "json"), default="human")
@@ -303,7 +349,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "draw":
             result = run_draw(args.window, args.block, pathlib.Path(args.out), args.calibration, dt.datetime.now(dt.timezone.utc))
         else:
-            result = run_owner(args.key, args.batch, args.labels, pathlib.Path(args.out))
+            draws = [(args.key, args.batch, args.labels)]
+            if args.extension:
+                draws.append((args.extension[0], args.extension[1], args.extension[2:]))
+            result = run_owner(draws, pathlib.Path(args.out))
     except probe.Refused as why:
         error = {"code": why.code, "message": str(why), "retryable": False, "details": {}, "suggestions": []}
         sys.stderr.write(json.dumps({"error": error}) + "\n")
