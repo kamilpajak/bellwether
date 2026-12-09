@@ -2369,7 +2369,7 @@ Amended 2026-12-09 (5), owner (answers 9, 10 and 11 of `OWNER-RULINGS-2026-12-09
 Part 1, the rubric `link-pre/5`:
 
 - Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/5`, sha256 `7185a1431a8e6d070b8dcc5dd0e49cac97de137b124b0b49abe42e9be3eda4bc`, sealed 2026-12-09T19:46:52Z. It replaces `link-pre/4` in every place amendment (4) put it.
-- A-6b: answer 9 settles amendment (4)'s open point "which labels use `link-pre/4`" for A-6b. Answer 9 names v4; A-6b moves on to `link-pre/5` with Trial B and Trial C, as amendment (4) moved it with them.
+- A-6b: answer 9 settles amendment (4)'s open point "which labels use `link-pre/4`" for A-6b. Answer 9 names v4; A-6b moves on to `link-pre/5` with Trial B and Trial C, as amendment (4) moved it with them (owner to confirm).
 - No owner answer names `link-pre/5` itself. It is `link-pre/4` plus answer 10 and one reworded "why" cell.
 - `link-pre/4` stays sealed and unedited. No label under it exists in `rehearsal-w/` (checked 2026-12-09): its W rerun was never run, and `INSTRUCTION-v5.md` replaces it.
 - A labeller reads `RUBRIC-v5.md` only, under the "labellers' tools" row, as for `link-pre/4`.
@@ -2387,83 +2387,106 @@ Part 1, the rubric `link-pre/5`:
 | `stage24-design/v2/RUBRIC-v5.md`: `link-pre/5`, read-only | `7185a1431a8e6d070b8dcc5dd0e49cac97de137b124b0b49abe42e9be3eda4bc` |
 | `stage24-design/v2/SEAL-v5.txt`, read-only: `sealed_at_utc 2026-12-09T19:46:52Z`, the rubric's and the rulings file's sha256, `link-pre/1` to `/4` listed as unchanged | `3bc84bf78cd0b35cb527fa7a7897e60efa798ef955fe40f49e269cb61d3726ee` |
 | `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, writable; the sha256 is the seal | `d9d2bff80fab61a5cc21ae20b5d4bfe1cfbc4da6f16fb536435a29d42e7a3e9d` |
-| `rehearsal-w/INSTRUCTION-v5.md`: the W rerun under `link-pre/5` and part 2, with the exact labeller and reviewer texts; not run | `d9a28e2032c755a4afc7fdb0a809673941386dbab9783a712efeb517e8e713ac` |
+| `rehearsal-w/INSTRUCTION-v5.md`: the W rerun under `link-pre/5` and part 2, with the exact labeller and reviewer texts; not run | `1058f4c061cef6fa74a1a42c19c58c4e5beeca8b9d31724df8772afda09e6144` |
 | `rehearsal-w/instruction-agent-3-v5.template.txt`: the reviewer's text; `<N>` is replaced by the batch's group count | `85fed275bc6e0dc0491a9758700adef3a0dd3909ffee7cc0a9abb1b27dd6a451` |
 
 Amendment (4)'s open points after this amendment:
 
 | open point of amendment (4) | now |
 |---|---|
-| V1's "meeting" and "announcement" | "meeting" settled by answer 10. "Announcement" stays open |
+| V1's "meeting" and "announcement" | "meeting" settled by answer 10 for a meeting the regulator formally convenes with a group of firms and for an ordinary industry conference. A regulator's meeting that is neither, such as an informal one, is not decided: open. "Announcement" stays open |
 | V7 read literally | open |
 | `link-pre/1` examples C2 and C5 against V4 | open |
 | which labels use the new rubric | A-6b settled by answer 9; Trial B and Trial C as amendment (4) registered them |
 | the V5 example's "why" | settled: worded as the V5 rule |
 
-Part 2, the owner's role in Trial B (answer 11). It replaces the registered owner check and its κ rule. Defined here before any label of the test window exists:
+Part 2, the owner's role in Trial B (answer 11). It replaces the registered owner check's three sets and its list order. The registered rule on when the agents count as truth is kept: answer 11 does not name it. Defined here before any label of the test window exists:
 
 | item | rule |
 |---|---|
 | pool | the groups R-1 and F-1 read, as the owner pool before: roles `registered`, `g2_not_e1` and `extension`. Never the top-up or Trial C's forward groups |
-| agreed negative | a pool group neither agent labels `category`; `unsure` counts as not `category`, the registered reading |
-| (a) owner queue | every pool group either agent labels `category`, plus every group the reviewer flags (b). In the binary reading every disagreement has one agent at `category`, so answer 11's "agenci się nie zgadzają lub któryś widzi kategorię" is this set |
-| (a) order | ascending `sha256("link-owner-queue/1:" + group_id)`. Agent positives, reviewer flags and spot groups (c) are mixed in this one order, so a position does not show why a group is there (added at registration: answer 11's "najpierw" is read as which groups reach the owner, not as an order between them; owner to confirm) |
-| (a) sittings | at most 10 groups; one sitting a day, as answer 11 says, but no code enforces it. A sitting file holds `position` (1 to 10), `group_id` and `text` only. The plan key records every group's week, sitting and position. No bar reads position |
+| agreed negative | a pool group both agents give the same label, and not `category`: `not_category` twice or `unsure` twice (added at registration: `unsure` twice is read as an agreed "nie", the registered binary reading) |
+| (a) owner queue | every pool group either agent labels `category`; every pool group whose two labels differ as written, so `unsure` against `not_category` too; every group the reviewer flags (b). Added at registration: answer 11's "agenci się nie zgadzają" is read on the three labels as written, because in the binary reading every disagreement already has an agent at `category` and the words would add no group |
+| (a) order | ascending `sha256("link-owner-queue/1:" + group_id)` (seed added at registration). Agent positives, agent disagreements, reviewer flags and spot groups (c) are mixed in this one order, so a position does not show why a group is there (added at registration: answer 11's "najpierw" is read as which groups reach the owner, not as an order between them; owner to confirm) |
+| (a) sittings | at most 10 groups; one sitting a day, as answer 11 says, but no code enforces it. A sitting file holds `position` (1 to 10), `group_id` and the full `text` only. The plan key records every group's week, sitting and position. No bar reads position |
 | (a) plan week (added at registration; answer 11 names a week, not a number of sittings) | 7 sittings: the next 65 queued groups and the next 5 spot groups, cut into sittings of 10. At least one week, so a plan with an empty queue still holds 5 spot groups. If the owner skips days, a plan week lasts longer than 7 days and fewer spot groups fall in a calendar week |
-| (b) reviewer sample | the 100 agreed negatives of the pool with the lowest `sha256("link-audit3/1:" + group_id)`, or all of them when fewer. 100 is answer 11's example ("np. 100") |
-| (b) reviewer | a third agent, never one of Trial B's two labellers. Same rubric verbatim, same input and tools as a labeller, told nothing about how the groups were chosen. Worded differently: it is a reviewer, first writes the strongest candidate category the text offers, then tests it against every rule. Batch order `sha256("link-batch/1:agent-3:" + group_id)`. Exact text: `instruction-agent-3-v5.template.txt` (table above) |
+| (b) reviewer sample | the 100 agreed negatives of the pool with the lowest `sha256("link-audit3/1:" + group_id)` (seed added at registration), or all of them when fewer. 100 is answer 11's example ("np. 100") |
+| (b) reviewer | a third agent, never one of Trial B's two labellers. Same rubric verbatim, same input and tools as a labeller, told nothing about how the groups were chosen. Worded differently (added at registration: answer 11 says only "inaczej poinstruowany"): it is a reviewer, first writes the strongest candidate category the text offers, then tests it against every rule. Batch order `sha256("link-batch/1:agent-3:" + group_id)` (seed added at registration). Exact text: `instruction-agent-3-v5.template.txt` (table above) |
 | (b) flag | the reviewer labels a sampled group `category` or `unsure`: the group joins the owner queue. `not_category`: it does not (added at registration: answer 11's "zakwestionuje" read as any label but `not_category`) |
-| (c) spot groups | agreed negatives NOT in the queue, ascending `sha256("link-owner-spot/1:" + group_id)`; plan week k takes ranks 5k − 4 to 5k. Not in the queue: these are the groups whose truth is the agents' label with no owner look, which is what the spot check measures (added at registration) |
-| (d) truth | per pool group: the owner's final label where the owner labelled it (owner label files are read in order; a later label replaces an earlier one); else the agents' label where both agree in the binary reading. `unsure` is not `category`. R-1, F-1 and Trial C read this truth |
+| (c) spot groups | agreed negatives NOT in the queue, ascending `sha256("link-owner-spot/1:" + group_id)` (seed added at registration); plan week k takes ranks 5k − 4 to 5k. Not in the queue: these are the groups whose truth is the agents' label with no owner look, which is what the spot check measures (added at registration) |
+| (d) agents count as truth | the registered rule, unchanged: for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 (binary, `unsure` = not) AND the agent labels `category` on ≥ 70% of the owner's `category` groups. The owner-labelled groups are now the queue and the spot groups. An undefined κ (no owner label, or expected agreement 1) or no owner `category` group is not a pass (added at registration) |
+| (d) truth | per pool group: the owner's final label where the owner labelled it (owner label files are read in order; a later label replaces an earlier one). Else, only when both agents pass the row above, the agents' label where both agree in the binary reading. Else none: "Otherwise only the owner's labels count", as registered. R-1, R-1g, F-1, F-6 and Trial C read this truth |
 | (d) completeness | every queued group and every spot group needs an owner label before any truth is written (`incomplete`) |
-| (d) reported, each with a Wilson 95% interval | the owner's overturn rate: owner-labelled groups whose agents agree, the owner's binary label differing, also split into agreed positives, reviewer flags and spot groups. The reviewer's flag rate: flags ÷ its sample. The owner's spot-check disagreement rate: spot groups the owner labels `category` ÷ spot groups. Also the owner's `category` share on groups the agents split on |
-| (e) void | when the Wilson 95% lower bound of the spot-check disagreement rate is above 0.10, R-1 is reported "agents unreliable" and not read; no truth file is written. A plan holding no spot group is not read either (`spot_absent`; added at registration) |
+| (d) reported, each with a Wilson 95% interval; none gates anything | the owner's overturn rate: owner-labelled groups whose agents agree in the binary reading, the owner's binary label differing, also split into agent positives, agent disagreements, reviewer flags and spot groups. The reviewer's flag rate: flags ÷ its sample. The spot-check rate: spot groups the owner labels `category` ÷ spot groups. The owner's `category` share on groups the agents split on. Per agent: κ, the owner's `category` count and the agent's share of it |
+| (e) spot check | reported only. No void bound and no other threshold is set on it: answer 11 names none, and the owner-reviewed proposal has none ("A threshold not in that proposal is not added here") |
 | rule questions | answer 11's "pytania o reguły z przykładami zamiast masowego oceniania": the owner answers rule questions with examples instead of labelling in bulk. How such an answer, given during Trial B, acts on labels already made is not stated by answer 11 and is not registered here: open |
+
+- W, how often the two labels differ with no `category` (label columns only, computed 2026-12-09): `link-pre/3` 2 of 60 groups (3 disagreements in all); `link-pre/2` 3 of 60 (6 in all). The 60 are W rehearsal groups from G2; the rate outside E1 is not measured.
 
 What part 2 replaces in the registered text, and what it keeps:
 
 | registered text | now |
 |---|---|
 | "Owner check": the sets `inside` (15 E1 groups by `link-owner/2`, at least 5 positives), `flagged` (every agent positive) and `audit` (30 outside non-positives by `link-owner-out/2`) | replaced by (a), (b) and (c). `flagged` lives on as the queue's agent positives |
-| "Agents count as truth only if, for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 … AND the agent labels `category` on ≥ 70% of owner-`category` groups. Otherwise only the owner's labels count." | removed in full, both halves. Replaced by (d) and (e). No κ is computed or read in Trial B |
+| "Agents count as truth only if, for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 … AND the agent labels `category` on ≥ 70% of owner-`category` groups. Otherwise only the owner's labels count." | kept, unchanged, as (d). It now reads the queue and the spot groups |
 | "Where the owner labelled a group, the owner's label replaces the agents' in both readings" | kept, as (d) |
 | amendment (3), decision 4: the owner list in `link-owner-list/1` order, `link-owner/2` selecting `inside` | replaced by the `link-owner-queue/1` order. The agents' batch order `link-batch/1` is kept |
-| amendment (3), decision 7: top-up and forward groups enter Trial C only when both agents pass the κ ≥ 0.6 / 70% rule | the rule it names is removed. Added at registration (owner to confirm): they enter Trial C when both agents label `category` AND R-1 is not reported "agents unreliable" under (e). They stay outside the owner queue, as before |
+| amendment (3), decision 7: top-up and forward groups enter Trial C only when both agents pass the κ ≥ 0.6 / 70% rule | kept, unchanged: the rule it names is (d). They stay outside the owner queue, as before |
 | procedure row "later extension list": an audit of 30 by `link-owner-out/2` | replaced: an owner plan over the extension alone has its own reviewer sample of up to 100 and its own spot groups (added at registration) |
 | D3's "the owner about 80-90 groups" | an estimate only; the owner's load is now the queue plus 5 spot groups a plan week |
 | "Trial B, implementation details": the `owner` command in the `code` row, and the rows "owner pool", "extension in the owner check", "owner sets", "owner list" | describe code this change removes; the implementation rows below replace them |
 
-- Unchanged: every bar and cut; R-1's estimator, its two readings and its conservative rule; every stratum, count, budget and window; the seeds `link-entry/2` and `link-batch/1`; Trial D's owner check. No threshold changes.
+- Unchanged: every bar and cut; R-1's estimator, its two readings and its conservative rule; the κ ≥ 0.6 / 70% rule; every stratum, count, budget and window; the seeds `link-entry/2` and `link-batch/1`; Trial D's owner check. No threshold is added or removed.
 - A consequence, not a change: once every queued group is owner-labelled, R-1's "both agents" and "either agent" readings read the same truth, since every group with an agent at `category` is in the queue.
 - Weakness, told to the owner with answer 11: the reviewer reads the same rules as the labellers, so it may miss what they miss.
-- The void rule's operating characteristics (exact binomial over the code's Wilson bound, computed 2026-12-09):
+- When only the owner's labels count, R-1, R-1g, F-1 and F-6 read the owner-labelled groups alone. These are the queue and the spot groups, not a seeded sample of each stratum. How R-1's per-stratum estimator reads them was not registered before this amendment and is not now: open.
 
-| spot groups n | void at overturns ≥ | P(void), true rate 2% | 5% | 10% | 20% | 30% |
-|---|---|---|---|---|---|---|
-| 5 (one plan week) | 2 | 0.004 | 0.023 | 0.081 | 0.263 | 0.472 |
-| 10 | 3 | 0.001 | 0.012 | 0.070 | 0.322 | 0.617 |
-| 15 | 4 | 0.000 | 0.005 | 0.056 | 0.352 | 0.703 |
+What the spot check and the reviewer can see (computed 2026-12-09; W stratum sizes 336 / 801 / 2,182 / 6,998; the D1 rates 0.167 / 0.095 / 0.029 / 0.002 of the model estimate above):
 
-- Read plainly: with one plan week, agents whose agreed negatives the owner would overturn 20% of the time are voided about 1 time in 4.
+- Category groups: 132.2 inside E1 and 77.3 outside, so recall 0.631.
+- 54.9 more category groups hidden among the 9,103 outside agreed negatives, a miss rate of 0.60%, bring recall to 0.50, R-1's bar.
+- Each checked group is taken as an outside agreed negative; binomial.
+
+| check | groups | P(at least one such miss seen) |
+|---|---|---|
+| spot groups, 1 plan week | 5 | 0.030 |
+| spot groups, 2 plan weeks | 10 | 0.059 |
+| spot groups, 3 plan weeks | 15 | 0.087 |
+| the replaced `audit` of 30 outside non-positives | 30 | 0.166 |
+| the reviewer's sample, if it flags every miss it reads | 100 | 0.454 |
+
+- Read plainly: a miss rate large enough to move R-1 across 0.50 shows up in one plan week's spot check about 1 time in 33. The κ rule's 70% half sees misses only among groups the owner labels, so it sees no more.
+
+Open points of part 2, for the owner (not decided here):
+
+| point | why open |
+|---|---|
+| a rule on the spot-check rate (a void, or a gate on the agents' truth) | answer 11 names none and the proposal has none, so (e) sets none |
+| how R-1, R-1g, F-1 and F-6 read when only the owner's labels count | the owner-labelled groups are not a seeded sample of each stratum; the registration never said |
+| what the owner reads: the sitting file's full text, or a summary an agent writes from it | answer 11 does not say. A summary is one more agent between the text and the owner. Amendment (4) records that the W owner labels were made from agents' Polish summaries. Decided and recorded here before the first sitting |
+| "agenci się nie zgadzają" read on the three labels as written (a), and the mixed order (a) | added at registration; owner to confirm |
+| rule questions during Trial B | the row above |
 
 Part 2, implementation (written with the code, 2026-12-09):
 
 | item | rule |
 |---|---|
-| code | `probes/chain_census/trial_b.py`. `audit3 <key> <batch> <labels-1> <labels-2> [--extension KEY BATCH LABELS_1 LABELS_2] --out <folder> --key-out <folder>` writes `batch-agent-3.ndjson` (`group_id`, `text`) and, apart, `audit3-key.ndjson`. `queue <same inputs> --audit3 <audit3-key> <labels-3> --out --key-out` writes `sitting-NNN.ndjson` and, apart, `owner-key.ndjson`: every pool group with its stratum, roles, both agents' labels, the reviewer's, its sets, week, sitting and position. `truth <owner-key>… --owner <label files>… --out` writes `truth.ndjson` only on the verdict `truth` |
+| code | `probes/chain_census/trial_b.py`. `audit3 <key> <batch> <labels-1> <labels-2> [--extension KEY BATCH LABELS_1 LABELS_2] --out <folder> --key-out <folder>` writes `batch-agent-3.ndjson` (`group_id`, `text`) and, apart, `audit3-key.ndjson`. `queue <same inputs> --audit3 <audit3-key> <labels-3> --out --key-out` writes `sitting-NNN.ndjson` and, apart, `owner-key.ndjson`: every pool group with its stratum, roles, both agents' labels, the reviewer's, its sets (`agent_positive`, `agent_disagree`, `audit3_flag`, `spot`), week, sitting and position. `truth <owner-key>… --owner <label files>… --out` writes `truth.ndjson` once every served group is labelled; its meta line holds `agents_count`, whether both agents passed (d) |
 | inputs | the test draw, an extension or merged week-2 draw, or the test draw joined by one (`blocks_mismatch` otherwise, `groups_overlap` for a group in both, `block_not_owned` for Trial C's forward block alone), as the removed `owner` command read them |
-| refusals | `audit3_mismatch`: the audit key is not the sample the draws give. `labels_mismatch`: the reviewer's labels do not cover the sample exactly. `owner_label_unplanned`: an owner label for a group in no sitting. `list_beside_inputs` and `key_beside_batches` as before, now also for the audit key and the reviewer's labels. `groups_overlap`: a group in two plans read by `truth`. `output_exists` |
-| exits | `queue`: 8 when a plan week finds fewer than 5 spot groups (`spot_missing`). `truth`: 0 with a truth file; 8 for `incomplete`, `spot_absent` or `agents_unreliable` |
-| Wilson | z = the standard normal's 0.975 quantile (Python `statistics.NormalDist`). The void bound is strict: a lower bound of exactly 0.10 does not void |
+| refusals | `audit3_mismatch`: the audit key is not the sample the draws give. `labels_mismatch`: the reviewer's labels do not cover the sample exactly. `owner_label_unplanned`: an owner label for a group in no sitting. `input_unparseable`: one owner label file naming a group twice. `list_beside_inputs` and `key_beside_batches` as before, now also for the audit key and the reviewer's labels. `groups_overlap`: a group in two plans read by `truth`. `output_exists` |
+| exits | `queue`: 8 when a plan week finds fewer than 5 spot groups (`spot_missing`). `truth`: 0 with a truth file, whether or not the agents count; 8 for `incomplete` |
+| κ and the 70% share | exact fractions (Python `fractions`): a κ of exactly 0.6 and a share of exactly 0.70 pass |
+| Wilson | z = the standard normal's 0.975 quantile (Python `statistics.NormalDist`); reported rates only |
 | removed | the `owner` command, `owner_sets` and the constants of the three sets and the owner list's order |
-| tests | `test_trial_b.py`, 75 tests (60 before: the owner-list tests are replaced by `Audit3`, `Queue`, `Truth` and `OwnerInputs`; the key-folder and merged-week-2 owner tests now run `audit3` and `queue`). 44 mutations of the seeds, sizes, flag labels, queue and spot rules, the week split, the ≤ 10 rule, truth precedence, the void rule, Wilson and the refusals: 43 red on at least one named test. The survivor, the spot pool taken as pool groups not queued instead of agreed negatives not queued, is equivalent: the queue holds every group an agent labels `category` (2026-12-09) |
+| tests | `test_trial_b.py`, 85 tests (60 before this amendment: the owner-list tests are replaced by `Audit3`, `Queue`, `Truth`, `AgentCheck` and `OwnerInputs`; the key-folder and merged-week-2 owner tests now run `audit3` and `queue`) |
+| mutations (2026-12-09, each against `python3 -B -m unittest test_trial_b`, one at a time, source restored) | 16 on the κ rule, its population and the queue: 15 red on a named test. The survivor, "no owner `category` group is a pass", is equivalent: with no owner `category` group κ is 0 or undefined, so the κ half already fails. The 3 survivors of a review's 44 (an owner `unsure` counted as an overturn or as `category`, and the duplicate-label refusal removed) are each red on a named test |
 
-Dry run on W (code check only, not a Trial B result; 2026-12-09; no story read; nothing shown to anyone):
+Dry run on W (code check only, not a Trial B result; 2026-12-09; the code read W's texts into scratch folders, no person or agent read them; nothing shown to anyone):
 
 | run | result |
 |---|---|
-| the W rehearsal's 60 groups (`work/owner-run/key`), agents 1 and 2's `link-pre/3` labels (real), the reviewer all `not_category` (fake), the owner = the agents' binary reading (fake) | pool 60; agreed negatives 54, all sampled; queue 6 (6 agent positives, 0 flags); 5 spot groups; 2 sittings (10 and 1); 1 week; `truth` exit 0 |
-| the W draw `--calibration` (1,300 groups, pool 1,100); fake labels: each agent `category` 3% (Python `random.Random(1)`), the reviewer `unsure` 5% (`Random(2)`), the owner = the agents' reading with 2 spot groups overturned | agreed negatives 1,023; sample 100; queue 80 (77 agent positives, 3 flags); 10 spot groups; 9 sittings of 10; 2 weeks; spot 2 / 10, Wilson lower bound 0.057: not void, truth written, exit 0; `audit3` 0.08 s and 53 MB |
+| the W rehearsal's 60 groups (`work/owner-run/key`), agents 1 and 2's `link-pre/3` labels (real, `v3/labels-agent-{1,2}.tsv`), the reviewer all `not_category` (fake), the owner = `category` where either agent says so (fake) | pool 60; agreed negatives 52, all sampled; queue 8 (6 agent positives, 2 disagreements with no `category`, 0 flags); 5 spot groups; 2 sittings (10 and 3); 1 week; κ against the fake owner 0.843 and 1.000, both pass; `truth` exit 0 |
+| the W draw `--calibration` (`work/draw-W`, 1,300 groups, pool 1,100); fake, independent labels: each agent `category` 3%, else `unsure` 2% (Python `random.Random(1)` and `Random(3)`), the reviewer `unsure` 5% (`Random(2)`), the owner = `category` where either agent says so, plus 2 spot groups | agreed negatives 989; sample 100; queue 114 (66 agent positives, 45 disagreements with no `category`, 3 flags); 10 spot groups; 13 sittings (12 of 10, 1 of 4); 2 weeks; κ 0.519 and 0.445, both fail, so the truth file holds the 124 owner-labelled groups only; spot 2 / 10; `truth` exit 0; `audit3` 0.08 s and 53 MB. The fake agents are independent, so these counts say nothing about real ones |
 
 Owner check (seeds added at registration; the owner sees one list in digest order, blind to agent labels and stratum):
 
