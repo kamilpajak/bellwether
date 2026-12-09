@@ -2276,7 +2276,7 @@ Why: the W dress rehearsal under `link-pre/2` (amendment (3), decision 5; W only
 | agent 1 vs the owner | 32 | κ −0.161; 23 / 32 agree; `category` on 0 of the owner's 4 `category` groups |
 | agent 2 vs the owner | 32 | κ −0.161; 23 / 32 agree; 0 of 4 |
 
-- Both agents would fail the owner-check rule (κ ≥ 0.6 AND ≥ 70%).
+- Both agents would fail both halves of the owner-check rule below (each agent: κ ≥ 0.6 against the owner AND `category` on ≥ 70% of the owner's `category` groups): κ −0.161 and 0 of 4. 23 / 32 is plain agreement, not the 70% half.
 - The owner labelled from Polish summaries an agent wrote, with no rubric in front of him.
 - Judges: one agent per disputed story (10). Each read the full text and `link-pre/2` and gave its verdict before seeing any label.
 - The judges are agents reading the same rubric text, so they are not independent of the labellers.
@@ -2291,7 +2291,7 @@ Why: the W dress rehearsal under `link-pre/2` (amendment (3), decision 5; W only
 
 - The owner then answered 8 multiple-choice questions on 2026-12-09. Question 8 was asked and answered after `link-pre/3` was sealed.
 
-Owner rulings, from `OWNER-RULINGS-2026-12-09.md`, verbatim except that a company, organisation or product name in a question is replaced by a bracketed description:
+Owner rulings, from `OWNER-RULINGS-2026-12-09.md`, verbatim except that the name of a company, a private organisation or a product in a question is replaced by a bracketed description; public bodies, laws and government programmes keep their names:
 
 | # | question example shown to the owner | chosen option: label | chosen option: full text | rule in `link-pre/4` |
 |---|---|---|---|---|
@@ -2349,6 +2349,8 @@ Open, for the owner (not decided here):
 - V1's "meeting" rests only on question 2's own text ("spotkanie"), which the owner's "Tak" answered; the chosen option lists call, guidance, review and hearing. "Announcement" rests on question 2's text and on question 8's option. A narrower reading drops both.
 - V7 read literally: in a release whose news is a demand, a cited event that is not a regulator's act does not count.
 - `link-pre/1` examples C2 (a first approval of a new delivery route, licensed as a platform) and C5 (a product passes a new mandatory certification; the maker publishes the test method) are kept unchanged. They may be in tension with V4, under which a decision on one product creates a category only through a regulator's change to a rule or pathway.
+- Which labels use `link-pre/4`: none of the 8 questions asked it, and `OWNER-RULINGS-2026-12-09.md` names no trial. This amendment moves Trial B, Trial C and A-6b; A-6b moves as it moved from `link-pre/1` to `link-pre/2` for D1 (its `label` row).
+- `RUBRIC-v4.md`'s V5 example keeps `link-pre/3`'s "why" wording ("no new rule or binding purchase decision for unnamed suppliers"); the V5 rule says "binding other companies". The example's label is `not_category` under both wordings.
 
 Owner check (seeds added at registration; the owner sees one list in digest order, blind to agent labels and stratum):
 
