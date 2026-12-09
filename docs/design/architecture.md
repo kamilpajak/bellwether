@@ -2165,16 +2165,19 @@ Amended 2026-12-09, owner (sample sizes only; written before any further read of
 |---|---|---|
 | outside E1, `issuer_own`, labelled from 2026-12-08..14 | 300 | 600: the registered 300, then the extension's 300, next in `link-entry/2` digest order |
 | outside E1, not `issuer_own` | 300 | 300 |
-| E1 ∩ G2 / E1 ∖ G2, labelled in the same pass | 80 / 120 | 160 / 240: the registered 80 / 120, then Trial C's top-up 80 / 120, next in digest order |
+| E1 ∩ G2 / E1 ∖ G2, labelled in the same pass | 80 / 120 | 160 / 240: the registered 80 / 120, then Trial C's top-up of 200, next in digest order. The top-up was registered with no split; this amendment splits it 80 / 120, as R-1's inside draw |
 | agent-labelled groups in the window, G2 ∖ E1 apart | 800 | 1,300 |
-| extension 2026-12-15..21 | 300 more outside `issuer_own` | as registered: the one further look, drawing the next 300; its `issuer_own` outside rate then reads 900 labels |
+| extension 2026-12-15..21 | 300 more outside `issuer_own` | as registered: the one further look; the 300 outside `issuer_own` groups first sighted 2026-12-15..21 with the lowest `link-entry/2` digests. The 14-day read takes the `issuer_own` outside rate from all 900 labels (600 week 1, 300 week 2), not from the 600 the Extension bullet below names |
 
 - The 200 top-up E1 groups enter Trial C's group pool only when both agents label `category`. They are not in R-1's estimator, the owner's `inside` set (drawn from the registered 200) or the owner's `flagged` set, so owner time does not grow by them.
+- Readers of the top-up: the same-event agent (F-5) also reads the top-up groups both agents label `category`, so Trial C's ≥ 20-event minimum counts them; F-5 reports events with and without them. F-1 and R-1 read only the registered draw.
+- Trial C's conditional top-up (200 inside groups from 2026-12-15..21, when fewer than 20 events) is this top-up, moved forward: it is labelled whatever the event count, and no second top-up exists. What follows when events stay below 20 after it is stated neither by the registration nor by this amendment.
+- Extension weighting: the pooled 900 labels weight week 1 by 2/3, while the stratum size is counted over both weeks. The registered rule (one pooled rate per stratum) is kept; a rate that differs between the weeks pulls the estimate toward week 1's.
 - Unchanged: every bar, cut, seed prefix, stratum, rubric `link-pre/2` (sha256 `b4e557d8…`), the window end 2026-12-15T00:00:00Z, and `BLIND_FROM`/`BLIND_UNTIL` in `export.py`.
 - Expected effect (model estimate, not measured): P(R-1 pass) under the D1 truth 0.165 → 0.298. Construction: lens S's `power.py` model; rates E1 ∩ G2 0.167, E1 ∖ G2 0.095, outside not `issuer_own` 0.029, outside `issuer_own` 0.002; W stratum sizes; Jeffreys, 3,000 draws; 600 trials; seed 20261209; R-1 labels 80 / 120 / 300 / 600; run 2026-12-09.
-- Owner time: about +20 min (estimate): about 10 more outside groups an agent flags, at the outside rates 0.2-2.9%.
+- Owner time (estimate, not measured): about 6 more `flagged` groups (Wilson 95% 2-17), about 12 min at the review's 2 min a group (20 min ÷ 10). Construction: 300 more outside `issuer_own` groups × the calibration's either-labeller `category` rate on `issuer_own` groups outside G2, 3 of 152 (recall sample, 2026-12). The review's "about 10 groups, about 20 min" assumed 300 more of each outside stratum, a split not approved.
 - Code: the counts are constants in `trial_a.py` (`TRIAL_B_SEED`, `TRIAL_B_DRAW`, `TRIAL_B_TOP_UP`, `TRIAL_B_EXTENSION`), keyed by the names `strata` counts. No Trial B draw code exists yet, so nothing reads them. `test_trial_a.py` `TrialBDraw` is red on revert (2026-12-09): `issuer_own` 600 → 300 fails 2 tests; an empty top-up fails 2.
-- Disclosure, repeated: on 2026-12-08 about 17:10Z the main session, not a labeller, read the first ~700 characters of 6 test-window stories observed 16:34-17:02Z to answer an owner question. No label was written. The 6 stories stay in the draw.
+- Disclosure (first written in the Trial A run notes, outside this repository): on 2026-12-08 about 17:10Z the main session, not a labeller, read the first ~700 characters of 6 test-window stories observed 16:34-17:02Z to answer an owner question. No label was written. The 6 stories stay in the draw.
 
 - Draw: within each stratum, the groups with the lowest `sha256("link-entry/2:" + group_id)`. Stratum sizes are counted over the whole test window before any text is read.
 - G2 ∖ E1 groups are labelled in full and enter R-1g as their own stratum, so G2's recall is not estimated with the outside rate (added at registration).
