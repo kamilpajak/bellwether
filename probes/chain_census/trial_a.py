@@ -56,7 +56,7 @@ def passes_g2(answers, orders: dict) -> bool:
     return bool((probe.gates_of(answers, orders) or {}).get("G2"))
 
 
-# ---- Trial B: the registered draw counts; no draw code reads them yet ------------------------
+# ---- Trial B: the registered draw counts, read by `trial_b.py` -------------------------------
 
 TRIAL_B_SEED = "link-entry/2:"
 # R-1's labels per stratum, lowest digest first; amended 2026-12-09: outside `issuer_own` 300 -> 600.
@@ -670,13 +670,18 @@ def check_a5(firsts: list[dict], data: dict) -> dict:
     return control
 
 
+def stratum_of(first: dict) -> str:
+    """Trial B's stratum of a first sighting; G2 not E1 is counted beside it, not instead of it."""
+    if first["e1"]:
+        return "E1 and G2" if first["g2"] else "E1 not G2"
+    return "outside E1, issuer_own" if first["role"] == probe.ISSUER_OWN else "outside E1, not issuer_own"
+
+
 def strata(firsts: list[dict]) -> dict:
     cells = collections.Counter()
     for first in firsts:
-        if first["e1"]:
-            cells["E1 and G2" if first["g2"] else "E1 not G2"] += 1
-        else:
-            cells["outside E1, issuer_own" if first["role"] == probe.ISSUER_OWN else "outside E1, not issuer_own"] += 1
+        cells[stratum_of(first)] += 1
+        if not first["e1"]:
             cells["G2 not E1"] += first["g2"]
         cells["not_answered"] += first["p"] is None
         cells["E1 at 0.25"] += first["e1_025"]

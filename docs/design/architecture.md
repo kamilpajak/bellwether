@@ -2176,7 +2176,7 @@ Amended 2026-12-09, owner (sample sizes only; written before any further read of
 - Unchanged: every bar, cut, seed prefix, stratum, rubric `link-pre/2` (sha256 `b4e557d8…`), the window end 2026-12-15T00:00:00Z, and `BLIND_FROM`/`BLIND_UNTIL` in `export.py`.
 - Expected effect (model estimate, not measured): P(R-1 pass) under the D1 truth 0.165 → 0.298. Construction: lens S's `power.py` model; rates E1 ∩ G2 0.167, E1 ∖ G2 0.095, outside not `issuer_own` 0.029, outside `issuer_own` 0.002; W stratum sizes; Jeffreys, 3,000 draws; 600 trials; seed 20261209; R-1 labels 80 / 120 / 300 / 600; run 2026-12-09.
 - Owner time (estimate, not measured): about 6 more `flagged` groups (Wilson 95% 2-17), about 12 min at the review's 2 min a group (20 min ÷ 10). Construction: 300 more outside `issuer_own` groups × the calibration's either-labeller `category` rate on `issuer_own` groups outside G2, 3 of 152 (recall sample, 2026-12). The review's "about 10 groups, about 20 min" assumed 300 more of each outside stratum, a split not approved.
-- Code: the counts are constants in `trial_a.py` (`TRIAL_B_SEED`, `TRIAL_B_DRAW`, `TRIAL_B_TOP_UP`, `TRIAL_B_EXTENSION`), keyed by the names `strata` counts. No Trial B draw code exists yet, so nothing reads them. `test_trial_a.py` `TrialBDraw` is red on revert (2026-12-09): `issuer_own` 600 → 300 fails 2 tests; an empty top-up fails 2.
+- Code: the counts are constants in `trial_a.py` (`TRIAL_B_SEED`, `TRIAL_B_DRAW`, `TRIAL_B_TOP_UP`, `TRIAL_B_EXTENSION`), keyed by the names `strata` counts, read by `trial_b.py` ("Trial B, implementation details" below). `test_trial_a.py` `TrialBDraw` is red on revert (2026-12-09): `issuer_own` 600 → 300 fails 2 tests; an empty top-up fails 2.
 - Disclosure (first written in the Trial A run notes, outside this repository): on 2026-12-08 about 17:10Z the main session, not a labeller, read the first ~700 characters of 6 test-window stories observed 16:34-17:02Z to answer an owner question. No label was written. The 6 stories stay in the draw.
 
 Amended 2026-12-09 (2), owner (Trial C's event minimum; written before any further read of stories observed from 2026-12-08T00:00:00Z):
@@ -2187,6 +2187,7 @@ Amended 2026-12-09 (2), owner (Trial C's event minimum; written before any furth
 - Then the events are counted again.
 - No other change: every bar, cut, seed prefix, stratum, rubric, budget and the extension stay as registered and amended above.
 - This settles the open point of the amendment above ("what follows when events stay below 20 after it"). Not stated: what follows when the count is still below 20 after this block.
+- Code: `TRIAL_C_FORWARD` in `trial_b.py`, `draw --block trial-c-forward` ("Trial B, implementation details" below).
 
 - Draw: within each stratum, the groups with the lowest `sha256("link-entry/2:" + group_id)`. Stratum sizes are counted over the whole test window before any text is read.
 - G2 ∖ E1 groups are labelled in full and enter R-1g as their own stratum, so G2's recall is not estimated with the outside rate (added at registration).
@@ -2235,6 +2236,35 @@ Estimator:
 
 - Read plainly: under D1 the calibration truth passes R-1 in 16% of trials and ends `inconclusive` in the rest. R-1 almost never passes a bad E1 and rarely kills one.
 - Rejected: 150 + 150 outside (passes 0.32 at calibration truth); the old bar "pass ≤ 2 of 200, kill ≥ 7" (kills 0.24 of the time at the measured outside rate 2.5%; a pass allows recall near 0.39, exact binomial).
+
+Trial B, implementation details (written with the code, 2026-12-09; no bar, seed, count or stratum above changed):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/trial_b.py`. `draw <window> --block test\|extension\|trial-c-forward --out <folder>` writes the agents' batches and the key; `owner <key> <batch> <labels-1> <labels-2> --out <folder>` writes the owner's list. `test_trial_b.py`, 26 tests. 34 mutations of the counts, seeds, order and refusals, each red on at least one named test (2026-12-09) |
+| input | the `window.py` file only. Groups, first sightings and strata are Trial A's (`trial_a.prepare`, `trial_a.stratum_of`, the rule `strata` counts). No Trial 0 export is read: no stratum reads a filing |
+| window per block | `test`: [2026-12-08T00:00Z, 2026-12-15T00:00Z), every group. `extension` and `trial-c-forward`: the window [2026-12-08T00:00Z, 2026-12-22T00:00Z), groups whose first sighting is in [2026-12-15T00:00Z, 2026-12-22T00:00Z) |
+| two-week grouping (added at implementation; needs the owner's acceptance before 2026-12-22) | groups of the week-2 blocks are built over both weeks. A week-2 copy of a week-1 story joins its week-1 group, is first sighted in week 1 and is not drawn again. Rejected: a week-2-only window, which would make that copy a new group and could label one story twice |
+| refusals | read from the window file's meta line before any story line: `window_open` when its end is after now; `window_blind` by `export.refuse_blind` (a window reaching 2026-12-08..14 before 2026-12-15T00:00Z); `window_not_registered` when the window is not the block's, unless `--calibration`, which takes any closed window and draws from all of it |
+| order | per stratum, ascending `sha256("link-entry/2:" + group_id)` in hex. `test` takes `TRIAL_B_DRAW` (role `registered`), then the next `TRIAL_B_TOP_UP` (role `top_up`). `extension` takes `TRIAL_B_EXTENSION`; `trial-c-forward` takes `TRIAL_C_FORWARD`; each from the lowest digest of its block |
+| G2 ∖ E1 | every such group of the test window, role `g2_not_e1`, besides its outside stratum's draw. A group in both is labelled once and carries both roles in the key |
+| shortfall | a stratum smaller than its count is drawn whole; the missing number is listed under `shortfall` and the exit is 8 |
+| batches | `batch-agent-1.ndjson`, `batch-agent-2.ndjson`: one line per group, `group_id` and `text` (the first sighting's stored `state`) and nothing else. Order: `sha256("link-batch/1:" + agent + ":" + group_id)` (seed added at implementation). Rejected: `link-entry/2` order, where position shows the stratum (the top-up sits above every registered digest of its stratum) |
+| key | `key.ndjson`, for the adjudicator only: per group the stratum, roles, G2, P as written, P ≥ 0.25, the `link-entry/2` digest, `seq`, `observed_at`, group size. Never shown to a labeller |
+| labels | per agent a TSV of `group_id`, then `category`, `not_category` or `unsure`; it must cover exactly the key's groups (`labels_mismatch`). A positive = either agent `category` |
+| owner pool | groups with role `registered`, `g2_not_e1` or `extension`. `top_up` groups are in no owner set (amendment 2026-12-09). `trial_c_forward` groups are in none either (added at implementation, by analogy with the top-up; needs the owner's acceptance) |
+| owner sets | inside: the pool's inside-stratum groups by `sha256("link-owner/2:" + group_id)`, the first 15. With fewer than 5 positives among them, the highest-digest non-positives give way to the next positives in that order, until 5 or none is left. Flagged: every positive of the pool. Audit: the pool's outside-stratum non-positives, the 30 lowest `sha256("link-owner-out/2:" + group_id)` |
+| owner list | `owner-batch.ndjson`: the union of the three sets, one line per group (`group_id`, `text`), in `link-owner/2` order (added at implementation). `owner-key.ndjson` names each group's sets |
+
+Dry run on W (code check only, not a Trial B result; 2026-12-09, `--calibration`, W's window file of 2026-12-08T22:41Z, 10,819 stories, about 52 s and 0.97 GB on one core per block):
+
+| block | drawn |
+|---|---|
+| strata | E1 ∩ G2 336, E1 ∖ G2 802, outside `issuer_own` 6,997, outside other 2,182, G2 ∖ E1 0: Trial A's W dry run |
+| `test` | `registered` 80 / 120 / 300 other / 600 `issuer_own`; `top_up` 80 / 120; `g2_not_e1` 0; 1,300 groups, no shortfall; each batch 1,300 lines with `group_id` and `text` only, longest text 12,984 B |
+| `extension` | 300 outside `issuer_own`: the first 300 of `test`'s 600, as the shared digest order requires |
+| `trial-c-forward` | 80 / 120: the same groups as `test`'s registered inside draw |
+| `owner` | on random labels (3% `category` an agent, Python `random.Random(1)`; no real label): inside 15 with 5 positives, flagged 80, audit 30; 120 groups in the list |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 

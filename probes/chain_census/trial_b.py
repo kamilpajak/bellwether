@@ -1,0 +1,316 @@
+"""Trial B of the linking trials: the draw of the groups agents and the owner label, 0 USD, no model.
+
+The rules are docs/design/architecture.md section 3.5, "Linking trials A-D", Trial B, with its
+amendments of 2026-12-09; what they left open is under "Trial B: implementation details". Groups,
+first sightings and strata are Trial A's. `draw` writes one batch per labeller (group id and text
+only) and a private key for the adjudicator; `owner` reads that key and both agents' labels and
+writes the owner's list. Stdlib only, offline; the clock is read only to refuse a window.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import sys
+
+import export
+import probe
+import trial_a
+
+SCHEMA = "chain_census.trial_b/1"
+KEY_SCHEMA = "chain_census.trial_b.key/1"
+
+FORWARD_FROM, FORWARD_TO = "2026-12-15T00:00:00Z", "2026-12-22T00:00:00Z"
+# Owner decision (1) of 2026-12-09, section 3.5 "amended 2026-12-09 (2), owner".
+TRIAL_C_FORWARD = {"E1 and G2": 80, "E1 not G2": 120}
+
+REGISTERED, TOP_UP, G2_NOT_E1, EXTENSION, FORWARD = "registered", "top_up", "g2_not_e1", "extension", "trial_c_forward"
+INSIDE = ("E1 and G2", "E1 not G2")
+OUTSIDE = ("outside E1, not issuer_own", "outside E1, issuer_own")
+# Per block: the registered window, the first-sighting block inside it, and the draws in the order
+# they take groups from each stratum's digest order.
+BLOCKS = {
+    "test": ((export.BLIND_FROM, export.BLIND_UNTIL), (export.BLIND_FROM, export.BLIND_UNTIL), ((REGISTERED, trial_a.TRIAL_B_DRAW), (TOP_UP, trial_a.TRIAL_B_TOP_UP))),
+    "extension": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((EXTENSION, trial_a.TRIAL_B_EXTENSION),)),
+    "trial-c-forward": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((FORWARD, TRIAL_C_FORWARD),)),
+}
+
+LABELLERS = ("agent-1", "agent-2")
+BATCH_SEED = "link-batch/1:"
+LABELS = ("category", "not_category", "unsure")
+POSITIVE = "category"
+# The owner check (registered 2026-12-08).
+OWNER_INSIDE_SEED, OWNER_INSIDE, OWNER_INSIDE_POSITIVES = "link-owner/2:", 15, 5
+OWNER_AUDIT_SEED, OWNER_AUDIT = "link-owner-out/2:", 30
+OWNER_POOL_ROLES = (REGISTERED, G2_NOT_E1, EXTENSION)
+
+
+def digest(seed: str, group_id: str) -> str:
+    return hashlib.sha256(f"{seed}{group_id}".encode()).hexdigest()
+
+
+# ---- the window and the clock ----------------------------------------------------------------
+
+
+def read_meta(path: str) -> dict:
+    """The window file's first line only, so a refused window has no story read."""
+    if not os.path.exists(path):
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    with open(path, encoding="utf-8") as handle:
+        meta = json.loads(handle.readline() or "{}")
+    if meta.get("type") != "meta" or meta.get("schema") != trial_a.WINDOW_SCHEMA:
+        raise probe.Refused("input_schema_mismatch", f"window schema {meta.get('schema')!r}")
+    return meta
+
+
+def block_range(meta: dict, block: str, calibration: bool, now: dt.datetime) -> tuple[int, int]:
+    """Refuses a window not closed, still blind, or not the block's registered one; returns the
+    first-sighting range. A calibration window is its own block."""
+    start, end = probe.micros(meta["from"]), probe.micros(meta["to"])
+    if end > probe.micros(now.isoformat()):
+        raise probe.Refused("window_open", f"the window ends {meta['to']}, after now")
+    export.refuse_blind(start, end, now)
+    if calibration:
+        return start, end
+    window, first_sighted, _ = BLOCKS[block]
+    if (start, end) != (probe.micros(window[0]), probe.micros(window[1])):
+        raise probe.Refused("window_not_registered", f"block {block} reads the window {window[0]} .. {window[1]}, not {meta['from']} .. {meta['to']}")
+    return probe.micros(first_sighted[0]), probe.micros(first_sighted[1])
+
+
+# ---- the draw --------------------------------------------------------------------------------
+
+
+def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int]) -> dict:
+    """Each stratum in `link-entry/2` digest order; each draw of the block takes the next groups."""
+    inside_block = [f for f in firsts if first_sighted[0] <= f["t"] < first_sighted[1]]
+    ordered: dict[str, list[dict]] = collections.defaultdict(list)
+    for first in sorted(inside_block, key=lambda f: digest(trial_a.TRIAL_B_SEED, f["group_id"])):
+        ordered[trial_a.stratum_of(first)].append(first)
+    drawn: dict[str, dict] = {}
+    counts: dict[str, dict[str, int]] = {}
+    shortfall: dict[str, int] = {}
+    taken: collections.Counter = collections.Counter()
+
+    def add(first: dict, role: str) -> None:
+        entry = drawn.setdefault(first["group_id"], {"first": first, "roles": []})
+        entry["roles"].append(role)
+
+    for role, wanted in BLOCKS[block][2]:
+        counts[role] = {}
+        for stratum, n in wanted.items():
+            chosen = ordered[stratum][taken[stratum] : taken[stratum] + n]
+            taken[stratum] += len(chosen)
+            counts[role][stratum] = len(chosen)
+            if len(chosen) < n:
+                shortfall[f"{role}: {stratum}"] = n - len(chosen)
+            for first in chosen:
+                add(first, role)
+    if block == "test":
+        every = [f for f in inside_block if f["g2"] and not f["e1"]]
+        counts[G2_NOT_E1] = {"G2 not E1": len(every)}
+        for first in sorted(every, key=lambda f: digest(trial_a.TRIAL_B_SEED, f["group_id"])):
+            add(first, G2_NOT_E1)
+    return {"drawn": drawn, "counts": counts, "shortfall": shortfall, "strata": trial_a.strata(inside_block)}
+
+
+def key_line(group_id: str, entry: dict) -> dict:
+    first = entry["first"]
+    return {
+        "type": "group",
+        "group_id": group_id,
+        "stratum": trial_a.stratum_of(first),
+        "roles": entry["roles"],
+        "g2": first["g2"],
+        "p": None if first["p"] is None else str(first["p"]),
+        "e1_025": first["e1_025"],
+        "entry_digest": digest(trial_a.TRIAL_B_SEED, group_id),
+        "seq": first["seq"],
+        "observed_at": first["observed_at"],
+        "size": first["size"],
+    }
+
+
+def batch_lines(drawn: dict, labeller: str) -> list[dict]:
+    """Group id and text only, in an order of the labeller's own seed, so neither the stratum nor
+    the draw shows through a line or its position."""
+    order = sorted(drawn, key=lambda group_id: digest(f"{BATCH_SEED}{labeller}:", group_id))
+    return [{"group_id": group_id, "text": drawn[group_id]["first"]["text"]} for group_id in order]
+
+
+def write_new(path: pathlib.Path, lines: list[dict]) -> str:
+    with open(path, "x", encoding="utf-8") as out:
+        out.writelines(json.dumps(line) + "\n" for line in lines)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_draw(window_path: str, block: str, out: pathlib.Path, calibration: bool, now: dt.datetime) -> dict:
+    meta = read_meta(window_path)
+    first_sighted = block_range(meta, block, calibration, now)
+    names = [f"batch-{labeller}.ndjson" for labeller in LABELLERS] + ["key.ndjson"]
+    if any((out / name).exists() for name in names):
+        raise probe.Refused("output_exists", f"{out} already holds a draw")
+    firsts = trial_a.prepare(trial_a.read_window(window_path))["firsts"]
+    made = draw(firsts, block, first_sighted)
+    head = {
+        "schema": SCHEMA,
+        "registration": trial_a.REGISTRATION,
+        "block": block,
+        "calibration": calibration,
+        "window": {key: meta[key] for key in ("from", "to", "question_version")},
+        "first_sighted": [probe.stamp(first_sighted[0]), probe.stamp(first_sighted[1])],
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for labeller in LABELLERS:
+        files[f"batch-{labeller}.ndjson"] = write_new(out / f"batch-{labeller}.ndjson", batch_lines(made["drawn"], labeller))
+    key = [{"type": "meta", **head, "schema": KEY_SCHEMA}] + [key_line(g, e) for g, e in sorted(made["drawn"].items())]
+    files["key.ndjson"] = write_new(out / "key.ndjson", key)
+    result = {**head, "strata": made["strata"], "drawn": made["counts"], "groups": len(made["drawn"]), "shortfall": made["shortfall"], "files": files}
+    result["exit"] = probe.EXIT_CONTROL if made["shortfall"] else probe.EXIT_OK
+    return result
+
+
+# ---- the owner check -------------------------------------------------------------------------
+
+
+def read_key(path: str) -> tuple[dict, dict[str, dict]]:
+    if not os.path.exists(path):
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    meta, groups = None, {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            record = json.loads(line)
+            if record.get("type") == "meta":
+                meta = record
+            else:
+                groups[record["group_id"]] = record
+    if meta is None or meta.get("schema") != KEY_SCHEMA:
+        raise probe.Refused("input_schema_mismatch", "the key holds no meta line of the key schema")
+    return meta, groups
+
+
+def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
+    if not os.path.exists(path):
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    labels: dict[str, str] = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) != 2 or fields[1] not in LABELS or fields[0] in labels:
+                raise probe.Refused("input_unparseable", f"a label line is not one group_id, then {'|'.join(LABELS)}")
+            labels[fields[0]] = fields[1]
+    if set(labels) != wanted:
+        raise probe.Refused("labels_mismatch", f"{path}: {len(labels)} labels for {len(wanted)} drawn groups, not the same set")
+    return labels
+
+
+def owner_sets(groups: dict[str, dict], positive: set[str]) -> dict[str, list[str]]:
+    """inside: 15 registered E1 groups by `link-owner/2`, the last non-positives replaced by the
+    next positives until 5; flagged: every positive of R-1's draw; audit: 30 outside non-positives
+    by `link-owner-out/2`."""
+    pool = {g: r for g, r in groups.items() if set(r["roles"]) & set(OWNER_POOL_ROLES)}
+    inside_pool = sorted((g for g, r in pool.items() if r["stratum"] in INSIDE), key=lambda g: digest(OWNER_INSIDE_SEED, g))
+    chosen = inside_pool[:OWNER_INSIDE]
+    missing = OWNER_INSIDE_POSITIVES - sum(1 for g in chosen if g in positive)
+    if missing > 0:
+        further = [g for g in inside_pool[OWNER_INSIDE:] if g in positive][:missing]
+        others = [g for g in chosen if g not in positive]
+        dropped = set(others[len(others) - len(further) :])
+        chosen = [g for g in chosen if g not in dropped] + further
+    audit_pool = sorted((g for g, r in pool.items() if r["stratum"] in OUTSIDE and g not in positive), key=lambda g: digest(OWNER_AUDIT_SEED, g))
+    return {"inside": chosen, "flagged": sorted(g for g in pool if g in positive), "audit": audit_pool[:OWNER_AUDIT]}
+
+
+def run_owner(key_path: str, batch_path: str, label_paths: list[str], out: pathlib.Path) -> dict:
+    meta, groups = read_key(key_path)
+    if not os.path.exists(batch_path):
+        raise probe.Refused("input_absent", f"{batch_path} does not exist", probe.EXIT_ABSENT)
+    with open(batch_path, encoding="utf-8") as handle:
+        texts = {line["group_id"]: line["text"] for line in map(json.loads, handle)}
+    if set(texts) != set(groups):
+        raise probe.Refused("labels_mismatch", "the batch and the key hold different groups")
+    labels = [read_labels(path, set(groups)) for path in label_paths]
+    positive = {g for g in groups if any(one[g] == POSITIVE for one in labels)}
+    sets = owner_sets(groups, positive)
+    members: dict[str, list[str]] = collections.defaultdict(list)
+    for name, chosen in sets.items():
+        for group_id in chosen:
+            members[group_id].append(name)
+    order = sorted(members, key=lambda g: digest(OWNER_INSIDE_SEED, g))
+    names = ("owner-batch.ndjson", "owner-key.ndjson")
+    if any((out / name).exists() for name in names):
+        raise probe.Refused("output_exists", f"{out} already holds an owner list")
+    out.mkdir(parents=True, exist_ok=True)
+    files = {
+        names[0]: write_new(out / names[0], [{"group_id": g, "text": texts[g]} for g in order]),
+        names[1]: write_new(out / names[1], [{"group_id": g, "sets": members[g]} for g in order]),
+    }
+    inside_positive = sum(1 for g in sets["inside"] if g in positive)
+    return {
+        "schema": SCHEMA,
+        "block": meta["block"],
+        "calibration": meta["calibration"],
+        "sets": {name: len(chosen) for name, chosen in sets.items()},
+        "inside_positives": inside_positive,
+        "groups": len(order),
+        "files": files,
+        "exit": probe.EXIT_OK,
+    }
+
+
+# ---- the command line ------------------------------------------------------------------------
+
+
+def render_human(result: dict) -> str:
+    out = [f"{result['schema']} block {result['block']}{' (calibration)' if result['calibration'] else ''}\n"]
+    if "drawn" in result:
+        out.append(f"window {result['window']['from']} .. {result['window']['to']}; first sighted {result['first_sighted'][0]} .. {result['first_sighted'][1]}\n")
+        out.append(probe.table("strata (first sighting, block)", ["stratum", "groups"], [[k, v] for k, v in result["strata"].items()]))
+        rows = [[role, stratum, n] for role, cells in result["drawn"].items() for stratum, n in cells.items()]
+        out.append(probe.table(f"drawn: {result['groups']} groups", ["role", "stratum", "groups"], rows))
+        out.append(f"shortfall: {result['shortfall'] or 'none'}\n")
+    else:
+        out.append(probe.table(f"owner list: {result['groups']} groups", ["set", "groups"], [[k, v] for k, v in result["sets"].items()]))
+        out.append(f"inside positives: {result['inside_positives']}\n")
+    out.append(probe.table("files", ["file", "sha256"], [[k, v] for k, v in result["files"].items()]))
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="trial_b.py", description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    drawing = commands.add_parser("draw", help="draw a block's groups from a closed window file")
+    drawing.add_argument("window", help="the NDJSON file window.py wrote")
+    drawing.add_argument("--block", choices=sorted(BLOCKS), required=True)
+    drawing.add_argument("--out", required=True, help="a local folder for the batches and the key, never committed")
+    drawing.add_argument("--calibration", action="store_true", help="any closed window, its whole span as the block (W)")
+    owning = commands.add_parser("owner", help="the owner's list from a key and both agents' labels")
+    owning.add_argument("key", help="key.ndjson of a draw")
+    owning.add_argument("batch", help="a batch file of the same draw, for the texts")
+    owning.add_argument("labels", nargs=2, help="per agent, TSV of group_id then category|not_category|unsure")
+    owning.add_argument("--out", required=True)
+    for sub in (drawing, owning):
+        sub.add_argument("--format", choices=("human", "json"), default="human")
+        sub.add_argument("--json", action="store_const", const="json", dest="format")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "draw":
+            result = run_draw(args.window, args.block, pathlib.Path(args.out), args.calibration, dt.datetime.now(dt.timezone.utc))
+        else:
+            result = run_owner(args.key, args.batch, args.labels, pathlib.Path(args.out))
+    except probe.Refused as why:
+        error = {"code": why.code, "message": str(why), "retryable": False, "details": {}, "suggestions": []}
+        sys.stderr.write(json.dumps({"error": error}) + "\n")
+        return why.status
+    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n" if args.format == "json" else render_human(result))
+    return result["exit"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
