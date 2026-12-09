@@ -2179,6 +2179,15 @@ Amended 2026-12-09, owner (sample sizes only; written before any further read of
 - Code: the counts are constants in `trial_a.py` (`TRIAL_B_SEED`, `TRIAL_B_DRAW`, `TRIAL_B_TOP_UP`, `TRIAL_B_EXTENSION`), keyed by the names `strata` counts. No Trial B draw code exists yet, so nothing reads them. `test_trial_a.py` `TrialBDraw` is red on revert (2026-12-09): `issuer_own` 600 → 300 fails 2 tests; an empty top-up fails 2.
 - Disclosure (first written in the Trial A run notes, outside this repository): on 2026-12-08 about 17:10Z the main session, not a labeller, read the first ~700 characters of 6 test-window stories observed 16:34-17:02Z to answer an owner question. No label was written. The 6 stories stay in the draw.
 
+Amended 2026-12-09 (2), owner (Trial C's event minimum; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+- When: Trial C still has fewer than 20 distinct events after the pulled-forward top-up (amendment above).
+- Then Trial C waits for the next forward block: groups first sighted 2026-12-15..21.
+- From that block, 200 more inside groups are drawn: 80 E1 ∩ G2 and 120 E1 ∖ G2 (the 80 / 120 split above), next in `link-entry/2` digest order. Same labelling rules: two blind agents, rubric `link-pre/2`, the first sighting's `state` only.
+- Then the events are counted again.
+- No other change: every bar, cut, seed prefix, stratum, rubric, budget and the extension stay as registered and amended above.
+- This settles the open point of the amendment above ("what follows when events stay below 20 after it"). Not stated: what follows when the count is still below 20 after this block.
+
 - Draw: within each stratum, the groups with the lowest `sha256("link-entry/2:" + group_id)`. Stratum sizes are counted over the whole test window before any text is read.
 - G2 ∖ E1 groups are labelled in full and enter R-1g as their own stratum, so G2's recall is not estimated with the outside rate (added at registration).
 - Rubric: `link-pre/2`, sha256 `b4e557d85fa13cbe61f7cc02b1ba9a3eb8bec729cf9ad33f96146a179be15d44`, sealed 2026-12-08T16:41:01Z. It is `link-pre/1` (sha256 `431caec3…eea9e`) plus option A (the event the text reports OR an outside event it cites) and the D1 ruling, with worked examples.
