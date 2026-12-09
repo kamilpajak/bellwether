@@ -317,9 +317,13 @@ class Audit3(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             done = run_audit3([write_draw(folder, "test", self.made, "test", (one, two))], folder)
             sample = audit_sample(folder)
-        negatives = [g for g in self.pool if g not in one]
+        negatives = [g for g in self.pool if g not in one and g not in two]
         self.assertEqual(sorted(sample), sorted(by_seed("link-audit3/1:", negatives)[:100]))
-        self.assertEqual((done["sample"], done["agreed_negatives"], done["pool"]), (100, 1093, 1100))
+        self.assertEqual((done["sample"], done["agreed_negatives"], done["pool"]), (100, 1080, 1100))
+
+    def test_unsure_from_both_is_an_agreed_negative_and_unsure_against_not_category_is_not(self):
+        given = {"a": ("unsure", "unsure"), "b": ("unsure", "not_category"), "c": ("not_category", "not_category"), "d": ("category", "category")}
+        self.assertEqual(trial_b.agreed_negatives(sorted(given), given), ["a", "c"])
 
     def test_the_top_up_is_never_in_the_sample(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -356,18 +360,20 @@ class Queue(unittest.TestCase):
         return done, plan_lines(folder), sitting_files(folder), folder
 
     def queued(self, lines: dict) -> set[str]:
-        return {g for g, line in lines.items() if {"agent_positive", "audit3_flag"} & set(line["sets"])}
+        return {g for g, line in lines.items() if set(trial_b.QUEUE_SETS) & set(line["sets"])}
 
     def test_the_queue_is_every_group_either_agent_labels_category(self):
         one, two = {self.pool[0]: "category", self.pool[1]: "category"}, {self.pool[1]: "category", self.pool[2]: "category"}
         done, lines, _, _ = self.run_plan((one, two))
         self.assertEqual(self.queued(lines), set(self.pool[:3]))
-        self.assertEqual(done["queue"], {"agent_positive": 3, "audit3_flag": 0, "total": 3})
+        self.assertEqual(done["queue"], {"agent_positive": 3, "agent_disagree": 0, "audit3_flag": 0, "total": 3})
 
-    def test_unsure_from_both_or_not_category_against_unsure_is_not_queued(self):
+    def test_unsure_against_not_category_is_queued_and_unsure_from_both_is_not(self):
         one, two = {self.pool[0]: "unsure", self.pool[1]: "not_category"}, {self.pool[0]: "unsure", self.pool[1]: "unsure"}
-        _, lines, _, _ = self.run_plan((one, two))
-        self.assertEqual(self.queued(lines), set())
+        done, lines, _, _ = self.run_plan((one, two))
+        self.assertEqual(self.queued(lines), {self.pool[1]})
+        self.assertEqual(lines[self.pool[1]]["sets"], ["agent_disagree"])
+        self.assertEqual(done["queue"], {"agent_positive": 0, "agent_disagree": 1, "audit3_flag": 0, "total": 1})
 
     def test_the_third_agents_category_and_unsure_are_queued_and_its_not_category_is_not(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -375,7 +381,7 @@ class Queue(unittest.TestCase):
             sample = audit_sample(folder, "probe")
         done, lines, _, _ = self.run_plan(({}, {}), {sample[0]: "category", sample[1]: "unsure", sample[2]: "not_category"})
         self.assertEqual(self.queued(lines), {sample[0], sample[1]})
-        self.assertEqual(done["queue"], {"agent_positive": 0, "audit3_flag": 2, "total": 2})
+        self.assertEqual(done["queue"], {"agent_positive": 0, "agent_disagree": 0, "audit3_flag": 2, "total": 2})
 
     def test_top_up_positives_are_in_no_queue_and_no_plan(self):
         _, lines, _, _ = self.run_plan(({g: "category" for g in self.top_up}, {}))
@@ -489,23 +495,23 @@ class Truth(unittest.TestCase):
         return {**base, **(overrides or {})}
 
     def test_the_owners_label_replaces_the_agents_agreed_one(self):
-        merged = trial_b.merge_truth(self.lines, {self.pool[0]: "not_category", self.spot[0]: "category"})
+        merged = trial_b.merge_truth(self.lines, {self.pool[0]: "not_category", self.spot[0]: "category"}, True)
         self.assertEqual(merged[self.pool[0]], {"truth": "not_category", "source": "owner"})
         self.assertEqual(merged[self.spot[0]], {"truth": "category", "source": "owner"})
 
     def test_without_an_owner_label_the_agents_agreed_label_is_the_truth_and_a_split_has_none(self):
-        merged = trial_b.merge_truth(self.lines, {})
+        merged = trial_b.merge_truth(self.lines, {}, True)
         self.assertEqual(merged[self.pool[0]], {"truth": "category", "source": "agents"})
         self.assertEqual(merged[self.pool[10]], {"truth": "not_category", "source": "agents"})
         self.assertNotIn(self.pool[3], merged)
 
     def test_an_owner_unsure_is_not_category(self):
-        self.assertEqual(trial_b.merge_truth(self.lines, {self.pool[3]: "unsure"})[self.pool[3]], {"truth": "not_category", "source": "owner"})
+        self.assertEqual(trial_b.merge_truth(self.lines, {self.pool[3]: "unsure"}, True)[self.pool[3]], {"truth": "not_category", "source": "owner"})
 
     def test_a_complete_reading_writes_the_truth_of_every_pool_group(self):
         done = self.truth(self.agreeing({self.pool[3]: "category"}))
         written = [json.loads(x) for x in pathlib.Path(self.folder, "truth-0", "truth.ndjson").read_text().splitlines()[1:]]
-        self.assertEqual((done["verdict"], done["exit"]), ("truth", probe.EXIT_OK))
+        self.assertEqual((done["verdict"], done["exit"], done["agents_count"]), ("truth", probe.EXIT_OK, True))
         self.assertEqual(len(written), 80)
         self.assertEqual(done["truth"], {"category": 4, "not_category": 76})
 
@@ -528,18 +534,43 @@ class Truth(unittest.TestCase):
         self.assertEqual((done["verdict"], done["exit"], done["unlabelled"], done["files"]), ("incomplete", probe.EXIT_CONTROL, 1, {}))
         self.assertFalse(pathlib.Path(self.folder, "truth-0", "truth.ndjson").exists())
 
-    def test_2_spot_overturns_of_5_void_r1_and_1_does_not(self):
-        void = self.truth(self.agreeing({self.spot[0]: "category", self.spot[1]: "category"}))
-        self.assertEqual((void["verdict"], void["exit"], void["files"]), ("agents_unreliable", probe.EXIT_CONTROL, {}))
-        self.assertAlmostEqual(void["rates"]["spot_overturn"]["low"], 0.117621, places=5)
-        kept = self.truth(self.agreeing({self.spot[0]: "category"}))
-        self.assertEqual(kept["verdict"], "truth")
+    def test_spot_overturns_are_reported_and_gate_nothing(self):
+        done = self.truth(self.agreeing({self.spot[0]: "category", self.spot[1]: "category"}))
+        self.assertEqual((done["verdict"], done["exit"], list(done["files"])), ("truth", probe.EXIT_OK, ["truth.ndjson"]))
+        self.assertEqual((done["rates"]["spot_overturn"]["k"], done["rates"]["spot_overturn"]["n"]), (2, 5))
 
-    def test_the_void_rule_needs_a_lower_bound_strictly_above_0_10(self):
-        self.assertEqual(trial_b.VOID_BOUND, 0.10)
-        self.assertFalse(trial_b.agents_unreliable({"low": 0.10}))
-        self.assertTrue(trial_b.agents_unreliable({"low": 0.1000001}))
-        self.assertFalse(trial_b.agents_unreliable(None))
+    def test_each_agent_is_read_against_the_owner_on_every_owner_labelled_group(self):
+        done = self.truth(self.agreeing())
+        one, two = done["agents"]["agent-1"], done["agents"]["agent-2"]
+        self.assertEqual((one["n"], one["kappa"], one["hit"], one["pass"]), (10, 1.0, 1.0, True))
+        self.assertEqual((two["n"], two["owner_category"], two["hit"], two["pass"]), (10, 4, 0.75, True))
+        self.assertAlmostEqual(two["kappa"], 18 / 23)
+
+    def test_an_agent_failing_the_rule_leaves_only_the_owners_labels_as_truth(self):
+        done = self.truth(self.agreeing({g: "not_category" for g in self.pool[:3]}))
+        written = [json.loads(x) for x in pathlib.Path(self.folder, "truth-0", "truth.ndjson").read_text().splitlines()]
+        self.assertEqual((done["verdict"], done["exit"], done["agents_count"]), ("truth", probe.EXIT_OK, False))
+        self.assertEqual((done["agents"]["agent-1"]["pass"], done["agents"]["agent-2"]["pass"]), (False, False))
+        self.assertEqual(written[0]["agents_count"], False)
+        self.assertEqual({x["group_id"] for x in written[1:]}, set(self.served))
+        self.assertEqual({x["source"] for x in written[1:]}, {"owner"})
+
+    def test_one_agent_failing_the_rule_is_enough_to_leave_only_the_owners_labels(self):
+        done = self.truth(self.agreeing({self.flag: "category"}))
+        self.assertEqual((done["agents"]["agent-1"]["pass"], done["agents"]["agent-2"]["pass"], done["agents_count"]), (True, False, False))
+        self.assertEqual(done["agents"]["agent-2"]["kappa"], 0.6)
+
+    def test_an_owner_unsure_on_a_spot_or_split_group_is_not_category_in_every_rate(self):
+        done = self.truth(self.agreeing({self.spot[0]: "unsure", self.spot[1]: "unsure", self.pool[3]: "unsure"}))
+        spot, split = done["rates"]["spot_overturn"], done["rates"]["owner_category_on_split"]
+        self.assertEqual(((spot["k"], spot["n"]), (split["k"], split["n"])), ((0, 5), (0, 1)))
+
+    def test_an_owner_file_naming_one_group_twice_is_refused(self):
+        twice = owner_file(self.folder, "twice.tsv", self.agreeing())
+        pathlib.Path(twice).write_text(pathlib.Path(twice).read_text() + f"{self.spot[0]}\tnot_category\n")
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.run_truth([str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))], [twice], pathlib.Path(self.folder, "t"))
+        self.assertEqual(raised.exception.code, "input_unparseable")
 
     def test_wilson_gives_the_score_interval_at_95_percent(self):
         for (k, n), (low, high) in (((2, 5), (0.117621, 0.769276)), ((3, 10), (0.107791, 0.603222)), ((0, 5), (0.0, 0.434482))):
@@ -550,26 +581,60 @@ class Truth(unittest.TestCase):
 
     def test_the_rates_count_owner_overturns_third_agent_flags_and_spot_checks(self):
         done = self.truth(self.agreeing({self.pool[0]: "not_category", self.pool[3]: "category", self.spot[0]: "category", self.flag: "category"}))
-        counted = {name: (one["k"], one["n"]) for name, one in done["rates"].items()}
+        counted = {name: (one["k"], one["n"]) for name, one in done["rates"].items() if one is not None}
         self.assertEqual(counted["owner_overturn"], (3, 9))
         self.assertEqual(counted["owner_overturn_agreed_positive"], (1, 3))
         self.assertEqual(counted["owner_overturn_audit3_flag"], (1, 1))
+        self.assertIsNone(done["rates"]["owner_overturn_agent_disagree"])
         self.assertEqual(counted["spot_overturn"], (1, 5))
         self.assertEqual(counted["owner_category_on_split"], (1, 1))
         self.assertEqual(counted["audit3_flag_rate"], (1, 76))
 
-    def test_a_plan_with_no_spot_group_gives_spot_absent_and_no_truth_file(self):
+    def test_a_plan_with_no_spot_group_still_gives_a_truth_with_no_spot_rate(self):
         made = small_draw({"E1 and G2": 6, "E1 not G2": 0, "outside E1, not issuer_own": 0, "outside E1, issuer_own": 0})
         folder = temporary(self)
         labelled_plan(folder, made, ({g: "category" for g in made["drawn"]}, {}))
         done = trial_b.run_truth([str(pathlib.Path(folder, "plan-key", "owner-key.ndjson"))], [owner_file(folder, "o.tsv", {g: "category" for g in made["drawn"]})], pathlib.Path(folder, "t"))
-        self.assertEqual((done["verdict"], done["exit"], done["files"]), ("spot_absent", probe.EXIT_CONTROL, {}))
+        self.assertEqual((done["verdict"], done["exit"], done["rates"]["spot_overturn"]), ("truth", probe.EXIT_OK, None))
+
 
     def test_two_plans_holding_one_group_are_refused(self):
         key = str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))
         with self.assertRaises(probe.Refused) as raised:
             trial_b.run_truth([key, key], [], pathlib.Path(self.folder, "t"))
         self.assertEqual(raised.exception.code, "groups_overlap")
+
+
+class AgentCheck(unittest.TestCase):
+    @staticmethod
+    def pairs(both: int, agent_only: int, owner_only: int, neither: int, owner_no: str = "not_category") -> list[tuple[str, str]]:
+        return [("category", "category")] * both + [("category", owner_no)] * agent_only + [("not_category", "category")] * owner_only + [("not_category", owner_no)] * neither
+
+    def test_kappa_is_cohens_binary_kappa_and_hit_the_share_of_owner_category(self):
+        got = trial_b.agent_check(self.pairs(20, 5, 10, 15))
+        self.assertAlmostEqual(got["kappa"], 0.4)
+        self.assertAlmostEqual(got["hit"], 20 / 30)
+        self.assertEqual((got["n"], got["owner_category"], got["pass"]), (50, 30, False))
+
+    def test_kappa_exactly_0_6_and_hit_exactly_0_70_pass(self):
+        self.assertEqual([trial_b.agent_check(self.pairs(*one))["pass"] for one in ((4, 1, 1, 4), (7, 0, 3, 30))], [True, True])
+        self.assertEqual(trial_b.agent_check(self.pairs(4, 1, 1, 4))["kappa"], 0.6)
+        self.assertEqual(trial_b.agent_check(self.pairs(7, 0, 3, 30))["hit"], 0.7)
+
+    def test_kappa_below_0_6_or_hit_below_0_70_fails(self):
+        low_kappa, low_hit = trial_b.agent_check(self.pairs(4, 1, 1, 3)), trial_b.agent_check(self.pairs(9, 0, 4, 40))
+        self.assertAlmostEqual(low_kappa["kappa"], 0.55)
+        self.assertGreaterEqual(low_hit["kappa"], 0.6)
+        self.assertEqual((low_kappa["pass"], low_hit["pass"]), (False, False))
+
+    def test_an_undefined_kappa_or_no_owner_category_group_is_not_a_pass(self):
+        for pairs in ([], self.pairs(5, 0, 0, 0), self.pairs(0, 0, 0, 5)):
+            self.assertFalse(trial_b.agent_check(pairs)["pass"], pairs)
+        self.assertIsNone(trial_b.agent_check(self.pairs(5, 0, 0, 0))["kappa"])
+        self.assertIsNone(trial_b.agent_check(self.pairs(0, 1, 0, 5))["hit"])
+
+    def test_an_owner_unsure_counts_as_not_category(self):
+        self.assertEqual(trial_b.agent_check(self.pairs(20, 5, 10, 15, "unsure")), trial_b.agent_check(self.pairs(20, 5, 10, 15)))
 
 
 class OwnerInputs(unittest.TestCase):

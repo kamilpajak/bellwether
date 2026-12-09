@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime as dt
+import fractions
 import hashlib
 import json
 import math
@@ -59,8 +60,10 @@ OWNER_BLOCKS = ("test", "extension")
 AUDITOR, AUDIT3_SEED, AUDIT3_SIZE, AUDIT3_FLAGS = "agent-3", "link-audit3/1:", 100, ("category", "unsure")
 QUEUE_SEED, SPOT_SEED = "link-owner-queue/1:", "link-owner-spot/1:"
 SITTING_MAX, SITTINGS_PER_WEEK, SPOT_PER_WEEK = 10, 7, 5
-VOID_BOUND = 0.10
+# The registered owner-check rule, kept by amendment (5): per agent, κ ≥ 0.6 AND ≥ 70%.
+KAPPA_MIN, HIT_MIN = fractions.Fraction(3, 5), fractions.Fraction(7, 10)
 WILSON_Z = statistics.NormalDist().inv_cdf(0.975)
+QUEUE_SETS = ("agent_positive", "agent_disagree", "audit3_flag")
 PLAN_SCHEMA, TRUTH_SCHEMA = "chain_census.trial_b.owner_plan/1", "chain_census.trial_b.truth/1"
 
 
@@ -334,9 +337,14 @@ def is_positive(label: str) -> bool:
     return label == POSITIVE
 
 
+def agents_queue(given: tuple[str, ...]) -> bool:
+    """Either agent `category`, or the two labels differ as written (`unsure` against `not_category`)."""
+    return any(is_positive(one) for one in given) or len(set(given)) > 1
+
+
 def agreed_negatives(pool: list[str], labels: dict[str, tuple[str, ...]]) -> list[str]:
-    """Neither agent `category`: `unsure` counts as not, as in every registered reading."""
-    return [g for g in pool if not any(is_positive(one) for one in labels[g])]
+    """Both agents give the same label and it is not `category`."""
+    return [g for g in pool if not agents_queue(labels[g])]
 
 
 def audit3_sample(pool: list[str], labels: dict[str, tuple[str, ...]]) -> list[str]:
@@ -363,9 +371,9 @@ def run_audit3(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_o
 
 
 def owner_queue(pool: list[str], labels: dict[str, tuple[str, ...]], audit: dict[str, str]) -> list[str]:
-    """Either agent `category` (every binary disagreement is one), and every group the third agent
-    calls `category` or `unsure`; in `link-owner-queue/1` order."""
-    chosen = {g for g in pool if any(is_positive(one) for one in labels[g])} | {g for g, label in audit.items() if label in AUDIT3_FLAGS}
+    """Every group the agents queue, and every group the third agent calls `category` or `unsure`;
+    in `link-owner-queue/1` order."""
+    chosen = {g for g in pool if agents_queue(labels[g])} | {g for g, label in audit.items() if label in AUDIT3_FLAGS}
     return sorted(chosen, key=lambda g: digest(QUEUE_SEED, g))
 
 
@@ -423,7 +431,8 @@ def run_queue(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str], 
             placed[g] = {"week": sitting["week"], "sitting": number, "position": n, "spot": g in sitting["spot"]}
     key = [{"type": "meta", "schema": PLAN_SCHEMA, "blocks": found["blocks"], "calibration": found["calibration"], "audit3_sample": len(sample), "spot_missing": spot_missing}]
     for g in pool:
-        sets = [name for name, member in (("agent_positive", any(is_positive(one) for one in labels[g])), ("audit3_flag", audit.get(g) in AUDIT3_FLAGS), ("spot", placed.get(g, {}).get("spot", False))) if member]
+        positive = any(is_positive(one) for one in labels[g])
+        sets = [name for name, member in (("agent_positive", positive), ("agent_disagree", not positive and agents_queue(labels[g])), ("audit3_flag", audit.get(g) in AUDIT3_FLAGS), ("spot", placed.get(g, {}).get("spot", False))) if member]
         where = {k: placed[g][k] for k in ("week", "sitting", "position")} if g in placed else {"week": None, "sitting": None, "position": None}
         line = found["groups"][g]
         key.append({"group_id": g, "stratum": line["stratum"], "roles": line["roles"], "agents": list(labels[g]), "audit3": audit.get(g), "sets": sets, **where})
@@ -434,7 +443,7 @@ def run_queue(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str], 
         "block": "+".join(found["blocks"]),
         "calibration": found["calibration"],
         "pool": len(pool),
-        "queue": {name: sum(1 for line in key[1:] if name in line["sets"]) for name in ("agent_positive", "audit3_flag")} | {"total": len(queue)},
+        "queue": {name: sum(1 for line in key[1:] if name in line["sets"]) for name in QUEUE_SETS} | {"total": len(queue)},
         "spot": sum(1 for p in placed.values() if p["spot"]),
         "spot_missing": spot_missing,
         "sittings": len(sittings),
@@ -454,8 +463,23 @@ def wilson(k: int, n: int) -> dict | None:
     return {"k": k, "n": n, "rate": p, "low": max(0.0, centre - half), "high": min(1.0, centre + half)}
 
 
-def agents_unreliable(spot: dict | None) -> bool:
-    return spot is not None and spot["low"] > VOID_BOUND
+def agent_check(pairs: list[tuple[str, str]]) -> dict:
+    """One agent against the owner on every owner-labelled group, binary (`unsure` is not
+    `category`): Cohen's κ and the share of the owner's `category` groups the agent calls
+    `category`. An undefined κ or no owner `category` group is not a pass."""
+    n = len(pairs)
+    agent_yes = sum(1 for agent, _ in pairs if is_positive(agent))
+    owner_yes = sum(1 for _, owner in pairs if is_positive(owner))
+    both = sum(1 for agent, owner in pairs if is_positive(agent) and is_positive(owner))
+    agree = sum(1 for agent, owner in pairs if is_positive(agent) == is_positive(owner))
+    kappa = None
+    if n:
+        expected = fractions.Fraction(agent_yes * owner_yes + (n - agent_yes) * (n - owner_yes), n * n)
+        if expected != 1:
+            kappa = (fractions.Fraction(agree, n) - expected) / (1 - expected)
+    hit = fractions.Fraction(both, owner_yes) if owner_yes else None
+    passed = kappa is not None and hit is not None and kappa >= KAPPA_MIN and hit >= HIT_MIN
+    return {"n": n, "kappa": None if kappa is None else float(kappa), "owner_category": owner_yes, "hit": None if hit is None else float(hit), "pass": passed}
 
 
 def read_plan(paths: list[str]) -> dict[str, dict]:
@@ -474,14 +498,14 @@ def read_plan(paths: list[str]) -> dict[str, dict]:
     return groups
 
 
-def merge_truth(plan: dict[str, dict], owner: dict[str, str]) -> dict[str, dict]:
-    """The owner's final label where the owner labelled, else the agents' agreed label; `unsure`
-    is not `category`. A group with neither has no truth."""
+def merge_truth(plan: dict[str, dict], owner: dict[str, str], agents_count: bool) -> dict[str, dict]:
+    """The owner's final label where the owner labelled; else, only when both agents pass the
+    registered rule, the agents' agreed label. `unsure` is not `category`."""
     truth = {}
     for g, line in plan.items():
         if g in owner:
             truth[g] = {"truth": POSITIVE if is_positive(owner[g]) else "not_category", "source": "owner"}
-        elif len({is_positive(one) for one in line["agents"]}) == 1:
+        elif agents_count and len({is_positive(one) for one in line["agents"]}) == 1:
             truth[g] = {"truth": POSITIVE if is_positive(line["agents"][0]) else "not_category", "source": "agents"}
     return truth
 
@@ -492,11 +516,12 @@ def owner_rates(plan: dict[str, dict], owner: dict[str, str]) -> dict:
         return wilson(sum(1 for g in agreed if is_positive(owner[g]) != is_positive(plan[g]["agents"][0])), len(agreed))
 
     sampled = [g for g, line in plan.items() if line["audit3"] is not None]
-    in_set = {name: [g for g, line in plan.items() if name in line["sets"]] for name in ("agent_positive", "audit3_flag", "spot")}
+    in_set = {name: [g for g, line in plan.items() if name in line["sets"]] for name in (*QUEUE_SETS, "spot")}
     split = [g for g, line in plan.items() if g in owner and len({is_positive(one) for one in line["agents"]}) == 2]
     return {
         "owner_overturn": overturned(list(owner)),
         "owner_overturn_agreed_positive": overturned(in_set["agent_positive"]),
+        "owner_overturn_agent_disagree": overturned(in_set["agent_disagree"]),
         "owner_overturn_audit3_flag": overturned(in_set["audit3_flag"]),
         "spot_overturn": overturned(in_set["spot"]),
         "audit3_flag_rate": wilson(sum(1 for g in sampled if plan[g]["audit3"] in AUDIT3_FLAGS), len(sampled)),
@@ -521,19 +546,14 @@ def run_truth(plan_paths: list[str], owner_paths: list[str], out: pathlib.Path) 
             replaced += g in owner
             owner[g] = label
     rates = owner_rates(plan, owner)
+    checks = {name: agent_check([(plan[g]["agents"][n], owner[g]) for g in owner]) for n, name in enumerate(LABELLERS)}
+    agents_count = all(check["pass"] for check in checks.values())
     missing = sorted(served - set(owner))
-    if missing:
-        verdict = "incomplete"
-    elif rates["spot_overturn"] is None:
-        verdict = "spot_absent"
-    elif agents_unreliable(rates["spot_overturn"]):
-        verdict = "agents_unreliable"
-    else:
-        verdict = "truth"
-    result = {"schema": SCHEMA, "command": "truth", "verdict": verdict, "groups": len(plan), "owner_labelled": len(owner), "owner_replaced": replaced, "unlabelled": len(missing), "rates": rates, "void_bound": VOID_BOUND, "files": {}}
+    verdict = "incomplete" if missing else "truth"
+    result = {"schema": SCHEMA, "command": "truth", "verdict": verdict, "groups": len(plan), "owner_labelled": len(owner), "owner_replaced": replaced, "unlabelled": len(missing), "agents": checks, "agents_count": agents_count, "rates": rates, "files": {}}
     if verdict == "truth":
-        truth = merge_truth(plan, owner)
-        lines = [{"type": "meta", "schema": TRUTH_SCHEMA, "plans": len(plan_paths)}] + [{"group_id": g, "stratum": plan[g]["stratum"], "roles": plan[g]["roles"], **truth[g]} for g in sorted(truth)]
+        truth = merge_truth(plan, owner, agents_count)
+        lines = [{"type": "meta", "schema": TRUTH_SCHEMA, "plans": len(plan_paths), "agents_count": agents_count}] + [{"group_id": g, "stratum": plan[g]["stratum"], "roles": plan[g]["roles"], **truth[g]} for g in sorted(truth)]
         if (out / "truth.ndjson").exists():
             raise probe.Refused("output_exists", f"{out} already holds a truth file")
         out.mkdir(parents=True, exist_ok=True)
@@ -562,7 +582,9 @@ def render_human(result: dict) -> str:
         rows = [[k, v] for k, v in result["queue"].items()] + [["spot", result["spot"]], ["spot missing", result["spot_missing"]], ["sittings", result["sittings"]], ["weeks", result["weeks"]]]
         out.append(probe.table(f"owner plan over a pool of {result['pool']}", ["item", "groups"], rows))
     else:
-        out.append(f"verdict: {result['verdict']}; owner labelled {result['owner_labelled']}, unlabelled {result['unlabelled']}, replaced {result['owner_replaced']}\n")
+        out.append(f"verdict: {result['verdict']}; owner labelled {result['owner_labelled']}, unlabelled {result['unlabelled']}, replaced {result['owner_replaced']}; agents count as truth: {result['agents_count']}\n")
+        rows = [[name, one["n"], "-" if one["kappa"] is None else f"{one['kappa']:.3f}", one["owner_category"], "-" if one["hit"] is None else f"{one['hit']:.3f}", one["pass"]] for name, one in result["agents"].items()]
+        out.append(probe.table("each agent against the owner (pass: κ ≥ 0.6 and ≥ 0.70)", ["agent", "groups", "κ", "owner category", "share called category", "pass"], rows))
         rows = [[name, "-", "-", "-"] if one is None else [name, f"{one['k']} / {one['n']}", f"{one['rate']:.3f}", f"{one['low']:.3f}-{one['high']:.3f}"] for name, one in result["rates"].items()]
         out.append(probe.table("rates (Wilson 95%)", ["rate", "k / n", "point", "interval"], rows))
     out.append(probe.table("files", ["file", "sha256"], [[k, v] for k, v in result["files"].items()]))
