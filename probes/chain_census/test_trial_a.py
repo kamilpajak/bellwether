@@ -460,6 +460,28 @@ class Controls(unittest.TestCase):
         self.assertEqual(twins, {s["text"] for s in lowest})
 
 
+class TrialBDraw(unittest.TestCase):
+    def test_r1_labels_80_120_300_and_600_issuer_own_outside_as_amended_2026_12_09(self):
+        self.assertEqual(trial_a.TRIAL_B_DRAW, {"E1 and G2": 80, "E1 not G2": 120, "outside E1, not issuer_own": 300, "outside E1, issuer_own": 600})
+
+    def test_the_inside_top_up_is_80_and_120_more_e1_groups_in_the_same_pass(self):
+        self.assertEqual(trial_a.TRIAL_B_TOP_UP, {"E1 and G2": 80, "E1 not G2": 120})
+
+    def test_agents_label_1300_groups_in_the_window_besides_g2_not_e1(self):
+        self.assertEqual(sum(trial_a.TRIAL_B_DRAW.values()) + sum(trial_a.TRIAL_B_TOP_UP.values()), 1300)
+
+    def test_the_extension_still_draws_300_more_issuer_own_outside_groups(self):
+        self.assertEqual(trial_a.TRIAL_B_EXTENSION, {"outside E1, issuer_own": 300})
+
+    def test_the_draw_seed_is_link_entry_2(self):
+        self.assertEqual(trial_a.TRIAL_B_SEED, "link-entry/2:")
+
+    def test_every_drawn_stratum_is_one_strata_counts(self):
+        firsts = [{"e1": e1, "g2": g2, "role": role, "p": None, "e1_025": False} for e1, g2, role in ((True, True, "x"), (True, False, "x"), (False, False, probe.ISSUER_OWN), (False, False, "x"))]
+        drawn = set(trial_a.TRIAL_B_DRAW) | set(trial_a.TRIAL_B_TOP_UP) | set(trial_a.TRIAL_B_EXTENSION)
+        self.assertLessEqual(drawn, set(trial_a.strata(firsts)))
+
+
 class Window(unittest.TestCase):
     def store(self, folder: str, observed: list[str]) -> None:
         blobs = pathlib.Path(folder, "blobs")

@@ -56,6 +56,16 @@ def passes_g2(answers, orders: dict) -> bool:
     return bool((probe.gates_of(answers, orders) or {}).get("G2"))
 
 
+# ---- Trial B: the registered draw counts; no draw code reads them yet ------------------------
+
+TRIAL_B_SEED = "link-entry/2:"
+# R-1's labels per stratum, lowest digest first; amended 2026-12-09: outside `issuer_own` 300 -> 600.
+TRIAL_B_DRAW = {"E1 and G2": 80, "E1 not G2": 120, "outside E1, not issuer_own": 300, "outside E1, issuer_own": 600}
+# The next groups in digest order after TRIAL_B_DRAW, same pass (2026-12-09); Trial C's pool only.
+TRIAL_B_TOP_UP = {"E1 and G2": 80, "E1 not G2": 120}
+TRIAL_B_EXTENSION = {"outside E1, issuer_own": 300}
+
+
 # ---- copy groups -----------------------------------------------------------------------------
 
 SHINGLE = 5
