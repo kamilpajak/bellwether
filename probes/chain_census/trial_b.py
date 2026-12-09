@@ -3,9 +3,10 @@
 The rules are docs/design/architecture.md section 3.5, "Linking trials A-D", Trial B, with its
 amendments of 2026-12-09; what they left open is under "Trial B: implementation details". Groups,
 first sightings and strata are Trial A's. `draw` writes one batch per labeller (group id and text
-only) and, into a folder of its own, a private key for the adjudicator; `owner` reads that key and
-both agents' labels and writes the owner's list and its key the same way. Stdlib only, offline; the
-clock is read only to refuse a window.
+only) and, into a folder of its own, a private key for the adjudicator. The owner's role is
+amendment (5): `audit3` writes the third agent's batch of agreed negatives, `queue` the owner's
+sittings, `truth` merges the owner's labels with the agents'. Stdlib only, offline; the clock is
+read only to refuse a window.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ import collections
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import pathlib
+import statistics
 import sys
 
 import export
@@ -49,16 +52,16 @@ LABELLERS = ("agent-1", "agent-2")
 BATCH_SEED = "link-batch/1:"
 LABELS = ("category", "not_category", "unsure")
 POSITIVE = "category"
-# The owner check (registered 2026-12-08).
-OWNER_INSIDE_SEED, OWNER_INSIDE, OWNER_INSIDE_POSITIVES = "link-owner/2:", 15, 5
-OWNER_AUDIT_SEED, OWNER_AUDIT = "link-owner-out/2:", 30
-OWNER_AUDIT_ROLES = (REGISTERED, G2_NOT_E1)
+# The groups R-1, F-1 and the owner read: never the top-up or Trial C's forward block.
 OWNER_POOL_ROLES = (REGISTERED, G2_NOT_E1, EXTENSION)
-# Amendment (3) of 2026-12-09, owner: a list holding no test draw audits its own draw.
-OWNER_LATER_AUDIT_ROLES = (EXTENSION,)
 OWNER_BLOCKS = ("test", "extension")
-# Added at implementation: `link-owner/2` order put the inside set at the head of the list.
-OWNER_LIST_SEED = "link-owner-list/1:"
+# Amendment (5) of 2026-12-09, owner answer 11: the owner's role in Trial B.
+AUDITOR, AUDIT3_SEED, AUDIT3_SIZE, AUDIT3_FLAGS = "agent-3", "link-audit3/1:", 100, ("category", "unsure")
+QUEUE_SEED, SPOT_SEED = "link-owner-queue/1:", "link-owner-spot/1:"
+SITTING_MAX, SITTINGS_PER_WEEK, SPOT_PER_WEEK = 10, 7, 5
+VOID_BOUND = 0.10
+WILSON_Z = statistics.NormalDist().inv_cdf(0.975)
+PLAN_SCHEMA, TRUTH_SCHEMA = "chain_census.trial_b.owner_plan/1", "chain_census.trial_b.truth/1"
 
 
 def digest(seed: str, group_id: str) -> str:
@@ -81,16 +84,17 @@ def refuse_key_beside(out: pathlib.Path, key_out: pathlib.Path) -> None:
         raise probe.Refused("key_beside_batches", f"the key folder {key_out} and the batch folder {out} must not contain one another")
 
 
-def refuse_list_beside_inputs(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path) -> None:
-    """The owner is given the list folder: no draw key, batch or agent label file may be in it or
-    hold it. The labellers are given the batch folder: the list's key must not be in it or hold it."""
+def refuse_list_beside_inputs(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path, more: tuple[str, ...] = ()) -> None:
+    """A reader (the third agent, the owner) is given `out`: no draw key, batch, label file or
+    other input may be in it or hold it. The labellers are given the batch folder: the new key
+    must not be in it or hold it."""
     refuse_key_beside(out, key_out)
-    for key_path, batch_path, label_paths in draws:
-        for path in (key_path, batch_path, *label_paths):
-            if nested(out, pathlib.Path(path).parent):
-                raise probe.Refused("list_beside_inputs", f"the owner's list folder {out} and the folder of {path} must not contain one another")
+    for path in (*(p for key_path, batch_path, label_paths in draws for p in (key_path, batch_path, *label_paths)), *more):
+        if nested(out, pathlib.Path(path).parent):
+            raise probe.Refused("list_beside_inputs", f"the folder {out} and the folder of {path} must not contain one another")
+    for _, batch_path, _ in draws:
         if nested(key_out, pathlib.Path(batch_path).parent):
-            raise probe.Refused("key_beside_batches", f"the owner list's key folder {key_out} and the batch folder of {batch_path} must not contain one another")
+            raise probe.Refused("key_beside_batches", f"the key folder {key_out} and the batch folder of {batch_path} must not contain one another")
 
 
 # ---- the window and the clock ----------------------------------------------------------------
@@ -243,7 +247,7 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     return result
 
 
-# ---- the owner check -------------------------------------------------------------------------
+# ---- the owner's role, amendment (5) ---------------------------------------------------------
 
 
 def read_key(path: str) -> tuple[dict, dict[str, dict]]:
@@ -264,44 +268,32 @@ def read_key(path: str) -> tuple[dict, dict[str, dict]]:
     return meta, groups
 
 
-def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
+def label_lines(path: str) -> list[tuple[str, str]]:
     if not os.path.exists(path):
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
-    labels: dict[str, str] = {}
+    lines = []
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             fields = line.rstrip("\n").split("\t")
-            if len(fields) != 2 or fields[1] not in LABELS or fields[0] in labels:
-                raise probe.Refused("input_unparseable", f"a label line is not one group_id, then {'|'.join(LABELS)}")
-            labels[fields[0]] = fields[1]
+            if len(fields) != 2 or fields[1] not in LABELS:
+                raise probe.Refused("input_unparseable", f"{path}: a label line is not one group_id, then {'|'.join(LABELS)}")
+            lines.append((fields[0], fields[1]))
+    return lines
+
+
+def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for group_id, label in label_lines(path):
+        if group_id in labels:
+            raise probe.Refused("input_unparseable", f"{path}: {group_id} is labelled twice")
+        labels[group_id] = label
     if set(labels) != wanted:
         raise probe.Refused("labels_mismatch", f"{path}: {len(labels)} labels for {len(wanted)} drawn groups, not the same set")
     return labels
 
 
-def owner_sets(groups: dict[str, dict], positive: set[str], audit_roles: tuple[str, ...] = OWNER_AUDIT_ROLES) -> dict[str, list[str]]:
-    """inside: 15 registered E1 groups by `link-owner/2`, the last non-positives replaced by the
-    next positives until 5; flagged: every positive of R-1's draw and the extension; audit: 30
-    outside non-positives of `audit_roles` by `link-owner-out/2`."""
-
-    def has(group_id: str, roles: tuple[str, ...]) -> bool:
-        return bool(set(groups[group_id]["roles"]) & set(roles))
-
-    inside_pool = sorted((g for g in groups if has(g, (REGISTERED,)) and groups[g]["stratum"] in INSIDE), key=lambda g: digest(OWNER_INSIDE_SEED, g))
-    chosen = inside_pool[:OWNER_INSIDE]
-    missing = OWNER_INSIDE_POSITIVES - sum(1 for g in chosen if g in positive)
-    if missing > 0:
-        further = [g for g in inside_pool[OWNER_INSIDE:] if g in positive][:missing]
-        others = [g for g in chosen if g not in positive]
-        dropped = set(others[len(others) - len(further) :])
-        chosen = [g for g in chosen if g not in dropped] + further
-    audit_pool = sorted((g for g in groups if has(g, audit_roles) and groups[g]["stratum"] in OUTSIDE and g not in positive), key=lambda g: digest(OWNER_AUDIT_SEED, g))
-    flagged = sorted(g for g in groups if has(g, OWNER_POOL_ROLES) and g in positive)
-    return {"inside": chosen, "flagged": flagged, "audit": audit_pool[:OWNER_AUDIT]}
-
-
-def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[dict, dict[str, dict], dict[str, str], set[str]]:
-    """One draw's key, texts and positives: a group either agent labels `category`."""
+def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[dict, dict[str, dict], dict[str, str], dict[str, tuple[str, ...]]]:
+    """One draw's key, texts and both agents' labels."""
     meta, groups = read_key(key_path)
     if not set(parts(str(meta.get("block")))) & set(OWNER_BLOCKS):
         raise probe.Refused("block_not_owned", f"{key_path}: the owner reads the blocks {', '.join(OWNER_BLOCKS)}, not {meta.get('block')!r}")
@@ -317,60 +309,245 @@ def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[d
     if set(texts) != set(groups):
         raise probe.Refused("labels_mismatch", "the batch and the key hold different groups")
     labels = [read_labels(path, set(groups)) for path in label_paths]
-    positive = {g for g in groups if any(one[g] == POSITIVE for one in labels)}
-    return meta, groups, texts, positive
+    return meta, groups, texts, {g: tuple(one[g] for one in labels) for g in groups}
 
 
-def run_owner(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path) -> dict:
-    """One owner list over the test block's draw and, when given, the extension's; a later list
-    over the extension alone audits the extension's own non-positives."""
-    refuse_list_beside_inputs(draws, out, key_out)
+def read_draws(draws: list[tuple[str, str, list[str]]]) -> dict:
+    """The test draw alone, an extension draw alone, or the test draw joined by an extension draw."""
     read = [read_draw(*one) for one in draws]
     blocks = [meta["block"] for meta, *_ in read]
     joined = len(read) == 2 and blocks[0] == "test" and "extension" in parts(blocks[1])
     if len(read) > 1 and (not joined or len({meta["calibration"] for meta, *_ in read}) > 1):
-        raise probe.Refused("blocks_mismatch", f"the owner list joins a test draw and an extension draw of one kind, not {blocks}")
-    groups: dict[str, dict] = {}
-    texts: dict[str, str] = {}
-    positive: set[str] = set()
-    for _, more, more_texts, more_positive in read:
-        if set(more) & set(groups):
+        raise probe.Refused("blocks_mismatch", f"the owner reads a test draw and an extension draw of one kind, not {blocks}")
+    found: dict = {"blocks": blocks, "calibration": read[0][0]["calibration"], "groups": {}, "texts": {}, "labels": {}}
+    for _, groups, texts, labels in read:
+        if set(groups) & set(found["groups"]):
             raise probe.Refused("groups_overlap", "a group is in both draws")
-        groups.update(more)
-        texts.update(more_texts)
-        positive |= more_positive
-    sets = owner_sets(groups, positive, OWNER_AUDIT_ROLES if "test" in blocks else OWNER_LATER_AUDIT_ROLES)
-    members: dict[str, list[str]] = collections.defaultdict(list)
-    for name, chosen in sets.items():
-        for group_id in chosen:
-            members[group_id].append(name)
-    order = sorted(members, key=lambda g: digest(OWNER_LIST_SEED, g))
-    names = ("owner-batch.ndjson", "owner-key.ndjson")
+        found["groups"].update(groups)
+        found["texts"].update(texts)
+        found["labels"].update(labels)
+    found["pool"] = sorted(g for g, line in found["groups"].items() if set(line["roles"]) & set(OWNER_POOL_ROLES))
+    return found
+
+
+def is_positive(label: str) -> bool:
+    return label == POSITIVE
+
+
+def agreed_negatives(pool: list[str], labels: dict[str, tuple[str, ...]]) -> list[str]:
+    """Neither agent `category`: `unsure` counts as not, as in every registered reading."""
+    return [g for g in pool if not any(is_positive(one) for one in labels[g])]
+
+
+def audit3_sample(pool: list[str], labels: dict[str, tuple[str, ...]]) -> list[str]:
+    return sorted(agreed_negatives(pool, labels), key=lambda g: digest(AUDIT3_SEED, g))[:AUDIT3_SIZE]
+
+
+def run_audit3(draws: list[tuple[str, str, list[str]]], out: pathlib.Path, key_out: pathlib.Path) -> dict:
+    """The third agent's batch: 100 agreed negatives of the pool, group id and text only."""
+    refuse_list_beside_inputs(draws, out, key_out)
+    found = read_draws(draws)
+    sample = audit3_sample(found["pool"], found["labels"])
+    names = (f"batch-{AUDITOR}.ndjson", "audit3-key.ndjson")
     if (out / names[0]).exists() or (key_out / names[1]).exists():
-        raise probe.Refused("output_exists", f"{out} or {key_out} already holds an owner list")
+        raise probe.Refused("output_exists", f"{out} or {key_out} already holds an audit batch")
     out.mkdir(parents=True, exist_ok=True)
     key_out.mkdir(parents=True, exist_ok=True)
+    order = sorted(sample, key=lambda g: digest(f"{BATCH_SEED}{AUDITOR}:", g))
+    meta = {"type": "meta", "schema": PLAN_SCHEMA, "blocks": found["blocks"], "calibration": found["calibration"], "agreed_negatives": len(agreed_negatives(found["pool"], found["labels"]))}
     files = {
-        names[0]: write_new(out / names[0], [{"group_id": g, "text": texts[g]} for g in order]),
-        names[1]: write_new(key_out / names[1], [{"group_id": g, "sets": members[g]} for g in order]),
+        names[0]: write_new(out / names[0], [{"group_id": g, "text": found["texts"][g]} for g in order]),
+        names[1]: write_new(key_out / names[1], [meta] + [{"group_id": g} for g in sorted(sample)]),
     }
+    return {"schema": SCHEMA, "command": "audit3", "block": "+".join(found["blocks"]), "calibration": found["calibration"], "pool": len(found["pool"]), "agreed_negatives": meta["agreed_negatives"], "sample": len(sample), "files": files, "exit": probe.EXIT_OK}
+
+
+def owner_queue(pool: list[str], labels: dict[str, tuple[str, ...]], audit: dict[str, str]) -> list[str]:
+    """Either agent `category` (every binary disagreement is one), and every group the third agent
+    calls `category` or `unsure`; in `link-owner-queue/1` order."""
+    chosen = {g for g in pool if any(is_positive(one) for one in labels[g])} | {g for g, label in audit.items() if label in AUDIT3_FLAGS}
+    return sorted(chosen, key=lambda g: digest(QUEUE_SEED, g))
+
+
+def sittings_of(queue: list[str], spot_pool: list[str]) -> tuple[list[dict], int]:
+    """A plan week is 7 sittings of at most 10: up to 65 queued groups and the next 5 spot groups,
+    mixed in `link-owner-queue/1` order. At least one week, so the spot check is never skipped."""
+    spots = sorted(spot_pool, key=lambda g: digest(SPOT_SEED, g))
+    per_week = SITTING_MAX * SITTINGS_PER_WEEK - SPOT_PER_WEEK
+    sittings: list[dict] = []
+    missing = 0
+    for week in range(max(1, math.ceil(len(queue) / per_week))):
+        spot = spots[week * SPOT_PER_WEEK : (week + 1) * SPOT_PER_WEEK]
+        missing += SPOT_PER_WEEK - len(spot)
+        items = sorted(queue[week * per_week : (week + 1) * per_week] + spot, key=lambda g: digest(QUEUE_SEED, g))
+        for at in range(0, len(items), SITTING_MAX):
+            sittings.append({"week": week + 1, "groups": items[at : at + SITTING_MAX], "spot": set(spot)})
+    return sittings, missing
+
+
+def read_audit3(key_path: str, labels_path: str, expected: list[str]) -> dict[str, str]:
+    """The third agent's labels, only when its key holds exactly the sample the draws give."""
+    if not os.path.exists(key_path):
+        raise probe.Refused("input_absent", f"{key_path} does not exist", probe.EXIT_ABSENT)
+    with open(key_path, encoding="utf-8") as handle:
+        lines = [record(line, key_path) for line in handle]
+    if not lines or lines[0].get("schema") != PLAN_SCHEMA:
+        raise probe.Refused("input_schema_mismatch", f"{key_path} is not an audit key")
+    held = [line.get("group_id") for line in lines[1:]]
+    if sorted(held) != sorted(expected):
+        raise probe.Refused("audit3_mismatch", f"{key_path} holds {len(held)} groups, not the {len(expected)} the draws' sample gives")
+    return read_labels(labels_path, set(expected))
+
+
+def run_queue(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str], out: pathlib.Path, key_out: pathlib.Path) -> dict:
+    refuse_list_beside_inputs(draws, out, key_out, audit3)
+    found = read_draws(draws)
+    pool, labels = found["pool"], found["labels"]
+    sample = audit3_sample(pool, labels)
+    audit = read_audit3(*audit3, sample)
+    queue = owner_queue(pool, labels, audit)
+    queued = set(queue)
+    spot_pool = [g for g in agreed_negatives(pool, labels) if g not in queued]
+    sittings, spot_missing = sittings_of(queue, spot_pool)
+    if any(p.name.startswith("sitting-") for p in out.glob("*")) or (key_out / "owner-key.ndjson").exists():
+        raise probe.Refused("output_exists", f"{out} or {key_out} already holds an owner plan")
+    out.mkdir(parents=True, exist_ok=True)
+    key_out.mkdir(parents=True, exist_ok=True)
+    placed: dict[str, dict] = {}
+    files = {}
+    for number, sitting in enumerate(sittings, start=1):
+        name = f"sitting-{number:03d}.ndjson"
+        lines = [{"position": n, "group_id": g, "text": found["texts"][g]} for n, g in enumerate(sitting["groups"], start=1)]
+        files[name] = write_new(out / name, lines)
+        for n, g in enumerate(sitting["groups"], start=1):
+            placed[g] = {"week": sitting["week"], "sitting": number, "position": n, "spot": g in sitting["spot"]}
+    key = [{"type": "meta", "schema": PLAN_SCHEMA, "blocks": found["blocks"], "calibration": found["calibration"], "audit3_sample": len(sample), "spot_missing": spot_missing}]
+    for g in pool:
+        sets = [name for name, member in (("agent_positive", any(is_positive(one) for one in labels[g])), ("audit3_flag", audit.get(g) in AUDIT3_FLAGS), ("spot", placed.get(g, {}).get("spot", False))) if member]
+        where = {k: placed[g][k] for k in ("week", "sitting", "position")} if g in placed else {"week": None, "sitting": None, "position": None}
+        line = found["groups"][g]
+        key.append({"group_id": g, "stratum": line["stratum"], "roles": line["roles"], "agents": list(labels[g]), "audit3": audit.get(g), "sets": sets, **where})
+    files["owner-key.ndjson"] = write_new(key_out / "owner-key.ndjson", key)
     return {
         "schema": SCHEMA,
-        "block": "+".join(blocks),
-        "calibration": read[0][0]["calibration"],
-        "sets": {name: len(chosen) for name, chosen in sets.items()},
-        "inside_positives": sum(1 for g in sets["inside"] if g in positive),
-        "groups": len(order),
+        "command": "queue",
+        "block": "+".join(found["blocks"]),
+        "calibration": found["calibration"],
+        "pool": len(pool),
+        "queue": {name: sum(1 for line in key[1:] if name in line["sets"]) for name in ("agent_positive", "audit3_flag")} | {"total": len(queue)},
+        "spot": sum(1 for p in placed.values() if p["spot"]),
+        "spot_missing": spot_missing,
+        "sittings": len(sittings),
+        "weeks": max((s["week"] for s in sittings), default=0),
         "files": files,
-        "exit": probe.EXIT_OK,
+        "exit": probe.EXIT_CONTROL if spot_missing else probe.EXIT_OK,
     }
+
+
+def wilson(k: int, n: int) -> dict | None:
+    """Wilson score interval, 95%."""
+    if n == 0:
+        return None
+    p, z2 = k / n, WILSON_Z * WILSON_Z
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = WILSON_Z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return {"k": k, "n": n, "rate": p, "low": max(0.0, centre - half), "high": min(1.0, centre + half)}
+
+
+def agents_unreliable(spot: dict | None) -> bool:
+    return spot is not None and spot["low"] > VOID_BOUND
+
+
+def read_plan(paths: list[str]) -> dict[str, dict]:
+    groups: dict[str, dict] = {}
+    for path in paths:
+        if not os.path.exists(path):
+            raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+        with open(path, encoding="utf-8") as handle:
+            lines = [record(line, path) for line in handle]
+        if not lines or lines[0].get("schema") != PLAN_SCHEMA or "audit3_sample" not in lines[0]:
+            raise probe.Refused("input_schema_mismatch", f"{path} is not an owner plan key")
+        for line in lines[1:]:
+            if line.get("group_id") in groups:
+                raise probe.Refused("groups_overlap", f"{line.get('group_id')} is in two plans")
+            groups[line["group_id"]] = line
+    return groups
+
+
+def merge_truth(plan: dict[str, dict], owner: dict[str, str]) -> dict[str, dict]:
+    """The owner's final label where the owner labelled, else the agents' agreed label; `unsure`
+    is not `category`. A group with neither has no truth."""
+    truth = {}
+    for g, line in plan.items():
+        if g in owner:
+            truth[g] = {"truth": POSITIVE if is_positive(owner[g]) else "not_category", "source": "owner"}
+        elif len({is_positive(one) for one in line["agents"]}) == 1:
+            truth[g] = {"truth": POSITIVE if is_positive(line["agents"][0]) else "not_category", "source": "agents"}
+    return truth
+
+
+def owner_rates(plan: dict[str, dict], owner: dict[str, str]) -> dict:
+    def overturned(groups: list[str]) -> dict | None:
+        agreed = [g for g in groups if g in owner and len({is_positive(one) for one in plan[g]["agents"]}) == 1]
+        return wilson(sum(1 for g in agreed if is_positive(owner[g]) != is_positive(plan[g]["agents"][0])), len(agreed))
+
+    sampled = [g for g, line in plan.items() if line["audit3"] is not None]
+    in_set = {name: [g for g, line in plan.items() if name in line["sets"]] for name in ("agent_positive", "audit3_flag", "spot")}
+    split = [g for g, line in plan.items() if g in owner and len({is_positive(one) for one in line["agents"]}) == 2]
+    return {
+        "owner_overturn": overturned(list(owner)),
+        "owner_overturn_agreed_positive": overturned(in_set["agent_positive"]),
+        "owner_overturn_audit3_flag": overturned(in_set["audit3_flag"]),
+        "spot_overturn": overturned(in_set["spot"]),
+        "audit3_flag_rate": wilson(sum(1 for g in sampled if plan[g]["audit3"] in AUDIT3_FLAGS), len(sampled)),
+        "owner_category_on_split": wilson(sum(1 for g in split if is_positive(owner[g])), len(split)),
+    }
+
+
+def run_truth(plan_paths: list[str], owner_paths: list[str], out: pathlib.Path) -> dict:
+    """Owner label files in the order given: a later label of a group replaces an earlier one."""
+    plan = read_plan(plan_paths)
+    served = {g for g, line in plan.items() if line["sitting"] is not None}
+    owner: dict[str, str] = {}
+    replaced = 0
+    for path in owner_paths:
+        seen: set[str] = set()
+        for g, label in label_lines(path):
+            if g not in served:
+                raise probe.Refused("owner_label_unplanned", f"{path}: {g} is in no sitting of the plan")
+            if g in seen:
+                raise probe.Refused("input_unparseable", f"{path}: {g} is labelled twice")
+            seen.add(g)
+            replaced += g in owner
+            owner[g] = label
+    rates = owner_rates(plan, owner)
+    missing = sorted(served - set(owner))
+    if missing:
+        verdict = "incomplete"
+    elif rates["spot_overturn"] is None:
+        verdict = "spot_absent"
+    elif agents_unreliable(rates["spot_overturn"]):
+        verdict = "agents_unreliable"
+    else:
+        verdict = "truth"
+    result = {"schema": SCHEMA, "command": "truth", "verdict": verdict, "groups": len(plan), "owner_labelled": len(owner), "owner_replaced": replaced, "unlabelled": len(missing), "rates": rates, "void_bound": VOID_BOUND, "files": {}}
+    if verdict == "truth":
+        truth = merge_truth(plan, owner)
+        lines = [{"type": "meta", "schema": TRUTH_SCHEMA, "plans": len(plan_paths)}] + [{"group_id": g, "stratum": plan[g]["stratum"], "roles": plan[g]["roles"], **truth[g]} for g in sorted(truth)]
+        if (out / "truth.ndjson").exists():
+            raise probe.Refused("output_exists", f"{out} already holds a truth file")
+        out.mkdir(parents=True, exist_ok=True)
+        result["files"]["truth.ndjson"] = write_new(out / "truth.ndjson", lines)
+        result["truth"] = dict(collections.Counter(line["truth"] for line in truth.values()))
+    result["exit"] = probe.EXIT_OK if verdict == "truth" else probe.EXIT_CONTROL
+    return result
 
 
 # ---- the command line ------------------------------------------------------------------------
 
 
 def render_human(result: dict) -> str:
-    out = [f"{result['schema']} block {result['block']}{' (calibration)' if result['calibration'] else ''}\n"]
+    out = [f"{result['schema']} {result.get('command', 'draw')}" + (f" block {result['block']}{' (calibration)' if result['calibration'] else ''}" if "block" in result else "") + "\n"]
     if "drawn" in result:
         out.append(f"window {result['window']['from']} .. {result['window']['to']}; first sighted {result['first_sighted'][0]} .. {result['first_sighted'][1]}\n")
         main, sensitivity = result["strata"]["r1_main"], result["strata"]["r1_sensitivity"]
@@ -379,9 +556,15 @@ def render_human(result: dict) -> str:
         rows = [[role, stratum, n] for role, cells in result["drawn"].items() for stratum, n in cells.items()]
         out.append(probe.table(f"drawn: {result['groups']} groups", ["role", "stratum", "groups"], rows))
         out.append(f"shortfall: {result['shortfall'] or 'none'}\n")
+    elif result["command"] == "audit3":
+        out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}; audit sample {result['sample']}\n")
+    elif result["command"] == "queue":
+        rows = [[k, v] for k, v in result["queue"].items()] + [["spot", result["spot"]], ["spot missing", result["spot_missing"]], ["sittings", result["sittings"]], ["weeks", result["weeks"]]]
+        out.append(probe.table(f"owner plan over a pool of {result['pool']}", ["item", "groups"], rows))
     else:
-        out.append(probe.table(f"owner list: {result['groups']} groups", ["set", "groups"], [[k, v] for k, v in result["sets"].items()]))
-        out.append(f"inside positives: {result['inside_positives']}\n")
+        out.append(f"verdict: {result['verdict']}; owner labelled {result['owner_labelled']}, unlabelled {result['unlabelled']}, replaced {result['owner_replaced']}\n")
+        rows = [[name, "-", "-", "-"] if one is None else [name, f"{one['k']} / {one['n']}", f"{one['rate']:.3f}", f"{one['low']:.3f}-{one['high']:.3f}"] for name, one in result["rates"].items()]
+        out.append(probe.table("rates (Wilson 95%)", ["rate", "k / n", "point", "interval"], rows))
     out.append(probe.table("files", ["file", "sha256"], [[k, v] for k, v in result["files"].items()]))
     return "\n".join(out)
 
@@ -395,25 +578,37 @@ def main(argv: list[str] | None = None) -> int:
     drawing.add_argument("--out", required=True, help="a local folder for the batches, never committed")
     drawing.add_argument("--key-out", required=True, help="a local folder for the key, outside --out and not holding it")
     drawing.add_argument("--calibration", action="store_true", help="any closed window, its whole span as the block (W)")
-    owning = commands.add_parser("owner", help="the owner's list from a key and both agents' labels")
-    owning.add_argument("key", help="key.ndjson of a draw")
-    owning.add_argument("batch", help="a batch file of the same draw, for the texts")
-    owning.add_argument("labels", nargs=2, help="per agent, TSV of group_id then category|not_category|unsure")
-    owning.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw's key, batch and labels, joined into the same list")
-    owning.add_argument("--out", required=True, help="a folder for the owner's list, apart from every input file's folder")
-    owning.add_argument("--key-out", required=True, help="a folder for the owner list's key, apart from --out and from the batch's folder")
-    for sub in (drawing, owning):
+    auditing = commands.add_parser("audit3", help="the third agent's batch of 100 agreed negatives")
+    queueing = commands.add_parser("queue", help="the owner's sittings from both agents' and the third agent's labels")
+    for sub in (auditing, queueing):
+        sub.add_argument("key", help="key.ndjson of a draw")
+        sub.add_argument("batch", help="a batch file of the same draw, for the texts")
+        sub.add_argument("labels", nargs=2, help="per agent, TSV of group_id then category|not_category|unsure")
+        sub.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw's key, batch and labels, joined to the test draw")
+        sub.add_argument("--out", required=True, help="the folder the reader is given, apart from every input file's folder")
+        sub.add_argument("--key-out", required=True, help="a folder for the key, apart from --out and from the batch's folder")
+    queueing.add_argument("--audit3", nargs=2, required=True, metavar=("AUDIT3_KEY", "LABELS_3"), help="audit3-key.ndjson and the third agent's labels")
+    truthing = commands.add_parser("truth", help="the truth R-1, F-1 and Trial C read, from owner plans and the owner's labels")
+    truthing.add_argument("plans", nargs="+", help="owner-key.ndjson of each plan")
+    truthing.add_argument("--owner", nargs="*", default=[], help="the owner's label files, TSV of group_id then a label; a later file's label replaces an earlier one")
+    truthing.add_argument("--out", required=True, help="a folder for truth.ndjson")
+    for sub in (drawing, auditing, queueing, truthing):
         sub.add_argument("--format", choices=("human", "json"), default="human")
         sub.add_argument("--json", action="store_const", const="json", dest="format")
     args = parser.parse_args(argv)
     try:
         if args.command == "draw":
             result = run_draw(args.window, args.block, pathlib.Path(args.out), pathlib.Path(args.key_out), args.calibration, dt.datetime.now(dt.timezone.utc))
+        elif args.command == "truth":
+            result = run_truth(args.plans, args.owner, pathlib.Path(args.out))
         else:
             draws = [(args.key, args.batch, args.labels)]
             if args.extension:
                 draws.append((args.extension[0], args.extension[1], args.extension[2:]))
-            result = run_owner(draws, pathlib.Path(args.out), pathlib.Path(args.key_out))
+            if args.command == "audit3":
+                result = run_audit3(draws, pathlib.Path(args.out), pathlib.Path(args.key_out))
+            else:
+                result = run_queue(draws, tuple(args.audit3), pathlib.Path(args.out), pathlib.Path(args.key_out))
     except probe.Refused as why:
         error = {"code": why.code, "message": str(why), "retryable": False, "details": {}, "suggestions": []}
         sys.stderr.write(json.dumps({"error": error}) + "\n")
