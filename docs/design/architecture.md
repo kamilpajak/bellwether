@@ -2249,6 +2249,109 @@ Calibration labels (calibration only: the 260 groups of the "Calibration only" b
 | `recall/labels-2-b4.tsv` | agent 2, `link-recall/1` | 50 | `d3451387afeb5072a4f20faae2c7e22f005af66a4c532b356f10597cc1f4de63` |
 | the 11 files concatenated in this table's order | — | 260 distinct (60 + 200) | `4df6eac28d5a256160a874f076cfa321bbd56d73c9462c77c27ae7458197d522` |
 
+Amended 2026-12-09 (4), owner (the labelling rubric `link-pre/4`; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+- Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/4`, sha256 `a2662db397c8734a5926df99a9d36dd250c78d83588e78d110cb75836207d11d`, sealed 2026-12-09T19:04:06Z.
+- It replaces `link-pre/2` in every place that names it for those labels: A-6b's `label` row, Trial B's `Rubric` bullet, the `Unchanged` bullet of the first 2026-12-09 amendment and the labelling bullet of amendment (2).
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the owner-check rule; the labellers' input and tools. No threshold is added.
+- `link-pre/2` stays sealed and unedited. It is the rubric of the W dress rehearsal (amendment (3), decision 5) and of the calibration measured there.
+- `link-pre/3` is superseded for a provenance error (below). No registered trial used it; its only labels are the W rehearsal rerun's.
+- `link-pre/4` = `link-pre/2` plus a provenance header and a section "Rulings V1-V9", each rule with one made-up worked example. V9 is F2 variant A, verbatim (row "owner decision F2, 2026-12-09" above).
+- A labeller reads `RUBRIC-v4.md` only. `OWNER-RULINGS-2026-12-09.md`, which its header cites, holds the answers for W stories and is out of reach under the "labellers' tools" row.
+- `RUBRIC-v4.md` names no W story: each clause of a chosen option that applies it to one W story is cut and marked `[...]`. A search for the 10 disputed stories' ids and names found 0 hits (2026-12-09).
+- Code: no code names a rubric (search for `link-pre` over the tree, 2026-12-09: hits in this file only). Nothing to change.
+
+| file (local, outside the repository) | sha256 |
+|---|---|
+| `stage24-design/v2/RUBRIC-v4.md`: `link-pre/4`, read-only | `a2662db397c8734a5926df99a9d36dd250c78d83588e78d110cb75836207d11d` |
+| `stage24-design/v2/SEAL-v4.txt`, read-only: `sealed_at_utc 2026-12-09T19:04:06Z`, the rubric's and the rulings file's sha256, and `link-pre/1`, `/2`, `/3` listed as unchanged | `3f12876404ea5fa38ce71ecd57ead5c353e4e5eab52355233b39b30b1af64802` |
+| `rehearsal-w/OWNER-RULINGS-2026-12-09.md`: the owner's answers, verbatim, with the full text of each chosen option. Writable; the sha256 is the seal | `eabc1024f68b943b6fdb6c9c14d05b9b11cee9d4f40685ddc9de018da99a93c0` |
+| `stage24-design/v2/RUBRIC-v3.md`: `link-pre/3`, superseded, read-only, not edited | `dd80e7cb223f91c2ca6db931d44ab641bfa92d14a05e62534e5a3296d88faf7f` |
+
+Why: the W dress rehearsal under `link-pre/2` (amendment (3), decision 5; W only, calibration only, no bar is read on it; Cohen's κ, binary, `unsure` = not; computed 2026-12-09):
+
+| reading under `link-pre/2` | groups | result |
+|---|---|---|
+| agent 1 vs agent 2 | 60 | κ 0.741; 57 / 60 agree |
+| agent 1 vs the owner | 32 | κ −0.161; 23 / 32 agree; `category` on 0 of the owner's 4 `category` groups |
+| agent 2 vs the owner | 32 | κ −0.161; 23 / 32 agree; 0 of 4 |
+
+- Both agents would fail both halves of the owner-check rule below (each agent: κ ≥ 0.6 against the owner AND `category` on ≥ 70% of the owner's `category` groups): κ −0.161 and 0 of 4. 23 / 32 is plain agreement, not the 70% half.
+- The owner labelled from Polish summaries an agent wrote, with no rubric in front of him.
+- Judges: one agent per disputed story (10). Each read the full text and `link-pre/2` and gave its verdict before seeing any label.
+- The judges are agents reading the same rubric text, so they are not independent of the labellers.
+
+| judges' finding, 10 disputed stories | count |
+|---|---|
+| verdict on the agents' side | 8 |
+| binary match with the judge: owner / agent 1 / agent 2 | 2 / 9 / 9 |
+| main cause: the owner's label contradicts a clear rule (3 research reports or surveys, D1; 1 signed law cited in the text, option A) | 4 |
+| main cause: an ambiguous rule (a regulator's non-binding step; how fresh a cited event must be; an event inside a quote; a decision on one product; a government programme; suppliers of public bodies; an advocacy demand) | 6 |
+| main cause: the Polish summary | 0 |
+
+- The owner then answered 8 multiple-choice questions on 2026-12-09. Question 8 was asked and answered after `link-pre/3` was sealed.
+
+Owner rulings, from `OWNER-RULINGS-2026-12-09.md`, verbatim except that the name of a company, a private organisation or a product in a question is replaced by a bracketed description; public bodies, laws and government programmes keep their names:
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule in `link-pre/4` |
+|---|---|---|---|---|
+| 1 | [firma badawcza]: średnia cena przełączników sieciowych +18% w III kw. Czy to kategoria? | Nie, to stan rynku | "Raport, ankieta, prognoza nie są zdarzeniem (reguła D1 zostaje). Kategorią byłby dopiero konkretny nowy fakt, np. pożar fabryki dostawcy. Mniej newsów do przetwarzania." | V8 (D1 kept) |
+| 2 | [firma] przytacza: NSA wezwała operatorów systemów bezpieczeństwa narodowego do przyspieszenia przejścia na szyfrowanie postkwantowe. Czy takie wezwanie (albo zapowiedź, spotkanie, otwarty przegląd) regulatora skierowane do grupy firm tworzy kategorię? | Tak, wezwanie się liczy | "Formalne wezwanie, wytyczne, otwarty przegląd lub przesłuchanie regulatora skierowane do określonej grupy firm tworzy kategorię (np. dostawcy szyfrowania dla tych systemów)." | V1 |
+| 3 | Ankieta z 7.12 przytacza ustawę Sejmu z 18.11 jako tło. Jak świeże musi być przytoczone zdarzenie? | Tylko podane jako nowość | "Liczy się, gdy tekst podaje je jako świeżą wiadomość; zdarzenie przypomniane jako tło nie tworzy kategorii (tu: nie)." | V2 |
+| 4 | Szczyt [organizacji medycznej]; w cytacie: ustawa AB 1798 właśnie podpisana w Kalifornii (ubezpieczyciele). Czy zdarzenie w cytacie tworzy kategorię? | Tak, cytat się liczy | "Zdarzenie liczy się gdziekolwiek w tekście, także w cytacie, jeśli spełnia pozostałe reguły (tu: ubezpieczyciele w Kalifornii to kategoria)." | V3 |
+| 5 | KE pozwoliła sprzedawać bez recepty jeden lek ([nazwa leku]). Czy decyzja o JEDNYM produkcie tworzy kategorię? | Nie, dotyczy tylko produktu | "Decyzja o jednym nazwanym produkcie (zatwierdzenie, zmiana statusu) nie tworzy kategorii. Kategoria powstaje dopiero, gdy regulator zmienia przepis lub ścieżkę obowiązującą innych." | V4 |
+| 6 | [firma] w I fazie brytyjskiego programu ProQure (przyszłe, warunkowe zakupy). Czy wybór firmy w programie rządowym tworzy kategorię? | Nie, tylko nazwane firmy | "Umowa lub wybór w programie rządowym dotyczy tylko nazwanych stron, chyba że tekst podaje nowy przepis albo konkretną decyzję zakupową wiążącą innych." | V5 |
+| 7 | Wezwanie NSA dotyczy głównie instytucji publicznych. Czy kategorią mogą być ich prywatni dostawcy? | Tak, jeśli tekst mówi co | "Kategorią mogą być dostawcy, ale tylko gdy tekst mówi, co instytucje muszą zmienić lub kupić (tu: szyfrowanie postkwantowe, więc tak)." | V6 |
+| 8 | Stowarzyszenia chorych na Parkinsona żądają zakazu parakwatu i przyjmują z zadowoleniem zapowiedź EPA o harmonogramie. Jak oceniać? (asked separately, after the first seal) | Oceniać zapowiedź EPA | "Samo żądanie, petycja czy stanowisko organizacji nie jest zdarzeniem. Liczy się tylko przytoczony akt regulatora, oceniany jak każde zdarzenie zewnętrzne (tu: zapowiedź EPA, więc kategoria: producenci parakwatu)." | V7 |
+| — | none: F2, the launch rule | A | variant A, owner 2026-12-09 (row "owner decision F2, 2026-12-09" above) | V9 |
+
+Why `link-pre/3` (sealed 2026-12-09T17:52:09Z) is superseded, found by a check before its registration, 2026-12-09:
+
+- Its header and seal name `rehearsal-w/DISAGREEMENTS.md` as the source of the rulings. That file holds the open questions and proposed wordings, not the owner's answers.
+- It calls V7 an owner ruling, but question 8 (V7) was asked and answered after it was sealed.
+- Its wording of V1-V8 said more or less than the option the owner chose (table below).
+
+Wording changes from `link-pre/3` to `link-pre/4` (every other line of the rubric body is the same: diff, 2026-12-09):
+
+| rule | `link-pre/3` | `link-pre/4` | source in the owner's answer | could it change a label? |
+|---|---|---|---|---|
+| V1 | "formal call, guidance, opened review, hearing or announced timeline addressed to a definable group of firms" | "formal call, guidance, opened review, hearing, announcement or meeting of the regulator addressed to a specific group of firms" | question 2's chosen option lists call, guidance, review and hearing; question 2's own text adds "zapowiedź, spotkanie" and the owner answered "Tak"; question 8's option counts a regulator's "zapowiedź" as the act. "określonej" = specific, not definable | yes, both ways: a regulator's announcement or meeting that is not a timeline now counts; "specific" may admit fewer groups than "definable" |
+| V2 | "reports it as news. An older act the text recalls as background is a general condition" | "reports it as fresh news. An event the text recalls as background does not create a category" | question 3: "świeżą wiadomość"; "zdarzenie przypomniane jako tło" (any event, not only an older one) | yes, toward not: a recent event recalled as background now fails |
+| V3 | "if it meets V1 and V2" | "if it meets every other rule of this rubric" | question 4: "jeśli spełnia pozostałe reguły" | yes, toward not: a quoted event must now also pass V4-V8 |
+| V4 | "act on ONE named product (an approval, a status switch, a label change) does not concern makers of substitutes or sellers of that product. It concerns other companies only when it creates or changes a rule, standard, certification or pathway they are subject to" | "decision on ONE named product (an approval, a status change) does not create a category. A category arises only when the regulator changes a rule or pathway binding other companies" | question 5's option, which gives two examples and names only "przepis lub ścieżkę obowiązującą innych" | yes, toward not: a one-product decision creates no category for anyone, not only for makers of substitutes and sellers; a new standard or certification alone no longer qualifies |
+| V5 | "unless the text reports a new rule or a concrete purchase decision that binds suppliers it does not name" | "unless the text reports a new rule, or a concrete purchase decision binding other companies" | question 6: "wiążącą innych" (any others, not only suppliers), which qualifies only the purchase decision | yes, toward `category`: a purchase decision binding companies that are not suppliers, and a new rule binding no supplier, now count |
+| V6 | "binds mainly public bodies, the category may be the private firms that supply what the act requires those bodies to change or buy, only if the text says what that is" | "concerns mainly public bodies, the category may be their private suppliers, but only when the text says what those bodies must change or buy" | question 7 asks about a non-binding call ("dotyczy głównie"); its option: "tylko gdy tekst mówi, co instytucje muszą zmienić lub kupić" | yes, toward `category`: a non-binding act concerning public bodies now admits their suppliers |
+| V7 | "A demand, petition or position is not itself an event (follows from V1). A regulator's act it cites is judged under option A with V1-V3." | "A demand, petition or position of an organisation is not by itself an event. Only a regulator's act it cites counts, judged like any other cited event." | question 8: "Liczy się tylko przytoczony akt regulatora, oceniany jak każde zdarzenie zewnętrzne"; V7 is its own ruling, so "follows from V1" was wrong | yes, toward not: in a release whose news is a demand, a cited event that is not a regulator's act no longer counts, and the cited act must pass every rule, not only V1-V3 |
+| V8 | "a report, survey or forecast about a market is not a category event" | "a report, survey or forecast is not a category event" | question 1: "Raport, ankieta, prognoza nie są zdarzeniem". D1 itself is unchanged | yes, toward not: a report, survey or forecast not about a market is now also excluded by V8's wording |
+| "why" cells of the V1, V2, V3, V4 and V6 examples | — | follow the rule wording above | — | no: every worked example keeps its label |
+
+The W rehearsal under `link-pre/3` (calibration only; the same 60 W groups; Cohen's κ, binary, `unsure` = not; computed 2026-12-09):
+
+| reading under `link-pre/3` | groups | result |
+|---|---|---|
+| agent 1 vs agent 2 | 60 | κ 0.900; 59 / 60 agree; 6 positives. One more disagreement gives 0.783-0.815; one fewer gives 1.000 |
+| agent 1 vs the owner's labels (made under `link-pre/2`) | 32 | κ −0.143; 24 / 32 agree; `category` on 0 of the owner's 4 |
+| agent 2 vs the owner's labels (made under `link-pre/2`) | 32 | κ −0.161; 23 / 32 agree; 0 of 4 |
+
+- Label files `rehearsal-w/v3/labels-agent-1.tsv` (sha256 `b43d1f1b156ab94955f716f36df9f9b081b13ca8ad5ea66cc021a183a63d9236`) and `labels-agent-2.tsv` (sha256 `f5aee30ef1f538eda70e7969694840e91a0da71614184508eb0845519078e245`).
+- These labels were made under `link-pre/3`. Its rules equal `link-pre/4`'s except the wording changes in the table above.
+- Each of the eight rule changes could change a label (last column). Which of W's 60 labels would change is not measured.
+- So κ 0.900 measures `link-pre/3` only. No κ under `link-pre/4` exists: its rerun (`rehearsal-w/INSTRUCTION-v4.md`, sha256 `b40d395219679fafa5ee1659899901ecde8ae016db2ffcd5c4b9c62c46c7408e`, 0 USD) has not been run.
+- No owner label under `link-pre/3` or `link-pre/4` exists. A reference an agent derived by applying V1-V9 to the judges' quotes (κ 1.000 and 0.871) is not counted: it is circular, and it is not the owner's labelling.
+
+Stage-2 prompt:
+
+- `ripple-category/2` (sealed 2026-12-09T14:41:41Z, table above) predates V1-V7: it was sealed before the owner answered the questions behind them. Its text has not been checked against them.
+- A decision on `ripple-category/3` is due before Trial C's first send: write and seal it, or keep `ripple-category/2`. Trial C's L2 compares stage-2 output with group labels made under `link-pre/4`.
+
+Open, for the owner (not decided here):
+
+- V1's "meeting" rests only on question 2's own text ("spotkanie"), which the owner's "Tak" answered; the chosen option lists call, guidance, review and hearing. "Announcement" rests on question 2's text and on question 8's option. A narrower reading drops both.
+- V7 read literally: in a release whose news is a demand, a cited event that is not a regulator's act does not count.
+- `link-pre/1` examples C2 (a first approval of a new delivery route, licensed as a platform) and C5 (a product passes a new mandatory certification; the maker publishes the test method) are kept unchanged. They may be in tension with V4, under which a decision on one product creates a category only through a regulator's change to a rule or pathway.
+- Which labels use `link-pre/4`: none of the 8 questions asked it, and `OWNER-RULINGS-2026-12-09.md` names no trial. This amendment moves Trial B, Trial C and A-6b; A-6b moves as it moved from `link-pre/1` to `link-pre/2` for D1 (its `label` row).
+- `RUBRIC-v4.md`'s V5 example keeps `link-pre/3`'s "why" wording ("no new rule or binding purchase decision for unnamed suppliers"); the V5 rule says "binding other companies". The example's label is `not_category` under both wordings.
+
 Owner check (seeds added at registration; the owner sees one list in digest order, blind to agent labels and stratum):
 
 | set | rule |
