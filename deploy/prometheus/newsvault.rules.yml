@@ -271,6 +271,15 @@ groups:
         annotations:
           summary: filingvault holds {{ $value }} open filings on which two collect runs each got a transient failure; ledger check lists the open filings with their last attempts.
 
+      # A business day a held quarter listing names with no daily index the reader reads (section
+      # 12.2): no such day is planned, and once a later day is listed no other rule reads it.
+      - alert: FilingvaultListingDayUnread
+        expr: max(filingvault_listing_days_without_form_index) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: filingvault's quarter listings name {{ $value }} business days with no daily index the reader reads; ledger check names them in days_without_form_index.
+
       # The ledger read the collect unit writes after each run; the threshold is
       # FilingvaultCollectMissed's, as the read follows the run's end.
       - alert: FilingvaultCoverageStale

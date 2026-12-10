@@ -108,7 +108,7 @@ fn a_primary_document_is_asked_in_its_manifests_folder_under_the_lowest_cik() ->
     let temp = TempDir::new()?;
     let mut index = String::from_utf8_lossy(&index_of("2026-11-10")).into_owned();
     index.push_str(&format!(
-        "10-K/A           FASTLY CO-FILER                                               883107      20261110    edgar/data/883107/{FASTLY}.txt\n"
+        "FASTLY CO-FILER                                               10-K/A           883107      20261110    edgar/data/883107/{FASTLY}.txt\n"
     ));
     let stub = one_day().replacing(
         &index_url("2026-11-10"),

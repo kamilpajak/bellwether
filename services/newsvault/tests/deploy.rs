@@ -142,9 +142,10 @@ const MODELGATE_SMOKE: (&str, &str) = (
 );
 /// `filingvault ledger check --format prometheus`'s (`filingvault::ledger::GAUGES` and the read's
 /// instant), through `deploy/systemd/filingvault-coverage`; `filingvault`'s own test holds the two.
-const COVERAGE_FAMILIES: [&str; 8] = [
+const COVERAGE_FAMILIES: [&str; 9] = [
     "filingvault_ledger_at_timestamp_seconds",
     "filingvault_forward_days_not_complete",
+    "filingvault_listing_days_without_form_index",
     "filingvault_forward_closed",
     "filingvault_backfill_days_not_complete",
     "filingvault_blob_raw_bytes",
@@ -3547,6 +3548,7 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "CollectMissed",
         "CoverageOpen",
         "FilingFailedAgain",
+        "ListingDayUnread",
         "CoverageStale",
         "BackupStale",
         "BackupFailed",

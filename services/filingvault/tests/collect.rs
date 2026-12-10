@@ -150,7 +150,7 @@ fn an_index_day_lists_one_row_per_listed_form_row_and_keeps_the_first_attempt_th
 ) -> TestResult {
     let temp = TempDir::new()?;
     let co_filer =
-        "10-K             CO-FILER HOLDINGS INC                                         \
+        "CO-FILER HOLDINGS INC                                         10-K             \
                     7654321     20261111    edgar/data/7654321/0001493152-26-050839.txt\n";
     let combined = [index_of("2026-11-11"), co_filer.as_bytes().to_vec()].concat();
     let stub = Stub::sec().replacing(&index_url("2026-11-11"), Reply::Status(OK, combined));
@@ -200,11 +200,7 @@ fn an_index_day_lists_one_row_per_listed_form_row_and_keeps_the_first_attempt_th
 #[test]
 fn an_index_with_no_listed_form_row_is_empty_and_its_day_asked() -> TestResult {
     let temp = TempDir::new()?;
-    let only_8k: String = INDEX
-        .lines()
-        .filter(|line| !line.starts_with("10-K"))
-        .map(|line| format!("{line}\n"))
-        .collect();
+    let only_8k = without_forms(INDEX, &ANNUAL);
     let stub = Stub::sec().replacing(
         &index_url("2026-11-11"),
         Reply::Status(OK, only_8k.into_bytes()),
@@ -216,6 +212,55 @@ fn an_index_with_no_listed_form_row_is_empty_and_its_day_asked() -> TestResult {
             "SELECT outcome, verdict FROM attempts WHERE kind = 'index' AND target = '2026-11-11'"
         )?,
         vec!["empty|empty".to_owned()]
+    );
+    Ok(())
+}
+
+/// The listing of 2026-12-08 onward: days named only by `company.<day>.idx` and
+/// `index.<day>.json`, no `form.` file. Each is asked by its `company.` url and its annual rows
+/// listed (the daily-index format probe's outcome (b), section 12.3). Mutation 2026-12-10,
+/// `discover::DAILY_INDEX` set to `DailyIndex::Form`: red here.
+#[test]
+fn a_day_the_listing_names_only_by_company_and_json_is_asked_and_listed() -> TestResult {
+    let temp = TempDir::new()?;
+    let written = |text: &str| format!("{}/{}/2026 10:07:21 PM", &text[5..7], &text[8..]);
+    let names: Vec<(String, String)> = ["2026-11-09", "2026-11-10", "2026-11-11"]
+        .iter()
+        .flat_map(|text| {
+            let digits = text.replace('-', "");
+            [
+                (format!("company.{digits}.idx"), written(text)),
+                (format!("index.{digits}.json"), written(text)),
+            ]
+        })
+        .collect();
+    let items: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(name, at)| (name.as_str(), at.as_str()))
+        .collect();
+    let stub = listing_of(&["2026-11-09", "2026-11-10", "2026-11-11"]).replacing(
+        &listing_url("2026-11-09"),
+        Reply::Status(OK, listing_items(&items)),
+    );
+    run(temp.path(), &stub, RUN)??;
+    let company = "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/company.";
+    assert_eq!(
+        (
+            stub.asked()
+                .iter()
+                .filter(|url| url.starts_with(company))
+                .count(),
+            rows(
+                temp.path(),
+                "SELECT index_day, count(*) FROM listings GROUP BY index_day"
+            )?,
+        ),
+        (
+            3,
+            ["2026-11-09|10", "2026-11-10|10", "2026-11-11|10"]
+                .map(str::to_owned)
+                .to_vec()
+        )
     );
     Ok(())
 }
@@ -806,7 +851,7 @@ fn a_day_rewritten_after_its_stored_answer_is_asked_again_once() -> TestResult {
         })
         .collect();
     written[5].1 = "11/18/2026 09:00:00 PM".to_owned();
-    let added = "10-K             LATE ADDED CORP                                               \
+    let added = "LATE ADDED CORP                                               10-K             \
                  1112223     20261112    edgar/data/1112223/0001112223-26-000001.txt\n";
     let rewritten = [index_of("2026-11-12"), added.as_bytes().to_vec()].concat();
     let stub = || {
@@ -1042,7 +1087,7 @@ fn a_200_traffic_page_to_robots_is_transient_counted_and_asks_nothing() -> TestR
     Ok(())
 }
 
-/// A listing naming a `form.*.idx` of a day outside its own quarter is refused, not read
+/// A listing naming a `company.*.idx` of a day outside its own quarter is refused, not read
 /// (review 2026-11-27, N2: `form.20271231.idx` in 2026 Q4's listing hid its two missing last
 /// days, exit 0). Mutation 2026-11-27, the quarter check dropped: red here.
 #[test]
@@ -1167,7 +1212,7 @@ fn robots_disallowing_only_the_index_files_asks_no_index() -> TestResult {
         ROBOTS_URL,
         Reply::Status(
             OK,
-            b"User-agent: *\nDisallow: /Archives/edgar/daily-index/2026/QTR4/form.\n".to_vec(),
+            b"User-agent: *\nDisallow: /Archives/edgar/daily-index/2026/QTR4/company.\n".to_vec(),
         ),
     );
     let refused = run(temp.path(), &stub, RUN)?
@@ -1470,7 +1515,7 @@ fn a_budget_or_robots_stop_after_three_traffic_403s_ends_traffic_403() -> TestRe
         (0, ROBOTS.to_vec()),
         (
             1_800,
-            b"User-agent: *\nDisallow: /Archives/edgar/daily-index/2026/QTR4/form.20261106.idx\n"
+            b"User-agent: *\nDisallow: /Archives/edgar/daily-index/2026/QTR4/company.20261106.idx\n"
                 .to_vec(),
         ),
     ] {
