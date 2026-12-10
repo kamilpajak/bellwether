@@ -7880,6 +7880,70 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - A header missing or not parsing leaves the receive instant alone to compare (review F2: an unparseable one hid the rewrite for good): `…::a_rewrite_after_an_answer_whose_last_modified_does_not_parse_is_asked`. Rejected: refusing it; symptom, one header SEC shapes otherwise would stop every later run.
     - Not caught: an older body served after the write, as a cache would; its header shows it, and it is neither asked again nor counted. Stub runs (review 2026-11-27; a check at 12:00Z on each of 76 days): 01-05 rewritten and one older answer served, 31 false-0 nights for good; deciding by the header with 60 s tolerance, 0; the header 1 s before the listing on every day with 0 s tolerance, 72 false exit-1 nights and 2,247 index requests against 230. No evidence that SEC serves an older `form.*.idx`: 0 of the 8 QS-3 listing responses carry `age`, `cache-control`, `x-cache` or `x-age`, and no `form.*.idx` response is in the offline data. Decided 2026-11-27: nothing now. Both inputs are stored (`attempts.response_headers`, each held listing's blob, `store::held_listings`, `store::stored_last_modified`), so it can be computed later from any store. After step 17 has production nights, a registered probe counts days whose stored `Last-Modified` is more than 60 s older than the newest listed write while the answer was received after it; its decision rule (count only, one re-ask per new listed write, or exit 1) is registered before it runs. Rejected now: deciding by the header with any tolerance; the listing-to-header skew is measured on 2 files only (`probes/observation_lag/PREREGISTRATION.md`, 0 s on both), and a too-small tolerance reproduces N4. A listed write in the repeated autumn hour reads the earlier instant (`acceptance_instant`, `.earliest()`), up to 1 h early; 0 of 496 QS-3 values fell in one (review F9). One in the spring hour New York skips reads at the offset before the change (`sec_edgar::listing_written`); until 2026-11-27 it refused the listing `permanent_failure` for good, so that quarter never completed and every later day of it went unplanned (review F-NEW-1, a stub run: exit 1 on 39 nights, 70 listing requests against 52). 0 of 496 QS-3 values fell in one: `sec_edgar::tests::a_listed_write_in_the_skipped_spring_hour_reads_at_the_offset_before_the_change`.
     - A `form.*.idx` item with no `last-modified` refuses its listing `permanent_failure`: 29 of 29 of 2026 Q4 and 496 of 496 of 2024 Q4 to 2026 Q3 carry one (the QS-3 run, §12.2).
+- The daily-index format probe, `sec_daily_index_format`: has SEC replaced `form.<day>.idx` by `index.<day>.json` and `company.<day>.idx` from 2026-12-07, and does a new file carry what the reader needs? Standing owner permission for registered probes, 2026-11-28; probe-only PRs, 2026-11-30. Registered 2026-12-10, before any request:
+
+  | known before registering, 0 requests to SEC | value | construction |
+  |---|---|---|
+  | the quarter listing the 2026-12-10 run stored | received 2026-12-10T06:10:01.944Z, 200, blob `a9093011…2071b9`: 47 days, 2026-10-01 to 2026-12-09 | read 2026-12-10 at 09:47Z and again at 09:50Z, read-only from the store's blob |
+  | days with `company.`, `crawler.`, `form.`, `master.` `.idx` and `sitemap.<day>.xml` | 44, the last 2026-12-04 | the same blob |
+  | days with only `company.<day>.idx` and `index.<day>.json` | 3: 2026-12-07, 2026-12-08, 2026-12-09 | the same blob |
+  | days with both `form.<day>.idx` and `index.<day>.json` | 0, so no day of 2026 Q4 compares the new file with the old one directly | the same blob |
+  | listed write of the new files, New York | 22:07:13 to 22:07:21 on their own day; `form.*.idx` of 2026 Q4 to 11-12: 22:01:28 to 22:16:41 (§12.2) | the same blob |
+  | listed sizes, rounded to KB by SEC | `index.<day>.json` 984, 881, 834 KB; `company.<day>.idx` 598, 539, 510 KB (12-07, 12-08, 12-09) | the same blob |
+  | the first listing naming a new file | received 2026-12-08T06:10Z: `company.20261207.idx`, `index.20261207.json` | the store's listing blobs, read 2026-12-09 |
+  | effect | `sec_edgar::listed_items` counts only `form.<day>.idx` names, so no day after 2026-12-04 is planned. The runs of 2026-12-08, 12-09 and 12-10 asked index days 12-02 to 12-04 only; 12-10's asked 0 manifests and 0 documents, exit 0. `listings` and `filings` rows with a day on or after 2026-12-05: 0; newest `listings.index_day` 2026-12-04 | `runs`, `attempts`, `listings`, `filings`, read-only 2026-12-10 at 09:55Z |
+
+  | what the reader needs, per row | read by | readable when |
+  |---|---|---|
+  | form type | `discover::index_read`: the row's first word, matched exactly against the rules' forms | text, surrounding spaces trimmed; the identity keeps a form's inner space (`SC 13D`) |
+  | CIK | `sec_edgar::filing_of`; the manifest url | decimal digits, leading zeros dropped |
+  | date filed | `filing_of`; `archive_observation` for a late row (§12.3) | a calendar day, as `YYYYMMDD` or `YYYY-MM-DD` |
+  | accession | `filing_of`; the manifest url | `##########-##-######`; 18 digits without dashes read with them; from a path `edgar/data/<CIK>/<accession>.txt` only when the path's CIK is the row's |
+  | company name | not read by the reader | recorded, not in the rule |
+  | per file: the day it holds | `discover::index_data_day`, the ledger's `last_data_received_mismatch` | recorded, not in the rule |
+
+  - A row's identity is (form type, CIK, date filed, accession). An entry naming several CIKs is one row per CIK, as `form.<day>.idx` lists one row per filer.
+  - `index.<day>.json`: a field is carried when an entry holds a key whose name states it (`form`, `cik`, `date` or `filed`, `accession`, `file` or `path`) and whose value reads as above. The key for each field is chosen once per file from its first entry and written to the log before any set is compared; every entry is read under it.
+  - `company.<day>.idx` and the store's `form.20261204.idx`: rows after the dashed separator; path, date filed and CIK read from the end, as `sec_edgar::index_row`; form type from the columns its `Form Type` heading spans, both files being fixed width. Request 10 checks this reading of `company.` against `form.` on one day.
+
+  | registered 2026-12-10, before the run | value |
+  |---|---|
+  | requests | at most 12: the 10 of the next table in its order, plus at most 2 retries; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), as the fresh-document probe's (§12.10). Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | robots | request 1 read with Python's `urllib.robotparser`; nothing else is sent unless it allows `/Archives/edgar/daily-index/` to `*` |
+  | redirects | none followed; a 3xx is recorded and stops the run |
+  | decoding and body limit | a gzip body is decoded before anything reads it; 64 MiB decoded, `discover::BODY_LIMIT`; a longer body is cut, recorded `truncated` and not readable |
+  | retry | one per request, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt other than 200 or disallowing as above; request 2 other than 200; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding a phrase of `sec_edgar::TRAFFIC_PAGE_PHRASES`; any status other than 200, 403 or 404. Nothing is sent after a stop |
+  | the control's other side | the store's `form.20261204.idx`: the raw blob of the newest usable `index` attempt of 2026-12-04, read-only on the VPS outside 06:00 to 09:45Z; 0 requests to SEC |
+  | recorded per request | the path; request start and answer end, UTC; the status; every response header; raw and decoded length; decoded sha256; `truncated`. Per file read: entries or rows, rows of each field carried, row identities, and the identities in one file and not in the other |
+  | kept | raw bodies, headers and the request log, outside the tree in durable storage, not a temporary directory |
+  | committed | counts, field names, statuses and write instants only; no body, no accession |
+
+  | # | path under `/Archives/edgar/daily-index/2026/QTR4/` (1: `/robots.txt`) | why |
+  |---|---|---|
+  | 1 | `/robots.txt` | the robots check |
+  | 2 | `index.json` | the listing at the run, with each item's `last-modified` |
+  | 3 | `form.20261207.idx` | absence: 403 with `AccessDenied` or 404 expected; the absent-index probe (§12.2) read 403 `AccessDenied` for a missing day |
+  | 4 to 6 | `index.20261207.json`, `index.20261208.json`, `index.20261209.json` | the new file, its fields and its write instant |
+  | 7 to 9 | `company.20261207.idx`, `company.20261208.idx`, `company.20261209.idx` | the reference each day's `index.<day>.json` is compared with, and the second candidate |
+  | 10 | `company.20261204.idx` | control: on a day with both, is `company.<day>.idx` the same rows as `form.<day>.idx`? |
+
+  - Decision rule, read in this order, first match wins. The reader fix it names is a code change on `sec-edgar` and `filingvault`: its own PR, with the owner's yes.
+
+    | outcome | when | then |
+    |---|---|---|
+    | (c), void | a stop; or the control fails: request 10 not 200, or its row identities differ from those of the store's `form.20261204.idx` | stop and report to the owner; nothing decided |
+    | (c), the old file is served | request 3 answers 200 with a body `discover::index_read` reads usable or empty; or request 2 names `form.<day>.idx` for any of 2026-12-07 to 12-09 | stop and report to the owner: the change may be to the listing only |
+    | (a) | for each of the 3 days: `index.<day>.json` answers 200; every entry carries form type, CIK, date filed and accession, each readable; its row identities include every identity of `company.<day>.idx` | the reader fix reads `index.<day>.json` |
+    | (b) | for each of the 3 days: `company.<day>.idx` answers 200; every row carries the 4 fields, each readable; and every (CIK, accession) pair readable from `index.<day>.json` is among its rows | the reader fix reads `company.<day>.idx` |
+    | (c) | anything else | stop and report to the owner |
+
+  - Not shown by it:
+    - Whether SEC writes `form.<day>.idx` for these days later; a later listing shows that.
+    - Any other day; rows SEC adds to a new file after the run.
+    - SEC's own description of the change: no notice was read.
+    - The observation lag under the new file: the 86,741 s of §12.3 subtract from `form.<day>.idx` write instants. `probes/observation_lag/` runs again on any change to the daily-index construction (`probes/README.md`).
 - A read made before the fill and one made after differ at the same instant; `--through-seq` makes a read reproducible (§12.5).
 
 **Discovery and the ledger.**
