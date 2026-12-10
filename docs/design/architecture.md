@@ -2727,6 +2727,50 @@ Open, for the owner (not decided here):
 | the reviewer text reproduces the same rubric section "Output per unit" (field 3: `T1`-`T4` or `D1`) and has no sentence that its own list `V1` to `V11` replaces it | a reviewer may read the two lists as in conflict; its labels do not change. Answer 17 names the labellers' list only |
 | field 3 takes `V1` to `V11` and `unsure` as well, where answer 17 names two rules for `not_category` (added at registration) | the field's allowed values only; no label changes. A narrower list leaves a `not_category` decided by another ruling without an honest field 3, as amendment (2)'s second open row found for V9 and V10 |
 
+Amended 2026-12-10 (4), owner (answers 18 and 19 of `OWNER-RULINGS-2026-12-09.md`; reviewer text `instruction-agent-3-v6b.template.txt`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `891dfd5db4beec5eb06b9c4c78d1d6b18dfbce5efac982157d1663c232c68e8c`.
+- Its first 46 lines are byte for byte the version amendment (3) registered (sha256 `e901b6dcf1c5b8414b389a42deac30442681b043c4ce4000ffd4e8aa0c7af114`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 evening (owner replied "tak, tak")": two questions, each with its answer.
+
+Owner answers 18 and 19, verbatim:
+
+| # | question put to the owner | answer | settles |
+|---|---|---|---|
+| 18 | "The labellers' deciding-rule field (INSTRUCTION-v6b) accepts any rule V1-V11, also for "niepewne", not only the two new rules for "nie" — confirm?" | "tak" | amendment (3)'s "Added at registration, beyond answer 17's words (owner to confirm)" bullet and its second open row |
+| 19 | "Give the third (audit) agent the same full rule list in its instruction before 2026-12-15 (instruction change only, not rules)" | "tak" | amendment (3)'s first open row |
+
+Part 1, answer 18:
+
+- The labellers' field 3 under `INSTRUCTION-v6b.md`, as amendment (3) registers it, is the owner's: `T1`-`T4`, `D1` or `V1` to `V11`, for `not_category` and for `unsure`.
+- No file changes. `INSTRUCTION-v6b.md` and the two labeller texts keep the sha256 amendment (3) registered (checked 2026-12-10).
+
+Part 2, answer 19, the reviewer text:
+
+- Change: the third agent (the reviewer, row "(b) reviewer" of amendment (5)) uses `instruction-agent-3-v6b.template.txt` in place of `instruction-agent-3-v6.template.txt`. `<N>` is replaced by the batch's group count, and nothing else, as before.
+- The old text already named `V1` to `V11` in its field 5 and in "How to review each group". It lacked the labellers' wording and the sentence that its list replaces the rubric's section "Output per unit", which still says `T1`-`T4` or `D1`.
+- `INSTRUCTION-v6b.md` is read-only and not edited. Its run-table row "agent 3, the reviewer" and its section "Reviewer text" name or reproduce the old text; for the run, the new file and its sha256 below replace them.
+- `instruction-agent-3-v6.template.txt` is superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10) and unedited (sha256 `cfba7178…b60e` as amendment (2) registered; checked 2026-12-10). It stays writable, as it was.
+- Code: no file in the repository names either reviewer text or its sha256 outside this document (`grep`, 2026-12-10). `probes/chain_census/trial_b.py` reads the reviewer's labels only as `group_id`, TAB, label, as amendment (3) states for the labellers. No code changes here.
+- Unchanged: rubric `link-pre/6`; `ripple-category/3`; the labeller texts; the reviewer's sample, batch, order, input and tools; every bar, cut, seed prefix, stratum, count, budget and window. No rule or threshold is added or removed.
+
+| change from `instruction-agent-3-v6.template.txt` (diff, 2026-12-10; the only changed line) | old | new |
+|---|---|---|
+| "What you return", field 5 | "the first rule that failed or could not be decided (`T1`, `T2`, `T3`, `T4`, `D1`, or `V1` to `V11`)" | "the first test or rule that failed or could not be decided (`T1`, `T2`, `T3`, `T4`, `D1` when the D1 rule decided it, or `V1` to `V11` when one of the rulings V1-V11 decided it)" |
+| the same field, a sentence after it | none | "This list replaces the shorter one in the rubric's section "Output per unit"." |
+
+- The reviewer still names the first failed rule only, then one sentence; the labellers' field may name several. That difference is in the old text too and is kept.
+
+| file (local, outside the repository; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `rehearsal-w/instruction-agent-3-v6b.template.txt`: the reviewer's text, 27,875 B; `<N>` is replaced by the batch's group count | `91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba` |
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| the run document `INSTRUCTION-v6b.md` still names the old reviewer text and its sha256; a run that follows it verbatim sends the superseded text | the reviewer's prompt for Trial B. A new run document naming the new file would close it; none is written (2026-12-10) |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
