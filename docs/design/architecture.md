@@ -2773,7 +2773,8 @@ Open, for the owner (not decided here):
 
 Amended 2026-12-10 (5), owner (follow-through of answer 19 of `OWNER-RULINGS-2026-12-09.md`; run document `INSTRUCTION-v6c.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
 
-- Change: `INSTRUCTION-v6c.md` replaces `INSTRUCTION-v6b.md` as Trial B's run document (its title: the dress rehearsal on W under amendment (5)'s owner procedure).
+- Change: `INSTRUCTION-v6c.md` replaces `INSTRUCTION-v6b.md` as Trial B's run document. Its title is unchanged from `INSTRUCTION-v6b.md`.
+- Each of the 7 "amendment (5)" in `INSTRUCTION-v6c.md` (`grep`, 2026-12-10: title, two head bullets, two run-table rows, the rubric's "Used by" bullet in both copies) means the amendment of 2026-12-09 (5), as in `INSTRUCTION-v6b.md`, never this block.
 - Why: answer 19 (amendment (4) part 2) gives the reviewer `instruction-agent-3-v6b.template.txt`. `INSTRUCTION-v6b.md` still names and reproduces the old text, so a run that follows it verbatim sends the superseded text. This closes amendment (4)'s open row.
 - No new owner answer. Source unchanged: `OWNER-RULINGS-2026-12-09.md`, sha256 `891dfd5d…8e8c` as amendment (4) registered (checked 2026-12-10).
 
