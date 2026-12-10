@@ -2601,6 +2601,35 @@ Dry run on W after amendment (3) (code check only; 2026-12-09, `--calibration`, 
 
 - Pair label `yes`: the event changes something the passage names (product sold, input bought, customer group, rule or certification depended on); "same broad industry" alone is `no`. Its three worked examples per answer are committed before Trial C, not here.
 
+Trial C, implementation details (written with the code, 2026-12-10, on branch `feat/trial-c-chain`; owner answer 13 of `OWNER-RULINGS-2026-12-09.md`: stage 2-4 code before R-1, not merged and no paid call before R-1 passes; no bar, cut, count, seed prefix or budget above changed):
+
+| item | rule |
+|---|---|
+| answer 13 | replaces, for code only, the head bullet "their code stays unwritten until R-1 passes or the owner picks a fallback". The registration's other text is unchanged |
+| code | `probes/chain_census/trial_c.py`: stages 2-4, the verdict memory, the dry run. `trial_c_store.py`: Trial C's own store, attempt rows, the send gate and the one socket. Python, since stage 3 reads Trial 0's BM25, rungs, roster and name rules in `probe.py` and `trial_a.py`; a Rust copy would be a second home of them. Rejected: `generate` and a second endpoint in `modelgate` before R-1, a production change for a trial that may never send |
+| send gate | a call needs `--send` AND `--r1-marker`. The marker's sha256 must equal `trial_c_store.R1_MARKER_SHA256`, `None` until the commit that registers R-1's pass sets it. The marker must hold `r1`, `r1_both_agents`, `r1_either_agent` = `pass` and `r1g` = `g2_killed`. A fallback (E1+, option (c)) does not open the gate. Without `--send` no store is opened and no transport is built |
+| prompt | read by path from its seal file. The seal's sha256 must be in `REGISTERED_PROMPTS`: `ripple-category/2`, `3533f2f4…` alone. Each file's sha256, the pair line and removed write bits are checked; else `prompt_mismatch`, `prompt_unregistered` or `prompt_unsealed`. `ripple-category/3` (answer 12) enters the registry with its own registration |
+| stage-4 questions | `ripple-link/2` has no document. `REGISTERED_QUESTIONS` is empty, so no stage-4 request is built from real files until one is written, sealed and registered. The loader refuses a document without the 3 questions and the options v1 §4.3's verdict reads |
+| stage-2 body | the sealed system and user text, `{state}` replaced by the stored state; temperature 0.7; `max_tokens` 1,000; `response_format` of the stage-2 design §2.4; `reasoning` `{"enabled": false}`; `provider` = one name, `allow_fallbacks` false, `require_parameters` true, `max_price` 0.0505 / 0.48; `usage.include`; no tool or plugin. The reasoning field's spelling is OpenRouter's, not verified at 0 USD |
+| stage-2 reading | checks 0-8 of the stage-2 design §2.5 over the stored bytes; check 6's names are those of the exclusions row's companies |
+| worst case | stage 2: body bytes × 0.0505 + 1,000 × 0.48 µUSD, rounded up; stage 4: body bytes × 0.042, modelgate's rule. The stated cost counts when one closed the attempt, else the worst case |
+| ceilings | stage 2 per call: the prompt's body with an empty state and a 64-byte provider, plus 13,000 B: 1,529 µUSD for `ripple-category/2` (2026-12-10). The stage-2 design's 1,471 counted prompt and state bytes only, so a fixed 1,471 refuses legal 13,000 B states. Stage 4 per call: 35,800 B × 0.042 = 1,504 µUSD. A group starts only when every call at its ceiling, retried once, fits: 198,628 µUSD. Cap 1,500,000 µUSD over the store |
+| guards | the registered guards, as code: no send within 120 s of :00 or :30; one retry on a transport failure, 429 or 5xx; 3 `failed` in a row stop; a stage-2 answer from another provider stops (`route_changed`; names compared on letters and digits); a cost above its worst case stops this run and every later run on the store; L9: the first 50 stage-4 attempts not `failed` above 200 µUSD on average stop |
+| stage-3 arms | `category`: top 10 of the keyword query once exclusions are removed. `near_negative`: ranks 41-45 of that list (v1 §3.4; FINAL kept it). `random_control`: 1 per category call, the admitted company outside the exclusions and the top 45 with the lowest `sha256("link-control/1:" + group_id + ":" + draw + ":" + category + ":" + cik)` (seed added at implementation). `story_text` and the oracle phrase: top 10, 0 USD, no stage-4 request. `register_has_term`: the stage-2 design §3.3 |
+| exclusions | `is_issuer`: the resolved tag's CIK. `possible_issuer`: every CIK of a tag's ticker and exchange at T. `named_in_story`: A-3's flag, only with `--a3-excludes` (A-3's precision ≥ 90%). Kept in the record; never in a new-link arm |
+| stage-4 request | one per (draw, CIK); the arm and category that rank it highest carry it. State: three fixed headings, the category `text`, the filer's best passage for the category's tokens with the filer's names written "the company" (≤ 3,500 B), the story's first 6,000 B. Draws with equal bytes share one key and are read back, never sent twice |
+| verdict memory (D5) | "its BM25 top 10" = the category query's top 10 before exclusions. Jaccard over the keyword tokens. A matching entry takes the earliest source's T, so the 7 days never slide. Reuse only for a `category`-arm company in the source's top 10 whose verdict came back; every match is listed in `also_matches`; a group never matches itself |
+| not built | the seeded fill of inside `not_category` groups (no seed registered; the group list is an input); L6's repeat sample (no count registered); `issuer_peer` (L8); the pair labels and the reading of every bar |
+| tests | `test_trial_c.py`, 57 tests. 74 mutations, each alone: 73 red on at least one named test (2026-12-10). The survivor, the quiet window's `<` written `<=`, is equivalent: at exactly 120 s both wait 0 s |
+
+Dry run on W (code check only, not a Trial C result; 2026-12-10; 5 E1 groups first sighted on 2026-12-07 before A; export at A = 2026-12-07T18:00Z; the stage-2 design's hand answer for the NSA call replayed for every draw; a 3-question test document):
+
+| reading | W |
+|---|---|
+| `held` corpus at the groups' T | 6,378 |
+| stage-4 bodies | 7,473-10,517 B; worst case at most 442 µUSD each |
+| run | 86 s, 0.97 GB peak; the index posts every token of 9,039 filing lines |
+
 ##### Trial D: two weeks forward (only after Trial C passes)
 
 - E1, cache on, 1 draw, 1 random control per category call. Caps 0.75 USD a day, 3.0 a week, 8.0 total (D6), apart from the shadow's 30 USD.
