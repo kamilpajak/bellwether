@@ -415,9 +415,9 @@ def price_of(value) -> int | None:
         return None
     try:
         micros = decimal.Decimal(str(value)) * 10**12
-    except decimal.InvalidOperation:
+        return int(micros) if micros.is_finite() and micros == micros.to_integral_value() else None
+    except (ArithmeticError, ValueError):
         return None
-    return int(micros) if micros.is_finite() and micros == micros.to_integral_value() else None
 
 
 def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
@@ -426,7 +426,7 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
     not verified at 0 USD; a misspelling stops the run before its first stage-2 send."""
     try:
         parsed = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         parsed = None
     data = parsed.get("data") if isinstance(parsed, dict) else None
     if not isinstance(data, dict) or not isinstance(data.get("endpoints"), list):
@@ -473,6 +473,19 @@ class Sender:
         self.attempts += 1
         return f"{self.run_id}-{self.attempts:06d}"
 
+    def clear_to_send(self, stage: str, group_id: str) -> str | None:
+        """Wait out the quiet window; for stage 2 then read the route list, again if the read ended
+        inside a window. The route read's attempt id, or None for stage 4."""
+        while True:
+            wait = quiet_wait(self.clock())
+            if wait:
+                self.sleep(wait)
+            if stage != "stage2":
+                return None
+            route_read = self.check_route(group_id)
+            if not quiet_wait(self.clock()):
+                return route_read
+
     def check_route(self, group_id: str) -> str:
         """Read the route list inside its own attempt row; stop unless it lists the registered route
         with the pinned provider at the registered price. The read's attempt id."""
@@ -512,11 +525,9 @@ class Sender:
         for attempt in range(2):
             if self.store.spent() + worst > self.cap:
                 raise Stopped("cost_cap_reached", f"a call of worst case {worst} µUSD does not fit under the cap")
-            wait = quiet_wait(self.clock())
-            if wait:
-                self.sleep(wait)
+            route_read = self.clear_to_send(stage, group_id)
             if stage == "stage2":
-                pins = (self.route.provider, self.route.price_input, self.route.price_output, self.check_route(group_id))
+                pins = (self.route.provider, self.route.price_input, self.route.price_output, route_read)
             else:
                 pins = (None, self.route.stage4_price, None, None)
             attempt_id = self.next_attempt()

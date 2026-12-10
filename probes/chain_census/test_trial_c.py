@@ -1014,8 +1014,10 @@ class RoutePins(unittest.TestCase):
         cases = {
             "route_changed": [listing(provider="Other Host"), listing(id="deepseek/deepseek-v5"),
                               listing(canonical_slug="deepseek/deepseek-v4.1-flash-20261201")],
-            "price_changed": [listing(prompt="0.00000006"), listing(completion="0.00000049"), listing(prompt=None)],
-            "route_unread": [b"{}", b"not json", json.dumps({"data": {"id": store_mod.STAGE2_ROUTE}}).encode()],
+            "price_changed": [listing(prompt="0.00000006"), listing(completion="0.00000049"), listing(prompt=None),
+                              listing(prompt="1e999999"), listing(endpoints=[*json.loads(listing())["data"]["endpoints"],
+                                                                             *json.loads(listing(prompt="0.00000006"))["data"]["endpoints"]])],
+            "route_unread": [b"{}", b"not json", json.dumps({"data": {"id": store_mod.STAGE2_ROUTE}}).encode(), b"[" * store_mod.RESPONSE_LIMIT_BYTES],
         }
         seen = {}
         for code, bodies in cases.items():
@@ -1023,10 +1025,43 @@ class RoutePins(unittest.TestCase):
                 sender = Caps.sender(self, FakeTransport(None, routes=body))
                 with self.assertRaises(store_mod.Stopped) as stopped:
                     sender.call("stage2", "g", "k1", b"{}", 1_000)
-                stages = [r for (r,) in sender.store.db.execute(
-                    "SELECT r.stage FROM attempt_events o JOIN requests r ON r.idempotency_key = o.idempotency_key WHERE o.event = 'opened'")]
+                stages = sender.store.db.execute(
+                    "SELECT r.stage, f.outcome FROM attempt_events o JOIN requests r ON r.idempotency_key = o.idempotency_key "
+                    "LEFT JOIN attempt_events f ON f.attempt_id = o.attempt_id AND f.event = 'finalised' WHERE o.event = 'opened'").fetchall()
                 seen.setdefault(code, []).append((stopped.exception.code, sender.transport.sent, stages))
-        self.assertEqual(seen, {code: [(code, [], ["route"])] * len(bodies) for code, bodies in cases.items()})
+        self.assertEqual(seen, {code: [(code, [], [("route", "failed")])] * len(bodies) for code, bodies in cases.items()})
+
+    def test_a_route_list_without_a_canonical_slug_or_with_other_providers_at_other_prices_is_sent(self):
+        pinned = json.loads(listing())["data"]
+        other = json.loads(listing(provider="Other Host", prompt="0.00000006"))["data"]["endpoints"]
+        body = json.dumps({"data": {"id": pinned["id"], "endpoints": [*other, *pinned["endpoints"]]}}).encode()
+        sender = Caps.sender(self, FakeTransport(None, routes=body))
+        self.assertEqual((sender.call("stage2", "g", "k1", b"{}", 1_000)[0], len(sender.transport.sent)), ("ok", 1))
+
+    def test_a_route_read_that_ends_inside_the_quiet_window_is_waited_out_and_read_again(self):
+        now = [dt.datetime(2026, 6, 9, 12, 27, 59, tzinfo=dt.timezone.utc)]
+        transport, sent_at = FakeTransport(None), []
+        original = transport.send
+
+        def slow(endpoint, body):
+            if endpoint == store_mod.ROUTE_LIST_ENDPOINT:
+                now[0] += dt.timedelta(seconds=45)
+            else:
+                sent_at.append(now[0])
+            return original(endpoint, body)
+
+        transport.send = slow
+        store = store_mod.Store(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(store.root, ignore_errors=True))
+        self.addCleanup(store.close)
+        def sleep(seconds: float) -> None:
+            now[0] += dt.timedelta(seconds=seconds)
+
+        sender = store_mod.Sender(store, transport, "run", route(), lambda: now[0], sleep)
+        sender.start({})
+        sender.call("stage2", "g", "k1", b"{}", 1_000)
+        read = store.db.execute("SELECT route_read FROM attempt_events WHERE event = 'opened' AND route_read IS NOT NULL").fetchone()[0]
+        self.assertEqual(([store_mod.quiet_wait(at) for at in sent_at], transport.route_reads, read), ([0.0], 2, "run-000002"))
 
     def test_a_route_list_read_that_fails_refuses_the_send(self):
         transport = FakeTransport(None)
@@ -1039,8 +1074,8 @@ class RoutePins(unittest.TestCase):
         self.assertEqual((stopped.exception.code, transport.sent), ("route_unread", []))
 
     def test_a_listed_price_is_read_as_whole_micro_usd_per_million_tokens(self):
-        values = ["0.0000000505", "5.05e-08", 0.00000048, "0.00000000000005", "x", True, None]
-        self.assertEqual([store_mod.price_of(v) for v in values], [50_500, 50_500, 480_000, None, None, None, None])
+        values = ["0.0000000505", "5.05e-08", 0.00000048, "0.00000000000005", "x", True, None, "1e999999"]
+        self.assertEqual([store_mod.price_of(v) for v in values], [50_500, 50_500, 480_000, None, None, None, None, None])
 
     def test_a_rerun_with_another_provider_or_price_is_refused_before_any_send(self):
         scenario = Scenario(self)
