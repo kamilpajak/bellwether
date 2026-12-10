@@ -2950,6 +2950,64 @@ Probe `mask_rules_vs_model` (answer 28; registered here before any paid call; on
 - Arm R's code and the sample are built and their sha256 recorded before the first paid send; arm R is never changed after any M output or checker line is read.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-10 (8), result of the probe `mask_rules_vs_model` (registered in (7) above; unblinded after all 400 checker lines existed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Decision, by the registered rule: **R**. Trial C masks a filer's names by rule (answer 27 settled for Trial C).
+- S_R = 145, S_M = 150: (S_R − S_M) ÷ 200 = −2.5 pp, under the 10 pp bar.
+- M `altered` = 46 of 200 = 23.0 %, over the 2 % bar. Either condition alone gives R.
+- Spend: 0.0325394 USD of the 1.00 USD cap (sum of `usage.cost`, 200 sends, 0 retries, 0 failed answers).
+- Arm M's provider: one pinned provider at 0.0498 / 0.1992 USD per Mtok answered all 200. Every answer's `model` field names the route, not the dated build the body asked for.
+
+Per arm, 200 passages each; each cell: passages (rate; Wilson 95 % interval):
+
+| arm | `brand_visible` | `word_lost` | `altered` | any field | S |
+|---|---|---|---|---|---|
+| R (rules) | 48 (24.0 %; 18.6–30.4) | 14 (7.0 %; 4.2–11.4) | 83 (41.5 %; 34.9–48.4) | 120 (60.0 %; 53.1–66.5) | 145 |
+| M (model) | 61 (30.5 %; 24.5–37.2) | 43 (21.5 %; 16.4–27.7) | 46 (23.0 %; 17.7–29.3) | 112 (56.0 %; 49.1–62.7) | 150 |
+
+Per stratum, S (`brand_visible` / `word_lost` / `altered`):
+
+| stratum | n | R | M |
+|---|---|---|---|
+| S1 (place in name or first word alone) | 60 | 42 (17 / 3 / 22) | 50 (21 / 16 / 13) |
+| S2 (ticker common or in capitals elsewhere) | 30 | 20 (9 / 2 / 9) | 22 (7 / 7 / 8) |
+| S3 (rest) | 110 | 83 (22 / 9 / 52) | 78 (33 / 20 / 25) |
+
+Readings that choose nothing (the checker's own conventions, item 4 below, relaxed one at a time):
+
+| reading | S_R | S_M | (S_R − S_M) ÷ 200 | M `altered` | rule gives |
+|---|---|---|---|---|---|
+| checker lines as written (the registered measure) | 145 | 150 | −2.5 pp | 23.0 % | R |
+| R's 56 passages whose only change is a legal form's period left after "the company" counted clean | 89 | 150 | −30.5 pp | 23.0 % | R |
+| M's 29 passages whose only lost word is part of a whole subsidiary name it replaced counted clean | 145 | 121 | +12.0 pp | 23.0 % | R, by the `altered` bar |
+
+- What R missed, counted 2026-12-10 by searching the checker's notes of R's passages:
+  - `brand_visible` 48: a web or mail address holding the name in 19; a ticker after "ticker" or "symbol to", or used as the company's name, in 12, which answer 26 leaves; 30 have either.
+  - `altered` 83: a legal form's period left in 65 (56 with no other change); the own name partly replaced in 14, e.g. the first-word rule hitting the first of a two-word short form the roster does not hold ("[word] [word]" → "the company [word]").
+  - `word_lost` 14: mostly the first-word rule on a capitalised commodity or industry word that is a filer's first name word.
+- What M missed: subsidiary and sponsor names and web addresses left; whole subsidiary names replaced, which loses their place and category words; "the Company" rewritten and articles merged.
+
+Departures from (7), all recorded before unblinding:
+
+1. The route list's endpoint call carries no `canonical_slug`. The first attempt stopped with no send and 0 spent; the rerun read the slug from the model list and required each eligible endpoint's name to end with the build. #161's `route_verdict` also accepts a missing `canonical_slug`.
+2. The quiet-window check also refused a send whose 90 s timeout would reach into a window. No send fell in one.
+3. The checker was ONE agent for all 400 items, not a new agent per batch of 20. It used scripts to diff and to search name words, and wrote one tab-separated line per item with a free-text note, not JSON lines with quote lists. It read only the blind files, never the key.
+4. The checker fixed three conventions before judging that the instruction does not state: a period left after "the company" is `altered`; a whole subsidiary name replaced is `word_lost` (29 items); "the the company" is not `altered`.
+
+| file (local, under `mask-probe/`) | sha256 |
+|---|---|
+| `sample/sample.jsonl` | `4323ebdb0e856f85427288bae9af35b77b1a857a2887bc768882750daeff9da2` |
+| `arm-r/output.jsonl` | `993385d84f1b60bb8be3ca9da19d99ca763b677111a948a0a1f89749b6692747` |
+| `model/m-output.jsonl` | `4209df414da6ec6016c1689c6ef81485905bd3de31cf2dd324fa33bd49810fc5` |
+| `model/requests.jsonl` | `aa31c5baef90e34052fd1a385971a56ce7dc3e6ad24abbe714c12af47290bdb6` |
+| `PRE-SEND-MANIFEST.json`: arm R, the sample and the 4 registered files, written before the first send | `244534645c01ea069bca8cf0f0c774be2bb64a2b818320ce54a014cec4b814f3` |
+| `blind/manifest.json` | `25afd5199c1aed5a88543cdbaa0c514f351f7bf65ace66962257738f4868a38a` |
+| `judge.tsv`: the checker's 400 lines | `944cc19adb1974a0f3783eeeb11d43f75a9a20c7e8c9501401dd31fc31e7e439` |
+| `key.json`: item to arm | `c5336121a05e29fd8c877312c806a67d9c07ad7803e9c2d5c4bddc275197c906` |
+
+- The per-item table with the checker's quoted spans is `mask-probe/RESULT.md`, local: it names companies.
+- Code: none here. Draft PR #161 builds the rules (first word with the place list, answer 26's exchange-notation ticker) and records them in its implementation details.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
