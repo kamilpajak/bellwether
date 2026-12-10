@@ -210,7 +210,9 @@ class PromptSeal(unittest.TestCase):
 
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {})
+
+    def test_the_registry_holds_ripple_link_2s_loader_seal_alone_as_the_registration_records_it(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/2": "480d1f7e4bb34016458d42d5a52cf7f6b0c93ebf81bf409293dbeeaf953df609"})
 
     def test_a_registered_seal_over_unchanged_read_only_files_loads(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -278,6 +280,15 @@ class PromptSeal(unittest.TestCase):
             with self.assertRaises(probe.Refused) as missing:
                 trial_c.load_prompt(os.path.join(folder, "absent.txt"), registry)
         self.assertEqual((writable.exception.code, missing.exception.code), ("prompt_unsealed", "prompt_unsealed"))
+
+    def test_a_question_seal_naming_its_document_in_a_folder_below_it_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write_sealed(pathlib.Path(folder, "stage4"), "ripple-link/test", {"q.json": json.dumps(QUESTIONS).encode()}, False)
+            data = pathlib.Path(folder, "stage4", "q.json").read_bytes()
+            seal = pathlib.Path(folder, "SEAL-loader.txt")
+            seal.write_text(f"ripple-link/test seal\nsealed_at_utc 2026-06-01T00:00:00Z\n{hashlib.sha256(data).hexdigest()}  stage4/q.json\n", encoding="utf-8")
+            doc = trial_c.load_questions(str(seal), {"ripple-link/test": hashlib.sha256(seal.read_bytes()).hexdigest()})
+        self.assertEqual(doc["name"], "ripple-link/test")
 
     def test_the_question_document_is_sealed_and_encoded_as_modelgate_encodes_it(self):
         with tempfile.TemporaryDirectory() as folder:
