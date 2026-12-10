@@ -2792,6 +2792,92 @@ Amended 2026-12-10 (5), owner (follow-through of answer 19 of `OWNER-RULINGS-202
 |---|---|
 | `rehearsal-w/INSTRUCTION-v6c.md`: `INSTRUCTION-v6b.md` with a new head bullet, the reviewer row and the section "Reviewer text" as above; 63,626 B | `b4f9bae92cd3cfb3d1c4dbbb23ae22dd5f540bb31654e6b473a40035858a1a4c` |
 
+Amended 2026-12-10 (6), owner (answers 20 to 22 of `OWNER-RULINGS-2026-12-09.md`; stage-4 question document `ripple-link/2` and the pair-label examples, both sealed; Trial C's name masking; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `1f1ff629bcb2e382ca6b873ce26163563d0abcf35ed7ac6e7a227a4e004ce360`.
+- Its first 53 lines are byte for byte the version amendment (4) registered (sha256 `891dfd5d…8e8c`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 evening (multiple-choice dialog)": answers 20 to 22, each with the full text of the chosen option.
+- The same section records that answers 21 and 22 were asked twice: on the first asking the owner asked for help deciding (21) and for a better example (22).
+
+Owner answers 20 to 22, verbatim except that the name of a company in a question or an option is replaced by a bracketed description, as in amendment (2):
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule column of the rulings file |
+|---|---|---|---|---|
+| 20 | Etap 4 pyta, czy zdarzenie „zmienia” coś, co spółka robi lub sprzedaje. Przykład: EPA zapowiada harmonogram w sprawie parakwatu (nic jeszcze nie zakazano) albo rusza pierwszy rynek kontraktów na moc GPU. Czy przy sprawdzaniu konkretnej spółki mają się liczyć jako „zmiana”? | Tak, liczą się jako zmiana | "Formalne wezwanie, zapowiedź, przegląd lub zwołane spotkanie regulatora oraz pierwsze notowanie nowego rynku liczą się jako zmiana. Spółka z kategorii może dostać „powiązana”. Spójne z Twoimi wcześniejszymi decyzjami." | stage 4 U1 |
+| 21 | Producent sprzętu do odladzania przy zdarzeniu „nowy przepis o odladzaniu samolotów”: kategoria „przewoźnicy lotniczy” czy tylko własna „producenci sprzętu do odladzania”? | Tylko do swojej | "Do kategorii należy spółka, która sama jest tym rodzajem firmy. Dostawca trafia do powiązań przez własną kategorię (Twoja decyzja 7), więc nic nie ginie, a ta sama spółka nie liczy się dwa razy." | stage 4 U3 |
+| 22 | Maskowanie nazwy: opis [budowniczego domów, którego nazwa kończy się słowem „Homes”] „We build homes in 13 states” → obecna reguła daje „We build the company in 13 states”. Poprawić? | Tak, tylko pełna nazwa | "Zamieniamy tylko pełną nazwę („[pełna nazwa tej spółki]”) i znak giełdowy. Zostaje „We build homes in 13 states”, a model nadal nie widzi nazwy marki." | stage 3/4 masking rule |
+
+- "Twoja decyzja 7" in answer 21 is answer 7 of the same file (rule V6: a category may be the private suppliers of the bodies a regulator's act concerns, when the story says what those bodies must change or buy).
+- U2, the sentence "A change in what the company's customers buy from others does not change its customer group", was not asked of the owner. It is not an owner rule (open table below).
+
+Part 1, answers 20 and 21, the stage-4 question document `ripple-link/2`:
+
+- Trial C's stage-4 question document is `ripple-link/2`, sealed 2026-12-10T17:50:21Z. Not sent: Trial C sends nothing before a registered R-1 pass (the amendment of 2026-12-10, part 2).
+- 3 questions: `passage_kind`, `company_in_category`, `event_concerns_business`. 2,972 B on the wire (`trial_c.encode_questions`, modelgate's encoding). `question_version` `02d68aa6aa882b85f4f680ce530f0455bc1ca21130cf0a1640dd473ab39810a1`; the helper that computed it reproduces `canon/vectors/question_version.json` (`321548…a802`), 2026-12-10.
+- No sign or direction word: no question or option asks whether the event helps or hurts. Scope is linking only.
+
+| change from the draft before answers 20-22 (sha256 `6d26648c…`; `diff`, 2026-12-10; nothing else differs) | text in `ripple-link/2` | answer |
+|---|---|---|
+| `event_concerns_business`, instructions, one sentence added | "A regulator's formal call, announcement, review or convened meeting, and the first listing of a new market, count as a change." | 20 |
+| `company_in_category`, instructions, one sentence added | "The company belongs to the category only if it is itself that kind of company, not because it supplies companies of that kind." | 21 |
+| `company_in_category`, option `not_in_category` | "The passage shows no tie to it." becomes "The passage shows no tie to it, or the company is not itself that kind of company, for example it only supplies companies of the category." | 21 |
+
+- Rejected for `not_in_category`: "… is not itself that kind of company and only supplies companies of the category" (a draft of 2026-12-10, sha256 `4e4f0bda…`). Symptom: a company outside the category that is not a supplier, such as a customer of its members, fit no option text but `buys_or_uses_it` (at a stretch `mentions_only`), and the verdict counts `buys_or_uses_it` as `linked`. Answer 21 names no supplier condition.
+- Also rejected: a proposal for answers 20 and 21 (`question_version` `070b7541…`). It wrote answer 20 as "A regulator's formal call, guidance, opened review, hearing or convened meeting on it, and the first listing of an instrument or market for trading or hedging it, count as changing it.", and answer 21 only as the option text "or the company only sells other things to companies of the category". Symptom: neither is in the owner's words.
+
+Part 2, the pair-label examples:
+
+- `PAIR-LABELS.md` holds the pair-label rule and 9 made-up examples, three per answer (`yes` Y1-Y3, `no` N1-N3, `unsure` U1-U3). None names a company, product, filing or person. Sealed by the same seal file as `ripple-link/2`.
+- Its title line still reads "draft for `ripple-link/2`, not sealed". The seal file, not the title, is what seals it.
+- It is not committed to the repository here. Its last table lists two items open "before the examples are committed": O3 and U2 (open table below). The registered bullet "Its three worked examples per answer are committed before Trial C" is unchanged.
+
+| change from the draft before answers 20-22 (sha256 `a8fbb36a…`; `diff`, 2026-12-10; nothing else differs) | answer |
+|---|---|
+| the input note: the filer's full name and ticker are written "the company"; single words of the name are kept | 22 |
+| a new bullet: what counts as a change, in answer 20's words; "A company of the category can then be `yes`" | 20 |
+| a new bullet: who is in the category; a supplier of category members is `no` here and is linked through its own category | 21 |
+| N3 (a maker of glass-forming machines for the category "makers of glass bottles and jars"): its reason is now answer 21 | 21 |
+| the "customer group" bullet and its open row: "not asked of the owner, open" | U2 |
+
+Part 3, answer 22, Trial C's name masking:
+
+- Change: in a Trial C stage-4 passage, and in the stage-3 passage pick that chooses it, only the filer's full name and its ticker become "the company". A single word of the name stays.
+- Full name: the roster name's words, less trailing legal-form words and a leading "the", matched in any case. Ticker: matched only in capitals. Under 2 characters: not masked.
+- Built on draft PR #161, branch `feat/trial-c-chain`: commit `04cfd5a`. Its block of implementation details states the rule and the tests that bite; it enters this document only with the merge.
+- It replaces A-2's masks (`trial_a.name_runs`: every word of ≥ 2 characters of the name) for Trial C only. Trial A is unchanged: `trial_a.py` and `test_trial_a.py` on #161 equal `origin/main` (`git diff` empty, 2026-12-10).
+- Symptom that killed A-2's masks for Trial C, desk check of `ripple-link/2` (23 W pairs, export at A = 2026-12-07T18:00Z, 2026-12-10): ordinary words of a filer's name were hidden. In one passage "airlines" was hidden twice, so two sentences said the filer itself must build deicing facilities and offset emissions. In another, "homes" was hidden; once it counts, the pick moves to a passage that names the rule.
+- Rebuilt under answer 22: 9 of the 23 desk passages changed (pairs 4, 7, 9, 11, 12, 15, 16, 17, 19; sha256 of `desk/` against `desk-before-a22/`, 2026-12-10).
+
+Part 4, the stage-4 code on draft PR #161:
+
+- `trial_c.load_questions` reads a stage-4 document only through a seal file whose sha256 is in `REGISTERED_QUESTIONS`.
+- The seal of record (`SEAL-ripple-link-2.txt`) is not in the form `trial_c.read_seal` reads: no name line ending " seal", no `sealed_at_utc` line. It is refused `questions_unsealed` (run 2026-12-10).
+- A loader seal, `SEAL-ripple-link-2-loader.txt`, restates the document's sha256 in that form. It lies outside the sealed folder and adds no file to it.
+- Head `ec5304d` on 2026-12-10: `REGISTERED_QUESTIONS` holds `ripple-link/2` with the loader seal alone. With it the real document loads (3 questions, 2,972 B).
+- Reverting the registration alone turns `test_the_registry_holds_ripple_link_2s_loader_seal_alone_as_the_registration_records_it` red (2026-12-10). 291 probe tests pass on that head.
+- The PR stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+| file (local, outside the repository; under `stage24-design/v2/`) | sha256 |
+|---|---|
+| `stage4/ripple-link-2.json`: `ripple-link/2`, 3,697 B | `09782eebd8460826a4e2d65fccf69a752d6a394d99514194eb36176c92a7a0d3` |
+| `stage4/PAIR-LABELS.md`: the pair-label rule and examples | `8e901e880d92bad02f104003cc1649475fe4d39679ea5e333248fad40593a436` |
+| `stage4/SEAL-ripple-link-2.txt`: the seal of record, `sealed_utc 2026-12-10T17:50:21Z`; the sha256 of every file in `stage4/`, among them `desk/` (the 23 desk passages, `pairs.json`, `desk-check.tsv`) and `desk-before-a22/` | `f94026de6dc36e08f1e896c91c1d051ba60411dce9b33d10fe21f466252921c1` |
+| `SEAL-ripple-link-2-loader.txt`: the loader seal; it names `stage4/ripple-link-2.json`, the seal of record and `PAIR-LABELS.md` by the sha256 above | `480d1f7e4bb34016458d42d5a52cf7f6b0c93ebf81bf409293dbeeaf953df609` |
+
+- `stage4/` and every file and folder in it have their write permission removed (`chmod -R a-w`); a write test there fails "Permission denied" (2026-12-10). The loader seal is `chmod a-w`.
+- The desk check's readings (`desk/desk-check.tsv`) were made on the draft `4e4f0bda…`. The seal file records that 7 pairs were re-read on the sealed text with no change of reading or label.
+- Under answer 21 three desk labels changed: two from `yes` to `no` (an airline; a maker of deicing fluid) and one from `unsure` to `no` (a maker of decontamination systems sold to the category's users). The verdict agrees with the label in all 23 pairs, before and after (`desk-check.tsv`, column `verdict_is_yes_label`).
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks; the labellers' input and tools. No threshold is added or removed.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| U2: keep, remove or rule the sentence "A change in what the company's customers buy from others does not change its customer group" in `event_concerns_business`. Not asked; not an owner rule | since answer 21, no desk pair turns on it (`PAIR-LABELS.md`'s open row; the review of 2026-12-10). Committing `PAIR-LABELS.md` waits on it |
+| O3: `develops_not_yet_sold` counted as `linked` (v1 §4.3; recommended, never ruled) | the verdict; the registered `yes` names "product sold". Committing `PAIR-LABELS.md` waits on it |
+| F2, a code defect on #161, to fix before any run: a name that loses a trailing "trust", "group", "holding(s)", "co" or "company" (all in `probe.LEGAL`) can shrink to one ordinary word, which is then hidden in any case | measured on the roster copy at A (10,341 rows, 2026-12-10): 269 full-name masks are one lower-case word of `/usr/share/dict/words`; for 109 of them a trailing word of that list was dropped. A made-up row "[commodity] Holding Co Inc" hides the commodity word in "roasts and sells [commodity]", the case answer 22 rules out. The review of 2026-12-10 found no such hit in the 23 desk passages (not re-checked here) |
+| F3: answer 22's option says "the model still does not see the brand name". A short form of a full name stays visible: a made-up row "[Name] Homes USA Inc" leaves "[Name] Homes builds homes" unmasked (run 2026-12-10). The example's own company is not in the roster copy at A, so its roster form was not checked | which forms count as "the full name". #161's block already records that 2 of the 23 desk passages show the name's first word alone, 7 and 13 times |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
