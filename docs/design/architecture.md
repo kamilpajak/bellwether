@@ -2609,6 +2609,82 @@ Part 2, answer 13, the code of stages 2-4:
 - Its implementation details are the branch's own block in this section. They enter this document only with the merge.
 - Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; rubric `link-pre/5`; the labellers' input and tools. No threshold is added or removed.
 
+Amended 2026-12-10 (2), owner (answers 14 and 15 of `OWNER-RULINGS-2026-12-09.md`; rubric `link-pre/6` and stage-2 prompt `ripple-category/3`, both sealed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0`.
+- Its first 32 lines are byte for byte the version the amendment of 2026-12-10 registered (sha256 `e4de84b9b723eadc3f3d62e11ea1321fcc77db3c7c5edb43391017ab3e843f75`); its first 25 lines, the version amendment (5) registered (sha256 `d9d2bff8…d9e`). Both checked 2026-12-10.
+- The lines after them add the section "2026-12-10 afternoon": two multiple-choice questions, each with the full text of the chosen option.
+
+Owner rulings 14 and 15, verbatim except that the name of a company or a product in a question is replaced by a bracketed description, as in amendment (4):
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule column of the rulings file | rule in `link-pre/6` |
+|---|---|---|---|---|---|
+| 14 | Premiera dla rodzaju firm, która NIE zmienia tego, jak one produkują: oprogramowanie księgowe wyłącznie dla gabinetów stomatologicznych (dla porównania: [produkt] zmienia, jak producenci procesorów kwantowych je budują → kategoria). Czy taka premiera tworzy kategorię? | Nie, musi zmieniać produkcję | "Premiera tworzy kategorię TYLKO gdy jest dla rodzaju firm I zmienia, jak one wytwarzają to, co sprzedają. Oprogramowanie księgowe dla dentystów → nie." | F2/V9 wording ("only when") | V10 |
+| 15 | [dostawca danych]: jego indeksy cen wynajmu GPU stały się podstawą pierwszych na regulowanej giełdzie w UE kontraktów terminowych na moc obliczeniową; laboratoria AI i dostawcy chmury mogą się nimi zabezpieczać. Czy otwarcie takiego nowego rynku dla rodzaju firm tworzy kategorię? | Tak, kategoria | "Pierwsze notowanie nowego instrumentu lub rynku przeznaczonego dla rodzaju firm (tu: najemcy i wynajmujący moc GPU) tworzy kategorię, choć nie zmienia, jak one produkują." | new market rule (not a launch under F2) | V11 |
+
+Part 1, the rubric `link-pre/6`:
+
+- Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/6`, sha256 `505aee5336184b68c8279d01687a2956e02d76f71d91ae450324f811303d4435`, sealed 2026-12-10T12:31:39Z. It replaces `link-pre/5` in every place amendment (5) put it.
+- `link-pre/5` is superseded before use: no label under it exists. `INSTRUCTION-v5.md` was never run (no `rehearsal-w/v5/` folder, checked 2026-12-10), and `INSTRUCTION-v6.md` replaces it. `RUBRIC-v5.md` and `SEAL-v5.txt` stay read-only and unedited (sha256 each as registered; checked 2026-12-10).
+- No owner answer names `link-pre/6` itself. It is `link-pre/5` plus answers 14 and 15, each with two made-up examples (owner to confirm).
+- A labeller reads `RUBRIC-v6.md` only, under the "labellers' tools" row, as for `link-pre/5`.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No threshold is added or removed.
+
+| change from `link-pre/5` (diff, 2026-12-10) | could it change a label? |
+|---|---|
+| V10: "V9's "only when", in the words of answer 14: a launch is a category event only when it is made for a kind of company AND changes how those companies make what they sell. A launch made for a kind of company that does not change how they make what they sell is `not_category`." | toward `not_category` at most: V9, unchanged, already reads "only when it is made for a kind of company defined by what it makes and changes how they make it". V10 names the case that fails the second half |
+| V11: "The first listing of a new instrument or market made for a kind of company is a category event, although it does not change how those companies make what they sell (answer 15). It is not a launch: V9 and V10 do not apply to it. It is still judged by T1-T4." | yes, toward `category`: `link-pre/5` has no rule for a listing, and the prompt review of 2026-12-10 read a labeller under V9 as likely to say `not_category` (open table of the amendment of 2026-12-10) |
+| four examples: V10, a print head made for ceramic-tile makers that replaces their screen-printing step (`category`) and answer 14's accounting software made only for dental clinics (`not_category`); V11, the first futures contract on a used-container price index, made for container-leasing firms and shipping lines (`category`), and the first futures contract on a stock index of 50 companies, open to investors in general (`not_category`) | no: examples only |
+| the header and the provenance section: two rows and two bullets for answers 14 and 15; the rulings heading V1-V9 becomes V1-V11 | no |
+
+| file (local, outside the repository) | sha256 |
+|---|---|
+| `stage24-design/v2/RUBRIC-v6.md`: `link-pre/6`, read-only | `505aee5336184b68c8279d01687a2956e02d76f71d91ae450324f811303d4435` |
+| `stage24-design/v2/SEAL-v6.txt`, read-only: `sealed_at_utc 2026-12-10T12:31:39Z`, the rubric's and the rulings file's sha256, `link-pre/1` to `/5` listed as unchanged | `f1de8c703f4704400b4d1e86c4b3c44655731adc46defb5b6adc072176db4b55` |
+| `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, writable; the sha256 is the seal | `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0` |
+| `rehearsal-w/INSTRUCTION-v6.md`: the W rerun under `link-pre/6`, with the exact labeller and reviewer texts; not run (no `rehearsal-w/v6/` folder, 2026-12-10) | `ceab01bfac145c4ba4aca495b2ca81a66425b3884658d68865d9370e86bbf39b` |
+| `rehearsal-w/instruction-agent-1-v6.txt` / `instruction-agent-2-v6.txt`: the labellers' texts; they differ only in the batch path | `48f80a2caaf447f43c33ce7014fdedf5f2cb58b1bed2e0c33d3afef38ab3b75c` / `0c20dc0aa4f5870c84e685a26e9b555386ceac260f7075c300ef477611da4832` |
+| `rehearsal-w/instruction-agent-3-v6.template.txt`: the reviewer's text; `<N>` is replaced by the batch's group count | `cfba71780cb909d94897084e4c36ad96c58825a989f4bdf5fd10d43b9cafb60e` |
+
+Part 2, the stage-2 prompt `ripple-category/3`:
+
+- Trial C's stage-2 prompt is `ripple-category/3`, sealed 2026-12-10T12:31:48Z. This registers it as part 1 of the amendment of 2026-12-10 requires.
+- Answers 14 and 15 settle both rows of that amendment's open table: rule 3 takes the "only when" wording (answer 14), and the first listing of a new instrument or market made for a kind of company is not a launch and is a category (answer 15).
+- `ripple-category/2` stays superseded, read-only and unedited (its seal's sha256 `3533f2f4…` as registered; checked 2026-12-10). It was never sent.
+
+| item | value |
+|---|---|
+| files | local, outside the repository: the stage-2 design's `stage2-v3/` folder. Write permission removed from the four files and the seal (`chmod a-w`) 2026-12-10; the folder stays writable, as for `/2`. The sha256 values below are the seal |
+| `system.txt`, 8,572 B, ASCII only | sha256 `642795f7cf53602545d74cefc2e67b7e6c83b548a65eee35379365a11bdc0e4e` |
+| `user.txt`, 97 B, byte-equal to `/2`'s | sha256 `b605d3adbf75411a31c4a2c942b8213ee27826c33e9b8b4f0762951e041b9fc8` |
+| `answers.json`, 3,742 B: hand-written reference answers, held out of the prompt | sha256 `b3d9d87b6e3d3b6676ec40ac3c7e8f2d03572de34414fd571fa96786ce6f2eb7` |
+| `schema.json`, 955 B: the response format; as parsed JSON, equal to `trial_c.response_format("ripple-category/3")` on PR #161 (checked 2026-12-10) | sha256 `63414614be402fc87fea2970712f70b37b66b7fe530d7ad16d2f473a1f1e4927` |
+| the pair: `system.txt` then `user.txt`, concatenated | sha256 `e54abe42c72687e90203704bb15bca031e6aca0f6f4acc3e278eca52f81c23b1` |
+| seal | `SEAL-ripple-category-3.txt` beside them, read-only: `sealed_at_utc 2026-12-10T12:31:48Z`, the five hashes above, `link-pre/6`'s and the rulings file's; sha256 `537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73` |
+
+| part of `system.txt` (diff of `/2` and `/3`, 2026-12-10) | `/3` | rubric rule |
+|---|---|---|
+| EVENT list | "a new market" becomes "the first listing of a new instrument or market made for a kind of company" | V11 |
+| EVENT, a new paragraph | a cited event counts only as fresh news, also inside a quote; a regulator's binding act, or its formal call, guidance, opened review, hearing, announcement or meeting addressed to a specific group of firms; a meeting only when formally convened; a demand or position is not by itself an event | V1, V2, V3, V7 |
+| CATEGORY | a cited act concerning mainly public bodies may make their private suppliers the category, only when the story says what those bodies must change or buy | V6 |
+| rule 3 | a launch passes only when it is made for a kind of company defined by what it makes and changes how those companies make what they sell; accounting software made only for dental clinics is ordinary; the first listing of a new instrument or market made for a kind of company is not a launch and passes | V9, V10, V11 |
+| rule 5 | a report, survey or forecast fails whether it is the story's own news or a cited one, and whoever publishes it | V8 (D1) |
+| rules 7 and 8, new | a decision on ONE named product that changes no rule or pathway binding other companies; a contract or selection under a government programme with no new rule and no concrete purchase decision binding other companies | V4, V5 |
+| example 5 | the first futures contract on recycled PET flake is now "made for plastics recyclers and packaging makers to hedge the price of the flake they sell and buy" | V11 |
+
+- Trial C's L2 compares `/3`'s output with group labels made under `link-pre/6`.
+- Draft PR #161, branch `feat/trial-c-chain`, head `9969ad0` on 2026-12-10: `REGISTERED_PROMPTS` holds `ripple-category/3` (`537333ee…`) alone. With it, the real `/3` seal loads and the real `/2` seal is refused `prompt_unregistered` (checked 2026-12-10). The PR stays a draft: not merged, and nothing sent, before a registered R-1 pass (the amendment of 2026-12-10, part 2).
+- Its stage-2 ceiling per call, `trial_c.stage2_ceiling` over the sealed files (2026-12-10): 1,632 µUSD for `/3`, 1,529 for `/2`. A group's bound: 199,040 µUSD, 198,628 under `/2`. The cap of 1,500,000 µUSD is unchanged.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No threshold is added or removed.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| does this registration need the owner's own yes? No owner answer names `link-pre/6`; answer 12 names `/3` and no hash | Trial B's test window closes 2026-12-15T00:00:00Z, and its labels are made under `link-pre/6` from this amendment |
+| a labeller's third field for `not_category` names `T1`-`T4` or `D1` only (`instruction-agent-1-v6.txt`, "What you return"); a launch that fails V9 or V10 fails none of them. The reviewer's field may name `V1` to `V11` | the label stays right, but the field cannot be filled honestly for such a case. Not new: the same field is in `instruction-agent-1-v3.txt` to `-v6.txt` |
+| amendment (4)'s points left open by amendment (5) | unchanged |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
