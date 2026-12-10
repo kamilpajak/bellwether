@@ -2878,6 +2878,78 @@ Open, for the owner (not decided here):
 | F2, a code defect on #161, to fix before any run: a name that loses a trailing "trust", "group", "holding(s)", "co" or "company" (all in `probe.LEGAL`) can shrink to one ordinary word, which is then hidden in any case | measured on the roster copy at A (10,341 rows, 2026-12-10): 269 full-name masks are one lower-case word of `/usr/share/dict/words`; for 109 of them a trailing word of that list was dropped. A made-up row "[commodity] Holding Co Inc" hides the commodity word in "roasts and sells [commodity]", the case answer 22 rules out. The review of 2026-12-10 found no such hit in the 23 desk passages (not re-checked here) |
 | F3: answer 22's option says "the model still does not see the brand name". A short form of a full name stays visible: a made-up row "[Name] Homes USA Inc" leaves "[Name] Homes builds homes" unmasked (run 2026-12-10). The example's own company is not in the roster copy at A, so its roster form was not checked | which forms count as "the full name". #161's block already records that 2 of the 23 desk passages show the name's first word alone, 7 and 13 times |
 
+Amended 2026-12-10 (7), owner (answers 23, 26, 27 and 28 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_rules_vs_model`, registered before any paid call; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `3f3d80bcb35254071774814169f8b4a7f8b5e9dc6fa915716e154b2c4585b761`.
+- Its first 65 lines are byte for byte the version amendment (6) registered (sha256 `1f1ff629…e360`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 late evening": answers 23 to 28.
+- Answers 24 and 25 (stage 4) are not registered here.
+
+Owner answers 23, 26, 27 and 28, verbatim except that a company's name or ticker is replaced by a bracketed description, as in amendment (2):
+
+| # | question example shown to the owner | answer | rule column of the rulings file |
+|---|---|---|---|
+| 23 | Rejestr SEC zapisuje spółkę jako „[pełna nazwa budowniczego domów z „USA Inc”]”, a w opisie pisze ona o sobie „[ta nazwa bez „USA Inc”]”. Czy maskować też taką krótszą formę nazwy? | Tak, krótką formę też: "Ukrywamy pełną nazwę, jej krótszą formę bez dopisków typu „USA Inc” oraz ticker, ale nigdy pojedynczego zwykłego słowa (np. samo „homes” zostaje). Model nie widzi marki, a słowa kategorii zostają." | masking F3 (and F2: never a single common word) |
+| 26 | Ticker „[ticker, który jest też zwykłym skrótem]” (też zwykły skrót, 120 razy w opisie). Kiedy ukrywać ticker? | Tylko w zapisie giełdowym: "Ticker ukrywamy tylko tam, gdzie występuje jako oznaczenie giełdowe, np. „NYSE: [ten ticker]” albo „(Nasdaq: [inny ticker])”. Zwykłe „[ten ticker]” w zdaniu o gazie zostaje." | masking D1 |
+| 27 | Pierwsze słowo nazwy użyte osobno („[pierwsze słowo nazwy spółki]”) vs miejsca („Texas”) | owner (free text): "a może niezależny, tani model powinien maskować? Nie wiem co będzie bardziej reliable" — open, discussed next | masking F3 (open) |
+| 28 | One-off test: rules (with a place-name exception list and answer 26) vs a cheap model, masking the same ~200 calibration passages; an independent checker counts visible brands and lost ordinary words; pick the better one, rules unless the model is clearly better. Paid; proposed cap 0.10 USD. | owner: "śmiało. limit $1" (yes; cap 1 USD) | masking test |
+
+- Answer 23 is built on draft PR #161 (commit `8b7144f`; its block of implementation details states the rule); it enters this document with the merge.
+- Answer 26 is not built: #161 masks a ticker that is no common word wherever it is written in capitals.
+- Answer 27 is open. The probe below decides it for Trial C.
+
+Probe `mask_rules_vs_model` (answer 28; registered here before any paid call; one-off, so its code stays outside the repository, CONTRIBUTING rule 3):
+
+| item | registered value |
+|---|---|
+| question | which masking leaves fewer passages with a visible brand, a lost ordinary word or other changed text: arm R (rules) or arm M (one cheap model) |
+| input | the held census export at A = 2026-12-07T18:00Z (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`): its roster copy at A and its held sections (`candidate`, with text). No story line is read |
+| unit | one held section, under its lowest CIK; its filers are every CIK of the section, and their names and tickers are every roster row of those CIKs at A |
+| passage | the section's passages by `trial_a.passages_of` (≤ 3,500 B); the one with the most whole-word, any-case hits of the filers' first name words (`trial_c.name_words(name)[0]`, ≥ 2 characters) and ticker words; ties: the earliest |
+| frame | sections whose chosen passage has ≥ 1 hit |
+| order | ascending hex of `sha256("mask-probe/1:" + cik)`, `cik` = the section's lowest CIK in decimal without leading zeros |
+| stratum P | a filer's roster name contains a place of the place list as whole words (any case), OR the passage writes a filer's first name word with a capital first letter outside every full-name and short-form match |
+| stratum K | a filer's one-word ticker (≥ 2 characters) is a single common word (answer 23's definition on #161, `trial_c.common_words`, `COMMON_FILERS` = 2), OR is written as a whole word in capitals, not after an exchange name or "symbol", in the held sections of ≥ 2 filers none of which carries that ticker |
+| sample, 200 | S1: the first 60 of the order in P. S2: the first 30 of the order in K and not in S1. S3: the first 110 of the order in neither S1 nor S2. Fewer than 60 in P or 30 in K: stop before any send and report |
+| arm R | answers 22 and 23 as built on #161 at `c7c6e14` (`name_forms`, `name_mask`, `mask_text`: full name and short form, any case; never a single common word alone), plus two rules below. Every replacement is "the company" |
+| arm R, first word | each filer's first name word alone, whole word, first letter a capital, becomes "the company", unless it is a common word (answer 23's definition), or the name starts with a place of the list (`Texas …`, `Hong Kong …`), or it is under 2 characters |
+| arm R, ticker (answer 26) | a ticker word, as written in capitals, only right after an exchange name (`NYSE`, `NYSE American`, `NYSE Arca`, `NYSE MKT`, `Nasdaq` or `NASDAQ` with an optional market name, `AMEX`, `Cboe`, `TSX`, `TSXV`, `OTC`, `OTCQX`, `OTCQB`), then optional spaces, `:` and optional spaces; or after the word "symbol" and an optional quote mark. The ticker alone is replaced; the exchange name and the colon stay. Anywhere else a ticker stays |
+| place list | `mask-probe/places-v1.txt`, local, fixed 2026-12-10 before any passage was read: 639 lines, 629 distinct names, `kind<TAB>name`. Written by hand from memory; no source was fetched; completeness is not claimed. Kinds: next table |
+| arm M, model | route `deepseek/deepseek-v4.1-flash`, build `deepseek/deepseek-v4.1-flash-20260910`, through OpenRouter, as the stage-2 design pins it: the route list read before the first send must show that `canonical_slug` and the pinned provider at ≤ 0.0505 / 0.48 USD per Mtok, else stop with no send |
+| arm M, provider | one, pinned: of the route list's providers at ≤ those prices, the lowest input price, ties by output price, then name; `provider.order` = [it], `allow_fallbacks` false, `require_parameters` true, `max_price` 0.0505 / 0.48. Recorded before the first send. If the first send is refused as unsupported, the next provider in that order, before any answer is read; at most 3 |
+| arm M, body | system `mask-probe/arm-m-system.txt`; user `mask-probe/arm-m-user.template.txt` with `{names}` = the filers' roster names at A, one per line, `{ticker}` = their tickers joined ", " or `none`, `{passage}` = the original passage; temperature 0; `reasoning` `{"enabled": false}`; `max_tokens` 4,000; no `response_format`, tool or plugin; `usage.include` |
+| arm M, sends | one per passage, in sample order; one retry after a transport failure, a 429 or a 5xx. The answer's text with leading and trailing whitespace stripped is the masked passage; nothing else is cleaned |
+| arm M, failure | no answer after the retry, a refusal, an empty text, or `finish_reason` `length`: the passage counts `brand_visible`, `word_lost` and `altered` together, and the checker does not read it |
+| cap | 1.00 USD for the probe, every send and retry. Before each send: spent + this send's worst case ≤ 1.00 USD, else stop. Spent: each answered send at its stated `usage.cost`, else its worst case. Worst case: body bytes × 0.0505 + 4,000 × 0.48 µUSD |
+| cost, expected | about 0.10 USD for 200 sends: per send (system 746 B + template 97 B + about 60 B of names + 3,500 B) ÷ 3.83 B a token × 0.0505 + 3,500 ÷ 3.83 × 0.48 µUSD ≈ 497 µUSD. 3.83 B a token is FINAL's W median on story text, not measured on DeepSeek or on filings. Worst case at 1 token a byte and every output at 4,000 tokens: about 0.43 USD, 0.86 with every retry |
+| key | `OPENROUTER_API_KEY`, read from the environment where it is set; never printed |
+| checker | agents blind to the arm, instruction `mask-probe/checker-instruction.txt`, 0 USD. Each item: the filers' names and tickers, the original passage, one masked passage and a word-level diff (`difflib.SequenceMatcher` over `\s+`, `\w+` and single-character tokens). Items: id = first 12 hex of `sha256("mask-probe/1:item:" + arm + ":" + cik)`; order: ascending `sha256("mask-probe/1:check:" + id)`; batches of 20, each to a new agent instance; no arm name in any file the checker reads |
+| per passage | `brand_visible`: any reference to the company left (full name, short form, a name word used alone for the company, the ticker as its stock symbol, an address containing its name). `word_lost`: a word or place that is no such reference replaced or removed. `altered`: any other change, or a reference replaced by text other than "the company" |
+| measure | per arm, S = (passages `brand_visible`) + (passages `word_lost`) + (passages `altered`), a passage counted once in each field it hits; denominator 200 |
+| decision, written now | adopt M only if (S_R − S_M) ÷ 200 ≥ 10 percentage points AND M's `altered` passages ÷ 200 ≤ 2%; else adopt R. A stop at the cap or before any send, or a run that ends before all 200 passages are sent under M: R |
+| reported, choosing nothing | per arm and per stratum S1-S3: each field, the passages hitting any field, and the quoted spans; the provider; the spend; sha256 of the sample, of both arms' outputs and of the checker's lines |
+| what is decided | only how Trial C masks a filer's names (answer 27). What adopting M changes in Trial C's pick, in its order of sends and in its 1.50 USD cap goes into a later amendment, before Trial C. No bar, cut, seed prefix, stratum, count, budget or window of Trials A-D changes here |
+
+| kind in `places-v1.txt` | lines |
+|---|---|
+| `us_state`: the 50 states, the District of Columbia and 5 territories | 56 |
+| `country`: UN members and common short forms (`USA`, `America`, `Britain`, `Holland`), plus `Taiwan`, `Hong Kong`, `Macau`, `Kosovo`, `Palestine`, `Bermuda`, `Cayman Islands`, `Greenland` | 222 |
+| `continent_region`: continents and `Latin America`, `Middle East`, `Caribbean`, `Scandinavia` | 13 |
+| `us_city`: the 50 largest by population as remembered, the 50 state capitals, others; also `Manhattan`, `Brooklyn`, `Hollywood`, `Silicon Valley`, `Wall Street`, which are not cities | 109 |
+| `capital`: national capitals | 201 |
+| `world_city`: other large cities | 38 |
+
+| file (local, outside the repository, under `mask-probe/`; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `places-v1.txt`: the place list, 11,322 B | `f39dad2ccd6a49f301057700ca193a1344c83d5be5bbecafed2c5a5fb90fa3be` |
+| `arm-m-system.txt`: arm M's system text, 746 B, ASCII | `26b180d8a42d7f0ec9a85ef71d8e52198f3e0678548dc9255464c56bcb89b552` |
+| `arm-m-user.template.txt`: arm M's user text, 97 B, ASCII | `06ea4cde188d0b0a3cf616d8a36a977a98271363332850c2916f5ff8a3199c60` |
+| `checker-instruction.txt`: the checker's instruction, 2,531 B, ASCII | `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a` |
+
+- Known weaknesses: the checker reads both arms' versions of a passage in one shuffled list, and arm R's text never differs outside a replacement, so blindness is partial. The checker and arm M read the same definition of a reference. The place list is written from memory.
+- Arm R's code and the sample are built and their sha256 recorded before the first paid send; arm R is never changed after any M output or checker line is read.
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
