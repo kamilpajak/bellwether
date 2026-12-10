@@ -2689,6 +2689,7 @@ Amended 2026-12-10 (3), owner (answers 16 and 17 of `OWNER-RULINGS-2026-12-09.md
 
 - Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e901b6dcf1c5b8414b389a42deac30442681b043c4ce4000ffd4e8aa0c7af114`.
 - Its first 39 lines are byte for byte the version amendment (2) registered (sha256 `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0`); its first 32 and 25 lines, the earlier registered versions (`e4de84b9…3f75`, `d9d2bff8…3e9d`). All three checked 2026-12-10.
+- Amendment (2) shortens the 25-line hash to `d9d2bff8…d9e`; the full value, in amendment (5), ends `…a7e3e9d`.
 - The lines after them add the section "2026-12-10 (owner replied "tak" / "tak dopisz")": two questions, each with its answer.
 
 Owner answers 16 and 17, verbatim:
@@ -2708,6 +2709,7 @@ Part 2, answer 17, the labellers' field 3:
 - Change: Trial B's two labellers and A-6b's labellers use `INSTRUCTION-v6b.md` in place of `INSTRUCTION-v6.md`. For `not_category` or `unsure`, field 3 may name `T1`-`T4`, `D1`, or `V1` to `V11` (several separated by commas), and the text says this list replaces the shorter one in the rubric's section "Output per unit".
 - Numbering: answer 17 names launches "V9" and the new market "V10". In `link-pre/6` the launch rules are V9 and V10, and the first listing of a new instrument or market is V11. `V1` to `V11` covers both readings.
 - The other rulings were missing from the field too. Each of V1, V2, V4, V5, V7, V8, V9, V10 and V11 is named as deciding a `not_category` case in `link-pre/6`'s examples. V6 has a `category` example only, but its "only when" can decide a `not_category`. V3 only widens what counts. The field takes the same set as the reviewer's, `V1` to `V11`.
+- Added at registration, beyond answer 17's words (owner to confirm): the rulings other than the two it names, and `unsure`. Answer 17 names two rules for a `not_category` ("nie") label; v6's field 3 is one clause for `not_category` and `unsure`.
 - A-6b's labeller text is not written (2026-12-10). Its field 3 takes the same list.
 - Code: `probes/chain_census/trial_b.py` does not read field 3. `label_lines` refuses a line that is not exactly `group_id`, TAB, label (a 5-field line: `input_unparseable`, run 2026-12-10), and `INSTRUCTION-v6b.md`'s run table cuts each label line to those two fields with `awk` first. No code checks field 3's values, so no code changes here.
 - `INSTRUCTION-v6.md`, `instruction-agent-1-v6.txt` and `instruction-agent-2-v6.txt` are superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10) and unedited (sha256 each as amendment (2) registered; checked 2026-12-10).
@@ -2723,6 +2725,7 @@ Open, for the owner (not decided here):
 | question | what turns on it |
 |---|---|
 | the reviewer text reproduces the same rubric section "Output per unit" (field 3: `T1`-`T4` or `D1`) and has no sentence that its own list `V1` to `V11` replaces it | a reviewer may read the two lists as in conflict; its labels do not change. Answer 17 names the labellers' list only |
+| field 3 takes `V1` to `V11` and `unsure` as well, where answer 17 names two rules for `not_category` (added at registration) | the field's allowed values only; no label changes. A narrower list leaves a `not_category` decided by another ruling without an honest field 3, as amendment (2)'s second open row found for V9 and V10 |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
