@@ -3008,6 +3008,42 @@ Departures from (7), all recorded before unblinding:
 - The per-item table with the checker's quoted spans is `mask-probe/RESULT.md`, local: it names companies.
 - Code: none here. Draft PR #161 builds the rules (first word with the place list, answer 26's exchange-notation ticker) and records them in its implementation details.
 
+Amended 2026-12-10 (9), owner (reply "Tak", 2026-12-10, to: fix arm R's five error classes of amendment (8), measure the fixed rules blind on a new sample of 200, then seal `ripple-link/3`; the probe `mask_rules_vs_model/2`, registered here before its sample is drawn; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- The five classes, from amendment (8): a legal form's period left after "the company"; part of a web address replaced; a web address or a ticker after "ticker" or "symbol to" left; the first-word rule replacing the first word of the filer's own two-word name; the first-word rule replacing a capitalised ordinary word.
+- Their fixes are built on draft PR #161 at `53da0ad7c0731df5bd99b6572711cbdf4f984e31` (CI green on that commit, 2026-12-10). Its implementation rows "name masking" and "name masking: the mask-probe/1 fixes" state the rules; they enter this document with the merge.
+- The fixes were checked by pattern on mask-probe/1's 200 passages, which the checker had already read. That check measures nothing blind; this probe does.
+
+Probe `mask_rules_vs_model/2` (one-off, so its code stays outside the repository, CONTRIBUTING rule 3; local files under `mask-probe-2/`):
+
+| item | registered value |
+|---|---|
+| question | do the fixed rules meet the acceptance bars below on 200 passages the checker has never read |
+| input | as (7): the held census export at A = 2026-12-07T18:00Z (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`), its roster copy at A and its held sections; no story line is read |
+| unit, passage, frame | as (7): one held section under its lowest CIK; the passage with the most whole-word, any-case hits of the filers' first name words and ticker words; sections with ≥ 1 hit |
+| excluded | every section holding a CIK of any of mask-probe/1's 200 sections (their `ciks` lists, 209 CIKs; `mask-probe/sample/sample.jsonl`, sha256 `4323ebdb0e856f85427288bae9af35b77b1a857a2887bc768882750daeff9da2`) |
+| order | ascending hex of `sha256("mask-probe/2:" + cik)`, `cik` = the section's lowest CIK in decimal without leading zeros |
+| strata | P and K exactly as (7), computed with the code mask-probe/1 used (#161 at `c7c6e14`: its common words, 736, and its name matches), so the fixes do not move a section between strata |
+| sample, 200 | S1: the first 60 of the order in P. S2: the first 30 of the order in K and not in S1. S3: the first 110 of the order in neither S1 nor S2. Fewer than 60 in P or 30 in K: stop before any masking and report |
+| arm, one | the fixed rules alone, no model: #161 at `53da0ad`, `trial_c.read_register` over the input (its common words and `places-v1.txt`, sha256 `f39dad2c…a3be`), then `trial_c.mask_text(passage, mask)` with `mask` = the union of the register's masks of every CIK of the section, as `best_passage` builds it |
+| freeze | the sample, the masked output and the blind files are written and their sha256 recorded before the first checker reads anything; no rule or code changes after that |
+| checker | as (7): agents, instruction `mask-probe/checker-instruction.txt`, the same text (sha256 `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a`); each item: the filers' names and tickers, the original passage, the masked passage and the word-level diff of (7). Item id = first 12 hex of `sha256("mask-probe/2:item:" + cik)`; order: ascending `sha256("mask-probe/2:check:" + id)`; batches of 20, each to a new agent instance that reads only its batch file and the instruction |
+| checker output | one JSON line per item as the instruction asks. An item with no line or an unreadable line is sent once more in a batch of its own to a new agent; still none: it counts `brand_visible`, `word_lost` and `altered` together |
+| cost | 0 USD: no model or API call; the checker agents cost nothing, as in (8) |
+| per passage | `brand_visible`, `word_lost`, `altered`: as (7) |
+| reported | per field and per stratum S1-S3: passages hit, rate of 200 (or of the stratum's n), Wilson 95 % interval (z = 1.96); passages hitting any field; the checker's quoted spans; sha256 of the sample, the output, the blind manifest and the checker lines |
+| acceptance, written now | all three on the 200 passages, as point rates: `brand_visible` ≤ 20 (10 %), `word_lost` ≤ 6 (3 %), `altered` ≤ 10 (5 %) |
+| met | Trial C masks names with #161's rules at `53da0ad`; `ripple-link/3` is sealed next |
+| not met | the remaining error classes, from the checker's quotes, go to the owner with their counts. No rule is changed and measured again on this sample |
+| what is decided | only whether these rules mask names in Trial C. No bar, cut, seed prefix, stratum, count, budget or window of Trials A-D changes here |
+
+- Known weaknesses:
+  - The fixes were shaped on mask-probe/1's passages; this sample excludes their CIKs, not filers alike to them.
+  - The checker reads one arm only, so it is blind to the method, not to a comparison.
+  - The instruction does not settle the conventions (8)'s checker fixed for itself (a period left after "the company"; a whole subsidiary name replaced; "the the company"). A new agent may apply other ones; its notes are reported.
+  - `places-v1.txt`, the short-suffix list and the address endings are written from memory.
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
