@@ -7944,6 +7944,25 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - Any other day; rows SEC adds to a new file after the run.
     - SEC's own description of the change: no notice was read.
     - The observation lag under the new file: the 86,741 s of §12.3 subtract from `form.<day>.idx` write instants. `probes/observation_lag/` runs again on any change to the daily-index construction (`probes/README.md`).
+- The daily-index format probe's run, 2026-12-10, 10:04:31Z to 10:04:49Z. Every number below was computed 2026-12-10 from the kept bodies and log.
+  - Outcome, by the registered rule: **(b)**. The reader fix reads `company.<day>.idx`; it waits for the owner's yes.
+  - 10 requests, no stop, no retry; gap from one answer's end to the next request's start 1.219 s to 1.228 s. Client: a Python script (`http.client`, no redirect followed) with the registered head; robots.txt allows `/Archives/edgar/daily-index/` to `*`. Scripts, bodies and log kept outside the tree.
+  - Request 2's decoded body is byte-identical to the listing blob the 06:10Z run stored (`a9093011…2071b9`); request 3 answered 403 with `AccessDenied`.
+  - `index.<day>.json`: a JSON array; every entry holds the six string keys `cik`, `companyName`, `formType`, `dateFiled` (`YYYYMMDD`), `fileName` (`edgar/data/<CIK>/<accession>.txt`), `url` (the `-index.htm` page). One CIK per entry, no leading zeros. No `Last Data Received`; `company.<day>.idx` keeps it.
+  - `Last-Modified` of both new files equals the listed write on each day.
+
+  | day | JSON entries = `company.` lines | identities, each file | identical duplicate lines, each file | `company.` identities not in the JSON | JSON (CIK, accession) pairs not in `company.` | annual forms, equal in both |
+  |---|---|---|---|---|---|---|
+  | 2026-12-07 | 4,166 | 4,126 | 40 | 2 | 0 | 3: 10-K 2, 10-K/A 1 |
+  | 2026-12-08 | 3,754 | 3,711 | 43 | 0 | 0 | 5: 10-K 2, 10-K/A 1, 20-F 1, 40-F/A 1 |
+  | 2026-12-09 | 3,553 | 3,528 | 25 | 0 | 0 | 9: 10-K 7, 10-K/A 2 |
+
+  - Control: `company.20261204.idx` and the store's `form.20261204.idx` hold 3,637 lines and 3,562 identities each, 0 in one and not the other.
+  - Why not (a): `company.<day>.idx` cuts a form type at 15 characters. `SEC STAFF LETTER` (16, 2 rows on 12-07) reads `SEC STAFF LETTE` there and in full in the JSON. None of the 8 annual forms is over 7 characters.
+  - Read otherwise than the registered text, the decision unchanged under the literal text:
+    - Accession key: `file` also matches `dateFiled`; one key per field, taken in order, gives `fileName`. Literally, the accession is unreadable in all 11,473 entries: (a) fails and (b) holds.
+    - Form type: the `.idx` headings' offsets are not the data's (`company.`: heading `CIK` at 74, `SCHEDULE 13G/A` fills 62–75). Read from column 62 to the CIK token (`form.`: columns 0–16), the boundary holding on every line of the 5 files. By the heading's span, the control is still 0 and 0, and (b) still holds.
+  - For the fix: `sec_edgar::index_row` takes a line's first token as its form, which on a `company.` line is the company name's first word.
 - A read made before the fill and one made after differ at the same instant; `--through-seq` makes a read reproducible (§12.5).
 
 **Discovery and the ledger.**
