@@ -21,7 +21,6 @@ from unittest import mock
 
 import probe
 import test_trial_a as base
-import trial_a
 import trial_c
 import trial_c_store as store_mod
 
@@ -393,10 +392,10 @@ class Stage2Read(unittest.TestCase):
 
 
 class Stage3(unittest.TestCase):
-    def chain_for(self, filings: list[dict], named: bool = False) -> trial_c.Chain:
+    def chain_for(self, filings: list[dict], named: bool = False, rows: list | None = None) -> trial_c.Chain:
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        register = trial_c.read_register(census(folder, filings))
+        register = trial_c.read_register(census(folder, filings, rows))
         prompt = {"name": "ripple-category/3", "system": SYSTEM, "user": USER}
         return trial_c.Chain(register, prompt, None, "p", named)
 
@@ -448,15 +447,50 @@ class Stage4(unittest.TestCase):
         status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
         planned = [one for one in result["groups"][0]["stage4"] if one["cik"] == "1002"]
         self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
-        mask = trial_a.name_runs([("Borealis Mining Corp", "BORE")])
+        mask = trial_c.name_mask([("Borealis Mining Corp", "BORE")])
         passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
-        self.assertEqual(passage, "the company Corp sells helium; the company buys the company kits.")
+        self.assertEqual(passage, "the company sells helium; the company buys the company kits.")
         state = trial_c.stage4_state("Users of liquid helium.", "the company sells helium.", "s" * 7_000)
         body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
         self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
         self.assertTrue(body.endswith(b',"questions":{"q":1}}'))
         self.assertEqual(state.count("s" * 6_000), 1)
         self.assertNotIn("s" * 6_001, state)
+
+    def test_a_common_word_of_the_name_stays_in_the_passage(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        passage = trial_c.mask_text("Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states.", mask)
+        self.assertEqual(passage, "the company (NYSE: the company) builds homes in 13 states.")
+
+    def test_a_word_of_the_name_written_alone_is_not_hidden(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        self.assertEqual(trial_c.mask_text("Larkspur builds homes.", mask), "Larkspur builds homes.")
+
+    def test_a_ticker_is_hidden_only_as_written_in_capitals(self):
+        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
+        passage = trial_c.mask_text("We insure all drivers. ALL trades on the NYSE.", mask)
+        self.assertEqual(passage, "We insure all drivers. the company trades on the NYSE.")
+
+    def test_the_mask_is_the_name_less_legal_forms_and_a_leading_the_and_the_ticker(self):
+        mask = trial_c.name_mask([("The Larkspur Homes Co /DE/", "LKH-B"), ("Q Corp", "Q")])
+        self.assertEqual(mask, {(("larkspur", "homes"), False), (("LKH", "B"), True)})
+
+    def test_name_words_parted_by_other_punctuation_are_not_the_name(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        self.assertEqual(trial_c.mask_text("Larkspur; homes in 13 states.", mask), "Larkspur; homes in 13 states.")
+
+    def test_the_longest_name_of_two_filers_is_hidden_whole_in_either_order(self):
+        phrases = sorted(trial_c.name_mask([("Larkspur Inc", None), ("Larkspur Homes Inc", None)]))
+        for mask in (phrases, phrases[::-1]):
+            with self.subTest(first=mask[0]):
+                self.assertEqual(trial_c.mask_text("Larkspur Homes builds homes.", mask), "the company builds homes.")
+
+    def test_the_passage_pick_counts_a_word_of_the_filers_name(self):
+        text = "Steel beams for bridges. " * 150 + "\n" + "We build homes in 13 states. " * 5
+        rows = [[6000, "Larkspur Homes Inc", "LKH", "NYSE"]]
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=rows)
+        chain.corpus.advance(probe.micros(T))
+        self.assertIn("homes", trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"]))
 
     def test_the_verdict_rule_and_its_narrow_reading(self):
         orders = QUESTIONS_ORDERS

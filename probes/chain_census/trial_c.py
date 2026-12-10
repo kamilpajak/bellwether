@@ -70,6 +70,11 @@ TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
 MASK = "the company"
+# Owner answer 22 (2026-12-10): only a full name and a ticker are hidden. A name's trailing
+# legal-form words are optional in the text; `the`, `of` and `and` are never legal forms here.
+LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
+WORD = re.compile(r"[A-Za-z0-9]+")
+NAME_GAP = re.compile(r"[ ,.&'-]*")
 
 # ---- stage 4 (FINAL section 4.4, v1 section 4.3) ----------------------------------------------
 
@@ -424,7 +429,7 @@ def read_register(path: str) -> dict:
     if not rosters or not filings:
         raise probe.Refused("input_missing", "the export holds no roster or no filing line")
     at = probe.micros(meta["at"])
-    return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": trial_a.masks_at(rosters, at)}
+    return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": name_masks_at(rosters, at)}
 
 
 def section_text(register: dict, filing: probe.Filing) -> str:
@@ -508,18 +513,68 @@ def category_search(corpus: probe.Corpus, category: dict, t: int, skip: set[str]
     }
 
 
-def mask_text(text: str, mask: frozenset[str]) -> str:
-    """Each run of masked words, joined by non-word characters only, becomes one `the company`."""
-    out, last, hiding = [], 0, False
-    for found in re.finditer(r"[A-Za-z0-9]+", text):
-        hidden = found.group().lower() in mask
-        gap = text[last : found.start()]
-        if hidden and hiding and not gap.strip(" ,.-&'"):
-            last = found.end()
+def name_mask(rows: list[tuple[str | None, str | None]]) -> frozenset[tuple[tuple[str, ...], bool]]:
+    """Per roster row: its full name as lower-case words, less trailing legal forms and a leading
+    `the`, matched in any case; its ticker's words, matched only as written. Under 2 characters: none."""
+    mask: set[tuple[tuple[str, ...], bool]] = set()
+    for name, ticker in rows:
+        words = probe.RUN.findall((name or "").lower())
+        while words and words[-1] in LEGAL_FORMS:
+            words.pop()
+        words = words[1:] if words[:1] == ["the"] else words
+        if len("".join(words)) >= 2:
+            mask.add((tuple(words), False))
+        symbol = tuple(WORD.findall((ticker or "").upper()))
+        if len("".join(symbol)) >= 2:
+            mask.add((symbol, True))
+    return frozenset(mask)
+
+
+def name_masks_at(rosters: list[probe.Roster], at: int) -> dict[str, frozenset[tuple[tuple[str, ...], bool]]]:
+    roster = probe.roster_at(rosters, at)
+    if roster is None:
+        raise probe.Refused("input_missing", "no roster copy is visible at the export's instant")
+    rows: dict[str, list] = collections.defaultdict(list)
+    for cik, name, ticker, _exchange in roster.rows:
+        rows[str(int(cik))].append((name, ticker))
+    return {cik: name_mask(found) for cik, found in rows.items()}
+
+
+def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
+    """Words start..end-1 are separated by spaces and `,.&'-` only."""
+    return all(NAME_GAP.fullmatch(text, words[n - 1].end(), words[n].start()) for n in range(start + 1, end))
+
+
+def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], bool]]) -> list[tuple[int, int]]:
+    """Character spans of the full names and tickers in `mask`, the longest match at each word."""
+    words = list(WORD.finditer(text))
+    lower = [found.group().lower() for found in words]
+    spans: list[tuple[int, int]] = []
+    n = 0
+    while n < len(words):
+        end = n
+        for phrase, exact in mask:
+            stop = n + len(phrase)
+            seen = [found.group() for found in words[n:stop]] if exact else lower[n:stop]
+            if tuple(seen) != phrase or not joined(text, words, n, stop):
+                continue
+            while not exact and stop < len(words) and lower[stop] in LEGAL_FORMS and joined(text, words, stop - 1, stop + 1):
+                stop += 1
+            end = max(end, stop)
+        if end == n:
+            n += 1
             continue
-        out.append(gap)
-        out.append(MASK if hidden else found.group())
-        hiding, last = hidden, found.end()
+        spans.append((words[n].start(), words[end - 1].end()))
+        n = end
+    return spans
+
+
+def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], bool]], written: str = MASK) -> str:
+    """Each full name or ticker in `mask` becomes `written`."""
+    out, last = [], 0
+    for start, end in name_spans(text, mask):
+        out += [text[last:start], written]
+        last = end
     out.append(text[last:])
     return "".join(out)
 
@@ -537,7 +592,7 @@ def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[st
     passages = trial_a.passages_of(section_text(register, filing))
     if not passages:
         return None
-    counted = [trial_a.masked_tokens(p, mask) for p in passages]
+    counted = [probe.tokens_of(mask_text(p, mask, " ")) for p in passages]
     lengths = [sum(c.values()) for c in counted]
     mean = (sum(lengths) / len(lengths)) or 1.0
     eligible, posting = corpus.eligible, corpus.index.posting
