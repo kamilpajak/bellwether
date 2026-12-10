@@ -3084,14 +3084,14 @@ Remaining error classes, from the checker's notes (classified 2026-12-10 by read
 | `brand_visible` | ADDR | 9 | 1 | a web or mail address holding an abbreviation, a common first word or another form of the name | the address rule of (9)'s fixes masks only an address holding a mask entry |
 | `brand_visible` | TEXCH | 7 | 6 | a ticker after "symbols" (plural), "symbol of", "ticker symbol was changed to", and unit, warrant or right tickers that are not the roster ticker | the exchange-notation rule's wording; whether "ticker X" or "symbol X" is exchange notation is still the owner's open question |
 | `brand_visible` | OTHER | 5 | 2 | a name not in the roster at A: a legal name in Chinese characters (2), a former legal name, a popular name, an English trade name | no roster source holds them |
-| `brand_visible` | APOS | 1 | 1 | the full name written with a typographic apostrophe (`’`), not matched | a code defect |
-| `brand_visible`, `altered` | PART | 1 | 1 | a name holding a one-letter word only partly replaced ("the company a [word]") | a code defect |
+| `brand_visible` | APOS | 1 | 1 | the full name written with a typographic apostrophe (`’`), not matched | a code defect: the gap allowed between name words holds the straight apostrophe only |
+| `brand_visible`, `altered` | PART | 1 | 1 | the name only partly replaced ("the company a [word]") | not traced |
 | `word_lost` | other body | 4 | 4 | a university, a former parent company, an era and a street that share the name's first words, replaced (the street marked unsure) | prefix runs and short forms match any body that shares them |
-| `word_lost` | name word | 2 | 2 | a capitalised word equal to a name word, used for something else: a chemical formula, a chairman's surname | the first-word rule |
+| `word_lost` | name word | 2 | 2 | a capitalised word equal to the name's first word, used for something else: a chemical formula, a chairman's surname | the first-word rule (both names start with that word) |
 | `word_lost` | lower case | 1 | 1 | the full name, two ordinary words, matched in lower case as an ordinary phrase | answer 22's "any case" |
 | `word_lost` | legal word | 1 | 1 | "Limited" inside another entity's name taken with the match ("[name] Limited Partnership III" → "the company Partnership III") | the legal-form take-in after a match |
 | `altered` | end period | 6 | 6 | a legal form's period left at the end of a heading, page header or footer, or table cell ("the company.") | the period is kept wherever a line ends, read as the sentence's end |
-| `altered` | suffix left | 4 | 4 | a legal suffix left after "the company": "plc", "(Cayman) Limited", ", Inc." after a name holding a dot, "Limited" after a line break; 2 marked unsure | legal forms are taken in only when they follow the match in one line, joined by `,.&'-` |
+| `altered` | suffix left | 4 | 4 | a legal suffix left after "the company": "plc", "(Cayman) Limited", ", Inc.", "Limited" after a line break; 2 marked unsure | read from the roster names: a legal form in lower case is not taken in; a bracketed word of the roster name stops the full-name match, so only a prefix run is replaced; a name written like a web address (`[word].ai`) is replaced as an address, leaving its ", Inc."; a line break stops the take-in |
 
 Departures from (9), from the checker's own report:
 
