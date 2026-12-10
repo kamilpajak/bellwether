@@ -192,8 +192,8 @@ def registered_marker(path: str):
 
 class PromptSeal(unittest.TestCase):
 
-    def test_the_registry_holds_ripple_category_2s_seal_as_the_registration_records_it(self):
-        self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/2": "3533f2f491ab40bdc2e7917363fb412857fb0116f392daf8b0924d53ea83678c"})
+    def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
+        self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
         self.assertEqual(trial_c.REGISTERED_QUESTIONS, {})
 
     def test_a_registered_seal_over_unchanged_read_only_files_loads(self):
@@ -285,7 +285,7 @@ class PromptSeal(unittest.TestCase):
 
 class Stage2Request(unittest.TestCase):
     def prompt(self) -> dict:
-        return {"name": "ripple-category/2", "system": SYSTEM, "user": USER}
+        return {"name": "ripple-category/3", "system": SYSTEM, "user": USER}
 
     def test_the_body_pins_one_provider_and_disables_reasoning_with_no_tool(self):
         body = json.loads(trial_c.stage2_body(self.prompt(), "A story.", "one-host"))
@@ -297,9 +297,9 @@ class Stage2Request(unittest.TestCase):
         self.assertEqual(body["messages"][1]["content"], USER.replace("{state}", "A story."))
 
     def test_the_response_format_is_strict_and_carries_no_length_or_count_keyword(self):
-        sent = json.dumps(trial_c.response_format("ripple-category/2"))
+        sent = json.dumps(trial_c.response_format("ripple-category/3"))
         self.assertIn('"strict": true', sent)
-        self.assertIn('"name": "ripple_category_2"', sent)
+        self.assertIn('"name": "ripple_category_3"', sent)
         for keyword in ("maxLength", "minItems", "maxItems"):
             self.assertNotIn(keyword, sent)
 
@@ -380,7 +380,7 @@ class Stage3(unittest.TestCase):
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
         register = trial_c.read_register(census(folder, filings))
-        prompt = {"name": "ripple-category/2", "system": SYSTEM, "user": USER}
+        prompt = {"name": "ripple-category/3", "system": SYSTEM, "user": USER}
         return trial_c.Chain(register, prompt, None, "p", named)
 
     def group(self, chain: trial_c.Chain, text: str = STORY, answer: dict = CATEGORY) -> dict:
@@ -650,7 +650,7 @@ class Caps(unittest.TestCase):
         with self.assertRaises(store_mod.Stopped) as stopped:
             sender.reserve(1_001)
         self.assertEqual(stopped.exception.code, "cost_cap_reached")
-        self.assertEqual(trial_c.group_bound(1_529), 198_628)
+        self.assertEqual(trial_c.group_bound(1_632), 199_040)
 
     def test_a_cost_over_the_worst_case_stops_this_run_and_every_later_one(self):
         sender = self.sender(FakeTransport(None, stage4=jev(cost=0.001)))

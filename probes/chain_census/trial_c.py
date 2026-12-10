@@ -1,7 +1,7 @@
 """Trial C of the linking trials: stages 2, 3 and 4 on one group list, as a dry run or a paid run.
 
 Rules: docs/design/architecture.md section 3.5, "Linking trials A-D", Trial C, and the stage-2 design
-it registers (`ripple-category/2`; checks 0-8). Built before R-1 under the owner's answer 13 of
+it registers (`ripple-category/3`; checks 0-8). Built before R-1 under the owner's answer 13 of
 2026-12-10: not merged, and no paid call before R-1 passes, which `trial_c_store.authorise` holds.
 Without `--send` nothing leaves the machine and no store is opened. Stdlib only.
 """
@@ -35,7 +35,7 @@ LABELS = ("category", "not_category")
 EXIT_STOPPED = 8
 
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
-REGISTERED_PROMPTS = {"ripple-category/2": "3533f2f491ab40bdc2e7917363fb412857fb0116f392daf8b0924d53ea83678c"}
+REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
 REGISTERED_QUESTIONS: dict[str, str] = {}
 PROMPT_FILES = ("system.txt", "user.txt")
 PAIR_LINE = "system.txt+user.txt"
