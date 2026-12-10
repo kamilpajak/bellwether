@@ -2771,6 +2771,27 @@ Open, for the owner (not decided here):
 |---|---|
 | the run document `INSTRUCTION-v6b.md` still names the old reviewer text and its sha256; a run that follows it verbatim sends the superseded text | the reviewer's prompt for Trial B. A new run document naming the new file would close it; none is written (2026-12-10) |
 
+Amended 2026-12-10 (5), owner (follow-through of answer 19 of `OWNER-RULINGS-2026-12-09.md`; run document `INSTRUCTION-v6c.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Change: `INSTRUCTION-v6c.md` replaces `INSTRUCTION-v6b.md` as Trial B's run document. Its title is unchanged from `INSTRUCTION-v6b.md`.
+- Each of the 7 "amendment (5)" in `INSTRUCTION-v6c.md` (`grep`, 2026-12-10: title, two head bullets, two run-table rows, the rubric's "Used by" bullet in both copies) means the amendment of 2026-12-09 (5), as in `INSTRUCTION-v6b.md`, never this block.
+- Why: answer 19 (amendment (4) part 2) gives the reviewer `instruction-agent-3-v6b.template.txt`. `INSTRUCTION-v6b.md` still names and reproduces the old text, so a run that follows it verbatim sends the superseded text. This closes amendment (4)'s open row.
+- No new owner answer. Source unchanged: `OWNER-RULINGS-2026-12-09.md`, sha256 `891dfd5d…8e8c` as amendment (4) registered (checked 2026-12-10).
+
+| change from `INSTRUCTION-v6b.md` (`diff`, 2026-12-10; nothing else differs) | old | new |
+|---|---|---|
+| head | none | one bullet with four sub-bullets: what changed (the two places below) and why (answer 19), and what is unchanged; the old head bullets follow as written |
+| run-table row "agent 3, the reviewer" | `instruction-agent-3-v6.template.txt`, sha256 `cfba7178…b60e` | `instruction-agent-3-v6b.template.txt`, sha256 `91125cfd…29ba` |
+| section "Reviewer text" | the text of `instruction-agent-3-v6.template.txt` | the text of `instruction-agent-3-v6b.template.txt`, byte for byte (207 lines; `diff` empty, 2026-12-10). Field 5 is its only changed line, as amendment (4) tabulates it |
+
+- `INSTRUCTION-v6b.md` is superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10), read-only and unedited (sha256 `96a0afcc…4ab2` as amendment (3) registered; checked 2026-12-10).
+- Code: no file in the repository names either run document outside this document (`grep`, 2026-12-10). No code changes here.
+- Unchanged: rubric `link-pre/6`; `ripple-category/3`; the labeller texts `instruction-agent-1-v6b.txt` and `instruction-agent-2-v6b.txt` (sha256 as amendment (3) registered; checked 2026-12-10); the reviewer text as amendment (4) registered; the batches, the commands and the output folder `v6/`; every bar, cut, seed prefix, stratum, count, budget and window. No rule or threshold is added or removed.
+
+| file (local, outside the repository; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `rehearsal-w/INSTRUCTION-v6c.md`: `INSTRUCTION-v6b.md` with a new head bullet, the reviewer row and the section "Reviewer text" as above; 63,626 B | `b4f9bae92cd3cfb3d1c4dbbb23ae22dd5f540bb31654e6b473a40035858a1a4c` |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
