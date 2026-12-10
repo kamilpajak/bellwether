@@ -472,7 +472,7 @@ class Stage4(unittest.TestCase):
         self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
         mask = trial_c.name_mask([("Borealis Mining Corp", "BORE")])
         passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
-        self.assertEqual(passage, "the company sells helium; the company buys the company kits.")
+        self.assertEqual(passage, "the company sells helium; the company buys BORE kits.")
         state = trial_c.stage4_state("Users of liquid helium.", "the company sells helium.", "s" * 7_000)
         body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
         self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
@@ -485,22 +485,41 @@ class Stage4(unittest.TestCase):
         passage = trial_c.mask_text("Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states.", mask)
         self.assertEqual(passage, "the company (NYSE: the company) builds homes in 13 states.")
 
-    def test_a_word_of_the_name_written_alone_is_not_hidden(self):
+    def test_the_first_word_alone_is_hidden_only_with_a_capital_owner_answer_27(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        self.assertEqual(trial_c.mask_text("Larkspur builds homes.", mask), "Larkspur builds homes.")
+        passage = trial_c.mask_text("Larkspur builds homes; LARKSPUR too; a larkspur flower.", mask)
+        self.assertEqual(passage, "the company builds homes; the company too; a larkspur flower.")
 
-    def test_a_ticker_is_hidden_only_as_written_in_capitals(self):
+    def test_a_name_that_starts_with_a_place_keeps_its_first_word_owner_answer_27(self):
+        rows = [("Texas Larkspur Inc", None), ("Hong Kong Kettle Ltd", None), ("Zapatero Texas Corp", None)]
+        mask = trial_c.name_mask(rows, frozenset(), trial_c.read_places())
+        passage = trial_c.mask_text("Texas Larkspur sells in Texas; Hong Kong ports; Zapatero too.", mask)
+        self.assertEqual(passage, "the company sells in Texas; Hong Kong ports; the company too.")
+
+    def test_a_ticker_is_hidden_only_in_exchange_notation_owner_answer_26(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
-        passage = trial_c.mask_text("We insure all drivers. ALL trades on the NYSE.", mask)
-        self.assertEqual(passage, "We insure all drivers. the company trades on the NYSE.")
+        text = "ALL drivers. (NYSE: ALL), Nasdaq Global Select Market:ALL, under the symbol “ALL”, symbol ALL; NYSE ALL; all."
+        passage = trial_c.mask_text(text, mask)
+        self.assertEqual(passage, "ALL drivers. (NYSE: the company), Nasdaq Global Select Market:the company, under the symbol “the company”, symbol the company; NYSE ALL; all.")
 
-    def test_the_mask_is_the_name_less_legal_forms_and_a_leading_the_and_the_ticker(self):
+    def test_an_exchange_name_counts_only_as_registered_and_as_a_whole_word(self):
+        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
+        text = "(NASDAQ: ALL) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: ALL)"
+        self.assertEqual(trial_c.mask_text(text, mask), "(NASDAQ: the company) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: the company)")
+
+    def test_a_ticker_of_two_words_is_hidden_whole_before_a_ticker_of_its_first_word(self):
+        phrases = sorted(trial_c.name_mask([("Larkspur Homes Inc", "LKH"), ("Larkspur Homes Inc", "LKH-B")]))
+        text = "(NYSE: LKH.B) and (NYSE: LKH) and (NYSE: LKH/B) and (NYSE: LKH B)"
+        self.assertEqual(trial_c.mask_text(text, frozenset(phrases)), "(NYSE: the company) and (NYSE: the company) and (NYSE: the company) and (NYSE: the company B)")
+
+    def test_the_mask_is_the_name_less_legal_forms_and_a_leading_the_its_first_word_and_the_ticker(self):
         mask = trial_c.name_mask([("The Larkspur Homes Co /DE/", "LKH-B"), ("Q Corp", "Q")])
-        self.assertEqual(mask, {(("larkspur", "homes"), False), (("LKH", "B"), True)})
+        expected = {(("larkspur", "homes"), trial_c.NAME), (("larkspur",), trial_c.FIRST), (("LKH", "B"), trial_c.TICKER), (("Q",), trial_c.TICKER)}
+        self.assertEqual(mask, expected)
 
     def test_name_words_parted_by_other_punctuation_are_not_the_name(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        self.assertEqual(trial_c.mask_text("Larkspur; homes in 13 states.", mask), "Larkspur; homes in 13 states.")
+        self.assertEqual(trial_c.mask_text("larkspur; homes in 13 states.", mask), "larkspur; homes in 13 states.")
 
     def test_the_longest_name_of_two_filers_is_hidden_whole_in_either_order(self):
         phrases = sorted(trial_c.name_mask([("Larkspur Inc", None), ("Larkspur Homes Inc", None)]))
@@ -526,13 +545,23 @@ class Stage4(unittest.TestCase):
         mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
         self.assertEqual(trial_c.mask_text("Beacon Global sells a radio beacon. Beacon too.", mask), "the company sells a radio beacon. Beacon too.")
 
-    def test_a_ticker_that_is_a_common_word_is_not_hidden(self):
+    def test_a_ticker_that_is_a_common_word_is_hidden_in_exchange_notation(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")], frozenset({"all"}))
-        passage = trial_c.mask_text("We insure all drivers. ALL trades; Allway Insurance too.", mask)
-        self.assertEqual(passage, "We insure all drivers. ALL trades; the company too.")
+        passage = trial_c.mask_text("We insure all drivers. ALL trades (NYSE: ALL); Allway Insurance too.", mask)
+        self.assertEqual(passage, "We insure all drivers. ALL trades (NYSE: the company); the company too.")
+
+    def test_a_one_word_name_that_is_common_is_not_hidden_at_all(self):
+        mask = trial_c.name_mask([("KETTLE", None)], frozenset({"kettle"}))
+        self.assertEqual((mask, trial_c.mask_text("Kettle sells kettle corn.", mask)), (frozenset(), "Kettle sells kettle corn."))
+
+    def test_a_place_suffix_is_dropped_from_the_short_form(self):
+        self.assertEqual(trial_c.name_forms("Larkspur International Inc"), (["larkspur", "international"], ["larkspur"]))
 
     def test_a_place_word_after_a_connector_stays_in_the_short_form(self):
         self.assertEqual(trial_c.name_forms("Ironwood of America Corp"), (["ironwood", "of", "america"], ["ironwood", "of", "america"]))
+        for name, short in (("Ironwood Fund for America Inc", ["ironwood", "fund", "for", "america"]), ("Ironwood de America Inc", ["ironwood", "de", "america"])):
+            with self.subTest(name=name):
+                self.assertEqual(trial_c.name_forms(name)[1], short)
         mask = trial_c.name_mask([("Ironwood of America Corp", None)])
         self.assertEqual(trial_c.mask_text("an ironwood of the coast; Ironwood of America lends", mask), "an ironwood of the coast; the company lends")
 
@@ -632,7 +661,46 @@ class CommonWords(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
         filings = [base.filing("a", 7003, "kettle corn"), base.filing("b", 7004, "kettle"), base.filing("own", 7001, "Kettle sells kettle corn")]
         masks = trial_c.read_register(census(folder, filings, self.ROWS))["masks"]
-        self.assertEqual(masks["7001"], {(("kettle", "holding"), False), (("JVX",), True)})
+        self.assertEqual(masks["7001"], {(("kettle", "holding"), trial_c.NAME), (("JVX",), trial_c.TICKER)})
+
+    def test_the_register_reads_the_place_list(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        rows = [*self.ROWS, [7006, "Texas Larkspur Inc", "TXL", "NYSE"]]
+        masks = trial_c.read_register(census(folder, [base.filing("a", 7003, "kettle")], rows))["masks"]
+        firsts = {cik: {p for p, kind in masks[cik] if kind == trial_c.FIRST} for cik in ("7002", "7006")}
+        self.assertEqual(firsts, {"7002": {("zapatero",)}, "7006": set()})
+
+    def test_a_place_list_other_than_the_registered_one_or_none_is_refused(self):
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        changed = folder / "places.txt"
+        changed.write_bytes(trial_c.PLACES.read_bytes() + b"city\tLarkspur\n")
+        codes = []
+        for path in (changed, folder / "absent.txt"):
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.read_places(path)
+            codes.append(refused.exception.code)
+        self.assertEqual((codes, len(trial_c.read_places())), (["places_mismatch", "input_absent"], 629))
+
+    def test_two_sections_of_one_filer_count_as_one_filer(self):
+        filings = [base.filing("a", 7003, "kettle corn"), base.filing("a2", 7003, "a kettle")]
+        self.assertEqual(self.common(filings), set())
+
+    def test_a_section_that_is_not_held_does_not_count(self):
+        for changed in ({"form": "10-K/A"}, {"held_at": None}, {"section": None}):
+            with self.subTest(changed=changed):
+                filings = [base.filing("a", 7003, "kettle corn"), base.filing("b", 7004, "a kettle", **changed)]
+                self.assertEqual(self.common(filings), set())
+
+    def test_carriers_are_read_from_the_roster_copy_at_the_exports_instant(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": base.END, "sets": ["production"], "options": base.OPTIONS, "extract_version": trial_c.EXTRACT_VERSION}
+        rosters = [base.roster(rows=self.ROWS[:1]), base.roster(at=base.LATER, rows=self.ROWS)]
+        filings = [base.filing("a", 7003, "the zapatero unit"), base.filing("b", 7004, "zapatero")]
+        lines = [*[meta], *rosters, *filings, {"type": "summary", "lines": {"roster": 2, "story": 0, "filing": 2}}]
+        self.assertEqual(trial_c.read_register(base.write_lines(folder, "census.ndjson", lines))["common"], {"zapatero"})
 
     def test_a_roster_line_after_a_filing_line_or_a_filing_line_before_the_meta_line_is_refused(self):
         folder = tempfile.mkdtemp()

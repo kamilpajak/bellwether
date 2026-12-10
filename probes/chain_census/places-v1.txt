@@ -1,0 +1,639 @@
+capital	Abidjan
+capital	Abu Dhabi
+capital	Abuja
+capital	Accra
+capital	Addis Ababa
+capital	Algiers
+capital	Amman
+capital	Amsterdam
+capital	Andorra la Vella
+capital	Ankara
+capital	Antananarivo
+capital	Apia
+capital	Ashgabat
+capital	Asmara
+capital	Astana
+capital	Asuncion
+capital	Athens
+capital	Baghdad
+capital	Baku
+capital	Bamako
+capital	Bandar Seri Begawan
+capital	Bangkok
+capital	Bangui
+capital	Banjul
+capital	Basseterre
+capital	Beijing
+capital	Beirut
+capital	Belgrade
+capital	Belmopan
+capital	Berlin
+capital	Bern
+capital	Bishkek
+capital	Bissau
+capital	Bogota
+capital	Brasilia
+capital	Bratislava
+capital	Brazzaville
+capital	Bridgetown
+capital	Brussels
+capital	Bucharest
+capital	Budapest
+capital	Buenos Aires
+capital	Cairo
+capital	Canberra
+capital	Cape Town
+capital	Caracas
+capital	Castries
+capital	Chisinau
+capital	Colombo
+capital	Conakry
+capital	Copenhagen
+capital	Dakar
+capital	Damascus
+capital	Delhi
+capital	Dhaka
+capital	Dili
+capital	Djibouti
+capital	Dodoma
+capital	Doha
+capital	Dublin
+capital	Dushanbe
+capital	Freetown
+capital	Funafuti
+capital	Gaborone
+capital	Georgetown
+capital	Gitega
+capital	Guatemala City
+capital	Hamilton
+capital	Hanoi
+capital	Harare
+capital	Havana
+capital	Helsinki
+capital	Honiara
+capital	Islamabad
+capital	Jakarta
+capital	Jerusalem
+capital	Juba
+capital	Kabul
+capital	Kampala
+capital	Kathmandu
+capital	Khartoum
+capital	Kiev
+capital	Kigali
+capital	Kingston
+capital	Kingstown
+capital	Kinshasa
+capital	Kuala Lumpur
+capital	Kuwait City
+capital	Kyiv
+capital	La Paz
+capital	Libreville
+capital	Lilongwe
+capital	Lima
+capital	Lisbon
+capital	Ljubljana
+capital	Lome
+capital	London
+capital	Luanda
+capital	Lusaka
+capital	Luxembourg
+capital	Madrid
+capital	Majuro
+capital	Malabo
+capital	Male
+capital	Managua
+capital	Manama
+capital	Manila
+capital	Maputo
+capital	Maseru
+capital	Mbabane
+capital	Mexico City
+capital	Minsk
+capital	Mogadishu
+capital	Monaco
+capital	Monrovia
+capital	Montevideo
+capital	Moroni
+capital	Moscow
+capital	Muscat
+capital	N'Djamena
+capital	Nairobi
+capital	Nassau
+capital	Naypyidaw
+capital	New Delhi
+capital	Ngerulmud
+capital	Niamey
+capital	Nicosia
+capital	Nouakchott
+capital	Nuku'alofa
+capital	Oslo
+capital	Ottawa
+capital	Ouagadougou
+capital	Palikir
+capital	Panama City
+capital	Paramaribo
+capital	Paris
+capital	Phnom Penh
+capital	Podgorica
+capital	Port Louis
+capital	Port Moresby
+capital	Port Vila
+capital	Port of Spain
+capital	Port-au-Prince
+capital	Porto-Novo
+capital	Prague
+capital	Praia
+capital	Pretoria
+capital	Pyongyang
+capital	Quito
+capital	Rabat
+capital	Reykjavik
+capital	Riga
+capital	Riyadh
+capital	Rome
+capital	Roseau
+capital	Saint George's
+capital	Saint John's
+capital	San Jose
+capital	San Marino
+capital	San Salvador
+capital	Sanaa
+capital	Santiago
+capital	Santo Domingo
+capital	Sao Tome
+capital	Sarajevo
+capital	Seoul
+capital	Singapore
+capital	Skopje
+capital	Sofia
+capital	Stockholm
+capital	Sucre
+capital	Suva
+capital	Taipei
+capital	Tallinn
+capital	Tarawa
+capital	Tashkent
+capital	Tbilisi
+capital	Tegucigalpa
+capital	Tehran
+capital	Tel Aviv
+capital	The Hague
+capital	Thimphu
+capital	Tirana
+capital	Tokyo
+capital	Tripoli
+capital	Tunis
+capital	Ulaanbaatar
+capital	Vaduz
+capital	Valletta
+capital	Victoria
+capital	Vienna
+capital	Vientiane
+capital	Vilnius
+capital	Warsaw
+capital	Wellington
+capital	Windhoek
+capital	Yamoussoukro
+capital	Yaounde
+capital	Yaren
+capital	Yerevan
+capital	Zagreb
+continent_region	Africa
+continent_region	Antarctica
+continent_region	Asia
+continent_region	Australia
+continent_region	Caribbean
+continent_region	Central America
+continent_region	Europe
+continent_region	Latin America
+continent_region	Middle East
+continent_region	North America
+continent_region	Oceania
+continent_region	Scandinavia
+continent_region	South America
+country	Afghanistan
+country	Albania
+country	Algeria
+country	America
+country	Andorra
+country	Angola
+country	Antigua and Barbuda
+country	Argentina
+country	Armenia
+country	Australia
+country	Austria
+country	Azerbaijan
+country	Bahamas
+country	Bahrain
+country	Bangladesh
+country	Barbados
+country	Belarus
+country	Belgium
+country	Belize
+country	Benin
+country	Bermuda
+country	Bhutan
+country	Bolivia
+country	Bosnia and Herzegovina
+country	Botswana
+country	Brazil
+country	Britain
+country	British Virgin Islands
+country	Brunei
+country	Bulgaria
+country	Burkina Faso
+country	Burma
+country	Burundi
+country	Cabo Verde
+country	Cambodia
+country	Cameroon
+country	Canada
+country	Cape Verde
+country	Cayman Islands
+country	Central African Republic
+country	Chad
+country	Chile
+country	China
+country	Colombia
+country	Comoros
+country	Congo
+country	Costa Rica
+country	Cote d'Ivoire
+country	Croatia
+country	Cuba
+country	Cyprus
+country	Czech Republic
+country	Czechia
+country	Denmark
+country	Djibouti
+country	Dominica
+country	Dominican Republic
+country	East Timor
+country	Ecuador
+country	Egypt
+country	El Salvador
+country	England
+country	Equatorial Guinea
+country	Eritrea
+country	Estonia
+country	Eswatini
+country	Ethiopia
+country	Fiji
+country	Finland
+country	France
+country	Gabon
+country	Gambia
+country	Georgia
+country	Germany
+country	Ghana
+country	Great Britain
+country	Greece
+country	Greenland
+country	Grenada
+country	Guatemala
+country	Guinea
+country	Guinea-Bissau
+country	Guyana
+country	Haiti
+country	Holland
+country	Honduras
+country	Hong Kong
+country	Hungary
+country	Iceland
+country	India
+country	Indonesia
+country	Iran
+country	Iraq
+country	Ireland
+country	Israel
+country	Italy
+country	Ivory Coast
+country	Jamaica
+country	Japan
+country	Jordan
+country	Kazakhstan
+country	Kenya
+country	Kiribati
+country	Korea
+country	Kosovo
+country	Kuwait
+country	Kyrgyzstan
+country	Laos
+country	Latvia
+country	Lebanon
+country	Lesotho
+country	Liberia
+country	Libya
+country	Liechtenstein
+country	Lithuania
+country	Luxembourg
+country	Macao
+country	Macau
+country	Macedonia
+country	Madagascar
+country	Malawi
+country	Malaysia
+country	Maldives
+country	Mali
+country	Malta
+country	Marshall Islands
+country	Mauritania
+country	Mauritius
+country	Mexico
+country	Micronesia
+country	Moldova
+country	Monaco
+country	Mongolia
+country	Montenegro
+country	Morocco
+country	Mozambique
+country	Myanmar
+country	Namibia
+country	Nauru
+country	Nepal
+country	Netherlands
+country	New Zealand
+country	Nicaragua
+country	Niger
+country	Nigeria
+country	North Korea
+country	North Macedonia
+country	Northern Ireland
+country	Norway
+country	Oman
+country	Pakistan
+country	Palau
+country	Palestine
+country	Panama
+country	Papua New Guinea
+country	Paraguay
+country	Peru
+country	Philippines
+country	Poland
+country	Portugal
+country	Qatar
+country	Romania
+country	Russia
+country	Rwanda
+country	Saint Kitts and Nevis
+country	Saint Lucia
+country	Saint Vincent and the Grenadines
+country	Samoa
+country	San Marino
+country	Sao Tome and Principe
+country	Saudi Arabia
+country	Scotland
+country	Senegal
+country	Serbia
+country	Seychelles
+country	Sierra Leone
+country	Singapore
+country	Slovakia
+country	Slovenia
+country	Solomon Islands
+country	Somalia
+country	South Africa
+country	South Korea
+country	South Sudan
+country	Spain
+country	Sri Lanka
+country	Sudan
+country	Suriname
+country	Sweden
+country	Switzerland
+country	Syria
+country	Taiwan
+country	Tajikistan
+country	Tanzania
+country	Thailand
+country	Timor-Leste
+country	Togo
+country	Tonga
+country	Trinidad and Tobago
+country	Tunisia
+country	Turkey
+country	Turkiye
+country	Turkmenistan
+country	Tuvalu
+country	U.S.A.
+country	USA
+country	Uganda
+country	Ukraine
+country	United Arab Emirates
+country	United Kingdom
+country	United States
+country	United States of America
+country	Uruguay
+country	Uzbekistan
+country	Vanuatu
+country	Vatican
+country	Venezuela
+country	Vietnam
+country	Wales
+country	Yemen
+country	Zambia
+country	Zimbabwe
+us_city	Albany
+us_city	Albuquerque
+us_city	Anchorage
+us_city	Annapolis
+us_city	Arlington
+us_city	Atlanta
+us_city	Augusta
+us_city	Austin
+us_city	Bakersfield
+us_city	Baltimore
+us_city	Baton Rouge
+us_city	Birmingham
+us_city	Bismarck
+us_city	Boise
+us_city	Boston
+us_city	Brooklyn
+us_city	Buffalo
+us_city	Carson City
+us_city	Charleston
+us_city	Charlotte
+us_city	Cheyenne
+us_city	Chicago
+us_city	Cincinnati
+us_city	Cleveland
+us_city	Colorado Springs
+us_city	Columbia
+us_city	Columbus
+us_city	Concord
+us_city	Dallas
+us_city	Denver
+us_city	Des Moines
+us_city	Detroit
+us_city	Dover
+us_city	El Paso
+us_city	Fort Worth
+us_city	Frankfort
+us_city	Fresno
+us_city	Harrisburg
+us_city	Hartford
+us_city	Helena
+us_city	Hollywood
+us_city	Honolulu
+us_city	Houston
+us_city	Indianapolis
+us_city	Jackson
+us_city	Jacksonville
+us_city	Jefferson City
+us_city	Jersey City
+us_city	Juneau
+us_city	Kansas City
+us_city	Lansing
+us_city	Las Vegas
+us_city	Lincoln
+us_city	Little Rock
+us_city	Long Beach
+us_city	Los Angeles
+us_city	Louisville
+us_city	Madison
+us_city	Manhattan
+us_city	Memphis
+us_city	Mesa
+us_city	Miami
+us_city	Milwaukee
+us_city	Minneapolis
+us_city	Montgomery
+us_city	Montpelier
+us_city	Nashville
+us_city	New Orleans
+us_city	New York
+us_city	Newark
+us_city	Oakland
+us_city	Oklahoma City
+us_city	Olympia
+us_city	Omaha
+us_city	Orlando
+us_city	Philadelphia
+us_city	Phoenix
+us_city	Pierre
+us_city	Pittsburgh
+us_city	Portland
+us_city	Providence
+us_city	Raleigh
+us_city	Richmond
+us_city	Rochester
+us_city	Sacramento
+us_city	Saint Louis
+us_city	Saint Paul
+us_city	Salem
+us_city	Salt Lake City
+us_city	San Antonio
+us_city	San Diego
+us_city	San Francisco
+us_city	San Jose
+us_city	Santa Fe
+us_city	Seattle
+us_city	Silicon Valley
+us_city	Springfield
+us_city	St. Louis
+us_city	St. Paul
+us_city	Tallahassee
+us_city	Tampa
+us_city	Topeka
+us_city	Trenton
+us_city	Tucson
+us_city	Tulsa
+us_city	Virginia Beach
+us_city	Wall Street
+us_city	Washington
+us_city	Wichita
+us_state	Alabama
+us_state	Alaska
+us_state	American Samoa
+us_state	Arizona
+us_state	Arkansas
+us_state	California
+us_state	Colorado
+us_state	Connecticut
+us_state	Delaware
+us_state	District of Columbia
+us_state	Florida
+us_state	Georgia
+us_state	Guam
+us_state	Hawaii
+us_state	Idaho
+us_state	Illinois
+us_state	Indiana
+us_state	Iowa
+us_state	Kansas
+us_state	Kentucky
+us_state	Louisiana
+us_state	Maine
+us_state	Maryland
+us_state	Massachusetts
+us_state	Michigan
+us_state	Minnesota
+us_state	Mississippi
+us_state	Missouri
+us_state	Montana
+us_state	Nebraska
+us_state	Nevada
+us_state	New Hampshire
+us_state	New Jersey
+us_state	New Mexico
+us_state	New York
+us_state	North Carolina
+us_state	North Dakota
+us_state	Northern Mariana Islands
+us_state	Ohio
+us_state	Oklahoma
+us_state	Oregon
+us_state	Pennsylvania
+us_state	Puerto Rico
+us_state	Rhode Island
+us_state	South Carolina
+us_state	South Dakota
+us_state	Tennessee
+us_state	Texas
+us_state	U.S. Virgin Islands
+us_state	Utah
+us_state	Vermont
+us_state	Virginia
+us_state	Washington
+us_state	West Virginia
+us_state	Wisconsin
+us_state	Wyoming
+world_city	Antwerp
+world_city	Bangalore
+world_city	Barcelona
+world_city	Bengaluru
+world_city	Busan
+world_city	Calgary
+world_city	Chennai
+world_city	Dubai
+world_city	Edinburgh
+world_city	Frankfurt
+world_city	Geneva
+world_city	Glasgow
+world_city	Guadalajara
+world_city	Guangzhou
+world_city	Hamburg
+world_city	Ho Chi Minh City
+world_city	Hyderabad
+world_city	Istanbul
+world_city	Johannesburg
+world_city	Lagos
+world_city	Lyon
+world_city	Manchester
+world_city	Melbourne
+world_city	Milan
+world_city	Monterrey
+world_city	Montreal
+world_city	Mumbai
+world_city	Munich
+world_city	Osaka
+world_city	Rio de Janeiro
+world_city	Rotterdam
+world_city	Sao Paulo
+world_city	Shanghai
+world_city	Shenzhen
+world_city	Sydney
+world_city	Toronto
+world_city	Vancouver
+world_city	Zurich

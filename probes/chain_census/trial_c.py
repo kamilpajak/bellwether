@@ -71,8 +71,19 @@ TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
 MASK = "the company"
-# Owner answers 22 and 23 (2026-12-10): a full name, its short form and a ticker are hidden, never
-# a single common word. Rules: docs/design/architecture.md, Trial C implementation details.
+# Owner answers 22, 23, 26 and 27 (2026-12-10; 27 by the probe mask_rules_vs_model, amendment (8)).
+# Rules: docs/design/architecture.md, Trial C implementation details, row "name masking".
+NAME, FIRST, TICKER = "name", "first", "ticker"
+PLACES = pathlib.Path(__file__).with_name("places-v1.txt")
+PLACES_SHA256 = "f39dad2ccd6a49f301057700ca193a1344c83d5be5bbecafed2c5a5fb90fa3be"
+NAME_MIN = 2
+EXCHANGE = (
+    r"(?:NYSE(?:[ \t]+(?:American|Arca|MKT))?"
+    r"|(?:Nasdaq|NASDAQ)(?:[ \t]+(?:Global[ \t]+Select|Global|Capital|Stock|GS|GM|CM)(?:[ \t]+Market)?)?"
+    r"|AMEX|Cboe|TSXV|TSX|OTCQX|OTCQB|OTC)"
+)
+BEFORE_TICKER = re.compile(r"(?:(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*|(?<![A-Za-z0-9])[Ss]ymbol\s+[\"'“‘]?)$")
+TICKER_LOOKBACK = 80
 LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
 JOINED_FORMS = frozenset(("as", "bv", "cv", "spa", "sab"))
 SHORT_SUFFIXES = frozenset(("usa", "us", "america", "americas", "international", "intl", "global", "worldwide", "adr"))
@@ -449,8 +460,19 @@ def read_register(path: str) -> dict:
         raise probe.Refused("input_missing", "the export holds no roster or no filing line")
     at = probe.micros(meta["at"])
     common = common_words(writers)
-    masks = name_masks_at(rosters, at, common)
+    masks = name_masks_at(rosters, at, common, read_places())
     return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": masks, "common": common}
+
+
+def read_places(path: pathlib.Path = PLACES) -> frozenset[tuple[str, ...]]:
+    """The place list of amendment (7), `kind<TAB>name` per line, as lower-case word runs."""
+    if not path.is_file():
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    data = path.read_bytes()
+    if digest(data) != PLACES_SHA256:
+        raise probe.Refused("places_mismatch", f"{path.name} is not the registered place list {PLACES_SHA256[:8]}")
+    places = (tuple(probe.RUN.findall(line.split("\t", 1)[-1].lower())) for line in data.decode().splitlines())
+    return frozenset(place for place in places if place)
 
 
 def word_carriers(rosters: list[probe.Roster], at: int) -> dict[str, set[str]]:
@@ -589,24 +611,26 @@ def one_word_forms(rows: list[tuple[str | None, str | None]]) -> set[str]:
     return found | {s[0].lower() for _name, ticker in rows if len(s := WORD.findall(ticker or "")) == 1}
 
 
-def name_mask(rows: list[tuple[str | None, str | None]], common: frozenset[str] = frozenset()) -> frozenset[tuple[tuple[str, ...], bool]]:
-    """Per roster row: its full name and short form, matched in any case, and its ticker's words,
-    matched only as written. A form that is one word of `common` is never hidden alone: a name form
-    takes the name's next word instead, a ticker is dropped. Under 2 characters: none."""
-    mask: set[tuple[tuple[str, ...], bool]] = set()
+def name_mask(
+    rows: list[tuple[str | None, str | None]], common: frozenset[str] = frozenset(), places: frozenset[tuple[str, ...]] = frozenset()
+) -> frozenset[tuple[tuple[str, ...], str]]:
+    """Per roster row: its full name and short form (`NAME`, any case), its first word alone
+    (`FIRST`, capitalised) unless common or the name starts with a place, and its ticker (`TICKER`,
+    in exchange notation only). A name form that is one word of `common` takes the name's next word."""
+    mask: set[tuple[tuple[str, ...], str]] = set()
     for name, ticker in rows:
         words = name_words(name)
         for form in name_forms(name):
             phrase = tuple(form)
             if len(phrase) == 1 and phrase[0] in common:
                 phrase = tuple(words[:2]) if len(words) >= 2 else ()
-            if len("".join(phrase)) >= 2:
-                mask.add((phrase, False))
+            if len("".join(phrase)) >= NAME_MIN:
+                mask.add((phrase, NAME))
+        if words and len(words[0]) >= NAME_MIN and words[0] not in common and not any(tuple(words[: len(p)]) == p for p in places):
+            mask.add(((words[0],), FIRST))
         symbol = tuple(WORD.findall((ticker or "").upper()))
-        if len(symbol) == 1 and symbol[0].lower() in common:
-            continue
-        if len("".join(symbol)) >= 2:
-            mask.add((symbol, True))
+        if symbol:
+            mask.add((symbol, TICKER))
     return frozenset(mask)
 
 
@@ -626,8 +650,10 @@ def common_words(writers: dict[str, set[str]]) -> frozenset[str]:
     return frozenset(word for word, filers in writers.items() if len(filers) >= COMMON_FILERS)
 
 
-def name_masks_at(rosters: list[probe.Roster], at: int, common: frozenset[str] = frozenset()) -> dict[str, frozenset[tuple[tuple[str, ...], bool]]]:
-    return {cik: name_mask(found, common) for cik, found in roster_rows_at(rosters, at).items()}
+def name_masks_at(
+    rosters: list[probe.Roster], at: int, common: frozenset[str] = frozenset(), places: frozenset[tuple[str, ...]] = frozenset()
+) -> dict[str, frozenset[tuple[tuple[str, ...], str]]]:
+    return {cik: name_mask(found, common, places) for cik, found in roster_rows_at(rosters, at).items()}
 
 
 def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
@@ -635,21 +661,25 @@ def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
     return all(NAME_GAP.fullmatch(text, words[n - 1].end(), words[n].start()) for n in range(start + 1, end))
 
 
-def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], bool]]) -> list[tuple[int, int]]:
-    """Character spans of the names and tickers in `mask`, the longest match at each word; a name's
-    words are compared with spelled-out legal forms written short."""
+def overlaps(spans: list[tuple[int, int]], start: int, end: int) -> bool:
+    return any(s < end and start < e for s, e in spans)
+
+
+def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], str]]) -> list[tuple[int, int]]:
+    """Character spans of `mask` in `text`: names first, the longest match at each word, spelled-out
+    legal forms compared short; then first words alone; then tickers after an exchange name."""
     words = list(WORD.finditer(text))
     lower = [SPELLED.get(found.group().lower(), found.group().lower()) for found in words]
+    names = [phrase for phrase, kind in mask if kind == NAME]
     spans: list[tuple[int, int]] = []
     n = 0
     while n < len(words):
         end = n
-        for phrase, exact in mask:
+        for phrase in names:
             stop = n + len(phrase)
-            seen = [found.group() for found in words[n:stop]] if exact else lower[n:stop]
-            if tuple(seen) != phrase or not joined(text, words, n, stop):
+            if tuple(lower[n:stop]) != phrase or not joined(text, words, n, stop):
                 continue
-            while not exact and stop < len(words) and lower[stop] in LEGAL_FORMS and joined(text, words, stop - 1, stop + 1):
+            while stop < len(words) and lower[stop] in LEGAL_FORMS and joined(text, words, stop - 1, stop + 1):
                 stop += 1
             end = max(end, stop)
         if end == n:
@@ -657,11 +687,21 @@ def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], bool]]) -> list
             continue
         spans.append((words[n].start(), words[end - 1].end()))
         n = end
-    return spans
+    firsts = {phrase[0] for phrase, kind in mask if kind == FIRST}
+    for found, low in zip(words, lower):
+        if found.group()[0].isupper() and low in firsts and not overlaps(spans, found.start(), found.end()):
+            spans.append((found.start(), found.end()))
+    for symbol in sorted((phrase for phrase, kind in mask if kind == TICKER), key=lambda s: (-len(s), s)):
+        pattern = re.compile(r"(?<![A-Za-z0-9])" + r"[.\-/]".join(map(re.escape, symbol)) + r"(?![A-Za-z0-9])")
+        for found in pattern.finditer(text):
+            after = BEFORE_TICKER.search(text[max(0, found.start() - TICKER_LOOKBACK) : found.start()])
+            if after and not overlaps(spans, found.start(), found.end()):
+                spans.append((found.start(), found.end()))
+    return sorted(spans)
 
 
-def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], bool]], written: str = MASK) -> str:
-    """Each full name or ticker in `mask` becomes `written`."""
+def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], str]], written: str = MASK) -> str:
+    """Each span `name_spans` finds becomes `written`."""
     out, last = [], 0
     for start, end in name_spans(text, mask):
         out += [text[last:start], written]
