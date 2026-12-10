@@ -822,6 +822,152 @@ class Robustness(unittest.TestCase):
         self.assertNotIn("999", category["category"] + category["near_negative"] + category["random_control"] + record["story_text"])
 
 
+class Guards(unittest.TestCase):
+
+    def test_the_cap_is_checked_again_before_the_retry(self):
+        sender = Caps.sender(self, FakeTransport(None, statuses=[503, 200]), cap=15)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.call("stage4", "g", "k1", b"{}", 10)
+        self.assertEqual((stopped.exception.code, len(sender.transport.sent)), ("cost_cap_reached", 1))
+
+    def test_a_failed_request_is_sent_again_by_a_later_call(self):
+        sender = Caps.sender(self, FakeTransport(None, statuses=[400, 200]))
+        outcomes = [sender.call("stage4", "g", "k1", b"{}", 10)[0] for _ in range(2)]
+        self.assertEqual(outcomes, ["failed", "ok"])
+
+    def test_a_success_resets_the_failure_streak(self):
+        sender = Caps.sender(self, FakeTransport(None, statuses=[400, 200, 400, 400]))
+        outcomes = [sender.call("stage4", "g", f"k{n}", b"{}", 10)[0] for n in range(4)]
+        self.assertEqual(outcomes, ["failed", "ok", "failed", "failed"])
+
+    def test_a_429_and_a_transport_failure_are_each_retried_once(self):
+        class Dropping(FakeTransport):
+            def send(self, endpoint, body):
+                answer = super().send(endpoint, body)
+                return store_mod.Answer(None, b"", "timeout") if len(self.sent) == 1 else answer
+
+        limited = Caps.sender(self, FakeTransport(None, statuses=[429, 200]))
+        dropped = Caps.sender(self, Dropping(None))
+        outcomes = [sender.call("stage4", "g", "k1", b"{}", 10)[0] for sender in (limited, dropped)]
+        self.assertEqual((outcomes, len(limited.transport.sent), len(dropped.transport.sent)), (["ok", "ok"], 2, 2))
+
+    def test_the_sweep_writes_an_abandoned_row(self):
+        sender = Caps.sender(self)
+        sender.store.open_attempt("k1", "stage4", "g", b"{}", 30, "killed", CLOCK)
+        sender.store.sweep(CLOCK)
+        rows = sender.store.db.execute("SELECT event FROM attempt_events WHERE attempt_id = 'killed' ORDER BY event").fetchall()
+        self.assertEqual(rows, [("abandoned",), ("opened",)])
+
+    def test_l9_already_over_refuses_a_later_run_at_its_start(self):
+        sender = Caps.sender(self, FakeTransport(None, stage4=jev(cost=0.000201)))
+        for n in range(store_mod.L9_AFTER - 1):
+            sender.call("stage4", "g", f"k{n}", b"{}", 300)
+        sender.store.open_attempt("k49", "stage4", "g", b"{}", 300, "last", CLOCK)
+        sender.store.close_attempt("last", "k49", store_mod.Answer(200, jev(), None), {"outcome": "ok", "cost": 201, "model": None, "provider": None}, CLOCK)
+        later = store_mod.Sender(sender.store, sender.transport, "run2", "p", lambda: CLOCK, lambda s: None)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            later.start({})
+        self.assertEqual(stopped.exception.code, "l9_cost_over")
+
+    def test_l9_reads_no_failed_attempt(self):
+        sender = Caps.sender(self, FakeTransport(None, statuses=[400, 200]))
+        sender.call("stage4", "g", "k1", b"{}", 300)
+        sender.call("stage4", "g", "k2", b"{}", 300)
+        self.assertEqual(sender.store.stage4_costs(), [10])
+
+    def test_each_draw_is_its_own_stage_2_request(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        send_run(scenario, transport)
+        stage2 = [body for endpoint, body in transport.sent if endpoint == store_mod.STAGE2_ENDPOINT]
+        self.assertEqual(len(stage2), trial_c.STAGE2_DRAWS)
+
+    def test_a_near_negative_in_the_earlier_top_10_is_asked_not_reused(self):
+        chain = Stage3.chain_for(self, helium_filings(12))
+        top10 = [str(2100 + n) for n in range(trial_c.TOP)]
+        source = chain.memory.add("g0:0:0", "g0", 0, frozenset({"helium"}), top10, None)
+        source["verdicts"]["2100"] = "linked"
+        category = {"text": "x", "tokens": ["helium"], "top10": top10, "category": [], "near_negative": ["2100"], "random_control": []}
+        first = {"group_id": "g1", "t": 1, "text": STORY}
+        requests = chain.stage4(first, [{"categories": [category]}], None)
+        self.assertEqual([("reused_from" in one, one["arm"]) for one in requests], [(False, "near_negative")])
+
+    def test_an_export_cut_before_a_listed_group_is_refused(self):
+        scenario = Scenario(self)
+        census(scenario.folder, helium_filings(), at=base.EARLY)
+        status, _result, err = scenario.main(scenario.argv())
+        self.assertEqual((status, error_code(err)), (2, "census_before_groups"))
+
+    def test_a_stage_4_body_over_its_ceiling_is_not_sent(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        with mock.patch.object(trial_c, "STAGE4_CEILING", 1):
+            _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        self.assertEqual({one["outcome"] for one in result["groups"][0]["stage4"]}, {"per_call_ceiling"})
+
+    def test_send_refuses_a_missing_question_seal_an_unpinned_or_long_provider_and_a_replay(self):
+        scenario = Scenario(self)
+        path = scenario.marker()
+        base_argv = ["--send", "--store", scenario.store, "--r1-marker", path]
+        no_questions = [a for a in scenario.argv(*base_argv, "--provider", "p") if a not in ("--question-seal", scenario.questions)]
+        cases = [no_questions, scenario.argv(*base_argv, "--provider", trial_c.UNPINNED),
+                 scenario.argv(*base_argv, "--provider", "p" * 65), scenario.argv(*base_argv, "--provider", "p", "--stage2-replay", scenario.prompt)]
+        with registered_marker(path):
+            codes = [error_code(scenario.main(argv)[2]) for argv in cases]
+        self.assertEqual(codes, ["invalid_argument", "provider_missing", "invalid_argument", "invalid_argument"])
+        self.assertEqual(scenario.factory_calls, [])
+
+    def test_the_story_text_and_oracle_arms_leave_out_the_excluded_companies(self):
+        chain = Stage3.chain_for(self, [base.filing("issuer", 1001, helium_text(60)), *helium_filings(12)])
+        first = {"group_id": "g1", "t": probe.micros(T), "observed_at": T, "text": STORY}
+        record = chain.group(first, "category", None, {}, {"g1": "helium"})
+        self.assertNotIn("1001", record["story_text"] + record["oracle"])
+
+    def test_a_group_whose_worst_case_does_not_fit_sends_nothing(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        with mock.patch.object(trial_c, "group_bound", return_value=store_mod.CAP_MICROS + 1):
+            status, result, _err = send_run(scenario, transport)
+        self.assertEqual((status, result["stopped"]["code"], transport.sent), (8, "cost_cap_reached", []))
+
+    def test_a_state_over_13000_bytes_is_never_sent(self):
+        chain = Stage3.chain_for(self, helium_filings(3))
+        first = {"group_id": "g1", "text": "s" * (trial_c.STATE_LIMIT + 1)}
+        self.assertEqual(chain.stage2(first, 0, {}, {}, None, {})["outcome"], "state_over_limit")
+
+    def test_register_has_term_reads_only_sections_held_at_t(self):
+        late = base.filing("late", 3000, "liquid helium", held_at=probe.stamp(probe.micros(T) + 1))
+        chain = Stage3.chain_for(self, [late, base.filing("a", 5000, "argon")])
+        chain.corpus.advance(probe.micros(T))
+        self.assertFalse(trial_c.has_term(chain.corpus, ["liquid helium"]))
+
+    def test_the_passage_sent_is_the_one_scoring_highest_for_the_tokens(self):
+        text = "Steel beams for bridges. " * 150 + "\n" + "We sell liquid helium to labs. " * 5
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)])
+        chain.corpus.advance(probe.micros(T))
+        self.assertIn("helium", trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"]))
+
+    def test_a_roster_name_in_a_keyword_is_flagged_in_a_group_run(self):
+        answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "gasco7 holdings"]}]}
+        record = Stage3.group(self, Stage3.chain_for(self, helium_filings(12)), answer=answer)
+        self.assertEqual(record["draws"][0]["categories"][0]["roster_name_hits"], ["gasco7"])
+
+    def test_every_cik_of_a_tagged_ticker_is_a_possible_issuer_outside_every_arm(self):
+        text = "A helium plant stopped, says the operator (NYSE: GAS3). " + base.FILLER
+        record = Stage3.group(self, Stage3.chain_for(self, helium_filings(12)), text=text)
+        self.assertEqual(record["excluded"]["possible_issuer"], ["2003"])
+        self.assertNotIn("2003", record["draws"][0]["categories"][0]["category"])
+
+    def test_a_second_writer_of_one_store_is_refused(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        first = store_mod.Store(folder)
+        self.addCleanup(first.close)
+        with self.assertRaises(probe.Refused) as refused:
+            store_mod.Store(folder)
+        self.assertEqual(refused.exception.code, "store_locked")
+
+
 class Transport(unittest.TestCase):
     def transport(self, opened) -> store_mod.UrllibTransport:
         folder = tempfile.mkdtemp()
