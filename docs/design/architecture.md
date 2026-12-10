@@ -2573,6 +2573,42 @@ Dry run on W after amendment (3) (code check only; 2026-12-09, `--calibration`, 
 | key folder inside the batch folder | exit 2, `key_beside_batches`, nothing written |
 | R-1 sizes, W's later part alone | decision 6's measurement in amendment (3): 2,794 groups grouped alone, 2,635 in W's grouping |
 
+Amended 2026-12-10, owner (answers 12 and 13 of `OWNER-RULINGS-2026-12-09.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e4de84b9b723eadc3f3d62e11ea1321fcc77db3c7c5edb43391017ab3e843f75`.
+- Its first 25 lines are byte for byte the version amendment (5) registered (sha256 `d9d2bff80fab61a5cc21ae20b5d4bfe1cfbc4da6f16fb536435a29d42e7a3e9d`; checked 2026-12-10). The lines after them add the section "2026-12-10": two recommendations, each answered "tak".
+
+| # | recommendation the owner answered "tak", as the file records it | used here for |
+|---|---|---|
+| 12 | "Write a new stage-2 prompt version ripple-category/3 aligned with rubric link-pre/5 (decisions 1-8), sealed before any use" | Trial C's stage-2 prompt (part 1) |
+| 13 | "Write the stage 2-4 code on a separate branch BEFORE the R-1 result (the registration says code comes after R-1); about 2 days saved for Trial C; the work is lost if R-1 fails. Not merged and not run against paid endpoints before R-1 passes" | the code of stages 2-4 (part 2) |
+
+Part 1, answer 12, the stage-2 prompt:
+
+- Settles amendment (4)'s stage-2 point ("write and seal it, or keep `ripple-category/2`"): Trial C's stage-2 prompt is `ripple-category/3`.
+- `ripple-category/2` is superseded. The four files of amendment (3)'s table, the seal file among them, stay read-only and unedited (sha256 each as registered; checked 2026-12-10). It was never sent: the stage-2 design sent nothing, and the only stage-2 send code (part 2) refuses every send.
+- `ripple-category/3` is not sealed (2026-12-10). Its draft is the stage-2 design's `stage2-v3/` folder: `system.txt` 8,052 B; `user.txt` byte-equal to `/2`'s (sha256 `b605d3ad…1b9fc8`); `answers.json`; `schema.json`. All four are writable and no seal file exists.
+- The prompt review of 2026-12-10 (0 USD, no model call) held the seal back for one finding: the draft rewrites rule 3 ("A launch passes this rule only when …"), amendment (3)'s row "owner decision F2" calls rule 3's wording final, and answer 12 covers the rubric's decisions 1-8, not V9 (F2).
+- Before Trial C's first send: `/3` is sealed; a dated amendment registers each file's sha256, the pair's and the seal file's, as amendment (3) did for `/2`; the stage-2 code's `REGISTERED_PROMPTS` (part 2) holds `/3`'s seal in place of `/2`'s. Until then nothing sends `/3`.
+- Trial C's L2 compares `/3`'s output with group labels made under `link-pre/5` (amendment (5)).
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| rule 3: `/2`'s exact text, or the draft's "only when" wording | under `/2` a launch between the rule's two ends is not decided; under the draft it is ordinary (`no_category`) |
+| is the first listing of a futures contract or market a launch under V9? | `/2`'s EVENT list ("a new market") and its made-up example 5 (the first futures contract on recycled PET: a category) are kept in the draft. `link-pre/5`'s option A list has no "new market"; the prompt review reads a labeller under V9 as likely to say `not_category`, and L2 would then compare the prompt's reading with labels made under the other |
+
+Part 2, answer 13, the code of stages 2-4:
+
+- The head bullet of this section ("Nothing here builds stages 2-4; their code stays unwritten until R-1 passes or the owner picks a fallback") stays as registered. Answer 13 overrides it for writing the code only.
+- The code is on draft PR #161, branch `feat/trial-c-chain`, head `ebd23b9` on 2026-12-10: `probes/chain_census/trial_c.py`, `trial_c_store.py`, `test_trial_c.py`. It is not merged, and it is not merged before a registered R-1 pass.
+- It sends nothing before a registered R-1 pass: a send needs `--send` and `--r1-marker`, and the marker's sha256 must equal `trial_c_store.R1_MARKER_SHA256`. That constant is `None` on the branch, so every send is refused (`r1_marker_unregistered`). Only the commit that registers R-1's pass sets it.
+- A fallback (E1+, option (c)), which the head bullet also names, does not open that gate: the marker must record R-1's pass. Answer 13 names R-1's pass only.
+- Its `REGISTERED_PROMPTS` holds `ripple-category/2` (`3533f2f4…`) alone. Part 1 requires `/3` there before a send.
+- Its implementation details are the branch's own block in this section. They enter this document only with the merge.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; rubric `link-pre/5`; the labellers' input and tools. No threshold is added or removed.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
