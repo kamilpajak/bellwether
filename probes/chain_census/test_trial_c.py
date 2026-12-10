@@ -496,6 +496,51 @@ class Stage4(unittest.TestCase):
             with self.subTest(first=mask[0]):
                 self.assertEqual(trial_c.mask_text("Larkspur Homes builds homes.", mask), "the company builds homes.")
 
+    def test_a_short_form_less_place_and_legal_words_is_hidden_owner_answer_23(self):
+        mask = trial_c.name_mask([("Larkspur Homes USA Inc", "LKH")])
+        passage = trial_c.mask_text("Larkspur Homes builds homes. Larkspur Homes USA, Inc is listed.", mask)
+        self.assertEqual(passage, "the company builds homes. the company is listed.")
+
+    def test_a_single_common_word_of_the_name_is_never_hidden_alone(self):
+        mask = trial_c.name_mask([("Kettle Holding Co Inc", "JVX")], frozenset({"kettle"}))
+        passage = trial_c.mask_text("Kettle Holding Company roasts and sells kettle corn; Kettle stores too.", mask)
+        self.assertEqual(passage, "the company roasts and sells kettle corn; Kettle stores too.")
+
+    def test_a_one_word_short_form_that_is_not_common_is_hidden(self):
+        mask = trial_c.name_mask([("Zapatero Global Inc", None)], frozenset({"kettle"}))
+        self.assertEqual(trial_c.mask_text("Zapatero sells kettles; Zapatero Global too.", mask), "the company sells kettles; the company too.")
+
+    def test_a_one_word_short_form_that_is_common_takes_the_names_next_word(self):
+        mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
+        self.assertEqual(trial_c.mask_text("Beacon Global sells a radio beacon. Beacon too.", mask), "the company sells a radio beacon. Beacon too.")
+
+    def test_a_ticker_that_is_a_common_word_is_not_hidden(self):
+        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")], frozenset({"all"}))
+        passage = trial_c.mask_text("We insure all drivers. ALL trades; Allway Insurance too.", mask)
+        self.assertEqual(passage, "We insure all drivers. ALL trades; the company too.")
+
+    def test_a_place_word_after_a_connector_stays_in_the_short_form(self):
+        self.assertEqual(trial_c.name_forms("Ironwood of America Corp"), (["ironwood", "of", "america"], ["ironwood", "of", "america"]))
+        mask = trial_c.name_mask([("Ironwood of America Corp", None)])
+        self.assertEqual(trial_c.mask_text("an ironwood of the coast; Ironwood of America lends", mask), "an ironwood of the coast; the company lends")
+
+    def test_a_roster_mark_and_joined_letters_are_not_part_of_the_name(self):
+        cases = {
+            "Larkspur Motor Corp /ADR": ["larkspur", "motor"],
+            "LARKSPUR SUPPLY CORP /NEW/": ["larkspur", "supply"],
+            "Larkspur Hollow & Co/MN": ["larkspur", "hollow"],
+            "Larkspur Fjord A/S": ["larkspur", "fjord"],
+            "Banco Larkspur S.A.": ["banco", "larkspur"],
+            "Larkspur Holdings (US), Inc.": ["larkspur"],
+        }
+        self.assertEqual({name: trial_c.name_forms(name)[1] for name in cases}, cases)
+
+    def test_a_spelled_out_legal_form_in_the_text_matches_the_rosters_short_one(self):
+        texts = {}
+        for name, text in (("Beacon Corp", "Beacon Corporation makes a beacon; the beacon group."), ("Beacon Corporation", "Beacon Corp makes a beacon.")):
+            texts[name] = trial_c.mask_text(text, trial_c.name_mask([(name, None)], frozenset({"beacon"})))
+        self.assertEqual(texts, {"Beacon Corp": "the company makes a beacon; the beacon group.", "Beacon Corporation": "the company makes a beacon."})
+
     def test_the_passage_pick_counts_a_word_of_the_filers_name(self):
         text = "Steel beams for bridges. " * 150 + "\n" + "We build homes in 13 states. " * 5
         rows = [[6000, "Larkspur Homes Inc", "LKH", "NYSE"]]
@@ -532,6 +577,60 @@ class Stage4(unittest.TestCase):
 
 
 QUESTIONS_ORDERS = {q["id"]: [o["id"] for o in q["options"]] for q in QUESTIONS["questions"]}
+
+
+class CommonWords(unittest.TestCase):
+    """Owner answer 23's "single common word", read from the export's held sections."""
+
+    ROWS = [[7001, "Kettle Holding Co Inc", "JVX", "Nasdaq"], [7002, "Zapatero Global Inc", "ZPT", "NYSE"]]
+
+    def common(self, filings: list[dict]) -> frozenset[str]:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        return trial_c.read_register(census(folder, filings, self.ROWS))["common"]
+
+    def test_a_word_two_other_filers_write_in_lower_case_is_common(self):
+        filings = [base.filing("a", 7003, "we sell kettle corn"), base.filing("b", 7004, "a kettle. And more")]
+        self.assertEqual(self.common(filings), {"kettle"})
+
+    def test_one_other_filer_is_not_enough(self):
+        self.assertEqual(self.common([base.filing("a", 7003, "we sell kettle corn")]), set())
+
+    def test_the_carriers_own_section_and_a_co_filed_one_do_not_count(self):
+        filings = [base.filing("own", 7001, "kettle corn"), base.filing("co", 7005, "kettle corn", ciks=["7001", "7005"]), base.filing("a", 7003, "kettle")]
+        self.assertEqual(self.common(filings), set())
+
+    def test_a_capital_letter_or_a_web_or_mail_address_does_not_count(self):
+        texts = ["Zapatero and Kettle stores", "Kettle or Zapatero", "see www.zapatero.com", "write to zapatero@example.org", "zapatero/kettle", "a zapatero.Kettle"]
+        self.assertEqual(self.common([base.filing(f"f{n}", 7010 + n, text) for n, text in enumerate(texts)]), set())
+
+    def test_the_end_of_a_sentence_counts(self):
+        filings = [base.filing("a", 7003, "we sell zapatero."), base.filing("b", 7004, "the zapatero, and")]
+        self.assertEqual(self.common(filings), {"zapatero"})
+
+    def test_a_ticker_written_in_lower_case_by_two_filers_is_common(self):
+        filings = [base.filing("a", 7003, "the zpt unit"), base.filing("b", 7004, "zpt")]
+        self.assertEqual(self.common(filings), {"zpt"})
+
+    def test_the_register_hides_no_common_word_alone(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        filings = [base.filing("a", 7003, "kettle corn"), base.filing("b", 7004, "kettle"), base.filing("own", 7001, "Kettle sells kettle corn")]
+        masks = trial_c.read_register(census(folder, filings, self.ROWS))["masks"]
+        self.assertEqual(masks["7001"], {(("kettle", "holding"), False), (("JVX",), True)})
+
+    def test_a_roster_line_after_a_filing_line_or_a_filing_line_before_the_meta_line_is_refused(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": base.END, "sets": ["production"], "options": base.OPTIONS, "extract_version": trial_c.EXTRACT_VERSION}
+        filing, roster = base.filing("a", 7003, "kettle"), base.roster(rows=self.ROWS)
+        codes = []
+        for order in ([meta, filing, roster], [filing, meta, roster]):
+            lines = [*order, {"type": "summary", "lines": {"roster": 1, "story": 0, "filing": 1}}]
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.read_register(base.write_lines(folder, "census.ndjson", lines))
+            codes.append(refused.exception.code)
+        self.assertEqual(codes, ["input_schema_mismatch", "input_schema_mismatch"])
 
 
 class Memory(unittest.TestCase):

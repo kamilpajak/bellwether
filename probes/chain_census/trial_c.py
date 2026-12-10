@@ -70,9 +70,16 @@ TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
 MASK = "the company"
-# Owner answer 22 (2026-12-10): only a full name and a ticker are hidden. A name's trailing
-# legal-form words are optional in the text; `the`, `of` and `and` are never legal forms here.
+# Owner answers 22 and 23 (2026-12-10): a full name, its short form and a ticker are hidden, never
+# a single common word. Rules: docs/design/architecture.md, Trial C implementation details.
 LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
+JOINED_FORMS = frozenset(("as", "bv", "cv", "spa", "sab"))
+SHORT_SUFFIXES = frozenset(("usa", "us", "america", "americas", "international", "intl", "global", "worldwide", "adr"))
+CONNECTORS = frozenset(("the", "of", "and", "for", "de"))
+SPELLED = {"corporation": "corp", "incorporated": "inc", "company": "co", "limited": "ltd"}
+ANNOTATION = re.compile(r"\s*/\s*(?:[A-Za-z]{2,}[A-Za-z ]*)?/?\s*$")
+WRITTEN_LOWER = re.compile(r"(?<![A-Za-z0-9./@])[a-z0-9]+(?![A-Za-z0-9/@]|\.[A-Za-z0-9])")
+COMMON_FILERS = 2
 WORD = re.compile(r"[A-Za-z0-9]+")
 NAME_GAP = re.compile(r"[ ,.&'-]*")
 
@@ -399,6 +406,8 @@ def read_register(path: str) -> dict:
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
     meta, rosters, filings, summary, stories, offset = None, [], [], None, 0, 0
     index = FullIndex(set())
+    carriers: dict[str, set[str]] | None = None
+    writers: dict[str, set[str]] = collections.defaultdict(set)
     with open(path, "rb") as handle:
         for line in handle:
             record = json.loads(line)
@@ -410,6 +419,8 @@ def read_register(path: str) -> dict:
                     raise probe.Refused("extract_version_mismatch", f"the export reads cut {str(record.get('extract_version'))[:8]}, not cut v2")
                 meta = record
             elif kind == "roster":
+                if carriers is not None:
+                    raise probe.Refused("input_schema_mismatch", "a roster line after a filing line: export.py writes every roster copy first")
                 rosters.append(probe.Roster(record))
             elif kind == "story":
                 stories += 1
@@ -417,8 +428,13 @@ def read_register(path: str) -> dict:
                 filing = probe.Filing(record)
                 filing.offset = offset
                 filings.append(filing)
+                if carriers is None:
+                    if meta is None:
+                        raise probe.Refused("input_schema_mismatch", "a filing line before the meta line")
+                    carriers = word_carriers(rosters, probe.micros(meta["at"]))
                 if filing.candidate and record.get("text") is not None:
                     index.add(filing, record["text"])
+                    written_lower(writers, carriers, filing, record["text"])
             elif kind == "summary":
                 summary = record
             offset += len(line)
@@ -429,7 +445,30 @@ def read_register(path: str) -> dict:
     if not rosters or not filings:
         raise probe.Refused("input_missing", "the export holds no roster or no filing line")
     at = probe.micros(meta["at"])
-    return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": name_masks_at(rosters, at)}
+    common = common_words(writers)
+    masks = name_masks_at(rosters, at, common)
+    return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": masks, "common": common}
+
+
+def word_carriers(rosters: list[probe.Roster], at: int) -> dict[str, set[str]]:
+    """Each one-word form of the roster copy at `at` and the CIKs that carry it; none without a copy."""
+    if probe.roster_at(rosters, at) is None:
+        return {}
+    carriers: dict[str, set[str]] = collections.defaultdict(set)
+    for cik, rows in roster_rows_at(rosters, at).items():
+        for word in one_word_forms(rows):
+            carriers[word].add(cik)
+    return carriers
+
+
+def written_lower(writers: dict[str, set[str]], carriers: dict[str, set[str]], filing: probe.Filing, text: str) -> None:
+    """Adds the filer to each carried word this section writes in lower case, outside a web or mail
+    address, unless one of the section's filers carries the word."""
+    if not carriers:
+        return
+    for word in set(WRITTEN_LOWER.findall(text)) & carriers.keys():
+        if len(writers[word]) < COMMON_FILERS and not filing.ciks & carriers[word]:
+            writers[word].add(filing.lowest)
 
 
 def section_text(register: dict, filing: probe.Filing) -> str:
@@ -513,31 +552,79 @@ def category_search(corpus: probe.Corpus, category: dict, t: int, skip: set[str]
     }
 
 
-def name_mask(rows: list[tuple[str | None, str | None]]) -> frozenset[tuple[tuple[str, ...], bool]]:
-    """Per roster row: its full name as lower-case words, less trailing legal forms and a leading
-    `the`, matched in any case; its ticker's words, matched only as written. Under 2 characters: none."""
+def name_words(name: str | None) -> list[str]:
+    """A roster name as lower-case words: a trailing `/..` mark of 0 or ≥ 2 letters dropped, a
+    leading `the` dropped, a trailing run of ≥ 2 one-letter words that spells a legal form joined
+    (`S.A.`, `A/S`), and spelled-out legal forms written short."""
+    words = probe.RUN.findall(ANNOTATION.sub("", name or "").lower())
+    words = words[1:] if words[:1] == ["the"] else words
+    run = len(words)
+    while run and len(words[run - 1]) == 1:
+        run -= 1
+    if len(words) - run >= 2 and "".join(words[run:]) in LEGAL_FORMS | JOINED_FORMS:
+        words = words[:run] + ["".join(words[run:])]
+    return [SPELLED.get(word, word) for word in words]
+
+
+def name_forms(name: str | None) -> tuple[list[str], list[str]]:
+    """Answer 22's full name (less trailing legal forms) and answer 23's short form (also less
+    trailing place words and `adr`, unless that leaves a connector such as `of` last)."""
+    full = name_words(name)
+    while full and full[-1] in LEGAL_FORMS | JOINED_FORMS:
+        full.pop()
+    short = list(full)
+    while short and short[-1] in LEGAL_FORMS | JOINED_FORMS | SHORT_SUFFIXES:
+        if short[-1] in SHORT_SUFFIXES and len(short) >= 2 and short[-2] in CONNECTORS:
+            break
+        short.pop()
+    return full, short
+
+
+def one_word_forms(rows: list[tuple[str | None, str | None]]) -> set[str]:
+    """Every form of these rows that is one word: a full name, a short form or a ticker, lower case."""
+    found = {form[0] for name, _ticker in rows for form in name_forms(name) if len(form) == 1}
+    return found | {s[0].lower() for _name, ticker in rows if len(s := WORD.findall(ticker or "")) == 1}
+
+
+def name_mask(rows: list[tuple[str | None, str | None]], common: frozenset[str] = frozenset()) -> frozenset[tuple[tuple[str, ...], bool]]:
+    """Per roster row: its full name and short form, matched in any case, and its ticker's words,
+    matched only as written. A form that is one word of `common` is never hidden alone: a name form
+    takes the name's next word instead, a ticker is dropped. Under 2 characters: none."""
     mask: set[tuple[tuple[str, ...], bool]] = set()
     for name, ticker in rows:
-        words = probe.RUN.findall((name or "").lower())
-        while words and words[-1] in LEGAL_FORMS:
-            words.pop()
-        words = words[1:] if words[:1] == ["the"] else words
-        if len("".join(words)) >= 2:
-            mask.add((tuple(words), False))
+        words = name_words(name)
+        for form in name_forms(name):
+            phrase = tuple(form)
+            if len(phrase) == 1 and phrase[0] in common:
+                phrase = tuple(words[:2]) if len(words) >= 2 else ()
+            if len("".join(phrase)) >= 2:
+                mask.add((phrase, False))
         symbol = tuple(WORD.findall((ticker or "").upper()))
+        if len(symbol) == 1 and symbol[0].lower() in common:
+            continue
         if len("".join(symbol)) >= 2:
             mask.add((symbol, True))
     return frozenset(mask)
 
 
-def name_masks_at(rosters: list[probe.Roster], at: int) -> dict[str, frozenset[tuple[tuple[str, ...], bool]]]:
+def roster_rows_at(rosters: list[probe.Roster], at: int) -> dict[str, list[tuple[str | None, str | None]]]:
     roster = probe.roster_at(rosters, at)
     if roster is None:
         raise probe.Refused("input_missing", "no roster copy is visible at the export's instant")
     rows: dict[str, list] = collections.defaultdict(list)
     for cik, name, ticker, _exchange in roster.rows:
         rows[str(int(cik))].append((name, ticker))
-    return {cik: name_mask(found) for cik, found in rows.items()}
+    return rows
+
+
+def common_words(writers: dict[str, set[str]]) -> frozenset[str]:
+    """Answer 23's "single common word": written in lower case in the held sections of at least
+    `COMMON_FILERS` filers, none of which carries that word as a one-word form."""
+    return frozenset(word for word, filers in writers.items() if len(filers) >= COMMON_FILERS)
+
+
+def name_masks_at(rosters: list[probe.Roster], at: int, common: frozenset[str] = frozenset()) -> dict[str, frozenset[tuple[tuple[str, ...], bool]]]:
+    return {cik: name_mask(found, common) for cik, found in roster_rows_at(rosters, at).items()}
 
 
 def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
@@ -546,9 +633,10 @@ def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
 
 
 def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], bool]]) -> list[tuple[int, int]]:
-    """Character spans of the full names and tickers in `mask`, the longest match at each word."""
+    """Character spans of the names and tickers in `mask`, the longest match at each word; a name's
+    words are compared with spelled-out legal forms written short."""
     words = list(WORD.finditer(text))
-    lower = [found.group().lower() for found in words]
+    lower = [SPELLED.get(found.group().lower(), found.group().lower()) for found in words]
     spans: list[tuple[int, int]] = []
     n = 0
     while n < len(words):
