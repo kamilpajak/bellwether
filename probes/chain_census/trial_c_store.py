@@ -9,6 +9,7 @@ LOCK file, a request's blob is on disk before its row, an attempt is `opened` be
 from __future__ import annotations
 
 import datetime as dt
+import decimal
 import errno
 import fcntl
 import hashlib
@@ -24,23 +25,23 @@ import urllib.request
 
 import probe
 
-USER_VERSION = 1
+USER_VERSION = 2
 EXIT_TRANSIENT = 7
 LOCK = "LOCK"
 DATABASE = "trial-c.sqlite"
 BLOBS = "blobs"
-STAGES = ("stage2", "stage4")
 OUTCOMES = ("ok", "empty", "unparseable", "failed")
 FINAL = ("ok", "empty", "unparseable")
 DDL = """
 CREATE TABLE run_events (run_id TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL, detail TEXT NOT NULL,
   PRIMARY KEY (run_id, event));
-CREATE TABLE requests (idempotency_key TEXT PRIMARY KEY, stage TEXT NOT NULL CHECK (stage IN ('stage2', 'stage4')),
+CREATE TABLE requests (idempotency_key TEXT PRIMARY KEY, stage TEXT NOT NULL CHECK (stage IN ('route', 'stage2', 'stage4')),
   group_id TEXT NOT NULL, request_sha256 TEXT NOT NULL, body_bytes INTEGER NOT NULL, worst_case INTEGER NOT NULL);
 CREATE TABLE attempt_events (attempt_id TEXT NOT NULL, event TEXT NOT NULL
   CHECK (event IN ('opened', 'answered', 'finalised', 'abandoned')),
   idempotency_key TEXT NOT NULL REFERENCES requests (idempotency_key), at TEXT NOT NULL, worst_case INTEGER,
   status INTEGER, failure TEXT, response_sha256 TEXT, outcome TEXT, cost INTEGER, model TEXT, provider TEXT,
+  pinned_provider TEXT, price_input INTEGER, price_output INTEGER, route_read TEXT,
   PRIMARY KEY (attempt_id, event));
 """
 APPEND_ONLY = "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'append only'); END;"
@@ -55,6 +56,8 @@ R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "p
 # Public vendor addresses, as modelgate's `wire::ENDPOINT`; no argument names another.
 STAGE2_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 STAGE4_ENDPOINT = "https://openrouter.ai/api/v1/systemone"
+STAGE2_ROUTE = "deepseek/deepseek-v4.1-flash"
+ROUTE_LIST_ENDPOINT = f"https://openrouter.ai/api/v1/models/{STAGE2_ROUTE}/endpoints"
 KEY_FILE_VARIABLE = "BELLWETHER_MODEL_KEY_FILE"
 CALL_TIMEOUT_S = 60
 RESPONSE_LIMIT_BYTES = 1 << 20
@@ -160,11 +163,14 @@ class UrllibTransport:
         self._opener = urllib.request.build_opener(_NoRedirect())
 
     def send(self, endpoint: str, body: bytes) -> Answer:
-        if endpoint not in (STAGE2_ENDPOINT, STAGE4_ENDPOINT):
+        """A POST of `body`, or for the route list a GET that carries no body."""
+        if endpoint not in (STAGE2_ENDPOINT, STAGE4_ENDPOINT, ROUTE_LIST_ENDPOINT):
             raise probe.Refused("invalid_argument", "an endpoint this file does not name")
-        request = urllib.request.Request(endpoint, data=body, method="POST")
+        listing = endpoint == ROUTE_LIST_ENDPOINT
+        request = urllib.request.Request(endpoint, data=None if listing else body, method="GET" if listing else "POST")
         request.add_header("Authorization", f"Bearer {self._key}")
-        request.add_header("Content-Type", "application/json")
+        if not listing:
+            request.add_header("Content-Type", "application/json")
         try:
             with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
                 return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
@@ -308,6 +314,13 @@ class Store:
         ).fetchone()
         return None if row is None else (row[0], self.blob(row[1]), row[2])
 
+    def is_final(self, key: str) -> bool:
+        row = self.db.execute(
+            f"SELECT 1 FROM attempt_events WHERE event = 'finalised' AND idempotency_key = ? AND outcome IN ({', '.join('?' * len(FINAL))})",
+            (key, *FINAL),
+        ).fetchone()
+        return row is not None
+
     def stage4_costs(self) -> list[int]:
         """Stage-4 attempts in the order they closed: the stated cost, else the worst case."""
         rows = self.db.execute(
@@ -317,16 +330,19 @@ class Store:
         )
         return [cost if cost else worst for worst, cost in rows]
 
-    def open_attempt(self, key: str, stage: str, group_id: str, body: bytes, worst: int, attempt_id: str, at: dt.datetime) -> None:
-        """The request blob, its row once, then `opened`: written and committed before any byte leaves."""
+    def open_attempt(self, key: str, stage: str, group_id: str, body: bytes, worst: int, attempt_id: str, at: dt.datetime,
+                     pins: tuple = (None, None, None, None)) -> None:
+        """The request blob, its row once, then `opened` with the pinned provider, the price and the route
+        read that confirmed them: written and committed before any byte leaves."""
         digest = self.put_blob(body)
         self.db.execute("BEGIN")
         self.db.execute(
             "INSERT OR IGNORE INTO requests VALUES (?, ?, ?, ?, ?, ?)", (key, stage, group_id, digest, len(body), worst)
         )
         self.db.execute(
-            "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at, worst_case) VALUES (?, 'opened', ?, ?, ?)",
-            (attempt_id, key, now_text(at), worst),
+            "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at, worst_case, pinned_provider, price_input, "
+            "price_output, route_read) VALUES (?, 'opened', ?, ?, ?, ?, ?, ?, ?)",
+            (attempt_id, key, now_text(at), worst, *pins),
         )
         self.db.execute("COMMIT")
 
@@ -384,30 +400,98 @@ def same_provider(pinned: str, answered: str) -> bool:
     return provider_letters(pinned) == provider_letters(answered)
 
 
+class Route:
+    """Stage 2's registered route: the model the body names, the one pinned provider, the price in µUSD
+    per million input and output tokens, and stage 4's input price."""
+
+    def __init__(self, model: str, provider: str, price_input: int, price_output: int, stage4_price: int):
+        self.model, self.provider = model, provider
+        self.price_input, self.price_output, self.stage4_price = price_input, price_output, stage4_price
+
+
+def price_of(value) -> int | None:
+    """A route list price, USD per token as text, in µUSD per million tokens; None unless whole."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        micros = decimal.Decimal(str(value)) * 10**12
+    except decimal.InvalidOperation:
+        return None
+    return int(micros) if micros.is_finite() and micros == micros.to_integral_value() else None
+
+
+def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
+    """The route list against the registration: a stop code or None, why, and the provider it lists.
+    OpenRouter's spellings (`data.id`, `canonical_slug`, `endpoints[].provider_name`, `pricing`) are
+    not verified at 0 USD; a misspelling stops the run before its first stage-2 send."""
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("endpoints"), list):
+        return "route_unread", "the route list holds no endpoint list", None
+    if data.get("id") != STAGE2_ROUTE or data.get("canonical_slug", route.model) != route.model:
+        return "route_changed", f"the route list names {data.get('id')!r} / {data.get('canonical_slug')!r}", None
+    listed = [e for e in data["endpoints"] if isinstance(e, dict) and isinstance(e.get("provider_name"), str)]
+    listed = [e for e in listed if same_provider(route.provider, e["provider_name"])]
+    if not listed:
+        return "route_changed", f"the route list does not list the pinned provider {route.provider!r}", None
+    for endpoint in listed:
+        pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
+        price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
+        if price != (route.price_input, route.price_output):
+            return "price_changed", f"the pinned provider is listed at {price} µUSD per million tokens", endpoint["provider_name"]
+    return None, "the registered route, provider and price", listed[0]["provider_name"]
+
+
 class Sender:
     """Every vendor call of a run: cap, quiet window, attempt rows, one retry, and the stop rules."""
 
-    def __init__(self, store: Store, transport, run_id: str, provider: str, clock, sleep, cap: int = CAP_MICROS):
-        self.store, self.transport, self.run_id, self.provider = store, transport, run_id, provider
+    def __init__(self, store: Store, transport, run_id: str, route: Route, clock, sleep, cap: int = CAP_MICROS):
+        self.store, self.transport, self.run_id, self.route = store, transport, run_id, route
         self.clock, self.sleep, self.cap = clock, sleep, cap
         self.failed_in_a_row = 0
         self.attempts = 0
 
     def start(self, detail: dict) -> None:
-        """Sweep, refuse a store a stop rule already closed, and record the run's pins and prices."""
+        """Sweep, refuse a store a stop rule already closed or whose first run pinned other values, and
+        record the run's pins and prices."""
         at = self.clock()
         self.store.sweep(at)
         broken = self.store.run_events("cost_estimate_broken")
         if broken:
             raise Stopped("cost_estimate_broken", f"run {broken[0][0]} saw a cost above its worst case")
+        started = self.store.run_events("started")
+        if started and started[0][1] != detail:
+            changed = sorted(k for k in detail.keys() | started[0][1].keys() if detail.get(k) != started[0][1].get(k))
+            raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
         self.check_l9()
         self.store.run_event(self.run_id, "started", at, detail)
+
+    def next_attempt(self) -> str:
+        self.attempts += 1
+        return f"{self.run_id}-{self.attempts:06d}"
+
+    def check_route(self, group_id: str) -> str:
+        """Read the route list inside its own attempt row; stop unless it lists the registered route
+        with the pinned provider at the registered price. The read's attempt id."""
+        attempt_id = self.next_attempt()
+        key = sha256(f"trial-c/1:route:{attempt_id}".encode())
+        self.store.open_attempt(key, "route", group_id, b"", 0, attempt_id, self.clock())
+        answer = self.transport.send(ROUTE_LIST_ENDPOINT, b"")
+        code, why, listed = route_verdict(answer.body, self.route) if 200 <= (answer.status or 0) < 300 else ("route_unread", f"status {answer.status}, {answer.failure}", None)
+        outcome = "ok" if code is None else "failed"
+        self.store.close_attempt(attempt_id, key, answer, {"outcome": outcome, "cost": None, "model": STAGE2_ROUTE, "provider": listed}, self.clock())
+        if code is not None:
+            raise Stopped(code, f"route read {attempt_id}: {why}")
+        return attempt_id
 
     def end(self, reason: str) -> None:
         self.store.run_event(self.run_id, "ended", self.clock(), {"reason": reason, "spent": self.store.spent()})
 
     def reserve(self, bound: int) -> None:
-        """Group-atomic sends: a group starts only when its worst case fits under the cap."""
+        """Group-atomic sends: a group starts only when the worst case of what it has left to send fits."""
         if self.store.spent() + bound > self.cap:
             raise Stopped("cost_cap_reached", f"the next group's worst case {bound} µUSD does not fit under the cap")
 
@@ -421,7 +505,7 @@ class Sender:
         done = self.store.final_answer(key)
         if done is not None:
             outcome, body, provider = done
-            if stage == "stage2" and provider and not same_provider(self.provider, provider):
+            if stage == "stage2" and provider and not same_provider(self.route.provider, provider):
                 raise Stopped("route_changed", f"request {key[:12]} was answered by another provider in an earlier run")
             return outcome, body
         endpoint, member = (STAGE2_ENDPOINT, "choices") if stage == "stage2" else (STAGE4_ENDPOINT, "answers")
@@ -431,16 +515,19 @@ class Sender:
             wait = quiet_wait(self.clock())
             if wait:
                 self.sleep(wait)
-            self.attempts += 1
-            attempt_id = f"{self.run_id}-{self.attempts:06d}"
-            self.store.open_attempt(key, stage, group_id, body, worst, attempt_id, self.clock())
+            if stage == "stage2":
+                pins = (self.route.provider, self.route.price_input, self.route.price_output, self.check_route(group_id))
+            else:
+                pins = (None, self.route.stage4_price, None, None)
+            attempt_id = self.next_attempt()
+            self.store.open_attempt(key, stage, group_id, body, worst, attempt_id, self.clock(), pins)
             answer = self.transport.send(endpoint, body)
             reading = reading_of(answer.status, answer.body, member)
             self.store.close_attempt(attempt_id, key, answer, reading, self.clock())
             if reading["cost"] is not None and reading["cost"] > worst:
                 self.store.run_event(self.run_id, "cost_estimate_broken", self.clock(), {"attempt_id": attempt_id})
                 raise Stopped("cost_estimate_broken", f"attempt {attempt_id} cost {reading['cost']} µUSD over {worst}")
-            if stage == "stage2" and reading["provider"] and not same_provider(self.provider, reading["provider"]):
+            if stage == "stage2" and reading["provider"] and not same_provider(self.route.provider, reading["provider"]):
                 raise Stopped("route_changed", f"attempt {attempt_id} was answered by another provider")
             if reading["outcome"] != "failed":
                 self.failed_in_a_row = 0

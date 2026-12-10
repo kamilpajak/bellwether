@@ -121,14 +121,31 @@ def jev(company: str = "sells_it_today", passage: str = "business_description", 
     return json.dumps({"answers": answers, "usage": {"cost": cost}}).encode()
 
 
-class FakeTransport:
-    """Scripted answers; records each body and the store's attempt rows at the moment of sending."""
+def listing(provider: str = "Pinned Host", prompt="0.0000000505", completion="0.00000048", **data) -> bytes:
+    """A route list as OpenRouter's endpoints listing is believed to spell it (not verified at 0 USD)."""
+    endpoint = {"provider_name": provider, "pricing": {"prompt": prompt, "completion": completion}}
+    body = {"id": store_mod.STAGE2_ROUTE, "canonical_slug": trial_c.STAGE2_MODEL, "endpoints": [endpoint], **data}
+    return json.dumps({"data": body}).encode()
 
-    def __init__(self, store_root: str | None, stage2: bytes | None = None, stage4: bytes | None = None, statuses: list[int] | None = None):
-        self.store_root, self.sent, self.rows_at_send = store_root, [], []
+
+def route(provider: str = "pinned-host") -> store_mod.Route:
+    return store_mod.Route(trial_c.STAGE2_MODEL, provider, trial_c.STAGE2_INPUT_PRICE, trial_c.STAGE2_OUTPUT_PRICE, trial_c.STAGE4_INPUT_PRICE)
+
+
+class FakeTransport:
+    """Scripted answers; records each body and the store's attempt rows at the moment of sending. The
+    route list is answered apart and kept out of `sent` and `statuses`."""
+
+    def __init__(self, store_root: str | None, stage2: bytes | None = None, stage4: bytes | None = None, statuses: list[int] | None = None,
+                 routes: bytes | None = None):
+        self.store_root, self.sent, self.rows_at_send, self.route_reads = store_root, [], [], 0
         self.stage2, self.stage4, self.statuses = stage2 or chat(CATEGORY), stage4 or jev(), list(statuses or [])
+        self.routes = routes or listing()
 
     def send(self, endpoint: str, body: bytes) -> store_mod.Answer:
+        if endpoint == store_mod.ROUTE_LIST_ENDPOINT:
+            self.route_reads += 1
+            return store_mod.Answer(200, self.routes, None)
         self.sent.append((endpoint, body))
         if self.store_root:
             db = sqlite3.connect(pathlib.Path(self.store_root, store_mod.DATABASE))
@@ -570,7 +587,8 @@ class SendGate(unittest.TestCase):
         db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
         events = db.execute("SELECT event, count(*) FROM attempt_events GROUP BY event ORDER BY event").fetchall()
         started = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'started'").fetchone()[0])
-        self.assertEqual(events, [("answered", len(transport.sent)), ("finalised", len(transport.sent)), ("opened", len(transport.sent))])
+        calls = len(transport.sent) + transport.route_reads
+        self.assertEqual(events, [("answered", calls), ("finalised", calls), ("opened", calls)])
         self.assertEqual((started["provider"], started["stage2_price"], started["stage4_price"]), ("pinned-host", [50_500, 480_000], 42_000))
         verdicts = {one.get("verdict") for one in result["groups"][0]["stage4"]}
         self.assertEqual(verdicts, {"linked"})
@@ -619,7 +637,7 @@ class Caps(unittest.TestCase):
         transport = transport or FakeTransport(folder)
         transport.store_root = folder
         self.slept: list[float] = []
-        sender = store_mod.Sender(store, transport, "run", "pinned-host", lambda: at, self.slept.append, cap)
+        sender = store_mod.Sender(store, transport, "run", route(), lambda: at, self.slept.append, cap)
         sender.start({})
         return sender
 
@@ -656,7 +674,7 @@ class Caps(unittest.TestCase):
         sender = self.sender(FakeTransport(None, stage4=jev(cost=0.001)))
         with self.assertRaises(store_mod.Stopped) as stopped:
             sender.call("stage4", "g", "k1", b"{}", 999)
-        later = store_mod.Sender(sender.store, sender.transport, "run2", "p", lambda: CLOCK, lambda s: None)
+        later = store_mod.Sender(sender.store, sender.transport, "run2", route(), lambda: CLOCK, lambda s: None)
         with self.assertRaises(store_mod.Stopped) as refused:
             later.start({})
         self.assertEqual((stopped.exception.code, refused.exception.code), ("cost_estimate_broken", "cost_estimate_broken"))
@@ -864,7 +882,7 @@ class Guards(unittest.TestCase):
             sender.call("stage4", "g", f"k{n}", b"{}", 300)
         sender.store.open_attempt("k49", "stage4", "g", b"{}", 300, "last", CLOCK)
         sender.store.close_attempt("last", "k49", store_mod.Answer(200, jev(), None), {"outcome": "ok", "cost": 201, "model": None, "provider": None}, CLOCK)
-        later = store_mod.Sender(sender.store, sender.transport, "run2", "p", lambda: CLOCK, lambda s: None)
+        later = store_mod.Sender(sender.store, sender.transport, "run2", route(), lambda: CLOCK, lambda s: None)
         with self.assertRaises(store_mod.Stopped) as stopped:
             later.start({})
         self.assertEqual(stopped.exception.code, "l9_cost_over")
@@ -926,7 +944,7 @@ class Guards(unittest.TestCase):
     def test_a_group_whose_worst_case_does_not_fit_sends_nothing(self):
         scenario = Scenario(self)
         transport = FakeTransport(scenario.store)
-        with mock.patch.object(trial_c, "group_bound", return_value=store_mod.CAP_MICROS + 1):
+        with mock.patch.object(trial_c, "STAGE4_GROUP_CALLS", store_mod.CAP_MICROS):
             status, result, _err = send_run(scenario, transport)
         self.assertEqual((status, result["stopped"]["code"], transport.sent), (8, "cost_cap_reached", []))
 
@@ -966,6 +984,146 @@ class Guards(unittest.TestCase):
         with self.assertRaises(probe.Refused) as refused:
             store_mod.Store(folder)
         self.assertEqual(refused.exception.code, "store_locked")
+
+
+def spent_in(store: str) -> int:
+    opened = store_mod.Store(store)
+    spent = opened.spent()
+    opened.close()
+    return spent
+
+
+class RoutePins(unittest.TestCase):
+    """F7: the stage-2 route, provider and price are read before every stage-2 send and pinned per store."""
+
+    def test_each_stage_2_attempt_reads_the_route_list_first_and_records_provider_and_price(self):
+        sender = Caps.sender(self, FakeTransport(None, statuses=[503, 200]))
+        sender.call("stage2", "g", "k1", b"{}", 1_000)
+        sender.call("stage4", "g", "k2", b"{}", 10)
+        rows = sender.store.db.execute(
+            "SELECT o.attempt_id, r.stage, o.pinned_provider, o.price_input, o.price_output, o.route_read FROM attempt_events o "
+            "JOIN requests r ON r.idempotency_key = o.idempotency_key WHERE o.event = 'opened' ORDER BY o.rowid").fetchall()
+        reads = {a: f for a, f in sender.store.db.execute("SELECT attempt_id, outcome FROM attempt_events WHERE event = 'finalised'")}
+        self.assertEqual([(stage, provider, pin_in, pin_out) for _a, stage, provider, pin_in, pin_out, _r in rows], [
+            ("route", None, None, None), ("stage2", "pinned-host", 50_500, 480_000),
+            ("route", None, None, None), ("stage2", "pinned-host", 50_500, 480_000), ("stage4", None, 42_000, None)])
+        self.assertEqual([r for _a, stage, _p, _i, _o, r in rows if stage == "stage2"], [rows[0][0], rows[2][0]])
+        self.assertEqual({reads[rows[0][0]], reads[rows[2][0]]}, {"ok"})
+
+    def test_a_route_list_that_drops_the_provider_or_changes_the_slug_or_price_refuses_the_send(self):
+        cases = {
+            "route_changed": [listing(provider="Other Host"), listing(id="deepseek/deepseek-v5"),
+                              listing(canonical_slug="deepseek/deepseek-v4.1-flash-20261201")],
+            "price_changed": [listing(prompt="0.00000006"), listing(completion="0.00000049"), listing(prompt=None)],
+            "route_unread": [b"{}", b"not json", json.dumps({"data": {"id": store_mod.STAGE2_ROUTE}}).encode()],
+        }
+        seen = {}
+        for code, bodies in cases.items():
+            for body in bodies:
+                sender = Caps.sender(self, FakeTransport(None, routes=body))
+                with self.assertRaises(store_mod.Stopped) as stopped:
+                    sender.call("stage2", "g", "k1", b"{}", 1_000)
+                stages = [r for (r,) in sender.store.db.execute(
+                    "SELECT r.stage FROM attempt_events o JOIN requests r ON r.idempotency_key = o.idempotency_key WHERE o.event = 'opened'")]
+                seen.setdefault(code, []).append((stopped.exception.code, sender.transport.sent, stages))
+        self.assertEqual(seen, {code: [(code, [], ["route"])] * len(bodies) for code, bodies in cases.items()})
+
+    def test_a_route_list_read_that_fails_refuses_the_send(self):
+        transport = FakeTransport(None)
+        original = transport.send
+        transport.send = lambda endpoint, body: (store_mod.Answer(503, listing(), None) if endpoint == store_mod.ROUTE_LIST_ENDPOINT
+                                                 else original(endpoint, body))
+        sender = Caps.sender(self, transport)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.call("stage2", "g", "k1", b"{}", 1_000)
+        self.assertEqual((stopped.exception.code, transport.sent), ("route_unread", []))
+
+    def test_a_listed_price_is_read_as_whole_micro_usd_per_million_tokens(self):
+        values = ["0.0000000505", "5.05e-08", 0.00000048, "0.00000000000005", "x", True, None]
+        self.assertEqual([store_mod.price_of(v) for v in values], [50_500, 50_500, 480_000, None, None, None, None])
+
+    def test_a_rerun_with_another_provider_or_price_is_refused_before_any_send(self):
+        scenario = Scenario(self)
+        self.assertEqual(send_run(scenario, FakeTransport(scenario.store))[0], 0)
+        other = FakeTransport(scenario.store, routes=listing(provider="other-host"))
+        path = scenario.marker()
+        with registered_marker(path):
+            provider = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "other-host", "--r1-marker", path), other)
+        dearer = FakeTransport(scenario.store)
+        with mock.patch.object(trial_c, "STAGE2_OUTPUT_PRICE", 490_000):
+            price = send_run(scenario, dearer)
+        codes = [(status, error_code(err)) for status, _result, err in (provider, price)]
+        self.assertEqual((codes, other.sent, dearer.sent, other.route_reads), ([(8, "pins_changed")] * 2, [], [], 0))
+
+    def test_the_route_list_is_a_get_that_carries_no_body(self):
+        response = mock.MagicMock(status=200)
+        response.__enter__.return_value = response
+        response.read.return_value = listing()
+        transport = Transport.transport(self, None)
+        transport._opener.open.side_effect = None
+        transport._opener.open.return_value = response
+        answer = transport.send(store_mod.ROUTE_LIST_ENDPOINT, b"ignored")
+        request = transport._opener.open.call_args[0][0]
+        self.assertEqual((request.get_method(), request.data, request.full_url), ("GET", None, store_mod.ROUTE_LIST_ENDPOINT))
+        self.assertEqual((answer.status, request.get_header("Content-type")), (200, None))
+
+
+class Resume(unittest.TestCase):
+    """F8: a rerun reserves only what its group has left to send, so it finishes what fits."""
+
+    def copy(self, store: str) -> str:
+        target = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(target, ignore_errors=True))
+        shutil.copytree(store, target, dirs_exist_ok=True)
+        return target
+
+    def rerun(self, scenario: Scenario, store: str, cap: int, transport: FakeTransport | None = None) -> tuple[int, dict, FakeTransport]:
+        transport = transport or FakeTransport(store)
+        path = scenario.marker()
+        with registered_marker(path), mock.patch.object(store_mod, "CAP_MICROS", cap):
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", store, "--provider", "pinned-host", "--r1-marker", path), transport)
+        return status, result, transport
+
+    def test_a_fresh_group_reserves_every_call_at_its_ceiling_retried_once(self):
+        scenario = Scenario(self)
+        bound = trial_c.group_bound(trial_c.stage2_ceiling(trial_c.load_prompt(scenario.prompt)))
+        short = self.rerun(scenario, os.path.join(scenario.folder, "short"), bound - 1)
+        exact = self.rerun(scenario, os.path.join(scenario.folder, "exact"), bound)
+        self.assertEqual([(s, (r["stopped"] or {}).get("code"), bool(t.sent)) for s, r, t in (short, exact)],
+                         [(8, "cost_cap_reached", False), (0, None, True)])
+
+    def test_a_rerun_near_the_cap_reads_its_finished_groups_back_and_completes(self):
+        scenario = Scenario(self)
+        self.assertEqual(send_run(scenario, FakeTransport(scenario.store))[0], 0)
+        status, result, again = self.rerun(scenario, scenario.store, spent_in(scenario.store))
+        self.assertEqual((status, result["stopped"], again.sent, len(result["groups"])), (0, None, [], 1))
+
+    def test_a_rerun_of_a_group_stopped_in_stage_4_reserves_its_unanswered_requests_exactly(self):
+        scenario = Scenario(self)
+        stopped = send_run(scenario, FakeTransport(scenario.store, statuses=[200, 200, 200, 200, 200, 503, 503, 503]))
+        self.assertEqual((stopped[0], stopped[1]["stopped"]["code"]), (8, "three_failed"))
+        spent, before = spent_in(scenario.store), store_mod.Store(self.copy(scenario.store))
+        _s, result, whole = self.rerun(scenario, self.copy(scenario.store), store_mod.CAP_MICROS)
+        slots = [one for one in result["groups"][0]["stage4"] if one.get("outcome") in store_mod.OUTCOMES and not before.is_final(one["key"])]
+        before.close()
+        need = 2 * trial_c.STAGE4_CEILING * len(slots)
+        self.assertGreater(len(slots), len({one["key"] for one in slots}))
+        short = self.rerun(scenario, self.copy(scenario.store), spent + need - 1)
+        exact = self.rerun(scenario, self.copy(scenario.store), spent + need)
+        self.assertEqual([s for s, _r, _t in (short, exact)], [8, 0])
+        self.assertEqual((short[1]["stopped"]["code"], short[2].sent, short[2].route_reads), ("cost_cap_reached", [], 0))
+        self.assertEqual(exact[2].sent, whole.sent)
+
+    def test_a_rerun_with_one_stage_2_draw_unanswered_reserves_that_draw_and_all_of_stage_4(self):
+        scenario = Scenario(self)
+        self.assertEqual(send_run(scenario, FakeTransport(scenario.store, statuses=[200, 503, 503]))[0], 0)
+        spent = spent_in(scenario.store)
+        ceiling = trial_c.stage2_ceiling(trial_c.load_prompt(scenario.prompt))
+        need = 2 * ceiling + 2 * trial_c.STAGE4_GROUP_CALLS * trial_c.STAGE4_CEILING
+        short = self.rerun(scenario, self.copy(scenario.store), spent + need - 1)
+        exact = self.rerun(scenario, self.copy(scenario.store), spent + need)
+        self.assertEqual([(s, (r["stopped"] or {}).get("code"), len(t.sent)) for s, r, t in (short, exact)][0], (8, "cost_cap_reached", 0))
+        self.assertEqual((exact[0], [e for e, _b in exact[2].sent][:1]), (0, [store_mod.STAGE2_ENDPOINT]))
 
 
 class Transport(unittest.TestCase):

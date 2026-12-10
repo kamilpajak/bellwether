@@ -677,10 +677,12 @@ def read_oracle(path: str | None) -> dict[str, str]:
 # ---- one group, group-atomic ------------------------------------------------------------------
 
 
+STAGE4_GROUP_CALLS = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
+
+
 def group_bound(stage2_ceiling_micros: int) -> int:
     """The most one group can cost: every stage-2 and stage-4 call at its ceiling, each retried once."""
-    stage4_calls = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
-    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + stage4_calls * STAGE4_CEILING)
+    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + STAGE4_GROUP_CALLS * STAGE4_CEILING)
 
 
 class Chain:
@@ -691,17 +693,25 @@ class Chain:
         self.memory = VerdictMemory()
         self.stage2_ceiling = stage2_ceiling(prompt)
 
-    def stage2(self, first: dict, draw: int, protected: dict, roster_keys: dict, sender, replay: dict) -> dict:
+    def stage2_request(self, first: dict, draw: int) -> tuple[str | None, dict | None, bytes]:
+        """The outcome that keeps a draw from being sent, else None; the planned request; its body."""
         state = first["text"]
         if STORY_MARKER in state:
-            return {"outcome": "marker_in_state", "categories": []}
+            return "marker_in_state", None, b""
         if len(state.encode()) > STATE_LIMIT:
-            return {"outcome": "state_over_limit", "categories": []}
+            return "state_over_limit", None, b""
         body = stage2_body(self.prompt, state, self.provider)
         worst, key = stage2_worst(body), request_key("stage2", body, draw)
         planned = {"key": key, "bytes": len(body), "worst_case": worst}
-        if worst > self.stage2_ceiling:
-            return {"outcome": "per_call_ceiling", "categories": [], "request": planned}
+        return ("per_call_ceiling" if worst > self.stage2_ceiling else None), planned, body
+
+    def stage2(self, first: dict, draw: int, protected: dict, roster_keys: dict, sender, replay: dict) -> dict:
+        refused, planned, body = self.stage2_request(first, draw)
+        if planned is None:
+            return {"outcome": refused, "categories": []}
+        key, worst = planned["key"], planned["worst_case"]
+        if refused is not None:
+            return {"outcome": refused, "categories": [], "request": planned}
         if sender is not None:
             outcome, answer = sender.call("stage2", first["group_id"], key, body, worst)
         elif (first["group_id"], draw) in replay:
@@ -726,8 +736,13 @@ class Chain:
         record["story_text"] = [c for c in ranked(self.corpus, story_query, t) if c not in skip][:TOP]
         if group_id in oracle:
             record["oracle"] = [c for c in ranked(self.corpus, probe.tokens_of(oracle[group_id]), t) if c not in skip][:TOP]
+        unsent = 0
         if sender is not None:
-            sender.reserve(group_bound(self.stage2_ceiling))
+            for draw in range(STAGE2_DRAWS):
+                refused, planned, _body = self.stage2_request(first, draw)
+                unsent += refused is None and not sender.store.is_final(planned["key"])
+        if unsent:
+            sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * STAGE4_GROUP_CALLS * STAGE4_CEILING)
         draws = []
         for draw in range(STAGE2_DRAWS):
             read = self.stage2(first, draw, protected, roster_keys, sender, replay)
@@ -735,12 +750,13 @@ class Chain:
                 category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
             draws.append(read)
         record["draws"] = draws
-        record["stage4"] = self.stage4(first, draws, sender)
+        record["stage4"] = self.stage4(first, draws, sender, reserved=bool(unsent))
         return record
 
-    def stage4(self, first: dict, draws: list[dict], sender) -> list[dict]:
+    def stage4(self, first: dict, draws: list[dict], sender, reserved: bool = False) -> list[dict]:
         """One request per (draw, company): the category that ranks it higher carries it; a verdict the
-        memory holds for the company is reused and nothing is sent."""
+        memory holds for the company is reused and nothing is sent. A group whose stage-2 draws were all
+        read back reserves here: each request not answered for good at its ceiling, retried once."""
         best: dict[tuple[int, str], tuple] = {}
         for draw, read in enumerate(draws):
             for n, category in enumerate(read["categories"]):
@@ -749,7 +765,7 @@ class Chain:
                         place = (priority, rank, n)
                         if (draw, cik) not in best or place < best[(draw, cik)][0]:
                             best[(draw, cik)] = (place, arm)
-        requests = []
+        requests, planned = [], []
         for draw, read in enumerate(draws):
             for n, category in enumerate(read["categories"]):
                 tokens = frozenset(category["tokens"])
@@ -764,30 +780,40 @@ class Chain:
                         one["verdict"] = source["verdicts"][cik]
                         entry["verdicts"][cik] = one["verdict"]
                     else:
-                        self.request(one, category, first, sender)
-                        if arm == "category" and (one.get("verdict") in REUSABLE or one["outcome"] == "not_sent"):
-                            entry["verdicts"][cik] = one.get("verdict")
+                        planned.append((one, entry, self.prepare(one, category, first, sender)))
                     requests.append(one)
+        if sender is not None and not reserved:
+            unsent = [one["key"] for one, _entry, body in planned if body is not None and not sender.store.is_final(one["key"])]
+            sender.reserve(len(unsent) * 2 * STAGE4_CEILING)
+        for one, entry, body in planned:
+            if body is not None:
+                self.send(one, body, first, sender)
+            if one["arm"] == "category" and (one.get("verdict") in REUSABLE or one["outcome"] == "not_sent"):
+                entry["verdicts"][one["cik"]] = one.get("verdict")
         return requests
 
-    def request(self, one: dict, category: dict, first: dict, sender) -> None:
+    def prepare(self, one: dict, category: dict, first: dict, sender) -> bytes | None:
+        """The body to send, or None with the outcome that keeps it unsent."""
         if self.questions is None:
             one["outcome"] = "no_question_document"
-            return
+            return None
         passage = best_passage(self.register, self.corpus, one["cik"], category["tokens"])
         if passage is None:
             one["outcome"] = "no_passage"
-            return
+            return None
         body = stage4_body(self.questions, stage4_state(category["text"], passage, first["text"]))
         worst, key = stage4_worst(body), request_key("stage4", body, 0)
         one.update({"key": key, "bytes": len(body), "worst_case": worst})
         if worst > STAGE4_CEILING:
             one["outcome"] = "per_call_ceiling"
-            return
+            return None
         if sender is None:
             one["outcome"] = "not_sent"
-            return
-        outcome, answer = sender.call("stage4", first["group_id"], key, body, worst)
+            return None
+        return body
+
+    def send(self, one: dict, body: bytes, first: dict, sender) -> None:
+        outcome, answer = sender.call("stage4", first["group_id"], one["key"], body, one["worst_case"])
         one["outcome"] = outcome
         if outcome == "ok":
             one["verdict"] = verdict(answer, self.questions["orders"])
@@ -841,8 +867,9 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     if authority is not None:
         store = store_mod.Store(args.store)
         run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
-        sender = store_mod.Sender(store, transport, run_id, chain.provider, clock, sleep)
-        pins = {"stage2_model": STAGE2_MODEL, "stage4_model": STAGE4_MODEL, "provider": chain.provider}
+        route = store_mod.Route(STAGE2_MODEL, chain.provider, STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE, STAGE4_INPUT_PRICE)
+        sender = store_mod.Sender(store, transport, run_id, route, clock, sleep, store_mod.CAP_MICROS)
+        pins = {"stage2_model": STAGE2_MODEL, "stage2_route": store_mod.STAGE2_ROUTE, "stage4_model": STAGE4_MODEL, "provider": chain.provider}
         pins.update({"stage2_price": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "stage4_price": STAGE4_INPUT_PRICE})
         pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256})
         try:
