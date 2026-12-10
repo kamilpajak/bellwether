@@ -892,11 +892,14 @@ mod tests {
 
     /// Mutation 2026-11-25, `company.` or `master.` names counted beside `form.`: red here, and
     /// 0 red of 635 before this test, whose fixture names no day `form.` does not name too.
-    /// Mutation 2026-12-10, the `form` prefix for both kinds: red here.
+    /// Mutation 2026-12-10, the `form` prefix for both kinds: red here. A name that runs on past
+    /// the prefix with no dot names no day of the index. Mutation 2026-12-10, the dot after the
+    /// prefix not required: red here, 0 red of 335 over `-p filingvault -p sec-edgar` before it.
     #[test]
     fn a_listing_lists_only_the_days_of_the_index_read() {
         let listing = br#"{"directory": {"item": [
             {"name": "company.20261109.idx"}, {"name": "master.20261110.idx"},
+            {"name": "company20261111.idx"}, {"name": "form20261111.idx"},
             {"name": "form.20261112.idx"}, {"name": "index.20261113.json"},
             {"name": "index.json"}]}}"#;
         let listed = |days: &[&str]| Ok(days.iter().filter_map(|text| day(text)).collect());

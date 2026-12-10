@@ -666,6 +666,49 @@ fn a_day_whose_company_index_a_later_listing_names_leaves_the_gauge() -> TestRes
     Ok(())
 }
 
+/// A closure by executive order that the listing names only by another file is not counted, as a
+/// holiday is not; under the committed list, which does not hold it, the same day counts.
+/// Mutation 2026-12-10, the gauge's closure check dropped: red here, 0 red of 335 before it.
+#[test]
+fn a_closure_the_listing_names_without_a_company_index_is_not_counted() -> TestResult {
+    let temp = TempDir::new()?;
+    let named = [
+        ("company.20261110.idx", "11/10/2026 10:00:00 PM"),
+        ("index.20261112.json", "11/12/2026 10:00:00 PM"),
+    ];
+    run(
+        temp.path(),
+        &stub_with(FIRST[0], listing_items(&named), &["2026-11-10"]),
+        "2026-11-13T06:10:00Z",
+    )??;
+    let committed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/rules/holidays.json"))?;
+    let mut list: serde_json::Value = serde_json::from_str(&committed)?;
+    if let Some(closures) = list["closures"].as_array_mut() {
+        closures.push(serde_json::json!({"day": "2026-11-12", "source": "a made-up order"}));
+    }
+    let path = temp.path().join("holidays.json");
+    std::fs::write(&path, list.to_string())?;
+    let gauge = |holidays| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let asked = Asked {
+            at: "2026-11-13T12:00:00Z".parse()?,
+            store: temp.path().to_path_buf(),
+            rules: rules(10),
+            holidays,
+            limit: filingvault::cli::DEFAULT_LIMIT,
+        };
+        Ok(check(&asked, NOW.parse()?)?.report["listing_days_without_form_index"].clone())
+    };
+    assert_eq!(
+        [
+            gauge(filingvault::holidays::read(&path)?)?,
+            gauge(holidays()?)?
+        ],
+        [serde_json::json!(0), serde_json::json!(1)]
+    );
+    Ok(())
+}
+
 /// SEC as it answers a run at `at`: each quarter's listing names every one of `days` before the
 /// run's date, and each day's index answers.
 fn sec_on(at: &str, days: &[String]) -> Stub {
