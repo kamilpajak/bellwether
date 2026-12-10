@@ -1,0 +1,770 @@
+"""Tests of `trial_c.py` and `trial_c_store.py` on made-up fixtures; no network, no model.
+
+Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+import probe
+import test_trial_a as base
+import trial_a
+import trial_c
+import trial_c_store as store_mod
+
+SYSTEM = "You read one news story.\nReturn one JSON object.\n"
+USER = "Story:\n<<<STORY\n{state}\nSTORY>>>\n"
+QUESTIONS = {
+    "schema": trial_c.QUESTIONS_SCHEMA,
+    "name": "ripple-link/test",
+    "questions": [
+        {"id": "passage_kind", "type": "choice", "instructions": "What is the passage?", "options": [
+            {"id": "business_description", "description": "A business description."},
+            {"id": "other_section_text", "description": "Other text."},
+            {"id": "not_readable", "description": "Not readable."}]},
+        {"id": "company_in_category", "type": "choice", "instructions": "Is the company in the category?", "options": [
+            {"id": "sells_it_today", "description": "Sells it."},
+            {"id": "develops_not_yet_sold", "description": "Develops it."},
+            {"id": "buys_or_uses_it", "description": "Buys it."},
+            {"id": "mentions_only", "description": "Mentions it."},
+            {"id": "not_in_category", "description": "No."}]},
+        {"id": "event_concerns_business", "type": "choice", "instructions": "Does the event concern it?", "options": [
+            {"id": "directly", "description": "Directly."},
+            {"id": "through_its_category", "description": "Through its category."},
+            {"id": "no", "description": "No."},
+            {"id": "cannot_tell", "description": "Cannot tell."}]},
+    ],
+}
+ISSUER = [1001, "Acme Widgets Inc", "ACME", "Nasdaq"]
+NAMED = [1002, "Borealis Mining Corp", "BORE", "NYSE"]
+KEYWORDS = ["helium", "liquid helium", "cryogenics", "superconducting magnet", "industrial gases"]
+CATEGORY = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": KEYWORDS}]}
+NO_CATEGORY = {"answer": "no_category", "categories": []}
+STORY = "Acme Widgets Inc (Nasdaq: ACME) says a helium plant stopped. Borealis Mining Corp agreed. " + base.FILLER
+T = base.T
+CLOCK = dt.datetime(2026, 6, 9, 12, 10, tzinfo=dt.timezone.utc)
+GROUP_BOUND_FITS = 10_000_000
+
+
+def write_sealed(folder: pathlib.Path, name: str, files: dict[str, bytes], pair: bool) -> str:
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [f"{name} seal", "sealed_at_utc 2026-06-01T00:00:00Z"]
+    for file, data in files.items():
+        (folder / file).write_bytes(data)
+        (folder / file).chmod(0o444)
+        lines.append(f"{hashlib.sha256(data).hexdigest()}  {file}")
+    if pair:
+        lines.append(f"{hashlib.sha256(files['system.txt'] + files['user.txt']).hexdigest()}  system.txt+user.txt (the pair)")
+    seal = folder / f"SEAL-{name.replace('/', '-')}.txt"
+    seal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    seal.chmod(0o444)
+    return str(seal)
+
+
+def sealed_prompt(folder: str, system: str = SYSTEM) -> tuple[str, dict]:
+    seal = write_sealed(pathlib.Path(folder, "prompt"), "ripple-category/test", {"system.txt": system.encode(), "user.txt": USER.encode()}, True)
+    return seal, {"ripple-category/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()}
+
+
+def sealed_questions(folder: str) -> tuple[str, dict]:
+    seal = write_sealed(pathlib.Path(folder, "questions"), "ripple-link/test", {"ripple-link-test.json": json.dumps(QUESTIONS).encode()}, False)
+    return seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()}
+
+
+def helium_text(n: int) -> str:
+    """`helium` n times in a section of 61 words, so the BM25 rank follows n alone."""
+    return " ".join(["helium"] * n + ["cryogenics"] + ["other"] * (60 - n))
+
+
+def helium_filings(count: int = 50, held: str = base.EARLY) -> list[dict]:
+    """CIK 2000 + i holds `helium` (50 - i) times: rank i on a helium query."""
+    return [base.filing(f"h{i}", 2000 + i, helium_text(50 - i), held_at=held) for i in range(count)]
+
+
+def census(folder: str, filings: list[dict], rows: list | None = None, at: str = base.END, version: str = trial_c.EXTRACT_VERSION) -> str:
+    meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": at, "sets": ["production"], "options": base.OPTIONS, "extract_version": version}
+    rosters = [base.roster(rows=rows or [ISSUER, NAMED, *[[2000 + i, f"Gasco{i} Holdings", f"GAS{i}", "NYSE"] for i in range(60)]])]
+    lines = {"roster": len(rosters), "story": 0, "filing": len(filings)}
+    return base.write_lines(folder, "census.ndjson", [meta, *rosters, *filings, {"type": "summary", "lines": lines}])
+
+
+def groups_file(folder: str, groups: dict[str, str]) -> str:
+    lines = [{"schema": trial_c.GROUPS_SCHEMA}, *({"group_id": g, "label": label} for g, label in groups.items())]
+    return base.write_lines(folder, "groups.ndjson", lines)
+
+
+def chat(content: dict | str, provider: str = "pinned-host", cost: float = 0.0002, **choice) -> bytes:
+    text = content if isinstance(content, str) else json.dumps(content)
+    first = {"message": {"content": text}, "finish_reason": "stop", **choice}
+    return json.dumps({"choices": [first], "provider": provider, "usage": {"cost": cost}}).encode()
+
+
+def jev(company: str = "sells_it_today", passage: str = "business_description", concerns: str = "directly", cost: float = 0.00001) -> bytes:
+    answers = {
+        "passage_kind": {"probabilities": {passage: 0.9}},
+        "company_in_category": {"probabilities": {company: 0.8}},
+        "event_concerns_business": {"probabilities": {concerns: 0.7}},
+    }
+    return json.dumps({"answers": answers, "usage": {"cost": cost}}).encode()
+
+
+class FakeTransport:
+    """Scripted answers; records each body and the store's attempt rows at the moment of sending."""
+
+    def __init__(self, store_root: str | None, stage2: bytes | None = None, stage4: bytes | None = None, statuses: list[int] | None = None):
+        self.store_root, self.sent, self.rows_at_send = store_root, [], []
+        self.stage2, self.stage4, self.statuses = stage2 or chat(CATEGORY), stage4 or jev(), list(statuses or [])
+
+    def send(self, endpoint: str, body: bytes) -> store_mod.Answer:
+        self.sent.append((endpoint, body))
+        if self.store_root:
+            db = sqlite3.connect(pathlib.Path(self.store_root, store_mod.DATABASE))
+            self.rows_at_send.append(db.execute("SELECT event FROM attempt_events ORDER BY rowid DESC LIMIT 1").fetchone())
+            db.close()
+        status = self.statuses.pop(0) if self.statuses else 200
+        return store_mod.Answer(status, self.stage2 if endpoint == store_mod.STAGE2_ENDPOINT else self.stage4, None)
+
+
+class Scenario:
+    """One window, one census and sealed files in a temporary folder."""
+
+    def __init__(self, case: unittest.TestCase, stories: list[dict] | None = None, filings: list[dict] | None = None, groups: dict | None = None):
+        self.folder = tempfile.mkdtemp()
+        case.addCleanup(lambda: shutil.rmtree(self.folder, ignore_errors=True))
+        stories = stories or [base.story("g1", 1, STORY, major=0.5)]
+        self.window = base.window_file(self.folder, stories)
+        self.census = census(self.folder, filings or helium_filings())
+        self.groups = groups_file(self.folder, groups or {stories[0]["story_id"]: "category"})
+        self.prompt, prompts = sealed_prompt(self.folder)
+        self.questions, questions = sealed_questions(self.folder)
+        for target, value in (("REGISTERED_PROMPTS", prompts), ("REGISTERED_QUESTIONS", questions)):
+            patch = mock.patch.object(trial_c, target, value)
+            patch.start()
+            case.addCleanup(patch.stop)
+        self.store = os.path.join(self.folder, "store")
+        self.out = os.path.join(self.folder, "result.json")
+
+    def argv(self, *more: str) -> list[str]:
+        return ["--window", self.window, "--census", self.census, "--groups", self.groups, "--prompt-seal", self.prompt,
+                "--question-seal", self.questions, "--out", self.out, *more]
+
+    def replay(self, answers: dict[tuple[str, int], dict]) -> str:
+        lines = [{"group_id": g, "draw": d, "content": json.dumps(a)} for (g, d), a in answers.items()]
+        return base.write_lines(self.folder, "replay.ndjson", lines)
+
+    def marker(self, **changed) -> str:
+        marker = {"schema": store_mod.R1_MARKER_SCHEMA, **store_mod.R1_MARKER_NEEDS, **changed}
+        path = pathlib.Path(self.folder, "r1-pass.json")
+        path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
+        return str(path)
+
+    def main(self, argv: list[str], transport=None) -> tuple[int, dict | None, str]:
+        made = []
+
+        def factory(authority, env):
+            made.append(authority)
+            return transport or FakeTransport(self.store)
+
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            status = trial_c.main(argv, env=lambda name: None, clock=lambda: CLOCK, sleep=lambda s: None, transport_factory=factory)
+        result = json.loads(pathlib.Path(self.out).read_text()) if os.path.exists(self.out) else None
+        self.factory_calls = made
+        return status, result, err.getvalue()
+
+
+def registered_marker(path: str):
+    return mock.patch.object(store_mod, "R1_MARKER_SHA256", hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest())
+
+
+class PromptSeal(unittest.TestCase):
+    def test_the_registry_holds_ripple_category_2s_seal_as_the_registration_records_it(self):
+        self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/2": "3533f2f491ab40bdc2e7917363fb412857fb0116f392daf8b0924d53ea83678c"})
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {})
+
+    def test_a_registered_seal_over_unchanged_read_only_files_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_prompt(folder)
+            prompt = trial_c.load_prompt(seal, registry)
+        self.assertEqual((prompt["system"], prompt["user"]), (SYSTEM, USER))
+
+    def test_a_prompt_file_changed_after_sealing_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_prompt(folder)
+            system = pathlib.Path(folder, "prompt", "system.txt")
+            system.chmod(0o644)
+            system.write_text(SYSTEM + "Answer category.\n", encoding="utf-8")
+            system.chmod(0o444)
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_prompt(seal, registry)
+        self.assertEqual(refused.exception.code, "prompt_mismatch")
+
+    def test_a_byte_moved_between_the_two_files_keeps_the_pair_hash_and_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_prompt(folder)
+            system, user = pathlib.Path(folder, "prompt", "system.txt"), pathlib.Path(folder, "prompt", "user.txt")
+            for path, data in ((system, SYSTEM[:-1].encode()), (user, ("\n" + USER).encode())):
+                path.chmod(0o644)
+                path.write_bytes(data)
+                path.chmod(0o444)
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_prompt(seal, registry)
+        self.assertEqual(refused.exception.code, "prompt_mismatch")
+
+    def test_a_registered_seal_whose_pair_line_is_not_its_files_concatenated_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, _registry = sealed_prompt(folder)
+            path = pathlib.Path(seal)
+            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = [line if not line.endswith("(the pair)") else "0" * 64 + "  system.txt+user.txt (the pair)" for line in lines]
+            path.chmod(0o644)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            registry = {"ripple-category/test": hashlib.sha256(path.read_bytes()).hexdigest()}
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_prompt(seal, registry)
+        self.assertEqual(refused.exception.code, "prompt_mismatch")
+
+    def test_a_seal_whose_own_sha256_is_not_the_registered_one_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_prompt(folder)
+            other = {name: "0" * 64 for name in registry}
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_prompt(seal, other)
+        self.assertEqual(refused.exception.code, "prompt_mismatch")
+
+    def test_an_unregistered_prompt_name_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, _registry = sealed_prompt(folder)
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_prompt(seal, {"ripple-category/2": "0" * 64})
+        self.assertEqual(refused.exception.code, "prompt_unregistered")
+
+    def test_a_writable_prompt_file_or_a_missing_seal_is_unsealed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_prompt(folder)
+            pathlib.Path(folder, "prompt", "user.txt").chmod(0o644)
+            with self.assertRaises(probe.Refused) as writable:
+                trial_c.load_prompt(seal, registry)
+            with self.assertRaises(probe.Refused) as missing:
+                trial_c.load_prompt(os.path.join(folder, "absent.txt"), registry)
+        self.assertEqual((writable.exception.code, missing.exception.code), ("prompt_unsealed", "prompt_unsealed"))
+
+    def test_the_question_document_is_sealed_and_encoded_as_modelgate_encodes_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal, registry = sealed_questions(folder)
+            doc = trial_c.load_questions(seal, registry)
+            with self.assertRaises(probe.Refused) as unregistered:
+                trial_c.load_questions(seal, {})
+        self.assertEqual(json.loads(doc["wire"])["passage_kind"]["criteria"]["not_readable"], "Not readable.")
+        short = json.loads(json.dumps(QUESTIONS))
+        short["questions"][1]["options"] = short["questions"][1]["options"][1:]
+        with tempfile.TemporaryDirectory() as folder:
+            seal = write_sealed(pathlib.Path(folder), "ripple-link/test", {"q.json": json.dumps(short).encode()}, False)
+            with self.assertRaises(probe.Refused) as lacking:
+                trial_c.load_questions(seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()})
+        self.assertEqual(lacking.exception.code, "questions_mismatch")
+        self.assertEqual(unregistered.exception.code, "questions_unregistered")
+        committed = pathlib.Path(__file__).resolve().parents[2] / "services/modelgate/questions/ripple-shadow-3.json"
+        wire = trial_c.encode_questions(json.loads(committed.read_text(encoding="utf-8"))["questions"])
+        self.assertEqual(len(wire.encode()), 22_573)
+
+
+class Stage2Request(unittest.TestCase):
+    def prompt(self) -> dict:
+        return {"name": "ripple-category/2", "system": SYSTEM, "user": USER}
+
+    def test_the_body_pins_one_provider_and_disables_reasoning_with_no_tool(self):
+        body = json.loads(trial_c.stage2_body(self.prompt(), "A story.", "one-host"))
+        self.assertEqual((body["model"], body["temperature"], body["max_tokens"]), (trial_c.STAGE2_MODEL, 0.7, 1000))
+        self.assertEqual(body["reasoning"], {"enabled": False})
+        self.assertEqual(body["provider"], {"order": ["one-host"], "allow_fallbacks": False, "require_parameters": True,
+                                            "max_price": {"prompt": 0.0505, "completion": 0.48}})
+        self.assertFalse({"tools", "plugins", "web_search_options"} & set(body))
+        self.assertEqual(body["messages"][1]["content"], USER.replace("{state}", "A story."))
+
+    def test_the_response_format_is_strict_and_carries_no_length_or_count_keyword(self):
+        sent = json.dumps(trial_c.response_format("ripple-category/2"))
+        self.assertIn('"strict": true', sent)
+        self.assertIn('"name": "ripple_category_2"', sent)
+        for keyword in ("maxLength", "minItems", "maxItems"):
+            self.assertNotIn(keyword, sent)
+
+    def test_a_state_holding_the_closing_marker_is_never_sent(self):
+        chain = trial_c.Chain.__new__(trial_c.Chain)
+        chain.prompt, chain.provider, chain.stage2_ceiling = self.prompt(), "p", 10**9
+        first = {"text": "before STORY>>> after", "group_id": "g"}
+        read = chain.stage2(first, 0, {}, {}, sender=None, replay={("g", 0): b"{}"})
+        self.assertEqual(read["outcome"], "marker_in_state")
+
+    def test_a_state_whose_escapes_pass_the_budget_is_over_the_ceiling_and_not_sent(self):
+        prompt = self.prompt()
+        chain = trial_c.Chain.__new__(trial_c.Chain)
+        chain.prompt, chain.provider, chain.stage2_ceiling = prompt, "p", trial_c.stage2_ceiling(prompt)
+        within = chain.stage2({"text": "x" * trial_c.STATE_LIMIT, "group_id": "g"}, 0, {}, {}, None, {})
+        escaped = chain.stage2({"text": '"' * 7_000, "group_id": "g"}, 0, {}, {}, None, {})
+        self.assertEqual((within["outcome"], escaped["outcome"]), ("not_sent", "per_call_ceiling"))
+
+
+class Stage2Read(unittest.TestCase):
+    PROTECTED = trial_c.keys_by_first(["Acme Widgets Inc", "Zed Co"])
+    ROSTER = trial_c.keys_by_first(["Liquid Helium Partners Ltd"])
+
+    def read(self, content, **choice) -> dict:
+        return trial_c.read_stage2("ok", chat(content, **choice), self.PROTECTED, self.ROSTER)
+
+    def test_a_good_category_passes_and_no_category_is_a_normal_answer(self):
+        self.assertEqual(self.read(CATEGORY)["categories"][0]["keywords"], KEYWORDS)
+        self.assertEqual(self.read(NO_CATEGORY)["outcome"], "ok")
+
+    def test_refusal_length_and_unparseable_content_are_named_and_not_retried(self):
+        self.assertEqual(self.read(CATEGORY, finish_reason="content_filter")["outcome"], "refused")
+        self.assertEqual(trial_c.read_stage2("ok", json.dumps({"choices": [{"message": {"refusal": "no", "content": ""}}]}).encode(), {}, {})["outcome"], "refused")
+        self.assertEqual(self.read(CATEGORY, finish_reason="length")["outcome"], "unparseable")
+        self.assertEqual(self.read("not json")["outcome"], "unparseable")
+        self.assertEqual(trial_c.read_stage2("failed", b"", {}, {})["outcome"], "failed")
+
+    def test_each_schema_rule_is_a_violation(self):
+        three = {"answer": "category", "categories": CATEGORY["categories"] * 3}
+        cases = [
+            {"answer": "category", "categories": []},
+            {"answer": "no_category", "categories": CATEGORY["categories"]},
+            three,
+            {**NO_CATEGORY, "event": "x"},
+            {"answer": "category", "categories": [{"text": "x" * 301, "keywords": KEYWORDS}]},
+            {"answer": "category", "categories": [{"text": "Users.", "keywords": KEYWORDS[:4] + ["HELIUM"]}]},
+            {"answer": "category", "categories": [{"text": "Users.", "keywords": [*KEYWORDS, "one two three four five"]}]},
+            {"answer": "category", "categories": [{"text": "Users in 東京.", "keywords": KEYWORDS}]},
+        ]
+        self.assertEqual([self.read(case)["outcome"] for case in cases], ["schema_violation"] * len(cases))
+
+    def test_a_place_with_diacritics_is_folded_to_ascii_and_kept(self):
+        answer = {"answer": "category", "categories": [{"text": "Users of helium in Québec.", "keywords": [*KEYWORDS, "Québec"]}]}
+        category = self.read(answer)["categories"][0]
+        self.assertEqual((category["text"], category["keywords"][-1]), ("Users of helium in Quebec.", "Quebec"))
+
+    def test_a_named_company_removes_its_keyword_then_a_thin_category_then_the_draw(self):
+        named_keyword = {"answer": "category", "categories": [{"text": "Users.", "keywords": [*KEYWORDS, "Acme Widgets"]}]}
+        named_text = {"answer": "category", "categories": [{"text": "Users of Acme Widgets kit.", "keywords": KEYWORDS}]}
+        thin = {"answer": "category", "categories": [{"text": "Users.", "keywords": [*KEYWORDS[:4], "acme widgets service"]}]}
+        kept = self.read(named_keyword)
+        self.assertEqual((kept["outcome"], kept["removed_keywords"]), ("ok", ["Acme Widgets"]))
+        self.assertEqual(self.read(named_text)["outcome"], "names_a_company")
+        self.assertEqual(self.read(thin)["outcome"], "names_a_company")
+
+    def test_a_one_word_name_under_4_characters_protects_nothing(self):
+        answer = {"answer": "category", "categories": [{"text": "Users of zed gauges.", "keywords": KEYWORDS}]}
+        self.assertEqual(self.read(answer)["outcome"], "ok")
+
+    def test_a_roster_name_is_flagged_and_sign_words_counted_and_the_draw_kept(self):
+        answer = {"answer": "category", "categories": [{"text": "Users of liquid helium partners kit; costs rise.", "keywords": [*KEYWORDS, "losses"]}]}
+        category = self.read(answer)["categories"][0]
+        self.assertEqual((category["roster_name_hits"], category["sign_words"]), (["liquid helium partners"], 2))
+
+
+class Stage3(unittest.TestCase):
+    def chain_for(self, filings: list[dict], named: bool = False) -> trial_c.Chain:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        register = trial_c.read_register(census(folder, filings))
+        prompt = {"name": "ripple-category/2", "system": SYSTEM, "user": USER}
+        return trial_c.Chain(register, prompt, None, "p", named)
+
+    def group(self, chain: trial_c.Chain, text: str = STORY, answer: dict = CATEGORY) -> dict:
+        first = {"group_id": "g1", "t": probe.micros(T), "observed_at": T, "text": text}
+        replay = {("g1", draw): chat(answer) for draw in range(trial_c.STAGE2_DRAWS)}
+        return chain.group(first, "category", None, replay, {})
+
+    def test_a_section_held_after_t_is_not_searched_though_visible(self):
+        late = probe.stamp(probe.micros(T) + 1)
+        filings = [*helium_filings(12), base.filing("late", 3000, helium_text(60), held_at=late)]
+        record = self.group(self.chain_for(filings))
+        arm = record["draws"][0]["categories"][0]
+        self.assertNotIn("3000", arm["top10"])
+        self.assertEqual(record["corpus_held"], 12)
+
+    def test_the_query_is_the_keywords_only_and_never_the_category_text(self):
+        filings = [*helium_filings(3), base.filing("text-only", 3001, "users of the kit " * 20 + base.FILLER)]
+        answer = {"answer": "category", "categories": [{"text": "Users of the kit.", "keywords": KEYWORDS}]}
+        category = self.group(self.chain_for(filings), answer=answer)["draws"][0]["categories"][0]
+        self.assertNotIn("3001", category["top10"])
+        self.assertEqual(category["tokens"], sorted(probe.tokens_of(" ".join(KEYWORDS))))
+
+    def test_the_tagged_issuer_never_enters_a_new_link_arm_and_the_named_one_only_when_a3_passes(self):
+        filings = [base.filing("issuer", 1001, helium_text(60)), base.filing("named", 1002, helium_text(59)), *helium_filings(12)]
+        open_ = self.group(self.chain_for(filings))["draws"][0]["categories"][0]
+        closed = self.group(self.chain_for(filings, named=True))["draws"][0]["categories"][0]
+        self.assertEqual(open_["top10"][:2], ["1001", "1002"])
+        self.assertEqual((open_["category"][0], closed["category"][0]), ("1002", "2000"))
+        self.assertNotIn("1001", open_["category"] + open_["near_negative"] + open_["random_control"])
+
+    def test_near_negatives_are_ranks_41_to_45_and_the_control_lies_outside_the_top_45(self):
+        category = self.group(self.chain_for(helium_filings(50) + [base.filing("cold", 4000, "steel " * 10)]))["draws"][0]["categories"][0]
+        self.assertEqual(category["near_negative"], [str(2000 + i) for i in range(40, 45)])
+        self.assertNotIn(category["random_control"][0], [str(2000 + i) for i in range(45)])
+
+    def test_register_has_term_needs_every_token_of_one_keyword_in_one_section(self):
+        chain = self.chain_for([base.filing("a", 5000, "liquid nitrogen"), base.filing("b", 5001, "helium gas")])
+        chain.corpus.advance(probe.micros(T))
+        self.assertFalse(trial_c.has_term(chain.corpus, ["liquid helium"]))
+        self.assertTrue(trial_c.has_term(chain.corpus, ["liquid nitrogen", "argon"]))
+
+
+class Stage4(unittest.TestCase):
+    def test_the_body_is_model_state_and_questions_and_the_passage_hides_the_filers_names(self):
+        scenario = Scenario(self, filings=[base.filing("named", 1002, "Borealis Mining Corp sells liquid helium. " * 3)])
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        planned = [one for one in result["groups"][0]["stage4"] if one["cik"] == "1002"]
+        self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
+        mask = trial_a.name_runs([("Borealis Mining Corp", "BORE")])
+        passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
+        self.assertEqual(passage, "the company Corp sells helium; the company buys the company kits.")
+        state = trial_c.stage4_state("Users of liquid helium.", "the company sells helium.", "s" * 7_000)
+        body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
+        self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
+        self.assertTrue(body.endswith(b',"questions":{"q":1}}'))
+        self.assertEqual(state.count("s" * 6_000), 1)
+        self.assertNotIn("s" * 6_001, state)
+
+    def test_the_verdict_rule_and_its_narrow_reading(self):
+        orders = QUESTIONS_ORDERS
+        self.assertEqual(trial_c.verdict(jev(), orders), "linked")
+        self.assertEqual(trial_c.verdict(jev(company="buys_or_uses_it"), orders), "linked")
+        self.assertEqual(trial_c.verdict(jev(company="buys_or_uses_it"), orders, trial_c.NARROW), "not_linked")
+        self.assertEqual(trial_c.verdict(jev(passage="other_section_text"), orders), "bad_passage")
+        self.assertEqual(trial_c.verdict(jev(concerns="cannot_tell"), orders), "not_linked")
+        self.assertEqual(trial_c.verdict(b'{"answers": {}}', orders), "unanswered")
+
+    def test_a_company_two_categories_rank_gets_one_request_per_draw(self):
+        two = {"answer": "category", "categories": [CATEGORY["categories"][0], {"text": "Cryogenics makers.", "keywords": ["cryogenics", "helium", "cold storage", "dewar", "cryostat"]}]}
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): two for d in range(2)})
+        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        record = result["groups"][0]
+        pairs = [(one["draw"], one["cik"]) for one in record["stage4"]]
+        self.assertEqual(len(pairs), len(set(pairs)))
+        for one in record["stage4"]:
+            places = [
+                (trial_c.ARMS.index(arm), category[arm].index(one["cik"]), n)
+                for n, category in enumerate(record["draws"][one["draw"]]["categories"])
+                for arm in trial_c.ARMS
+                if one["cik"] in category[arm]
+            ]
+            self.assertEqual((trial_c.ARMS.index(one["arm"]), one["rank"], one["category"]), min(places))
+        self.assertTrue(any(one["category"] == 1 for one in record["stage4"]))
+
+
+QUESTIONS_ORDERS = {q["id"]: [o["id"] for o in q["options"]] for q in QUESTIONS["questions"]}
+
+
+class Memory(unittest.TestCase):
+    TOKENS = frozenset({"helium", "cryogenic", "magnet"})
+    TOP10 = [str(c) for c in range(10)]
+    DAY = 86_400 * 1_000_000
+
+    def earlier(self, memory: trial_c.VerdictMemory, t: int = 0, group: str = "a") -> dict:
+        entry = memory.add(f"{group}:0:0", group, t, self.TOKENS, self.TOP10, None)
+        entry["verdicts"]["1"] = "linked"
+        return entry
+
+    def test_all_three_conditions_join_and_each_alone_failing_keeps_apart(self):
+        memory = trial_c.VerdictMemory()
+        self.earlier(memory)
+        far = frozenset({"helium", "steel", "pipe", "valve"})
+        shared5 = self.TOP10[:5] + ["x1", "x2", "x3", "x4", "x5"]
+        self.assertEqual(memory.match("b", 7 * self.DAY, self.TOKENS, self.TOP10)[0]["key"], "a:0:0")
+        self.assertIsNone(memory.match("b", 7 * self.DAY + 1, self.TOKENS, self.TOP10)[0])
+        self.assertIsNone(memory.match("b", self.DAY, far, self.TOP10)[0])
+        self.assertIsNone(memory.match("b", self.DAY, self.TOKENS, shared5)[0])
+        self.assertIsNone(memory.match("a", self.DAY, self.TOKENS, self.TOP10)[0])
+        self.assertIsNone(memory.match("b", -1, self.TOKENS, self.TOP10)[0])
+
+    def test_jaccard_0_3_and_6_of_10_are_inclusive(self):
+        memory = trial_c.VerdictMemory()
+        six = frozenset({"a", "b", "c", "d", "e", "f"})
+        memory.add("a:0:0", "a", 0, six, self.TOP10, None)
+        at_03 = frozenset({"a", "b", "c", "g", "h", "i", "j"})
+        under_03 = frozenset({"a", "b", "c", "g", "h", "i", "j", "k"})
+        shared6 = self.TOP10[:6] + ["x1", "x2", "x3", "x4"]
+        shared5 = self.TOP10[:5] + ["x1", "x2", "x3", "x4", "x5"]
+        self.assertIsNotNone(memory.match("b", self.DAY, at_03, shared6)[0])
+        self.assertIsNone(memory.match("b", self.DAY, under_03, shared6)[0])
+        self.assertIsNone(memory.match("b", self.DAY, at_03, shared5)[0])
+
+    def test_a_later_match_keeps_the_earliest_t_so_the_window_never_slides(self):
+        memory = trial_c.VerdictMemory()
+        first = self.earlier(memory)
+        source, _also = memory.match("b", 6 * self.DAY, self.TOKENS, self.TOP10)
+        second = memory.add("b:0:0", "b", 6 * self.DAY, self.TOKENS, self.TOP10, source)
+        self.assertEqual(second["t"], first["t"])
+        self.assertIsNone(memory.match("c", 8 * self.DAY, self.TOKENS, self.TOP10)[0])
+
+    def test_two_matches_take_the_earliest_source_and_list_both_as_also_matches(self):
+        memory = trial_c.VerdictMemory()
+        self.earlier(memory, 2 * self.DAY, "late")
+        self.earlier(memory, self.DAY, "early")
+        source, also = memory.match("c", 3 * self.DAY, self.TOKENS, self.TOP10)
+        self.assertEqual((source["key"], also), ("early:0:0", ["late:0:0", "early:0:0"]))
+
+
+def same_event_groups() -> list[dict]:
+    return [base.story("g1", 1, STORY, major=0.5), base.story("g2", 2, "Another helium plant note. " + base.FILLER[::-1], at=base.LATER, major=0.5)]
+
+
+class SendGate(unittest.TestCase):
+    def test_a_dry_run_opens_no_store_and_builds_no_transport(self):
+        scenario = Scenario(self)
+        status, result, _err = scenario.main(scenario.argv())
+        self.assertEqual((status, result["mode"], scenario.factory_calls), (0, "dry_run", []))
+        self.assertFalse(os.path.exists(scenario.store))
+
+    def test_send_without_a_marker_is_refused_before_any_input_or_socket(self):
+        scenario = Scenario(self)
+        status, result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host"))
+        self.assertEqual((status, json.loads(err)["error"]["code"], result), (2, "send_needs_r1_marker", None))
+        self.assertEqual(scenario.factory_calls, [])
+        self.assertFalse(os.path.exists(scenario.store))
+
+    def test_a_marker_is_refused_while_none_is_registered_or_when_its_sha256_differs(self):
+        scenario = Scenario(self)
+        argv = scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", scenario.marker())
+        unregistered = scenario.main(argv)
+        with mock.patch.object(store_mod, "R1_MARKER_SHA256", "0" * 64):
+            mismatch = scenario.main(argv)
+        codes = [json.loads(err)["error"]["code"] for _s, _r, err in (unregistered, mismatch)]
+        self.assertEqual(codes, ["r1_marker_unregistered", "r1_marker_mismatch"])
+        self.assertEqual(scenario.factory_calls, [])
+
+    def test_a_registered_marker_that_records_no_pass_is_refused(self):
+        scenario = Scenario(self)
+        path = scenario.marker(r1g="g2_not_killed")
+        with registered_marker(path):
+            status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "p", "--r1-marker", path))
+        self.assertEqual((status, json.loads(err)["error"]["code"]), (2, "r1_not_passed"))
+
+    def test_the_registered_pass_marker_and_the_flag_together_send_each_call_inside_an_open_attempt(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        path = scenario.marker()
+        with registered_marker(path):
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path), transport)
+        self.assertEqual((status, result["mode"], len(scenario.factory_calls)), (0, "send", 1))
+        self.assertTrue(transport.sent)
+        self.assertEqual(set(transport.rows_at_send), {("opened",)})
+        db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+        events = db.execute("SELECT event, count(*) FROM attempt_events GROUP BY event ORDER BY event").fetchall()
+        started = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'started'").fetchone()[0])
+        self.assertEqual(events, [("answered", len(transport.sent)), ("finalised", len(transport.sent)), ("opened", len(transport.sent))])
+        self.assertEqual((started["provider"], started["stage2_price"], started["stage4_price"]), ("pinned-host", [50_500, 480_000], 42_000))
+        verdicts = {one.get("verdict") for one in result["groups"][0]["stage4"]}
+        self.assertEqual(verdicts, {"linked"})
+
+    def test_a_rerun_reads_every_answered_request_back_and_sends_nothing(self):
+        scenario = Scenario(self)
+        path = scenario.marker()
+        argv = scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path)
+        first, second = FakeTransport(scenario.store), FakeTransport(scenario.store)
+        with registered_marker(path):
+            scenario.main(argv, first)
+            status, _result, _err = scenario.main(argv, second)
+        self.assertEqual((status, bool(first.sent), second.sent), (0, True, []))
+
+    def test_send_under_a_registered_marker_still_needs_one_pinned_provider(self):
+        scenario = Scenario(self)
+        path = scenario.marker()
+        with registered_marker(path):
+            status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--r1-marker", path))
+        self.assertEqual((status, json.loads(err)["error"]["code"], scenario.factory_calls), (2, "provider_missing", []))
+
+    def test_the_transport_refuses_to_exist_without_an_authority(self):
+        with self.assertRaises(probe.Refused) as refused:
+            store_mod.UrllibTransport(None, lambda name: None)
+        self.assertEqual(refused.exception.code, "send_unauthorised")
+
+    def test_a_key_file_readable_by_others_is_refused_and_its_value_never_shown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = pathlib.Path(folder, "key")
+            key.write_text("sk-sentinel-7f3a\n", encoding="utf-8")
+            key.chmod(0o644)
+            with self.assertRaises(probe.Refused) as refused:
+                store_mod.read_key(lambda name: str(key))
+            key.chmod(0o600)
+            value = store_mod.read_key(lambda name: str(key))
+        self.assertEqual((refused.exception.code, value), ("credential_key_exposed", "sk-sentinel-7f3a"))
+        self.assertNotIn("sentinel", str(refused.exception))
+
+
+class Caps(unittest.TestCase):
+    def sender(self, transport: FakeTransport | None = None, cap: int = store_mod.CAP_MICROS, at: dt.datetime = CLOCK) -> store_mod.Sender:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        store = store_mod.Store(folder)
+        self.addCleanup(store.close)
+        transport = transport or FakeTransport(folder)
+        transport.store_root = folder
+        self.slept: list[float] = []
+        sender = store_mod.Sender(store, transport, "run", "pinned-host", lambda: at, self.slept.append, cap)
+        sender.start({})
+        return sender
+
+    def test_the_trial_c_cap_is_1_50_usd(self):
+        self.assertEqual(store_mod.CAP_MICROS, 1_500_000)
+
+    def test_a_call_that_would_pass_the_cap_opens_no_attempt_and_sends_nothing(self):
+        sender = self.sender(cap=100)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.call("stage4", "g", "k1", b"{}", 101)
+        rows = sender.store.db.execute("SELECT count(*) FROM attempt_events").fetchone()[0]
+        self.assertEqual((stopped.exception.code, rows, sender.transport.sent), ("cost_cap_reached", 0, []))
+
+    def test_a_call_reaching_the_cap_exactly_is_sent(self):
+        sender = self.sender(cap=100)
+        self.assertEqual(sender.call("stage4", "g", "k1", b"{}", 100)[0], "ok")
+
+    def test_spend_counts_an_abandoned_and_a_costless_attempt_at_their_worst_case(self):
+        sender = self.sender(FakeTransport(None, stage4=jev(cost=0)))
+        sender.call("stage4", "g", "k1", b"{}", 70)
+        sender.store.open_attempt("k2", "stage4", "g", b"{}", 30, "killed", CLOCK)
+        self.assertEqual(sender.store.sweep(CLOCK), 1)
+        self.assertEqual(sender.store.spent(), 100)
+
+    def test_a_group_starts_only_when_its_whole_worst_case_fits(self):
+        sender = self.sender(cap=1_000)
+        sender.reserve(1_000)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.reserve(1_001)
+        self.assertEqual(stopped.exception.code, "cost_cap_reached")
+        self.assertEqual(trial_c.group_bound(1_529), 198_628)
+
+    def test_a_cost_over_the_worst_case_stops_this_run_and_every_later_one(self):
+        sender = self.sender(FakeTransport(None, stage4=jev(cost=0.001)))
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.call("stage4", "g", "k1", b"{}", 999)
+        later = store_mod.Sender(sender.store, sender.transport, "run2", "p", lambda: CLOCK, lambda s: None)
+        with self.assertRaises(store_mod.Stopped) as refused:
+            later.start({})
+        self.assertEqual((stopped.exception.code, refused.exception.code), ("cost_estimate_broken", "cost_estimate_broken"))
+
+    def test_a_5xx_is_retried_once_and_three_failures_in_a_row_stop_the_run(self):
+        sender = self.sender(FakeTransport(None, statuses=[503, 200]))
+        self.assertEqual(sender.call("stage4", "g", "k1", b"{}", 10)[0], "ok")
+        failing = self.sender(FakeTransport(None, statuses=[503, 503, 503]))
+        self.assertEqual(failing.call("stage4", "g", "k1", b"{}", 10)[0], "failed")
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            failing.call("stage4", "g", "k2", b"{}", 10)
+        self.assertEqual(stopped.exception.code, "three_failed")
+
+    def test_another_provider_answering_stage_2_stops_the_run(self):
+        sender = self.sender(FakeTransport(None, stage2=chat(CATEGORY, provider="Other Host")))
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            sender.call("stage2", "g", "k1", b"{}", 1_000)
+        self.assertEqual(stopped.exception.code, "route_changed")
+        self.assertTrue(store_mod.same_provider("Pinned-Host", "pinned host"))
+
+    def test_no_send_falls_within_2_minutes_of_00_or_30(self):
+        def at(minute: int, second: int) -> dt.datetime:
+            return dt.datetime(2026, 6, 9, 12, minute, second, tzinfo=dt.timezone.utc)
+
+        waits = [store_mod.quiet_wait(at(m, s)) for m, s in ((59, 0), (0, 0), (1, 59), (2, 0), (28, 0), (28, 1), (31, 0))]
+        self.assertEqual(waits, [180.0, 120.0, 1.0, 0.0, 0.0, 239.0, 60.0])
+        sender = self.sender(at=at(30, 30))
+        sender.call("stage4", "g", "k1", b"{}", 10)
+        self.assertEqual(self.slept, [90.0])
+
+    def test_l9_stops_when_the_first_50_stage_4_requests_average_over_200_micro_usd(self):
+        cheap = self.sender(FakeTransport(None, stage4=jev(cost=0.0002)))
+        for n in range(51):
+            cheap.call("stage4", "g", f"k{n}", b"{}", 300)
+        dear = self.sender(FakeTransport(None, stage4=jev(cost=0.000201)))
+        for n in range(49):
+            dear.call("stage4", "g", f"k{n}", b"{}", 300)
+        with self.assertRaises(store_mod.Stopped) as stopped:
+            dear.call("stage4", "g", "k49", b"{}", 300)
+        self.assertEqual(stopped.exception.code, "l9_cost_over")
+
+    def test_rows_refuse_update_and_delete(self):
+        sender = self.sender()
+        sender.call("stage4", "g", "k1", b"{}", 10)
+        for statement in ("UPDATE attempt_events SET cost = 0", "DELETE FROM requests"):
+            with self.assertRaises(sqlite3.DatabaseError):
+                sender.store.db.execute(statement)
+
+
+def tagged_story(name: str, seq: int, ticker: str, at: str) -> dict:
+    return base.story(name, seq, f"Gasco{ticker[-1]} Holdings (NYSE: {ticker}) notes a helium plant stop. " + base.FILLER, at=at, major=0.5)
+
+
+class Reuse(unittest.TestCase):
+    def send(self, scenario: Scenario, transport: FakeTransport) -> dict:
+        path = scenario.marker()
+        with registered_marker(path):
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path), transport)
+        self.assertEqual(status, 0)
+        return result
+
+    def test_a_company_outside_the_earlier_top_10_gets_a_fresh_request(self):
+        stories = [tagged_story("g1", 1, "GAS0", base.T), tagged_story("g2", 2, "GAS1", base.LATER)]
+        scenario = Scenario(self, stories=stories, groups={"g1": "category", "g2": "category"})
+        first, second = self.send(scenario, FakeTransport(scenario.store))["groups"]
+        self.assertEqual((first["excluded"]["is_issuer"], second["excluded"]["is_issuer"]), (["2000"], ["2001"]))
+        reused = {one["cik"] for one in second["stage4"] if "reused_from" in one}
+        fresh = {one["cik"] for one in second["stage4"] if one["arm"] == "category" and "reused_from" not in one}
+        self.assertEqual(reused, {str(c) for c in range(2002, 2010)})
+        self.assertEqual(fresh, {"2000", "2010"})
+
+    def test_a_verdict_that_never_came_back_is_not_reused(self):
+        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+        result = self.send(scenario, FakeTransport(scenario.store, stage4=b"{}"))
+        second = result["groups"][1]
+        self.assertEqual({one["outcome"] for one in second["stage4"]}, {"empty"})
+        self.assertFalse(any("reused_from" in one for one in second["stage4"]))
+
+
+class Run(unittest.TestCase):
+    def test_a_group_list_over_60_or_a_group_that_is_no_first_sighting_is_refused(self):
+        scenario = Scenario(self)
+        many = groups_file(scenario.folder, {f"g{n}": "category" for n in range(61)})
+        status, _result, err = scenario.main([*scenario.argv()[:4], "--groups", many, *scenario.argv()[6:]])
+        absent = groups_file(scenario.folder, {"nope": "category"})
+        status2, _r, err2 = scenario.main([*scenario.argv()[:4], "--groups", absent, *scenario.argv()[6:]])
+        self.assertEqual([json.loads(e)["error"]["code"] for e in (err, err2)], ["invalid_argument", "group_not_in_window"])
+        self.assertEqual((status, status2), (2, 2))
+
+    def test_an_export_of_another_cut_version_is_refused(self):
+        scenario = Scenario(self)
+        census(scenario.folder, helium_filings(), version="0" * 64)
+        status, _result, err = scenario.main(scenario.argv())
+        self.assertEqual((status, json.loads(err)["error"]["code"]), (2, "extract_version_mismatch"))
+
+    def test_a_later_group_of_the_same_category_reuses_the_earlier_verdicts_and_sends_fewer_requests(self):
+        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+        transport = FakeTransport(scenario.store)
+        path = scenario.marker()
+        with registered_marker(path):
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path), transport)
+        first, second = result["groups"]
+        reused = [one for one in second["stage4"] if "reused_from" in one]
+        self.assertEqual(status, 0)
+        self.assertEqual(len(reused), 2 * trial_c.TOP)
+        self.assertEqual({one["reused_from"] for one in reused}, {"g1:0:0"})
+        self.assertEqual(second["draws"][0]["categories"][0]["cache"]["also_matches"], ["g1:0:0", "g1:1:0"])
+        sent4 = sum(1 for endpoint, _b in transport.sent if endpoint == store_mod.STAGE4_ENDPOINT)
+        asked = {one["key"] for record in (first, second) for one in record["stage4"] if "key" in one}
+        self.assertEqual(sent4, len(asked))
+        self.assertFalse(any("key" in one for one in reused))
+
+
+if __name__ == "__main__":
+    unittest.main()
