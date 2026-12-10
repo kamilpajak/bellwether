@@ -3044,6 +3044,85 @@ Probe `mask_rules_vs_model/2` (one-off, so its code stays outside the repository
   - `places-v1.txt`, the short-suffix list and the address endings are written from memory.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-10 (10), result of the probe `mask_rules_vs_model/2` (registered in (9) above; scored after all 200 checker lines existed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Acceptance, by the registered rule: **not met**. All three bars are missed.
+- `ripple-link/3` is not sealed. Draft PR #161 is unchanged at `53da0ad`; Trial C's name masking is not settled.
+- By (9)'s "not met" row: the remaining error classes go to the owner with their counts (tables below). No rule is changed and measured again on this sample.
+
+Each cell: passages (rate; Wilson 95 % interval, z = 1.96):
+
+| set | n | `brand_visible` | `word_lost` | `altered` | any field |
+|---|---|---|---|---|---|
+| bar, written in (9) | 200 | ≤ 20 (10 %) | ≤ 6 (3 %) | ≤ 10 (5 %) | not barred |
+| all | 200 | 66 (33.0 %; 26.9–39.8) | 8 (4.0 %; 2.0–7.7) | 11 (5.5 %; 3.1–9.6) | 77 (38.5 %; 32.0–45.4) |
+| S1 (place in name or first word alone) | 60 | 28 (46.7 %; 34.6–59.1) | 4 (6.7 %; 2.6–15.9) | 6 (10.0 %; 4.7–20.1) | 32 (53.3 %; 40.9–65.4) |
+| S2 (ticker common or in capitals elsewhere) | 30 | 10 (33.3 %; 19.2–51.2) | 1 (3.3 %; 0.6–16.7) | 0 (0.0 %; 0.0–11.4) | 11 (36.7 %; 21.9–54.5) |
+| S3 (rest) | 110 | 28 (25.5 %; 18.2–34.3) | 3 (2.7 %; 0.9–7.7) | 5 (4.5 %; 2.0–10.2) | 34 (30.9 %; 23.0–40.1) |
+
+- The checker marked 17 `brand_visible`, 1 `word_lost` and 2 `altered` yes answers "unsure"; the instruction counts them as yes.
+- 16 passages had nothing replaced; the checker marked 13 of them `brand_visible`.
+
+Readings that choose nothing (classes: next table):
+
+| reading | `brand_visible` | `word_lost` | `altered` | bars met |
+|---|---|---|---|---|
+| checker lines as written (the registered measure) | 66 | 8 | 11 | none |
+| every "unsure" yes counted no | 49 | 7 | 9 | `altered` only |
+| class SUB counted clean | 49 | 8 | 11 | none |
+| SUB and TNAME counted clean | 34 | 8 | 11 | none |
+| SUB, TNAME and OTHER counted clean | 31 | 8 | 11 | none |
+| SUB, TNAME, OTHER and WORD counted clean | 18 | 8 | 11 | `brand_visible` only |
+
+Remaining error classes, from the checker's notes (classified 2026-12-10 by reading all 77 notes; a passage can hold several classes):
+
+| field | class | passages | with this class alone | what is left or lost | what turns on it |
+|---|---|---|---|---|---|
+| `brand_visible` | SUB | 20 | 17 | a subsidiary, affiliate, sister vehicle, segment or product name holding a word of the filer's name; 14 marked unsure | (8)'s checker counted a whole subsidiary name replaced as `word_lost`; this checker counts one left as `brand_visible`. No rule meets both. Owner question |
+| `brand_visible` | TNAME | 19 | 15 | the ticker or an abbreviation of the name used as the company's own name, outside exchange notation (a defined short name `("[ticker]")`, "[ticker]'s business") | answer 26 leaves a ticker outside exchange notation by design. Owner question |
+| `brand_visible` | WORD | 17 | 13 | one word of the name or a short form used alone for the company ("[word] believes") | 12 of the 17 words are in the 1,624-word common list at `53da0ad`, which answer 23 never masks alone; 6 of those 12 are not in `c7c6e14`'s 736-word list. Owner question |
+| `brand_visible` | ADDR | 9 | 1 | a web or mail address holding an abbreviation, a common first word or another form of the name | the address rule of (9)'s fixes masks only an address holding a mask entry |
+| `brand_visible` | TEXCH | 7 | 6 | a ticker after "symbols" (plural), "symbol of", "ticker symbol was changed to", and unit, warrant or right tickers that are not the roster ticker | the exchange-notation rule's wording; whether "ticker X" or "symbol X" is exchange notation is still the owner's open question |
+| `brand_visible` | OTHER | 5 | 2 | a name not in the roster at A: a legal name in Chinese characters (2), a former legal name, a popular name, an English trade name | no roster source holds them |
+| `brand_visible` | APOS | 1 | 1 | the full name written with a typographic apostrophe (`’`), not matched | a code defect |
+| `brand_visible`, `altered` | PART | 1 | 1 | a name holding a one-letter word only partly replaced ("the company a [word]") | a code defect |
+| `word_lost` | other body | 4 | 4 | a university, a former parent company, an era and a street that share the name's first words, replaced (the street marked unsure) | prefix runs and short forms match any body that shares them |
+| `word_lost` | name word | 2 | 2 | a capitalised word equal to a name word, used for something else: a chemical formula, a chairman's surname | the first-word rule |
+| `word_lost` | lower case | 1 | 1 | the full name, two ordinary words, matched in lower case as an ordinary phrase | answer 22's "any case" |
+| `word_lost` | legal word | 1 | 1 | "Limited" inside another entity's name taken with the match ("[name] Limited Partnership III" → "the company Partnership III") | the legal-form take-in after a match |
+| `altered` | end period | 6 | 6 | a legal form's period left at the end of a heading, page header or footer, or table cell ("the company.") | the period is kept wherever a line ends, read as the sentence's end |
+| `altered` | suffix left | 4 | 4 | a legal suffix left after "the company": "plc", "(Cayman) Limited", ", Inc." after a name holding a dot, "Limited" after a line break; 2 marked unsure | legal forms are taken in only when they follow the match in one line, joined by `,.&'-` |
+
+Departures from (9), from the checker's own report:
+
+1. One agent judged all 10 batches, not a new agent per batch of 20. It used its own read-only script to scan for periods, suffixes, tickers and addresses; the instruction allows reading the batch file only.
+2. It wrote one tab-separated line per item (0 or 1 per field and a free-text note quoting the deciding text), not one JSON line with quote lists. All 200 lines are readable, so no item was sent again and none counts all three fields by default.
+3. It fixed conventions the instruction does not state: a name word left inside a subsidiary, affiliate or predecessor name is `brand_visible`; a ticker or abbreviation used as the name is `brand_visible`; a former name not in the roster is no reference; a legal suffix left after "the company" is `altered` (unsure).
+4. It wrote work copies into a scratch folder that held an earlier run's files, and reports reading none of them.
+
+| file (local, under `mask-probe-2/`) | sha256 |
+|---|---|
+| `sample/sample.jsonl` | `cad1a7b950218ce091b19b61d1cfc876f91de6cc3d5ba5657997eaa17c22032b` |
+| `arm/output.jsonl`: #161's rules at `53da0ad` | `b28915b973eb7092831845d06530b7c3c046664bc7e2683ac7a32f0f6232d893` |
+| `blind/manifest.json` | `8ae5978bf371cd028a79fade1e8c8b2f816fffb04416b73ecb1f680b021000bf` |
+| `blind/checker-instruction.txt`: the registered text | `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a` |
+| `key.json`: item to CIK and stratum | `b379037afb684fc70eaf28a3548120be9d0c9d332f1cf92d7f71bf7a8b85895d` |
+| `FREEZE.json`: the sha256 of 18 files, written before the checker read anything | `1fa15c9f89237c71c7c92a1b26a0cbcfed5dc0296f4bc512d5ea7a462262084b` |
+| `judge.tsv`: the checker's 200 lines; write permission removed after scoring | `902ab04e3a2ef703bde873a4ef9f6b5394ca0d5e66d3f40ed78cd95c15e947b7` |
+
+- All 18 files of `FREEZE.json` were hashed again after the checker ran, 2026-12-10: no mismatch.
+- The per-item table with the checker's quotes is `mask-probe-2/RESULT.md`, local: it names companies.
+- Code: none here.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| SUB: is a subsidiary, affiliate or product name holding a word of the filer's name a reference to hide, or a name to keep? | 20 passages here; (8)'s 29 `word_lost` passages of arm M went the other way |
+| TNAME: is the ticker or a name abbreviation used as the company's own name hidden, beyond answer 26's exchange notation? | 19 passages |
+| WORD: does a common word used alone as the company's name ("[word] believes") stay visible, as answer 23 rules? | 17 passages, 12 of them common words |
+| next step: fix the code defects (TEXCH wording, end period, suffix left, APOS, PART, ADDR) and measure on another new sample, registered first | (9) forbids changing a rule and measuring again on this sample only |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
