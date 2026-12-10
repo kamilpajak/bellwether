@@ -73,7 +73,7 @@ CONTROL_SEED = "link-control/1:"
 MASK = "the company"
 # Owner answers 22, 23, 26 and 27 (2026-12-10; 27 by the probe mask_rules_vs_model, amendment (8)).
 # Rules: docs/design/architecture.md, Trial C implementation details, row "name masking".
-NAME, FIRST, TICKER = "name", "first", "ticker"
+NAME, PREFIX, FIRST, TICKER = "name", "prefix", "first", "ticker"
 PLACES = pathlib.Path(__file__).with_name("places-v1.txt")
 PLACES_SHA256 = "f39dad2ccd6a49f301057700ca193a1344c83d5be5bbecafed2c5a5fb90fa3be"
 NAME_MIN = 2
@@ -82,10 +82,22 @@ EXCHANGE = (
     r"|(?:Nasdaq|NASDAQ)(?:[ \t]+(?:Global[ \t]+Select|Global|Capital|Stock|GS|GM|CM)(?:[ \t]+Market)?)?"
     r"|AMEX|Cboe|TSXV|TSX|OTCQX|OTCQB|OTC)"
 )
-BEFORE_TICKER = re.compile(r"(?:(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*|(?<![A-Za-z0-9])[Ss]ymbol\s+[\"'“‘]?)$")
+BEFORE_TICKER = re.compile(
+    r"(?:(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*|(?<![A-Za-z0-9])(?:[Ss]ymbol|[Tt]icker)(?:\s+to)?\s+[\"'“‘]?)$"
+)
 TICKER_LOOKBACK = 80
 LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
 JOINED_FORMS = frozenset(("as", "bv", "cv", "spa", "sab"))
+LETTER_GAP = re.compile(r"[./]")
+SENTENCE_END = re.compile(r"[\"'”’)\]]*(?:[ \t]*(?:\r?\n|\Z)|\s+[A-Z])")
+TLD = r"(?:com|net|org|gov|edu|info|biz|io|ai|co|us|ca|uk|de|fr|nl|ch|il|in|cn|hk|tw|jp|kr|sg|au|mx|br|tr)"
+ADDRESS = re.compile(
+    r"(?:https?://|www\.)[^\s<>\"“”]+"
+    r"|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+    r"|(?<![A-Za-z0-9.@/-])[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\." + TLD + r"(?:/[^\s<>\"“”]*)?(?![A-Za-z0-9@-])"
+)
+ADDRESS_TAIL = ".,;:!?)]}'\"’”"
+SUBSTRING_MIN = 4
 SHORT_SUFFIXES = frozenset(("usa", "us", "america", "americas", "international", "intl", "global", "worldwide", "adr"))
 CONNECTORS = frozenset(("the", "of", "and", "for", "de"))
 SPELLED = {"corporation": "corp", "incorporated": "inc", "company": "co", "limited": "ltd"}
@@ -606,17 +618,19 @@ def name_forms(name: str | None) -> tuple[list[str], list[str]]:
 
 
 def one_word_forms(rows: list[tuple[str | None, str | None]]) -> set[str]:
-    """Every form of these rows that is one word: a full name, a short form or a ticker, lower case."""
+    """Every form of these rows that is one word: a full name, a short form, the name's first word
+    or a ticker, lower case."""
     found = {form[0] for name, _ticker in rows for form in name_forms(name) if len(form) == 1}
+    found |= {words[0] for name, _ticker in rows if (words := name_words(name))}
     return found | {s[0].lower() for _name, ticker in rows if len(s := WORD.findall(ticker or "")) == 1}
 
 
 def name_mask(
     rows: list[tuple[str | None, str | None]], common: frozenset[str] = frozenset(), places: frozenset[tuple[str, ...]] = frozenset()
 ) -> frozenset[tuple[tuple[str, ...], str]]:
-    """Per roster row: its full name and short form (`NAME`, any case), its first word alone
-    (`FIRST`, capitalised) unless common or the name starts with a place, and its ticker (`TICKER`,
-    in exchange notation only). A name form that is one word of `common` takes the name's next word."""
+    """Per roster row: full name and short form (`NAME`, any case; one common word takes the next);
+    unless the name starts with a place, runs of ≥ 2 first words (`PREFIX`) and the first word alone
+    unless common (`FIRST`), both capitalised; the ticker (`TICKER`, in exchange notation only)."""
     mask: set[tuple[tuple[str, ...], str]] = set()
     for name, ticker in rows:
         words = name_words(name)
@@ -626,8 +640,12 @@ def name_mask(
                 phrase = tuple(words[:2]) if len(words) >= 2 else ()
             if len("".join(phrase)) >= NAME_MIN:
                 mask.add((phrase, NAME))
-        if words and len(words[0]) >= NAME_MIN and words[0] not in common and not any(tuple(words[: len(p)]) == p for p in places):
-            mask.add(((words[0],), FIRST))
+        if words and not any(tuple(words[: len(p)]) == p for p in places):
+            full, short = name_forms(name)
+            runs = (tuple(full[:k]) for k in range(2, len(full)) if full[k - 1] not in CONNECTORS)
+            mask.update((run, PREFIX) for run in runs if run not in (tuple(full), tuple(short)))
+            if len(words[0]) >= NAME_MIN and words[0] not in common:
+                mask.add(((words[0],), FIRST))
         symbol = tuple(WORD.findall((ticker or "").upper()))
         if symbol:
             mask.add((symbol, TICKER))
@@ -665,37 +683,92 @@ def overlaps(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(s < end and start < e for s, e in spans)
 
 
+def taken_legal(text: str, words: list[re.Match], lower: list[str], at: int) -> int:
+    """How many words at `at` are one legal form written with a capital: a legal-form word, or ≥ 2
+    one-letter words parted by `.` or `/` that spell one (`L.P.`, `A/S`); 0 when none."""
+    if not words[at].group()[0].isupper():
+        return 0
+    if lower[at] in LEGAL_FORMS:
+        return 1
+    end = at + 1
+    while end < len(words) and len(lower[end]) == 1 and LETTER_GAP.fullmatch(text, words[end - 1].end(), words[end].start()):
+        end += 1
+    return end - at if len(lower[at]) == 1 and end - at >= 2 and "".join(lower[at:end]) in LEGAL_FORMS | JOINED_FORMS else 0
+
+
+def name_end(text: str, words: list[re.Match], lower: list[str], stop: int) -> tuple[int, int]:
+    """From the word after a match: the legal-form words taken in, and the span's end, which takes a
+    period right after them (`Inc.`, `L.P.`, `Bancorp.`) unless that period also ends the sentence."""
+    while stop < len(words) and joined(text, words, stop - 1, stop + 1) and (count := taken_legal(text, words, lower, stop)):
+        stop += count
+    end = words[stop - 1].end()
+    if text[end : end + 1] == "." and not SENTENCE_END.match(text, end + 1):
+        end += 1
+    return stop, end
+
+
+def address_spans(text: str) -> list[tuple[int, int]]:
+    """Each web or mail address, less trailing punctuation."""
+    spans = []
+    for found in ADDRESS.finditer(text):
+        end = found.end()
+        while end > found.start() and text[end - 1] in ADDRESS_TAIL:
+            end -= 1
+        spans.append((found.start(), end))
+    return spans
+
+
+def holds_name(address: str, mask: frozenset[tuple[tuple[str, ...], str]]) -> bool:
+    """An address holds an entry of `mask`, its words joined: as one of the address's runs, or, a name
+    entry from 4 characters, anywhere in the address read without its punctuation (`larkspur-homes`)."""
+    runs = WORD.findall(address.lower())
+    squeezed = "".join(runs)
+    for phrase, kind in mask:
+        written = "".join(phrase).lower()
+        if written in runs or (kind != TICKER and len(written) >= SUBSTRING_MIN and written in squeezed):
+            return True
+    return False
+
+
 def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], str]]) -> list[tuple[int, int]]:
-    """Character spans of `mask` in `text`: names first, the longest match at each word, spelled-out
-    legal forms compared short; then first words alone; then tickers after an exchange name."""
+    """Character spans of `mask` in `text`: each web or mail address that holds a name, whole, and
+    nothing else inside an address; names first, the longest match at each word, spelled-out legal
+    forms compared short; then first words alone; then tickers in exchange notation."""
     words = list(WORD.finditer(text))
     lower = [SPELLED.get(found.group().lower(), found.group().lower()) for found in words]
-    names = [phrase for phrase, kind in mask if kind == NAME]
-    spans: list[tuple[int, int]] = []
+    names = [(phrase, kind) for phrase, kind in mask if kind in (NAME, PREFIX)]
+    addresses = address_spans(text)
+    spans = [(s, e) for s, e in addresses if holds_name(text[s:e], mask)]
+
+    def free(start: int, end: int) -> bool:
+        return not overlaps(addresses, start, end) and not overlaps(spans, start, end)
+
     n = 0
     while n < len(words):
-        end = n
-        for phrase in names:
-            stop = n + len(phrase)
-            if tuple(lower[n:stop]) != phrase or not joined(text, words, n, stop):
+        stop, end = n, None
+        for phrase, kind in names:
+            last = n + len(phrase)
+            if tuple(lower[n:last]) != phrase or not joined(text, words, n, last):
                 continue
-            while stop < len(words) and lower[stop] in LEGAL_FORMS and joined(text, words, stop - 1, stop + 1):
-                stop += 1
-            end = max(end, stop)
-        if end == n:
+            if kind == PREFIX and not all(found.group()[0].isupper() for found in words[n:last]):
+                continue
+            if last > stop:
+                stop, end = name_end(text, words, lower, last)
+        if end is None or not free(words[n].start(), end):
             n += 1
             continue
-        spans.append((words[n].start(), words[end - 1].end()))
-        n = end
+        spans.append((words[n].start(), end))
+        n = stop
     firsts = {phrase[0] for phrase, kind in mask if kind == FIRST}
-    for found, low in zip(words, lower):
-        if found.group()[0].isupper() and low in firsts and not overlaps(spans, found.start(), found.end()):
-            spans.append((found.start(), found.end()))
+    for k, (found, low) in enumerate(zip(words, lower)):
+        if not (found.group()[0].isupper() and low in firsts) or not free(found.start(), found.end()):
+            continue
+        spans.append((found.start(), name_end(text, words, lower, k + 1)[1]))
     for symbol in sorted((phrase for phrase, kind in mask if kind == TICKER), key=lambda s: (-len(s), s)):
         pattern = re.compile(r"(?<![A-Za-z0-9])" + r"[.\-/]".join(map(re.escape, symbol)) + r"(?![A-Za-z0-9])")
         for found in pattern.finditer(text):
             after = BEFORE_TICKER.search(text[max(0, found.start() - TICKER_LOOKBACK) : found.start()])
-            if after and not overlaps(spans, found.start(), found.end()):
+            if after and free(found.start(), found.end()):
                 spans.append((found.start(), found.end()))
     return sorted(spans)
 
