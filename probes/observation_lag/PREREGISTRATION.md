@@ -545,3 +545,38 @@ SEC_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
 - The 12-or-more spacing rule beyond `n = 12`: one day had 11 rows and the other exactly 12.
 - A late row: 0 of 23 rows carried a `Date Filed` other than its index's day.
 - Everything "What this run cannot settle" and "What the floor covers and what it does not" list, the shortfall bullet aside.
+
+## 2026-12-10, registered before any request: the annual-forms run on `company.<day>.idx`
+
+- Why: from 2026-12-07 SEC's quarter listing names no `form.<day>.idx`, and since the reader fix (`docs/design/architecture.md` §12.3, "The reader since 2026-12-10") the filings reader reads `company.<day>.idx`. The 86,741 s entry subtracts `form.` write instants.
+- Nothing below is edited after the first request; the run goes in a later dated section.
+
+### Known before registering, 0 requests
+
+| fact | value | construction |
+|---|---|---|
+| `company.` write instants of this run's 2026-11-25 days | `company.20261110.idx` 2026-11-11T03:01:42Z and `company.20261112.idx` 2026-11-13T03:02:22Z, equal to `form.`'s to the second | the quarter listing received 2026-12-10T06:10Z (`last-modified`, New York) |
+| so, on `company.` instants | the 23 lags and both floors of the annual-forms run are unchanged: 86,741 s | the same subtraction with equal instants |
+| `company.` against `form.`, every day listed with both | 356 days of 2025 Q3 to 2026 Q4: `company.` written 0 s after `form.` on 283, 1 s after on 73 | the 5 past-quarter listings the store holds and the 2026-12-10 listing, read 2026-12-10 |
+| days whose only index is `company.` | 2026-12-07, 12-08, 12-09: 3, 5 and 9 rows of the eight forms, 0 with another `Date Filed` | the daily-index format probe, 2026-12-10 (architecture §12.3) |
+
+### The construction
+
+| choice | value |
+|---|---|
+| index days | 2026-12-07, 2026-12-08 and 2026-12-09, the three above; fixed now, before any of their lags is read |
+| file | `company.<day>.idx`; a row's form read as `sec_edgar::DailyIndex::Company` reads it, the words from the `Form Type` column to the CIK |
+| write instant | the file's `Last-Modified` cross-read against the quarter listing, as registered for the first run |
+| forms, rows a day, scalar | as the annual-forms run: the eight forms; all rows of a day under 12; the larger of the MAX of the per-filing lags and the per-day floor, over these 3 days |
+| requests | 1 listing + 3 indexes + 17 documents = 21; ceiling 24; at least 1 s between requests; the contact header as the daily-index format probe sent it |
+
+### What each outcome will mean, decided now
+
+| outcome | then |
+|---|---|
+| scalar at or below 86,741 s | the entry stands; the run is recorded here and in architecture §12.3 |
+| scalar above 86,741 s | the new scalar replaces the entry under `probe_id` `edgar_index_write_annual-<UTC date of the run, %Y%m%d>`, in its own PR with the owner's yes; the band is read off it as registered above |
+| a refusal code of the sections above | no change to the entry; a new dated section precedes any further request |
+
+- Built before it runs: `probe.py` reading `company.<day>.idx` by the rule above, in its own reviewed change; the run after the reader fix is deployed.
+- Not covered: everything "What this run cannot settle" lists for the annual-forms run; a February or March day.

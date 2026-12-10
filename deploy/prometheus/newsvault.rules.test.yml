@@ -824,6 +824,40 @@ tests:
         alertname: FilingvaultCoverageOpen
         exp_alerts: []
 
+  # A ledger read naming no unread listed day, then one naming one from 24 h, then none from 36 h
+  # on one series and 48 h on the other: quiet, firing, quiet. Two labelled series, as a scrape
+  # adds instance and job, so a bare selector or sum() goes red.
+  - interval: 5m
+    input_series:
+      - series: 'filingvault_listing_days_without_form_index{instance="a",job="node"}'
+        values: '0x287 1x287 0x287'
+      - series: 'filingvault_listing_days_without_form_index{instance="b",job="node"}'
+        values: '0x287 1x143 0x431'
+    alert_rule_test:
+      - eval_time: 23h55m
+        alertname: FilingvaultListingDayUnread
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: FilingvaultListingDayUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault's quarter listings name 1 business days with no daily index the reader reads; ledger check names them in days_without_form_index.
+      - eval_time: 36h
+        alertname: FilingvaultListingDayUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: filingvault's quarter listings name 1 business days with no daily index the reader reads; ledger check names them in days_without_form_index.
+      - eval_time: 48h
+        alertname: FilingvaultListingDayUnread
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: FilingvaultCoverageOpen
+        exp_alerts: []
+
   # A copy of the filings store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
   # alerts by its own unit label and the vault backup's alert stays quiet.
   - interval: 5m
