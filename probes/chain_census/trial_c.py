@@ -36,7 +36,8 @@ EXIT_STOPPED = 8
 
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
 REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
-REGISTERED_QUESTIONS = {"ripple-link/2": "480d1f7e4bb34016458d42d5a52cf7f6b0c93ebf81bf409293dbeeaf953df609"}
+# `None`: registered by name; its loader seal's sha256 is recorded once the seal exists.
+REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/3": None}
 PROMPT_FILES = ("system.txt", "user.txt")
 PAIR_LINE = "system.txt+user.txt"
 PLACEHOLDER = "{state}"
@@ -121,7 +122,7 @@ def digest(data: bytes) -> str:
 # ---- sealed files ----------------------------------------------------------------------------
 
 
-def read_seal(path: str, registry: dict[str, str], kind: str) -> tuple[str, dict[str, str], pathlib.Path]:
+def read_seal(path: str, registry: dict[str, str | None], kind: str) -> tuple[str, dict[str, str], pathlib.Path]:
     """The seal's name and file hashes, refused unless its own sha256 is the registered one."""
     seal = pathlib.Path(path)
     if not seal.is_file():
@@ -133,6 +134,8 @@ def read_seal(path: str, registry: dict[str, str], kind: str) -> tuple[str, dict
         raise probe.Refused(f"{kind}_unsealed", f"{path} is not a seal: no name line or no sealed_at_utc line")
     if name not in registry:
         raise probe.Refused(f"{kind}_unregistered", f"{name} is not registered for Trial C")
+    if registry[name] is None:
+        raise probe.Refused(f"{kind}_unsealed", f"{name} is registered, but no seal of it is recorded yet")
     if digest(raw) != registry[name]:
         raise probe.Refused(f"{kind}_mismatch", f"the seal of {name} is not the registered one")
     hashes = {m.group(2): m.group(1) for m in map(SEAL_LINE.match, lines) if m}
@@ -151,7 +154,7 @@ def sealed_bytes(folder: pathlib.Path, file: str, hashes: dict[str, str], kind: 
     return data
 
 
-def load_prompt(seal_path: str, registry: dict[str, str] | None = None) -> dict:
+def load_prompt(seal_path: str, registry: dict[str, str | None] | None = None) -> dict:
     name, hashes, folder = read_seal(seal_path, REGISTERED_PROMPTS if registry is None else registry, "prompt")
     system, user = (sealed_bytes(folder, file, hashes, "prompt") for file in PROMPT_FILES)
     if digest(system + user) != hashes.get(PAIR_LINE):
@@ -178,7 +181,7 @@ def encode_questions(questions: list[dict]) -> str:
     return "{" + ",".join(parts) + "}"
 
 
-def load_questions(seal_path: str, registry: dict[str, str] | None = None) -> dict:
+def load_questions(seal_path: str, registry: dict[str, str | None] | None = None) -> dict:
     """The stage-4 question document: sealed, modelgate's schema, and the options the verdict reads."""
     name, hashes, folder = read_seal(seal_path, REGISTERED_QUESTIONS if registry is None else registry, "questions")
     files = [file for file in hashes if file.endswith(".json")]

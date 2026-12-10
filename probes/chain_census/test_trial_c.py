@@ -211,8 +211,20 @@ class PromptSeal(unittest.TestCase):
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
 
-    def test_the_registry_holds_ripple_link_2s_loader_seal_alone_as_the_registration_records_it(self):
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/2": "480d1f7e4bb34016458d42d5a52cf7f6b0c93ebf81bf409293dbeeaf953df609"})
+    def test_the_registry_holds_ripple_link_3_alone_with_no_seal_recorded_yet(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/3": None})
+
+    def test_a_registered_name_with_no_recorded_seal_is_unsealed_and_ripple_link_2_is_unregistered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seals = {}
+            for name in ("ripple-link/3", "ripple-link/2"):
+                seals[name] = write_sealed(pathlib.Path(folder, name.replace("/", "-")), name, {"q.json": json.dumps({**QUESTIONS, "name": name}).encode()}, False)
+            codes = []
+            for name, seal in seals.items():
+                with self.assertRaises(probe.Refused) as refused:
+                    trial_c.load_questions(seal)
+                codes.append(refused.exception.code)
+        self.assertEqual(codes, ["questions_unsealed", "questions_unregistered"])
 
     def test_a_registered_seal_over_unchanged_read_only_files_loads(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -547,6 +559,9 @@ class Stage4(unittest.TestCase):
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=rows)
         chain.corpus.advance(probe.micros(T))
         self.assertIn("homes", trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"]))
+
+    def test_a_company_that_develops_the_product_is_linked_owner_answer_24(self):
+        self.assertEqual(trial_c.verdict(jev(company="develops_not_yet_sold"), QUESTIONS_ORDERS), "linked")
 
     def test_the_verdict_rule_and_its_narrow_reading(self):
         orders = QUESTIONS_ORDERS
