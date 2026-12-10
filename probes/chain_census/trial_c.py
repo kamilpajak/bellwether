@@ -90,6 +90,7 @@ VERDICT_READS = {
     "event_concerns_business": ("directly", "through_its_category"),
 }
 NARROW = ("sells_it_today",)
+REUSABLE = ("linked", "not_linked", "bad_passage")
 ARMS = ("category", "near_negative", "random_control")
 
 # ---- the verdict memory (D5) ------------------------------------------------------------------
@@ -294,6 +295,8 @@ def model_content(body: bytes) -> tuple[str | None, str | None]:
         choice = json.loads(body)["choices"][0]
         message = choice["message"]
     except (ValueError, KeyError, IndexError, TypeError):
+        return "unparseable", None
+    if not isinstance(message, dict):
         return "unparseable", None
     if message.get("refusal") or choice.get("finish_reason") == "content_filter":
         return "refused", None
@@ -560,15 +563,23 @@ def stage4_body(questions: dict, state: str) -> bytes:
     return f'{{"model":{quoted(STAGE4_MODEL)},"state":{quoted(state)},"questions":{questions["wire"]}}}'.encode()
 
 
+def is_probability(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def verdict(body: bytes, orders: dict, counted: tuple[str, ...] = VERDICT_READS["company_in_category"]) -> str:
     """v1 section 4.3, fixed before any answer: top option by argmax, ties to the option listed first."""
     try:
         answers = json.loads(body).get("answers") or {}
     except (ValueError, AttributeError):
         return "unanswered"
+    if not isinstance(answers, dict):
+        return "unanswered"
     top = {}
     for question in VERDICT_READS:
-        probabilities = (answers.get(question) or {}).get("probabilities") if isinstance(answers.get(question), dict) else None
+        probabilities = answers[question].get("probabilities") if isinstance(answers.get(question), dict) else None
+        if not isinstance(probabilities, dict) or not all(is_probability(p) for p in probabilities.values()):
+            return "unanswered"
         top[question] = probe.top_option(probabilities, orders[question])
         if top[question] is None:
             return "unanswered"
@@ -704,10 +715,12 @@ class Chain:
         self.corpus.advance(t)
         roster = probe.roster_at(self.register["rosters"], t)
         excluded = exclusions(text, roster, self.named_may_exclude)
-        skip = excluded_set(excluded)
-        protected = keys_by_first(roster_names(roster, skip))
+        named = excluded_set(excluded)
+        protected = keys_by_first(roster_names(roster, named))
+        skip = named | {lowest for lowest, filing in self.corpus.best.items() if filing.ciks & named}
         roster_keys = keys_by_first(name for _c, name, _t, _e in (roster.rows if roster else []))
         record = {"group_id": group_id, "observed_at": first["observed_at"], "label": label, "excluded": excluded}
+        record["excluded_co_filers"] = by_cik(skip - named)
         record["corpus_held"] = self.corpus.size
         story_query = probe.tokens_of(text)
         record["story_text"] = [c for c in ranked(self.corpus, story_query, t) if c not in skip][:TOP]
@@ -752,7 +765,7 @@ class Chain:
                         entry["verdicts"][cik] = one["verdict"]
                     else:
                         self.request(one, category, first, sender)
-                        if arm == "category" and ("verdict" in one or one["outcome"] == "not_sent"):
+                        if arm == "category" and (one.get("verdict") in REUSABLE or one["outcome"] == "not_sent"):
                             entry["verdicts"][cik] = one.get("verdict")
                     requests.append(one)
         return requests
@@ -824,7 +837,7 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result.update({"provider": chain.provider, "extract_version": EXTRACT_VERSION, "census_at": register["meta"]["at"]})
     result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": STAGE4_CEILING, "group": group_bound(chain.stage2_ceiling)}
-    sender, records, stop = None, [], None
+    sender, records, stop, reason = None, [], None, "crashed"
     if authority is not None:
         store = store_mod.Store(args.store)
         run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
@@ -841,11 +854,16 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     try:
         for first in firsts:
             records.append(chain.group(first, groups[first["group_id"]], sender, replay, oracle))
+        reason = "completed"
     except store_mod.Stopped as why:
         stop = {"code": why.code, "message": str(why)}
+        reason = why.code
+    except BaseException as why:
+        reason = f"crashed: {type(why).__name__}"
+        raise
     finally:
         if sender is not None:
-            sender.end(stop["code"] if stop else "completed")
+            sender.end(reason)
             result["spent_micro_usd"] = sender.store.spent()
             sender.store.close()
     result.update({"stopped": stop, "summary": summary(records), "groups": records})

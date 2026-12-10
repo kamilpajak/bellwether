@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -190,6 +191,7 @@ def registered_marker(path: str):
 
 
 class PromptSeal(unittest.TestCase):
+
     def test_the_registry_holds_ripple_category_2s_seal_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/2": "3533f2f491ab40bdc2e7917363fb412857fb0116f392daf8b0924d53ea83678c"})
         self.assertEqual(trial_c.REGISTERED_QUESTIONS, {})
@@ -422,6 +424,7 @@ class Stage3(unittest.TestCase):
 
 
 class Stage4(unittest.TestCase):
+
     def test_the_body_is_model_state_and_questions_and_the_passage_hides_the_filers_names(self):
         scenario = Scenario(self, filings=[base.filing("named", 1002, "Borealis Mining Corp sells liquid helium. " * 3)])
         replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
@@ -524,6 +527,7 @@ def same_event_groups() -> list[dict]:
 
 
 class SendGate(unittest.TestCase):
+
     def test_a_dry_run_opens_no_store_and_builds_no_transport(self):
         scenario = Scenario(self)
         status, result, _err = scenario.main(scenario.argv())
@@ -733,6 +737,7 @@ class Reuse(unittest.TestCase):
 
 
 class Run(unittest.TestCase):
+
     def test_a_group_list_over_60_or_a_group_that_is_no_first_sighting_is_refused(self):
         scenario = Scenario(self)
         many = groups_file(scenario.folder, {f"g{n}": "category" for n in range(61)})
@@ -764,6 +769,89 @@ class Run(unittest.TestCase):
         asked = {one["key"] for record in (first, second) for one in record["stage4"] if "key" in one}
         self.assertEqual(sent4, len(asked))
         self.assertFalse(any("key" in one for one in reused))
+
+
+def send_run(scenario: Scenario, transport: FakeTransport, *more: str) -> tuple[int, dict | None, str]:
+    path = scenario.marker()
+    with registered_marker(path):
+        return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path, *more), transport)
+
+
+def error_code(err: str) -> str:
+    return json.loads(err)["error"]["code"]
+
+
+class Robustness(unittest.TestCase):
+
+    def test_an_off_route_stage_2_answer_read_back_by_a_rerun_stops_it_again(self):
+        scenario = Scenario(self)
+        send_run(scenario, FakeTransport(scenario.store, stage2=chat(CATEGORY, provider="Other Host")))
+        again = FakeTransport(scenario.store)
+        status, result, _err = send_run(scenario, again)
+        self.assertEqual((status, result["stopped"]["code"], again.sent), (8, "route_changed", []))
+
+    def test_a_crashed_run_is_not_recorded_as_completed(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        transport.send = mock.Mock(side_effect=KeyError("boom"))
+        with self.assertRaises(KeyError):
+            send_run(scenario, transport)
+        db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+        ended = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'ended'").fetchone()[0])
+        db.close()
+        self.assertEqual(ended["reason"], "crashed: KeyError")
+
+    def test_an_answer_whose_message_or_probabilities_have_another_shape_is_read_not_raised(self):
+        message = [trial_c.model_content(body)[0] for body in (b'{"choices":[{"message":null}]}', b'{"choices":[{"message":"x"}]}')]
+        shapes = (b'{"answers":[1]}', b'{"answers":{"passage_kind":{"probabilities":[1]}}}',
+                  b'{"answers":{"passage_kind":{"probabilities":{"business_description":"0.9"}}}}')
+        self.assertEqual(message, ["unparseable", "unparseable"])
+        self.assertEqual({trial_c.verdict(body, QUESTIONS_ORDERS) for body in shapes}, {"unanswered"})
+
+    def test_an_unanswered_verdict_is_not_reused(self):
+        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+        unanswered = json.dumps({"answers": {"other": {}}, "usage": {"cost": 0.00001}}).encode()
+        _status, result, _err = send_run(scenario, FakeTransport(scenario.store, stage4=unanswered))
+        self.assertFalse(any("reused_from" in one for one in result["groups"][1]["stage4"]))
+
+    def test_a_filing_the_issuer_files_with_a_lower_cik_never_enters_an_arm(self):
+        joint = base.filing("joint", 999, helium_text(60), ciks=["999", "1001"])
+        record = Stage3.group(self, Stage3.chain_for(self, [joint, *helium_filings(12)]))
+        category = record["draws"][0]["categories"][0]
+        self.assertEqual(record["excluded_co_filers"], ["999"])
+        self.assertNotIn("999", category["category"] + category["near_negative"] + category["random_control"] + record["story_text"])
+
+
+class Transport(unittest.TestCase):
+    def transport(self, opened) -> store_mod.UrllibTransport:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        key = pathlib.Path(folder, "key")
+        key.write_text("sk-test\n", encoding="utf-8")
+        key.chmod(0o600)
+        transport = store_mod.UrllibTransport(store_mod.SendAuthority(store_mod.SendAuthority._seal, "0" * 64), lambda name: str(key))
+        transport._opener = mock.Mock()
+        transport._opener.open.side_effect = opened
+        return transport
+
+    def test_a_broken_http_answer_is_a_failure_not_a_crash(self):
+        answer = self.transport(http.client.IncompleteRead(b"")).send(store_mod.STAGE4_ENDPOINT, b"{}")
+        self.assertEqual((answer.status, answer.failure), (None, "protocol"))
+
+    def test_an_endpoint_this_file_does_not_name_is_refused(self):
+        with self.assertRaises(probe.Refused) as refused:
+            self.transport(AssertionError("no socket")).send("https://example.invalid/v1", b"{}")
+        self.assertEqual(refused.exception.code, "invalid_argument")
+
+    def test_an_answer_is_read_up_to_its_byte_limit(self):
+        whole = b"x" * (store_mod.RESPONSE_LIMIT_BYTES + 1)
+        response = mock.MagicMock(status=200)
+        response.__enter__.return_value = response
+        response.read.side_effect = lambda limit=-1: whole if limit < 0 else whole[:limit]
+        transport = self.transport(None)
+        transport._opener.open.side_effect = None
+        transport._opener.open.return_value = response
+        self.assertEqual(len(transport.send(store_mod.STAGE2_ENDPOINT, b"{}").body), store_mod.RESPONSE_LIMIT_BYTES)
 
 
 if __name__ == "__main__":

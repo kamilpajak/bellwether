@@ -12,6 +12,7 @@ import datetime as dt
 import errno
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -168,13 +169,18 @@ class UrllibTransport:
             with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
                 return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
         except urllib.error.HTTPError as answered:
-            return Answer(answered.code, answered.read(RESPONSE_LIMIT_BYTES), None)
+            try:
+                return Answer(answered.code, answered.read(RESPONSE_LIMIT_BYTES), None)
+            except (OSError, http.client.HTTPException):
+                return Answer(answered.code, b"", None)
         except TimeoutError:
             return Answer(None, b"", "timeout")
         except urllib.error.URLError:
             return Answer(None, b"", "connection_failed")
         except OSError:
             return Answer(None, b"", "io")
+        except http.client.HTTPException:
+            return Answer(None, b"", "protocol")
 
 
 # ---- the store -------------------------------------------------------------------------------
@@ -292,15 +298,15 @@ class Store:
         )
         return sum(cost if cost else worst for worst, cost in rows)
 
-    def final_answer(self, key: str) -> tuple[str, bytes] | None:
-        """The outcome and response bytes of a request already answered for good; it is never sent again."""
+    def final_answer(self, key: str) -> tuple[str, bytes, str | None] | None:
+        """Outcome, response bytes and provider of a request already answered for good; never sent again."""
         row = self.db.execute(
-            "SELECT f.outcome, a.response_sha256 FROM attempt_events f JOIN attempt_events a "
+            "SELECT f.outcome, a.response_sha256, f.provider FROM attempt_events f JOIN attempt_events a "
             "ON a.attempt_id = f.attempt_id AND a.event = 'answered' WHERE f.event = 'finalised' AND f.idempotency_key = ? "
             f"AND f.outcome IN ({', '.join('?' * len(FINAL))}) ORDER BY f.at LIMIT 1",
             (key, *FINAL),
         ).fetchone()
-        return None if row is None else (row[0], self.blob(row[1]))
+        return None if row is None else (row[0], self.blob(row[1]), row[2])
 
     def stage4_costs(self) -> list[int]:
         """Stage-4 attempts in the order they closed: the stated cost, else the worst case."""
@@ -414,7 +420,10 @@ class Sender:
         """The outcome and response bytes; an answered request is read back and never sent again."""
         done = self.store.final_answer(key)
         if done is not None:
-            return done
+            outcome, body, provider = done
+            if stage == "stage2" and provider and not same_provider(self.provider, provider):
+                raise Stopped("route_changed", f"request {key[:12]} was answered by another provider in an earlier run")
+            return outcome, body
         endpoint, member = (STAGE2_ENDPOINT, "choices") if stage == "stage2" else (STAGE4_ENDPOINT, "answers")
         for attempt in range(2):
             if self.store.spent() + worst > self.cap:
