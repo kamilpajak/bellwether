@@ -3702,15 +3702,18 @@ Closed by owner answers 43 and 44 (open for the owner in this amendment's first 
 | answer 40's example used the host as a location ("visit our brand at BabyBrand.com") | answer 43: a filer brand host without the company's name stays visible only where it is used as a name; used as a link it is `ADDRESS` → "https://example.com". The `ADDRESS` label, answer 34's address rule and the certain layer's links stay as registered |
 | what Trial C does before `ripple-link/5` exists | answer 44: Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
 
-Amended 2026-12-11 (6), owner (answers 45 to 47 of `OWNER-RULINGS-2026-12-09.md`; `hybrid_mask/1`'s second-reader result, two deviations from its gold procedure and their remedy, and the owner form's follow-up question; written before the fresh adjudicator runs and before the owner's 10-item sitting; no output of the probe's model existed and no paid call was made; no story observed from 2026-12-08T00:00:00Z was read for it):
+Amended 2026-12-11 (6), owner (answers 45 to 48 of `OWNER-RULINGS-2026-12-09.md`; `hybrid_mask/1` stopped by answer 48 before any send; the probe `hybrid_mask/2`, registered before any reader label, any gold item and any paid call (its 90 reader items were built and frozen before it); no model output and no `hybrid_mask/2` label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
-- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `c76b6835fad9acd54bdc08d1906db374348b1274b7ba7986ea868c7e9fdbd120`, 131 lines.
-- Its first 125 lines are byte for byte the version amendment 2026-12-11 (5) registered (sha256 `aa908a09…52fd`); checked 2026-12-11.
-- Lines 126-131 add answers 45-47 (a blank line, a table header, its separator, three rows).
-- `hybrid-mask/FREEZE.json` (sha256 `d963c233…f4ca`) is not rewritten. Checked 2026-12-11: its 54 probe files 0 mismatches; of its 5 external inputs, 4 match and the rulings file differs only by lines 126-131.
-- Paths below are relative to the probe's local state folder, outside the repository, as in amendment (5).
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `bd91aa0aff8b986e5a0987871214f6a0fe307460b98abe42468e8967c6b38cce`, 135 lines; `FREEZE.json` records this hash of the whole file.
+- Its first 125 lines are byte for byte the version amendment (5) registered (sha256 `aa908a09…52fd`); checked 2026-12-11.
+- Lines 126-131 add answers 45-47 (the first 131 lines hash to `c76b6835…d120`). Lines 132-135 add answer 48.
+- Plan: `hybrid-mask-2/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
+- Frozen files: `hybrid-mask-2/FREEZE.json`, sha256 `a955db587bb3ea3fd04318d4d765dcb6374e109ded90f63f9e89d15f307b1602`: 76 probe files (every file of the folder but itself and `scripts/pre-plan/`, two pre-change prompt drafts whose sha256 `PLAN.md` §4b quotes) and 16 external inputs. Rechecked 2026-12-11 when this amendment was written: 0 mismatches of 92.
+- `hybrid-mask/` (v1) and its `FREEZE.json` (sha256 `d963c233…f4ca`, 54 files) are unchanged: 0 mismatches, checked 2026-12-11 after every v2 run.
+- No reader label or gold item of `hybrid_mask/2` is made before this amendment is merged; the merge commit is the probe's external timestamp.
+- The plan was reviewed under three lenses before the freeze (27 findings, adjudicated by running each; `PLAN.md` section 16). The review notes are frozen.
 
-Owner answers 45 to 47, verbatim:
+Owner answers 45 to 48, verbatim:
 
 | # | question put to the owner (hybrid_mask/1 second reader, addendum decision table) | answer |
 |---|---|---|
@@ -3718,80 +3721,55 @@ Owner answers 45 to 47, verbatim:
 | 46 | Reader item name-036, WRONG_KIND: filer NANOVIRICIDES, INC., "The «nanoviricides» technology platform can be harnessed against these viruses" → "The [COMPANY] technology platform". Correct? Options: "Poprawne, ukrywamy (Recommended)"; "Błąd, powinno zostać". | "Błąd, powinno zostać" — confirmed wrong |
 | 47 | Item name-036 is a lower-case match from round 1; the frozen certain layer v3 makes no certain match there (it is candidate `t2459-p32-2655`, type C_name_lower, sent to the model). The addendum's literal row says one confirmed wrong item → hybrid_mask/2. Options: "Dopisz wyjaśnienie, jedziemy (Recommended)" — dated amendment: the confirmed error concerns the old rule, the frozen rule (≥ 1 capital) has 0 confirmed wrong and stays certain; the "nanoviricides" gold is corrected to stay visible; continue; "Trzymamy się litery, wersja 2". | "Dopisz wyjaśnienie, jedziemy (Recommended)" |
 
+| # | question put to the owner | answer |
+|---|---|---|
+| 48 | Owner, unprompted, after answer 47: "Nazwy statku może jednak nie powinniśmy maskować". Main session checked: the Hafnia vessel match (reader item name-071) is a CERTAIN match of the frozen layer v3 (not a candidate). Re-asked: "Statek „Hafnia Exceed” w raporcie spółki Hafnia. Ukrywać jako „[COMPANY] Exceed” czy zostawić? Zostawienie oznacza wersję 2 testu (ok. 90 tys. dopasowań nazwy idzie do modelu) i widoczną nazwę spółki w nazwach statków i produktów." Options: "Ukrywamy, jak w odp. 45 (Recommended)"; "Zostawiamy, wersja 2". | "Zostawiamy, wersja 2" — supersedes answer 45: a vessel or product named with the filer's name stays visible; name-071 is confirmed wrong; by the addendum's decision table the full-name rule leaves the certain layer → hybrid_mask/2 |
+
 What the answers decide:
 
 | answer | decides |
 |---|---|
-| 45 | name-071 ("«Hafnia» Exceed", a vessel of filer Hafnia Ltd) is not a wrong match: the reader's `WRONG_KIND` is overturned |
-| 46 | name-036 ("The «nanoviricides» technology platform", filer NANOVIRICIDES, INC.) is a wrong match: the span stays visible |
-| 47 | a dated explanation is registered (this amendment) and the probe continues as `hybrid_mask/1`; the addendum's literal row 3 (`hybrid_mask/2`) is not applied |
+| 45 | superseded by 48 |
+| 46 | the filer's name used as a technology or drug-class noun ("The nanoviricides technology platform") stays visible |
+| 47 | moot: name-036 is a candidate (`C_name_lower`) in `hybrid_mask/1` and in `hybrid_mask/2` alike |
+| 48 | a vessel or a product named with the filer's name stays visible. name-071 is a confirmed wrong match of the certain full-name rule (v3 `name_c`), so by `hybrid-mask/certain/CRITERION-ADDENDUM-2026-12-11.md` row 3 that rule leaves the certain layer: `hybrid_mask/2`, a new freeze and this amendment before any gold item |
 
-Second reader's result (`certain/CRITERION-ADDENDUM-2026-12-11.md`, plan §10 step 4):
+`hybrid_mask/1` (amendment (5)): what happened and what carries over:
+
+| item | state |
+|---|---|
+| sends | none; 0 USD |
+| stop | answer 48, by `hybrid-mask/certain/CRITERION-ADDENDUM-2026-12-11.md` (sha256 `83895431…f643`) row 3: one owner-confirmed wrong match of a certain rule takes that rule out of the certain layer → `hybrid_mask/2` before any gold item. `hybrid_mask/1` stops before any send |
+| carries over | the reader's result for the 4 link rules: their code is unchanged in `hybrid_mask/2` |
+| gold (`hybrid-mask-gold/`) | built on v1's sample; kept on disk, unchanged; not used for any `hybrid_mask/2` bar, count or choice |
+| v1 fresh adjudicator and owner's 10-item sitting | not run: `hybrid-mask-gold/fresh-c/` does not exist and no file in `hybrid-mask-gold/` is newer than `FRESH-C-RULES.md` apart from `scripts/name036_check.*` (checked 2026-12-11) |
+
+Second reader's result (`hybrid_mask/1`, plan §10 step 4):
 
 | rule | items | `OK` | `OTHER_BODY` | `WRONG_KIND` | `WRONG_EDGE` |
 |---|---|---|---|---|---|
-| `mail_c`, fresh | 50 | 50 | — | 0 | 0 |
-| `path_c`, fresh | 50 | 50 | — | 0 | 0 |
-| `scheme_c`, fresh | 50 | 50 | — | 0 | 0 |
-| `www_c`, fresh | 50 | 50 | — | 0 | 0 |
+| `mail_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `path_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `scheme_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `www_c`, fresh | 50 | 50 | 0 | 0 | 0 |
 | `name_c`, fresh | 50 | 42 | 8 | 0 | 0 |
 | `name`, round 1 | 100 | 76 | 22 | 2 (name-036, name-071) | 0 |
 
-- Construction: one label per line of `hybrid-mask-gold/reader/batch-01.jsonl` to `batch-04.jsonl`, 350 lines, 350 distinct ids, the same id set as `hybrid-mask-reader-items/`; counted 2026-12-11.
+- Construction: one `label` per line of `hybrid-mask-gold/reader/batch-01.jsonl` to `batch-04.jsonl`, grouped by the `item_id` prefix before the last `-`; 350 lines, 350 distinct ids; counted 2026-12-11.
 - Link, mail and path rules: 0 wrong of 50 each, exact one-sided 95 % upper bound 5.82 %, as amendment (5) states.
-- Strict reading, reported only (`OTHER_BODY` and `WRONG_KIND` counted wrong): fresh 8 of 50, round 1 24 of 100. The rules' author found 7 and 2 (amendment (5)).
-- The ticker rule is not in the reader's sample: every A1800 match was labelled (amendment (5)).
-- Addendum row 2 applies to the name rule: ≥ 1 `WRONG_KIND`. Both items went to the owner as answers 45 and 46.
+- Strict reading, reported only (`OTHER_BODY` and `WRONG_KIND` counted wrong): fresh 8 of 50, round 1 24 of 100.
+- name-071 ("«Hafnia» Exceed", a vessel of filer Hafnia Ltd) is a certain match of v3's name rule: answer 48 confirms it wrong.
+- name-036 is not a certain match of v3: `python3 -B hybrid-mask-gold/scripts/name036_check.py` (sha256 `866606f8…672d`) runs `generator_v3.py` (`1d1b3eab…6631`) on that passage; output `name036_check.out` (`cffbefbf…1f6f`), 2026-12-11: certain spans overlapping characters 2655-2668 none; candidate `C_name_lower` 2655-2668 "nanoviricides". So answer 47 is moot.
 
-| file (local) | sha256 |
-|---|---|
-| `hybrid-mask-gold/reader/batch-01.jsonl` | `75e8960a574e64ae1e4a25c5f0e1b983a4aae61076a3e2cfc2a3e1ad2666ec8c` |
-| `hybrid-mask-gold/reader/batch-02.jsonl` | `24143c8688f540fad3bd3de22bcfa2563c092ab67290c62d61b44631f6d1270a` |
-| `hybrid-mask-gold/reader/batch-03.jsonl` | `906bae02d94296092deeb757b3f76110f1c48d82ab323490464aeafae7c361c0` |
-| `hybrid-mask-gold/reader/batch-04.jsonl` | `73c9d3b1520da0ae42f2a4247114f458d61bdb5af7a62117070c7e64e8667928` |
-| `hybrid-mask-gold/ITEMS-MANIFEST.json`: 715 gold items in 15 batches, 350 reader items in 4 batches, each batch's sha256 | `4574099683e320c7e37cb66caa34500b5994c6a57e7c78921f3b3a234f0812b1` |
-| `hybrid-mask-gold/item-unit-map.json`: item id → sampled unit | `48d1d7309b122d7d42396259483bc042957ea37ed0b623587192d583f3bbabbd` |
-| `hybrid-mask-gold/scripts/build_items.py`: builds both item sets, checks the frozen inputs' sha256 | `7e2b2ca6dedec2bfd79bd6ea3c2c49f465e3e7e622057849cbdd0f349f2c0ecc` |
+Deviation 1, the second reader ran in parallel with gold labelling:
 
-Why the confirmed wrong item does not remove the name rule (answer 47):
-
-- name-036 is the only lower-case match among round 1's 100 name items (`certain/sample.tsv`, the text between « and » holds no capital; counted 2026-12-11).
-- The frozen certain layer v3 needs ≥ 1 capital for a name match (amendment (5), row "certain layer").
-- `grep '"t2459-p32-2655"' hybrid-mask/candidates.jsonl` (sha256 `772c2954…ead0`): the same span (text 2459, passage 32, characters 2655-2668, "nanoviricides") is candidate `t2459-p32-2655`, type `C_name_lower`, `v2_rule` null.
-- `python3 -B hybrid-mask-gold/scripts/name036_check.py` (sha256 `866606f800fcb11971c4b23b21bb57a7f2b6b88d184822a8ab8501a6dada672d`) runs `scripts/generator_v3.py` `generate` on that passage as `scripts/plan/build.py` does; output `name036_check.out` (sha256 `cffbefbf43c98c5c6546561bc5fe4d6a6ad70e7bfc5a255fe6da73016fa78f1f`), 2026-12-11:
-
-| output line | value |
-|---|---|
-| `generator_v3.py` sha256 | `1d1b3eab…6631`, the value in `FREEZE.json` |
-| `held.pkl` sha256 | `f74bcf32…7fa1`, the value in `FREEZE.json` |
-| v3 certain spans overlapping characters 2655-2668 | none |
-| v3 candidates overlapping them | `C_name_lower` 2655-2668 "nanoviricides" |
-| v3 certain `name_c` spans in the passage | none |
-
-- So the frozen name rule has 0 owner-confirmed wrong items: name-036 is not its match, and name-071 was overturned (answer 45).
-- The rule stays certain. `candidates.jsonl`, `sample.jsonl` and `send-input.jsonl` do not change.
-- name-036's span is in `send-input.jsonl` (span id `t2459-p32-2655`): the model labels it as a candidate and the probe scores it against gold.
-
-Gold for item `9958b42220e5` (answer 46):
-
-- Item `9958b42220e5` is the name-036 span: unit `t2459-p32-2655` in `hybrid-mask-gold/item-unit-map.json` (Part S, `C_name_lower`, the same text, passage and characters as above).
-- Its gold so far: `OWN` (A and B `OWN`; one of them unsure; first adjudicator `OWN`, step 3, unsure).
-- Gold becomes `PLAIN`, `names_filer` n/a, `host_as_name` no, `span_edge` exact (the last two as A and B agree), from answer 46.
-- It is an owner label outside the 10-item check: `owner_checked` false, so it is not counted in B0's owner part (`score.py` needs exactly 10 checked).
-- It is not one of the 10 form items (`owner-key.json`).
-
-Deviation 1: the second reader ran in parallel with gold labelling:
-
-- Plan §10 orders step 4 (second reader) before step 5 (gold). Addendum row 2 says a wrong item stops the probe "before any gold item".
-- What happened: the gold items and the reader items were built by one script run (`ITEMS-MANIFEST.json`, written 18:22:55Z); labellers A and B and the reader then ran at the same time.
+- Plan §10 orders step 4 (second reader) before step 5 (gold); addendum row 2 stops the probe "before any gold item".
+- One script run built the gold items and the reader items (`ITEMS-MANIFEST.json`, written 18:22:55Z); labellers A and B and the reader then ran at the same time.
 - File modification times, 2026-12-11: label files of A and B 18:24:53Z to 18:29:51Z; reader files 18:29:47Z to 18:30:03Z.
-- Labellers saw no rule's output, no model output and no reader label (amendment (5), gold procedure). So the A and B labels do not depend on the reader's result.
-- The reader's result reached gold only through answer 46, on item `9958b42220e5`, as registered above.
 
-Deviation 2: the first adjudicator was not a fresh instance:
+Deviation 2, the first adjudicator C was not a fresh instance:
 
-- Plan §5 step 2 needs adjudicator C to be a new agent instance that sees both lines unattributed.
-- The agent that adjudicated had seen attributed A and B lines for 2 items during a completeness check.
+- Plan §5 step 2 needs C to be a new agent instance that sees both lines unattributed. The agent that adjudicated had seen attributed A and B lines for 2 items during a completeness check.
 - On items disputed only because a labeller was unsure, it changed fields A and B agreed on:
 
 | field A and B agreed on | items the first C changed | of them disputed only by unsure |
@@ -3800,74 +3778,162 @@ Deviation 2: the first adjudicator was not a fresh instance:
 | `names_filer` | 3 (the same items) | 3 |
 | `host_as_name` | 22 | 22 |
 
-- Construction: `hybrid-mask-gold/gold-pre-owner.jsonl`, the 239 `adjudicated` rows, a field counted where `a_` and `b_` agree and gold differs; 2026-12-11.
-- `labels-A/` and `labels-B/`: 15 files and 715 lines each (counted 2026-12-11); not hashed here, because this amendment's author did not open them.
-- The 239 disputed items: label differs on 42, `names_filer` on 36, `host_as_name` on 19, either reading unsure on 232; 189 are disputed only because of unsure (counted from `adjudication-input.jsonl`, 2026-12-11).
+- Construction: `hybrid-mask-gold/gold-pre-owner.jsonl`, the 239 rows with `gold_source` `adjudicated` (476 `agreed`), a field counted where `a_` and `b_` agree and gold differs; 2026-12-11.
 
-Remedy, registered before it runs:
-
-| item | registered value |
-|---|---|
-| who | a fresh adjudicator C: a new agent instance, 0 USD |
-| items | all 239 disputed items of `hybrid-mask-gold/adjudication-input.jsonl`, in that file's order; then the 2 agreed items whose `span_edge` differs (`5b2d22feb5a7`, `b8bd58f6055e`), for `span_edge` only |
-| reads | `hybrid-mask/prompt/gold-instruction.txt`, `FRESH-C-RULES.md`, `adjudication-input.jsonl`, `fresh-c/span-edge-input.jsonl` and the item passages (`fresh-c/items.jsonl`); nothing else |
-| rule on agreed fields | where A and B agree on a field, C keeps that field unless the instruction makes it impossible (`names_filer` is n/a for every label but `ADDRESS`) |
-| exact instructions | `hybrid-mask-gold/FRESH-C-RULES.md`, sha256 `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
-| output | `fresh-c/adjudicated-fresh.jsonl`, 241 lines; it is gold for those items, apart from `9958b42220e5` (answer 46) and the owner's 10 |
-| first C's output | `adjudicated.jsonl` and `gold-pre-owner.jsonl` are kept unchanged and reported only: agreement between the two Cs per field |
-| tool-call log | kept next to the gold file, as for A and B |
-
-- `span-edge-input.jsonl` is built as `adjudication-input.jsonl` was: both lines with every field, unattributed, the pair shuffled by Python `random.Random("hybrid-mask/1:adj:" + item_id).shuffle`. That is the PRNG the first input used (scratchpad `disputes.py`, sha256 `f6ebab5c…bd0a`).
-- `items.jsonl` holds each of the 241 items' lines copied byte for byte from `hybrid-mask-gold-items/` (sha256 per batch in `ITEMS-MANIFEST.json`), in input order.
-- The sha256 of `span-edge-input.jsonl` and `items.jsonl` are written to `fresh-c/INPUTS.sha256` before C starts; a check confirms each `items.jsonl` line equals its source line.
-- After C: a check confirms 241 lines and the item ids. A line that changes an agreed field without the instruction forcing it is reported; gold takes the agreed value there.
-- The gold built from the fresh C goes to a new file; `gold-pre-owner.jsonl` stays as it is.
+`hybrid_mask/1` files, kept unchanged and not used for `hybrid_mask/2`:
 
 | file (local, `hybrid-mask-gold/`) | sha256 |
 |---|---|
+| `reader/batch-01.jsonl` | `75e8960a574e64ae1e4a25c5f0e1b983a4aae61076a3e2cfc2a3e1ad2666ec8c` |
+| `reader/batch-02.jsonl` | `24143c8688f540fad3bd3de22bcfa2563c092ab67290c62d61b44631f6d1270a` |
+| `reader/batch-03.jsonl` | `906bae02d94296092deeb757b3f76110f1c48d82ab323490464aeafae7c361c0` |
+| `reader/batch-04.jsonl` | `73c9d3b1520da0ae42f2a4247114f458d61bdb5af7a62117070c7e64e8667928` |
+| `reader/batch-01..04.jsonl` concatenated in order (the value `hybrid-mask-2/FREEZE.json` records) | `500a6078ef12908fce546b7da4d626f9dfc010bc6360110860fb8133c9b5a0bd` |
+| `ITEMS-MANIFEST.json`: 715 gold items in 15 batches, 350 reader items in 4 batches | `4574099683e320c7e37cb66caa34500b5994c6a57e7c78921f3b3a234f0812b1` |
+| `item-unit-map.json`: item id → v1 sample unit | `48d1d7309b122d7d42396259483bc042957ea37ed0b623587192d583f3bbabbd` |
 | `adjudication-input.jsonl`: 239 items, two unattributed readings each | `723ae345321fedf404e12657e9047a10c72481dacda20274d655489b31fcf108` |
-| `adjudicated.jsonl`: the first C's 239 lines, reported only | `41f7712e79f51b8eb5c0b6edb1a1713ee9c363ce57dcae6848cec7a96dc51f36` |
-| `gold-pre-owner.jsonl`: 715 rows (476 agreed, 239 first C), reported only | `c8bb3f9c33d6a0ef37303ae9134e0c230d49e72dec0cb49b01eb2d4d7be10fdc` |
-| `gold-pre-owner.jsonl.sha256`: holds `c8bb3f9c…0fdc`, the line above | `953d9d783180b54098204e57c173da0f7f24a0f690282bfef91fd58cb8503d06` |
-| `FRESH-C-RULES.md`: the fresh C's instructions | `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
+| `adjudicated.jsonl`: the first C's 239 lines | `41f7712e79f51b8eb5c0b6edb1a1713ee9c363ce57dcae6848cec7a96dc51f36` |
+| `gold-pre-owner.jsonl`: 715 rows (476 agreed, 239 first C) | `c8bb3f9c33d6a0ef37303ae9134e0c230d49e72dec0cb49b01eb2d4d7be10fdc` |
+| `owner-key.json`: v1's 10 owner items | `9733232dab4accf3e0ec85a4d167071f9b8cc66cbe4fb21ae9c3172ba00766a6` |
+| `OWNER-FORM.md` | `425711e3c4e69ce34c3755a5c50c55c0385fb0735066ad3753ae09b3117530c1` |
+| `FRESH-C-RULES.md`: v1's fresh-C instructions, never run | `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
+| `scripts/build_items.py` | `7e2b2ca6dedec2bfd79bd6ea3c2c49f465e3e7e622057849cbdd0f349f2c0ecc` |
 
-The owner's 10 items:
+| `hybrid_mask/2` remedy for both deviations | registered value |
+|---|---|
+| order | strict steps: reader → its result registered → labellers A and B → a fresh C started after every A and B line exists → the owner's 10 → gold frozen → send |
+| record | the labellers' and C's start and end times (`PLAN.md` §5b) |
+| fresh C | a new agent instance that has labelled no item and read no A or B line before step 3; it sees both lines unattributed, in random order (`PLAN.md` §5b step 3) |
+| step order | step 2 does not start before step 1's result is registered as a dated note; step 3 does not start before step 2 has ended (`PLAN.md` §5b) |
+| v1 gold | no labeller, C or owner form of `hybrid_mask/2` can reach it |
 
-- Selected as plan §5 step 3 says, in `hybrid-mask-gold/owner-key.json` (sha256 `9733232dab4accf3e0ec85a4d167071f9b8cc66cbe4fb21ae9c3172ba00766a6`): 5 from the 239 adjudicated, 5 from the Part R pool, each pool in ascending `sha256("hybrid-mask/1:owner:" + item_id)`.
-- They stay as selected: the dispute pool is fixed by A and B, not by C.
-- Part R pool: the 76 Part R units with `pc_discordant` true in `sample.jsonl` (P and C differ on visible vs hidden: 65 `HIDE_ADDR` by C and `VISIBLE` by P, 11 the other way); 22 of them were adjudicated; 54 remain.
-- Left out of that pool as not "hidden vs visible": 2 Part R units `MANGLED` by C and `HIDE_NAME` by P, and 18 `HIDE_ADDR` by C and `HIDE_NAME` by P.
-- The fill rule was not needed: pools of 239 and 54, both ≥ 5.
-- Form: `hybrid-mask-gold/OWNER-FORM.md`, sha256 `425711e3c4e69ce34c3755a5c50c55c0385fb0735066ad3753ae09b3117530c1`, in Polish; it shows no rule, model, labeller or adjudicator output.
-
-Owner form rule (not registered before; registered here, before the sitting):
+Probe `hybrid_mask/2` (registered here before any reader label, any gold item and any paid call):
 
 | item | registered value |
 |---|---|
-| what the form asks | one label per item only: ADRES, NASZA SPÓŁKA, INNA FIRMA, ZWYKŁY TEKST (`ADDRESS`, `OWN`, `OTHER`, `PLAIN`) |
-| follow-up | if the owner picks ADRES, he is asked in the same sitting one yes/no question: "Czy to adres naszej spółki?"; the answer sets `names_filer` |
-| `names_filer` for other labels | n/a, as the gold instruction requires |
-| `host_as_name`, `span_edge` | keep the gold value; `host_as_name` affects only the answer-34 reading, which is reported only |
-| `owner_overturned` | true if the owner's label differs from gold's, or both are `ADDRESS` and the follow-up answer differs from gold's `names_filer`; computed once the fresh C's gold and the owner's labels both exist |
+| question | does H v2 (rigid rules for links, mail, P2 paths and exchange tickers; one cheap model label for every other host- or name-shaped span, the filer's full name included) mask Trial C's passages with fewer errors than the current rule C (answer 34) and rule P, while leaving the filer's full name visible in at most 3 of 300 Part N units (a point cap; exact one-sided 95 % upper bound at 3 of 300: 2.56 %), hiding at most 10 % of Part N's vessels, products and other keep units, and making no more Part N errors than C |
+| input | export A1800 (`9c0b6307…5704`), `held.pkl` (`f74bcf32…7fa1`), as amendment (5); no story line is parsed |
+| population | 5,705 texts (677 left out as `no_roster_names_at_A`); 138,714 passages ≤ 3,500 B |
+| certain layer | generator v4 = v3 without its full-name rule: `http(s)://` 4,371, `www.` 8,554, mail 183, P2 paths 240 → "https://example.com"; exchange tickers 86 → "[COMPANY]" |
+| full-name sub-rules | none kept certain. Criterion `certain/CRITERION-v2.md` (sha256 `9c4a827a…573d`, hashed 2026-12-11T19:09:20Z, before any label; local mtimes only, no external timestamp): `N1_legal` 3 wrong of 100, `N3_subject` 7 of 100 fail; `N2_defined` 0 of 102 and `N4_group` 0 of 100 pass but cover 278 of 89,664 matches (0.31 %) and are sent to the model too. The labeller was the sub-rules' author, not blind. `N1b_legal_strict` (addendum `410fe89f…6202`) was written after N1's labels and fails as written (3 `UNSURE` of 100). None of these labels moves a bar: no sub-rule is kept |
+| candidates | v1's 12 types (11,847) plus every v3 full-name match: `C_name_full_cap` (spaces or tabs, then a capital letter or a digit, follow on the same line) 28,367, `C_name_full` 61,297. 101,511 in 28,224 passages (20.35 %) |
+| labels | `ADDRESS` → "https://example.com"; `OWN` → "[COMPANY]" over the span only; `THING`, `OTHER`, `PLAIN` → as written. Decision steps: 1 `PLAIN`, 2 `ADDRESS`, 3 `OWN` (the filer or a legal body named with its name; answer 37 as worded), 4 `THING` (answers 46, 48), 5 `OWN` (every other use of the filer's name as a name), 6 `OTHER`. Unsure address vs name → name (42); place vs company → company (41); legal body vs thing → legal body (by default, no owner answer). The frozen lines, verbatim, follow this table |
+| prompt | `prompt/system.txt` (3,926 B, `27acb29c…5fd9`), mirrored in `prompt/gold-instruction.txt`; examples synthetic ("Norvale Exceed", "norvirex", "Brightwave Southland LLC", "the Brightwave app", "the Brightwave 2024 Equity Incentive Plan", "Brightwave.com, our online marketplace"), none in any held text or roster name. The pre-review prompt (`6d7d2b91…56d1`) is kept and refused by `send.py` |
+| call | one per passage holding a candidate: the whole passage once, ≤ 32 candidates a call marked `<span id="N">…</span>`; route, build, provider pin, settings, `max_tokens` rule and echo check as amendment (5); strict `json_schema` with the 5 labels |
+| failure | after one retry, a call not `ok` writes its spans as rule C does (every full name hidden) |
+| unit | Parts R, S, N: (type, span lower case) across filers, one seeded occurrence; Part O: (lowest CIK, type, span lower case); seed prefix `hybrid-mask/2` |
+| sample | Part R 400 (v1's 11 types, proportional over 3,734 units), Part S 165, Part O 150, Part N 300 (150 per full-name type): 1,015 units from 820 texts; Part R in 340 clusters, standing for 1,027 occurrences. 205 units of R, S, O (151 scored spans) are also v1 sample units with v1 gold; that gold is not used and no labeller, C or owner form can reach it |
+| sends | 943 calls (939 passages, 4,455 spans), then a byte-equal repeat of 95 calls, reported only |
+| systems | H; P = v1's `pmask.py` + `rule.py`; C = `trial_c.mask_text` at `d038e01` |
+| scoring | `scripts/plan/score.py`, frozen; reading `name`; tested on synthetic gold, 48 of 48 cases (2026-12-11), with a mutation check of each new rule (every mutation turns a named case red) |
 
-Network:
+Frozen label lines (`prompt/system.txt`, sha256 `27acb29c671a4c384b08a063deae1acf00225d567c0ae0b0ffef639a48015fd9`), verbatim:
 
-- One network call happened since amendment (5): a build agent ran `git fetch --dry-run` against GitHub. It is read-only; nothing was fetched or written.
-- No paid call, no call to the probe's model and no VPS access happened; the labellers, the reader and the adjudicator were agent instances at 0 USD.
+> OWN: the span is the filing company's name, or a web host carrying it, used as a name in any way that THING does not cover: the company's current or former name; a name for the whole company; the company's name standing as a heading, page header, title or table entry; its name used for its business, stores, staff or shares ("Brightwave stores"), or inside the name of its own plan, program, policy, code, agreement, division, team, building, site, street or event ("the Brightwave 2024 Equity Incentive Plan"); a website carrying its name used as the name of the company or of its store, marketplace, portal, platform or brand ("Brightwave.com, our online marketplace"); a subsidiary, parent, predecessor, partnership, fund, trust or other legal body named with its name ("Brightwave" in "Brightwave Southland LLC, our subsidiary"), in a report of Brightwave Technologies, Inc.
+>
+> THING: the span is not written as a web host, and the filing company's name is used inside the proper name of a vessel, a product or product line, an app or platform, a drug, a class of drugs or a technology. Examples: "Norvale" in the fleet-table entry "Norvale Exceed" (a vessel) in a report of Norvale Ltd; "norvirex" in "The norvirex technology platform" in a report of Norvirex, Inc.; "Brightwave" in "the Brightwave app".
 
-Known weaknesses added by this amendment:
 
-- The follow-up asks whether the address is "naszej spółki" (the company's). Gold `names_filer` asks whether the host carries the company's own name (answers 40 and 43). For a filer brand host without the company's name the two can differ.
-- The fresh C reads the same instruction as A and B and the first C; it removes the exposure to attributed lines, not instruction-wording error.
-- The name rule's certainty rests on answer 47: its only owner-confirmed wrong item is not a match of the frozen rule. The reader's strict-reading count (8 of 50 fresh) is reported only.
+Second reader (step 1, before any gold item):
 
-Unchanged:
+| item | registered value |
+|---|---|
+| reads | the 86 exchange-ticker matches (no blind reader read them in v1) and 4 controls that are wrong by the criterion (2 other firms' tickers in exchange notation, 2 filer tickers outside it), 90 items with opaque ids (`reader/reader-items.jsonl`) |
+| who | a new agent instance, 0 USD, that wrote no rule and read no label |
+| rules | `reader/READER-RULES.md` |
 
-- `FREEZE.json`, `candidates.jsonl`, `sample.jsonl`, `send-input.jsonl`, `prompt/*`, `score.py` and `send.py`.
-- Every bar B0-B6, the decision map, the cap of 0.70 USD, and amendment (5)'s procedure apart from what this amendment registers.
-- Gold step 4: the gold file is frozen and its sha256 recorded before any send.
-- Every bar, cap and seal of Trials A-D; Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed (answer 44).
-- Code: no file in the repository changes here.
+| reader's result | then |
+|---|---|
+| fewer than 3 of 4 controls `WRONG_*` | the run does not count; a second new instance reads once; if it also misses ≥ 2 controls, stop before gold until the owner has seen both runs and ruled |
+| 0 of the 86 `WRONG_*` | the ticker rule stays certain; continue to gold |
+| ≥ 1 of the 86 `WRONG_*` | stop before any gold item; the items go to the owner |
+| the owner confirms ≥ 1 | the probe continues (H, P and C render certain tickers alike, so no bar moves); the owner decides Trial C's ticker rule before `ripple-link/5` |
+
+Gold procedure (steps 2-5, before any send):
+
+| step | who | writes |
+|---|---|---|
+| 2 | labellers A and B, a new instance per batch of 50; `prompt/gold-instruction.txt`; the whole passage with one span marked | label, `names_filer`, `body` (`OWN` only: `filer`, `group`, `unrelated`), `host_as_name`, `span_edge`, `unsure`, reason |
+| 3 | adjudicator C, a NEW instance, started after every A and B line exists | gold for items where A and B differ in label, `names_filer`, `body` or `host_as_name`, or either is unsure; a field both agree on is kept |
+| 4 | the owner, exactly 10 items, each with the whole passage: 3 Part N units with gold `THING`, `OTHER` or `PLAIN`; 4 adjudicated; 3 Part R units where P and C differ, not adjudicated; each pool in ascending `sha256("hybrid-mask/2:owner:" + item_id)`, a short pool filled by the next | his label replaces gold |
+| 5 | — | gold frozen, sha256 recorded, before any send |
+
+Bars and decision map (`score.py`):
+
+| bar | rule |
+|---|---|
+| B0 gold (before send) | as amendment (5) over the 715 units of Parts R, S, O (hide/keep and `host_as_name`); plus hide/keep agreement ≥ 90 % on Part N's 300 units; plus `body` agreement ≥ 90 % on units both label `OWN` |
+| B1 room (before send) | as amendment (5) |
+| B2, B3 | as amendment (5): Part R, D = c − b ≥ 8 AND exact cluster sign-flip p < 0.05, H vs C and H vs P |
+| B4 leak | own-flagged gold units of Parts R, S, O rendered visible by H ≤ ⌊0.05 × n⌋ |
+| B4n leak (new) | gold `OWN` units of Part N rendered visible by H ≤ 3 (⌊0.01 × 300⌋, fixed by Part N's size; a point cap) |
+| B5 loss | gold keep units of Part R (`THING` included) not rendered visible by H ≤ ⌊0.03 × n⌋ |
+| B5n loss (new, answer 48) | gold keep units of Part N (`THING`, `OTHER`, `PLAIN`) not rendered visible by H ≤ ⌊0.10 × n⌋ |
+| Part N net (new) | Part N errors H ≤ C |
+| B6 failed calls | ≤ 18 of the 943 main calls fall back; `send.py` stops at the 19th with `b6_exceeded` |
+
+| decision (first row that holds) | condition | then |
+|---|---|---|
+| `stop_b0_gold` / `no_room` / `send` (before send) | as amendment (5) | as amendment (5) |
+| `not_adopted_run_incomplete` | a logged stop `cost_cap`, `b6_exceeded` or `cost_above_worst`, a main call without a label row, or a send log whose last event is not `finished` (a log without `route_read_open` stops scoring with `missing_input:requests`, exit 4) | C stays |
+| `to_owner_b4n_failed` (new) | B2, B4, B5, B6 pass; B4n fails | the owner gets the leak counts, B3 and the occurrence-weighted C − H and P − H; "H beats C on hosts" is said only if C − H > 0; he decides (for example H for hosts and rule C for full names); C stays until he rules |
+| `to_owner_part_n_net_worse` (new) | B2, B4, B4n, B5, B6 pass; Part N errors H > C | owner; C stays until he rules |
+| `to_owner_answer48_loss` (new) | as above with Part N H ≤ C; B5n fails | owner; C stays until he rules |
+| `adopt` | B2, B3, B4, B4n, B5, B5n, B6 pass; Part N errors H ≤ C; occurrence-weighted C − H > 0 and P − H > 0 on Part R | a later amendment can adopt H |
+| `to_owner_h_beats_c_not_shown_better_than_p` | as `adopt` but B3 fails; occurrence-weighted C − H > 0 | owner |
+| `to_owner_occurrence_contradiction` | unit-level bars pass, an occurrence-weighted difference ≤ 0 | owner |
+| `not_adopted` | anything else | C stays |
+
+| power and false adoption (`scripts/plan/power.py`, v1's rates and test on v2's drawn Part R, 4,000 seeded runs, 2026-12-11) | value |
+|---|---|
+| P(B2 and B3 pass), H error 10 %, point / pessimistic | 0.934 / 0.491 |
+| the same with `C_name_prefixed` C/P error 0.05 (answer 37 as worded; an assumption) | 0.797 / 0.215 |
+| B3 passes with no gain, independent / one draw per cluster | 0.0328 / 0.0405 |
+| B4n passes at a true leak of 0.5 % / 1 % / 2 % (exact binomial, n 300, limit 3) | 0.935 / 0.647 / 0.149 |
+| P(adopt), all bars jointly, v1 point rates, H 10 %: Part N keep units K 2 / 10 / 30, leak 0.5 %, loss 0 (`joint_power.out`; K, leak and loss are assumptions; B4-B6 at 0.989) | 0.750 / 0.869 / 0.880 |
+| the same, v1 pessimistic rates | 0.394 / 0.457 / 0.462 |
+
+| exposure at Trial C if the model mislabels full names (A1800 frame, report only; 25,007 passages hold a full-name candidate; independence assumed) | name passages showing ≥ 1 visible full name |
+|---|---|
+| per-span leak 1 % | 866 (3.46 %) |
+| per-span leak 2.56 % (upper bound at 3 of 300) | 2,111 (8.44 %) |
+| per-span leak 5 % | 3,828 (15.31 %) |
+
+- In every outcome but `adopt`, C stays, and C hides every full name: vessel and product names stay hidden in Trial C.
+
+Cost (`scripts/plan/sample.out`, nothing sent):
+
+| item | value |
+|---|---|
+| calls | 943 + 95 repeat = 1,038 |
+| expected | 0.0986 USD (observed prices 0.0498 / 0.1992 USD per Mtok); 0.1283 USD at the cap prices |
+| worst case, every call once | 0.653 USD |
+| worst case, every call retried once | 1.307 USD |
+| cap | 0.70 USD (answer 38), unchanged. It covers every call once at its worst case, not every call retried at its worst case; `send.py` stops before an attempt whose worst case would pass it. Only the cap bounds the retry case: a truncated attempt followed by an `ok` retry is no B6 failure |
+
+Trial C at run time (if H is adopted):
+
+- 782-2,720 label calls on 3,840 passages, expected 0.069-0.238 USD inside its 1.50 USD cap.
+- Reserve 2 × each label call's worst case per group before its first label send.
+- Every call once at its worst case at the upper volume is about 1.58 USD (2,720 × (568.9 + 10.4) µUSD), above the whole 1.50 USD cap. What Trial C does when the cap cannot reserve a group's label calls is open for `ripple-link/5`.
+- Trial C's report counts `mask_fallback` pairs and gives every result with and without them; a limit on their share is set before `ripple-link/5`.
+- Trial C does not send before this probe's result is registered and `ripple-link/5` is sealed (answer 44).
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; answer 33's 100-pair floor; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks.
+
+Open, for the owner (before the freeze is final):
+
+| question | default in the frozen files | if the owner chooses the other |
+|---|---|---|
+| "the Brightwave app" or "the Brightwave platform" in a report of Brightwave Technologies: visible or hidden? (1,057 frame matches, 172 units, by a regex) | `THING`, visible (answers 46 and 48 as worded) | `OWN`, hidden: the `THING` and `OWN` lines and decision steps 4-5 of `prompt/system.txt` and `prompt/gold-instruction.txt` change; `send.py`, `FREEZE.json` and this amendment are rewritten before the merge; sample and send inputs unchanged |
+| the filer's name in a street, building, site or other named asset, or in a person's name ("Brightwave Way"): hidden or visible? (streets 29 matches, buildings and sites 139) | `OWN`, hidden (decision step 5; answers 22, 29, 37 hide the full name) | `THING`, visible: the same files change, as above |
+
+Decided by default, with no owner answer behind them:
+
+- unsure legal body vs thing → `OWN`;
+- the filer's name in its own plans, programs, policies, codes, agreements, divisions, headings and page headers → `OWN`;
+- a website carrying the filer's name used as the name of its marketplace, portal or brand → `OWN` (answer 42's option text);
+- answer 37 is inherited as worded; its cost argument (about 28,000 matches to the model) no longer applies in v2; the owner may change it before `ripple-link/5`.
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
