@@ -3709,12 +3709,13 @@ Amended 2026-12-11 (6), owner (answers 45 to 52 of `OWNER-RULINGS-2026-12-09.md`
 - Lines 126-131 add answers 45-47 (the first 131 lines hash to `c76b6835…d120`). Lines 132-135 add answer 48 (the first 135 lines hash to `bd91aa0a…8cce`).
 - Lines 136-141 add answers 49-51 (the first 141 lines hash to `28b6254faf2f4460e7955da4b6e81b172873ed911b1ccd0e41ef4b9e3c8bad72`). Lines 142-145 add answer 52. Prefix hashes checked 2026-12-11.
 - Plan: `hybrid-mask-2/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
-- Frozen files: `hybrid-mask-2/FREEZE.json`, sha256 `c5046477713eea034b6bab843ad7651819fc77f872c0f55ac42a1ac66b8af39e`: 80 probe files (every file of the folder but itself and `scripts/pre-plan/`, two pre-change prompt drafts whose sha256 `PLAN.md` §4b quotes) and 16 external inputs. Rechecked 2026-12-11 after answers 49-52: 0 mismatches of 96.
+- Frozen files: `hybrid-mask-2/FREEZE.json`, sha256 `171ec1c66782f093bacc0815a1ade93cb865de18122441c9cfcd85bb2bc02859`: 82 probe files (every file of the folder but itself and `scripts/pre-plan/`, two pre-change prompt drafts whose sha256 `PLAN.md` §4b quotes) and 16 external inputs. Re-frozen 2026-12-11 after the second PR #180 review: 0 mismatches of 98.
 - `hybrid-mask/` (v1): the 54 files its `FREEZE.json` (sha256 `d963c233…f4ca`) lists are unchanged, 0 mismatches, checked 2026-12-11 after every v2 run. One file outside that list was written after the freeze: `scripts/plan/__pycache__/score.cpython-314.pyc`, 2026-12-11T18:37:29Z (`find hybrid-mask -newer hybrid-mask/FREEZE.json -type f`). It is kept: deleting it changes the v1 folder. v1 code runs only as `python3 -B`.
 - No reader label or gold item of `hybrid_mask/2` is made before this amendment is merged; the merge commit is the probe's external timestamp.
 - The plan was reviewed under three lenses before the freeze (27 findings, adjudicated by running each; `PLAN.md` section 16). The review notes are frozen.
 - This amendment was reviewed on PR #180 (8 findings, each rerun; `PLAN.md` section 17): decision step 3 changed, one owner question added, wording aligned with the plan.
 - Owner answers 49-51 closed the three open questions, and answer 52 added persons, on 2026-12-11, before any label. Answers 50 and 52 changed the prompt (below); `PLAN.md` section 15.
+- It was reviewed again on PR #180 after answers 49-52 (7 findings, each rerun; `PLAN.md` section 18): no prompt, bar, sample or `send.py` change; counts and defaults added below.
 
 Owner answers 45 to 48, verbatim:
 
@@ -3911,7 +3912,7 @@ Bars and decision map (`score.py`):
 | `adopt` | B2, B3, B4, B4n, B5, B5n, B6 pass; Part N errors H ≤ C; occurrence-weighted C − H > 0 and P − H > 0 on Part R | a later amendment can adopt H |
 | `to_owner_h_beats_c_not_shown_better_than_p` | as `adopt` but B3 fails; occurrence-weighted C − H > 0 | owner |
 | `to_owner_occurrence_contradiction` | unit-level bars pass, an occurrence-weighted difference ≤ 0 | owner |
-| `not_adopted` | anything else | C stays; Trial C does not send until a rule that keeps vessel and product names visible is registered (answer 51) |
+| `not_adopted` | anything else | C stays |
 
 | power and false adoption (`scripts/plan/power.py`, v1's rates and test on v2's drawn Part R, 4,000 seeded runs, 2026-12-11) | value |
 |---|---|
@@ -3948,7 +3949,6 @@ Trial C at run time (if H is adopted):
 - Every call once at its worst case at the upper volume is about 1.61 USD (2,720 × (568.9 + 23.5) µUSD; 23.5 µUSD = the current system text's 465 B more than the text 568.9 was measured with, × 0.0505 µUSD), above the whole 1.50 USD cap. What Trial C does when the cap cannot reserve a group's label calls is open for `ripple-link/5`.
 - Trial C's report counts `mask_fallback` pairs and gives every result with and without them; a limit on their share is set before `ripple-link/5`.
 - Trial C does not send before this probe's result is registered and `ripple-link/5` is sealed (answer 44).
-- If H is not adopted, Trial C does not send until a rule that keeps vessel and product names visible is registered (answer 51).
 
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; answer 33's 100-pair floor; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks.
 
@@ -3958,16 +3958,21 @@ Closed by owner answers 49-52 (2026-12-11, before any label; nothing in this ame
 |---|---|---|---|
 | "the Brightwave app" or "the Brightwave platform" in a report of Brightwave Technologies: visible or hidden? (1,057 frame matches, 172 units, by a regex) | `THING`, visible | 49: visible | none: the default holds |
 | the filer's name in a street, building, site or other named asset ("Brightwave Way"): hidden or visible? (streets 29 matches, buildings and sites 139) | `OWN`, hidden | 50: visible | `THING`; the prompt, `send.py`, the tests, `FREEZE.json` and this amendment changed by new commits |
-| the filer's name in a person's name (in the same default; answer 50 does not mention persons) | `OWN`, hidden | 52: visible | `THING`; the same changes, with answer 50's (a title regex finds 32 frame matches, 11 units, 0 Part N units) |
-| if H is not adopted, does Trial C keep rule C, which hides vessel, product and technology names? (rule C hides all 89,664 full-name matches of the frame: `scripts/plan/build.out`, `C_name_full` 61,297 and `C_name_full_cap` 28,367, every one `HIDE_NAME` under C and P) | none needed by this probe | 51: Trial C waits for a rule that keeps vessel and product names visible | no file of this probe; the decision map's `not_adopted` row and Trial C at run time |
+| the filer's name in a person's name (in the same default; answer 50 does not mention persons) | `OWN`, hidden | 52: visible | `THING`; the same changes, with answer 50's (a title regex finds 32 frame matches, 11 units, 0 Part N units; a first-name regex 13 frame matches, 1 Part N unit) |
+| if H is not adopted, does Trial C keep rule C, which hides vessel, product and technology names? (rule C hides all 89,664 full-name matches of the frame: `scripts/plan/build.out`, `C_name_full` 61,297 and `C_name_full_cap` 28,367, every one `HIDE_NAME` under C and P) | none needed by this probe | 51: Trial C waits for a rule that keeps vessel and product names visible | no file of this probe; the bullet after the decision map |
 
-- No sample unit, seed, bar rule or bar limit changed. B4n's n (gold `OWN` units of Part N) and B5n's n (gold keep units of Part N) are gold counts, and no gold exists. Answers 50 and 52 move some Part N units from `OWN` to keep: by the regexes of `PLAN.md` §15, 1 street unit, 1 building unit, up to 5 "Way…" units and 0 title-person units. B4n's limit stays 3 (fixed by Part N's size); B5n's limit ⌊0.10 × n⌋ follows its n.
+- No sample unit, seed, bar rule or bar limit changed. B4n's n (gold `OWN` units of Part N) and B5n's n (gold keep units of Part N) are gold counts, and no gold exists. Answers 50 and 52 move some Part N units from `OWN` to keep: by the regexes of `PLAN.md` §15, 1 street unit, 1 building unit, up to 5 "Way…" units, 0 title-person units and 1 first-name person unit (`34a50a645996`, "David C. Dauch"). B4n's limit stays 3 (fixed by Part N's size); B5n's limit ⌊0.10 × n⌋ follows its n.
+- Persons counted (`scripts/plan/persons_sites.out`, 2026-12-11): a first-name regex (73 listed first names, up to 2 initials, then the full name) finds 13 frame matches. Persons without a title or a listed first name are not counted.
+- 11 of those 13 name a founder, director or officer of the filer in the filer's own report; the other 2 are an institute ("Richard E. Dauch Institute") and a legal body ("Joseph T. Ryerson & Son, Inc.").
+- Answer 52 therefore keeps visible a filer's officer whose surname is the filer's name: Part N unit `34a50a645996`, "David C. Dauch, Chairman of the Board & Chief Executive Officer" in a report of Dauch Corp. Answer 50's reason (nobody knows which firm sits on "Brightwave street") does not hold for such a name.
 
 Decided by default, with no owner answer behind them:
 
 - unsure legal body vs thing → `OWN`;
 - the filer's name in its own plans, programs, policies, codes, agreements, divisions, headings and page headers → `OWN`;
-- a website carrying the filer's name used as the name of its marketplace, portal or brand → `OWN` (answer 42's option text);
+- a website carrying the filer's name used as the name of its marketplace, portal, platform or brand → `OWN` (answer 42's option text);
+- answer 49 covers names not written as a web host; a host used as a platform name stays `OWN` ("uhaul.com website and mobile app"; 125 of 1,620 `own_loose` host candidates have platform, app, marketplace, portal, brand or store within 40 characters after them, 11 sampled units: `adjudication_counts.out` line 4);
+- a legal body whose name holds a site or person name carrying the filer's name ("Value Line Distribution Center, Inc.", "Joseph T. Ryerson & Son, Inc.") → `OWN` by step 3 (answer 37); the prompt reaches it only through its "unsure legal body vs thing" line, because step 3 excludes a name inside a step-4 thing; 8 frame matches, 0 sampled units (`persons_sites.out`);
 - answer 37 is inherited as worded; its cost argument (about 28,000 matches to the model) no longer applies in v2; the owner may change it before `ripple-link/5`.
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
