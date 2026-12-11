@@ -598,11 +598,12 @@ SEC_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
 | pace | at least 1 s from the end of one answer to the next request, the gap the daily-index format probe measured |
 | contact | the User-Agent is the value of `BELLWETHER_FEED_CONTACT`, as the format probe sent it; unset or with no address: `contact_absent`, `contact_unaddressed`. Neither printed nor written |
 | other request headers | `Accept-Encoding: identity`, as on every earlier run of this script; the format probe sent `gzip` and asked no document. The script decodes no gzip body, so a gzip answer would read as no acceptance field |
+| redirects | none followed, as the format probe registered: a 3xx is the answer, counted once; an index's stops the run `http_failed`, a document's is `unusable`. urllib's default handler sent the target 0 s after the 3xx and did not count it (a loopback server, 2026-12-11) |
 | the outcome table | `against_standing_entry`: `entry_stands` at or below 86,741 s, `replaces_entry_with_owner_yes` above; `standing_entry_seconds` beside it |
 | files | `observation_lag_results.annual.company.<UTC date>.json` and `quarter_index.2026Q4.annual.company.<UTC date>.json`; `result_exists` before any request when the first exists |
 | `probe_id` | `edgar_index_write_annual-<UTC date of the run, %Y%m%d>`, as registered |
 
-- Changed for the `form.` runs too: their 0.5 s pace is measured from the end of an answer, no longer from the start of the previous request.
+- Changed for the `form.` runs too: their 0.5 s pace is measured from the end of an answer, no longer from the start of the previous request; a 3xx is not followed.
 - Otherwise the `form.` construction is unchanged: one synthetic `form.` world (2 days, 33 rows each, 8-K and annual rows, some documents answering 503) replayed offline through the script before and after this change, under `--forms 8-K` and `--forms annual`, gave equal result files apart from `fetched_at` and equal stdout (2026-12-11).
 - Tests: `test_probe.py`, `python3 -B -m unittest discover -s probes/observation_lag`, run by no gate. Its fixture for the form rule is `providers/sec-edgar/tests/fixtures/company.20261207.idx`, read against the rows that crate's `a_company_row_reads_its_form_from_the_form_type_column` expects.
 

@@ -178,6 +178,17 @@ def registered_for(index: IndexFile, family: str, days: list[dt.date]) -> None:
         )
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx is the answer, as the daily-index format probe registered. urllib's default handler
+    sent the redirect's target 0 s after the 3xx, uncounted (loopback check, 2026-12-11)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 class Vendor:
     """Every request to the vendor, counted and paced. A request that failed is still counted:
     "nothing came back" and "we did not look" must stay different."""
@@ -205,7 +216,7 @@ class Vendor:
         request = urllib.request.Request(url, headers=headers)
         self.spent += 1
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as answer:
+            with OPENER.open(request, timeout=TIMEOUT_S) as answer:
                 return answer.status, dict(answer.headers), answer.read(cap + 1)
         except urllib.error.HTTPError as answer:
             return answer.status, dict(answer.headers), answer.read(cap + 1)

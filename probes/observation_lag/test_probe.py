@@ -1,7 +1,8 @@
 """The company-index reading and the run constants of the section dated 2026-12-10, offline.
 
 `python3 -B -m unittest discover -s probes/observation_lag`. No gate runs this file: `cargo test`
-compiles no Python (probes/README.md). No test sends a request: every vendor here is a fake.
+compiles no Python (probes/README.md). No test sends a request to a vendor: every vendor here
+is a fake, and the redirect test answers itself on loopback.
 """
 
 from __future__ import annotations
@@ -9,11 +10,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import http.server
 import io
 import json
 import os
 import pathlib
 import tempfile
+import threading
 import unittest
 from typing import ClassVar
 from unittest import mock
@@ -153,6 +156,7 @@ class CompanyRows(unittest.TestCase):
             "A" * FORM_AT + tail,
             f"{'EXAMPLE CO':<{FORM_AT}} {tail}",
             f" {'EXAMPLE CO':<{FORM_AT - 1}}{tail}",
+            f"{'EXAMPLE CO':<{FORM_AT}}{tail.removeprefix('10-K').lstrip()}",
         ]
         self.assertEqual(
             [probe.company_row(line, FORM_AT) for line in lines],
@@ -165,6 +169,7 @@ class CompanyRows(unittest.TestCase):
                     "filed": "20261207",
                     "path": "edgar/data/1002590/0000000000-26-000001.txt",
                 },
+                None,
             ],
         )
 
@@ -246,6 +251,19 @@ class Run(unittest.TestCase):
             (79_633, "index_day_floor", "entry_stands"),
         )
 
+    def test_each_write_instant_is_cross_read_and_the_probe_id_is_the_registered_one(self) -> None:
+        FakeVendor.pages = serve({day: [f"{day.replace('-', '')}060000"] for day in DAYS})
+        self.run_quietly(args())
+        read = self.result()
+        stamp = f"{dt.datetime.now(dt.timezone.utc):%Y%m%d}"
+        self.assertEqual(
+            (
+                [day["write_instant_used"] for day in read["days"]],
+                read["verdict"]["registered"]["probe_id"],
+            ),
+            (["both, 0 s apart"] * len(DAYS), f"edgar_index_write_annual-{stamp}"),
+        )
+
     def against_entry_with_one_more_acceptance(self, accepted_on_12_08: str) -> tuple[int, str]:
         accepted = {day: [f"{day.replace('-', '')}060000"] for day in DAYS}
         accepted[DAYS[1]].append(accepted_on_12_08)
@@ -309,13 +327,14 @@ class Run(unittest.TestCase):
         )
 
 
+class Answer(io.BytesIO):
+    status, headers = probe.OK, {}
+
+
 class Pace(unittest.TestCase):
     def test_the_next_request_waits_from_the_end_of_the_answer(self) -> None:
         clock = [100.0]
         slept: list[float] = []
-
-        class Answer(io.BytesIO):
-            status, headers = probe.OK, {}
 
         def answered(request, timeout):
             clock[0] += 5.0
@@ -324,12 +343,48 @@ class Pace(unittest.TestCase):
         with (
             mock.patch.object(probe.time, "monotonic", lambda: clock[0]),
             mock.patch.object(probe.time, "sleep", slept.append),
-            mock.patch.object(probe.urllib.request, "urlopen", answered),
+            mock.patch.object(probe.OPENER, "open", answered),
         ):
             vendor = probe.Vendor(CONTACT, 2, 1.0)
             vendor.get("https://example.test/a", 10)
             vendor.get("https://example.test/b", 10)
         self.assertEqual(slept, [1.0])
+
+    def test_the_request_head_is_the_contact_and_no_compression(self) -> None:
+        heads = []
+
+        def answered(request, timeout):
+            heads.append(dict(request.header_items()))
+            return Answer(b"x")
+
+        with mock.patch.object(probe.OPENER, "open", answered):
+            probe.Vendor(CONTACT, 1, 1.0).get("https://example.test/a", 10, "bytes=0-9")
+        self.assertEqual(
+            heads,
+            [{"User-agent": CONTACT, "Accept-encoding": "identity", "Range": "bytes=0-9"}],
+        )
+
+    def test_a_redirect_is_the_answer_and_its_target_is_not_asked(self) -> None:
+        asked: list[str] = []
+
+        class Redirecting(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                asked.append(self.path)
+                self.send_response(301 if self.path == "/a" else probe.OK)
+                self.send_header("Location", "/b")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_: object) -> None:
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Redirecting)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        vendor = probe.Vendor(CONTACT, 1, 1.0)
+        status, _, _ = vendor.get(f"http://127.0.0.1:{server.server_port}/a", 10)
+        self.assertEqual((status, asked, vendor.spent), (301, ["/a"], 1))
 
 
 if __name__ == "__main__":
