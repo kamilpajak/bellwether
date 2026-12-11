@@ -116,7 +116,7 @@ QUESTIONS_SCHEMA = "modelgate.questions/1"
 MAX_QUESTIONS_BYTES = 22_600
 STATE_HEADINGS = (
     "Category of companies:\n",
-    f"\n\nPassage of one company's annual report (its names written as \"{MASK}\" and its web and mail addresses as \"{MASK_ADDRESS}\"):\n",
+    f"\n\nPassage of one company's annual report (its names written as \"{MASK}\" and every web or mail address as \"{MASK_ADDRESS}\"):\n",
     "\n\nNews story (its first 6,000 bytes):\n",
 )
 VERDICT_READS = {

@@ -505,7 +505,7 @@ class Stage4(unittest.TestCase):
         passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
         self.assertEqual(passage, "[COMPANY] sells helium; [COMPANY] buys BORE kits.")
         state = trial_c.stage4_state("Users of liquid helium.", "[COMPANY] sells helium.", "s" * 7_000)
-        self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and its web and mail addresses as "https://example.com"):\n[COMPANY] sells helium.', state)
+        self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and every web or mail address as "https://example.com"):\n[COMPANY] sells helium.', state)
         body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
         self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
         self.assertTrue(body.endswith(b',"questions":{"q":1}}'))
@@ -644,6 +644,14 @@ class Stage4(unittest.TestCase):
         self.assertEqual(unmasked, "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5)
         self.assertEqual(masked, "[COMPANY] (NYSE: [COMPANY], https://example.com) builds homes in 13 states. " * 5)
 
+    def test_the_masked_passage_is_cut_to_3500_bytes_after_its_addresses_grow(self):
+        line = "We sell kits at a.co now. "
+        text = "Steel beams for bridges. " * 150 + "\n" + line * 100
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
+        chain.corpus.advance(probe.micros(T))
+        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["kit"])
+        self.assertEqual((masked, unmasked), (("We sell kits at https://example.com now. " * 100)[:3500], line * 100))
+
     def test_the_passage_pick_scores_each_address_as_written_not_as_the_example_address(self):
         text = "Visit www.larkspur.com for news. " * 100 + "\n" + "We sell an example kit to labs. " + "Steel beams for bridges. " * 60
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
@@ -730,6 +738,17 @@ class MaskProbeOneErrors(unittest.TestCase):
         mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
         text = "See www.beacon-global.com or www.beacon.org; Beacon-Global too."
         self.assertEqual(trial_c.mask_text(text, mask), "See https://example.com or https://example.com; [COMPANY] too.")
+
+    def test_a_ticker_in_exchange_notation_inside_an_address_goes_with_the_whole_address(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        text = "Quotes at https://www.nyse.com/quote/NYSE:LKH and (NYSE: LKH)."
+        self.assertEqual(trial_c.mask_text(text, mask), "Quotes at https://example.com and (NYSE: [COMPANY]).")
+
+    def test_a_bare_host_is_an_address_for_each_of_the_29_endings_and_no_other(self):
+        endings = "com net org gov edu info biz io ai co us ca uk de fr nl ch il in cn hk tw jp kr sg au mx br tr".split()
+        written = {ending: trial_c.mask_text(f"See larkspur.{ending} now.", frozenset()) for ending in [*endings, "xyz"]}
+        expected = {ending: "See https://example.com now." for ending in endings} | {"xyz": "See larkspur.xyz now."}
+        self.assertEqual((len(endings), written), (29, expected))
 
     def test_an_address_without_the_name_becomes_the_example_address_too(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "HOME")])
