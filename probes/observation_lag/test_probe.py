@@ -291,6 +291,7 @@ class Run(unittest.TestCase):
             args(budget=25),
             args(days=DAYS[:2]),
             args(days=[*DAYS, "2026-12-10"]),
+            args(days=[DAYS[0], *DAYS]),
             args(forms="8-K"),
         ):
             with self.assertRaises(probe.Aborted) as refused:
@@ -300,6 +301,7 @@ class Run(unittest.TestCase):
             refusals,
             [
                 "budget_above_registration",
+                "days_not_registered",
                 "days_not_registered",
                 "days_not_registered",
                 "family_not_registered",

@@ -171,7 +171,7 @@ def registered_for(index: IndexFile, family: str, days: list[dt.date]) -> None:
             f"--forms {family} is not registered on {index.prefix}.<day>.idx; "
             f"registered: {', '.join(index.families)}",
         )
-    if index.days is not None and sorted({day.isoformat() for day in days}) != list(index.days):
+    if index.days is not None and sorted(day.isoformat() for day in days) != list(index.days):
         raise Aborted(
             "days_not_registered",
             f"{index.prefix}.<day>.idx is registered on {', '.join(index.days)} and no other day",
