@@ -12,6 +12,7 @@ import argparse
 import array
 import collections
 import datetime as dt
+import fractions
 import hashlib
 import json
 import math
@@ -72,7 +73,7 @@ TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
 MASK = "the company"
-# Owner answer 29 (2026-12-11), with 22, 26 and 23's "never a single common word".
+# Owner answers 29 and 30 (2026-12-11), with 22, 26 and 23's "never a single common word".
 # Rules: docs/design/architecture.md, Trial C implementation details, row "name masking".
 NAME, TICKER = "name", "ticker"
 NAME_MIN = 2
@@ -81,9 +82,7 @@ EXCHANGE = (
     r"|(?:Nasdaq|NASDAQ)(?:[ \t]+(?:Global[ \t]+Select|Global|Capital|Stock|GS|GM|CM)(?:[ \t]+Market)?)?"
     r"|AMEX|Cboe|TSXV|TSX|OTCQX|OTCQB|OTC)"
 )
-BEFORE_TICKER = re.compile(
-    r"(?:(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*|(?<![A-Za-z0-9])(?:[Ss]ymbol|[Tt]icker)(?:\s+to)?\s+[\"'“‘]?)$"
-)
+BEFORE_TICKER = re.compile(r"(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*$")
 TICKER_LOOKBACK = 80
 LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
 JOINED_FORMS = frozenset(("as", "bv", "cv", "spa", "sab"))
@@ -127,11 +126,14 @@ NARROW = ("sells_it_today",)
 ANSWERED = ("linked", "not_linked", "bad_passage")
 REUSABLE = ANSWERED
 ARMS = ("category", "near_negative", "random_control")
-# The twin arm, owner answer 29 (2026-12-11): docs/design/architecture.md, Trial C implementation
-# details, row "twin arm". Seed, share, floor and reading rule fixed before any send.
+# The twin arm, owner answers 29 and 31 (2026-12-11): docs/design/architecture.md, Trial C
+# implementation details, row "twin arm". Seed, share, floor, both tests and alpha fixed before any send.
 TWIN_SEED = "link-twin/1:"
 TWIN_SHARE_PERCENT = 20
 TWIN_FLOOR = 30
+TWIN_SENDS = ("twin", "repeat")
+REPEAT_DRAW = 1
+TWIN_ALPHA = fractions.Fraction(5, 100)
 
 # ---- the verdict memory (D5) ------------------------------------------------------------------
 
@@ -790,27 +792,57 @@ def twin_share(candidates: int) -> int:
     return -(-candidates * TWIN_SHARE_PERCENT // 100)
 
 
+def twin_keys(one: dict) -> list[str]:
+    """The keys of a pair's twin sends still to be asked."""
+    return [one[send]["key"] for send in TWIN_SENDS if send in one and "outcome" not in one[send]]
+
+
 def twin_digest(group_id: str, draw: int, cik: str) -> str:
     return digest(f"{TWIN_SEED}{group_id}:{draw}:{cik}".encode())
 
 
+def upper_tail(k: int, n: int) -> fractions.Fraction:
+    """P(X ≥ k) for X ~ Binomial(n, 1/2), exact; 1 when n is 0."""
+    return fractions.Fraction(sum(math.comb(n, i) for i in range(k, n + 1)), 2**n)
+
+
+def excess_flips(unmasked_only: int, repeat_only: int) -> dict:
+    """Answer 31's first test: the one-sided exact test on the paired flip indicators, i.e. the
+    exact binomial on the discordant pairs, more unmasking flips than repeat flips."""
+    p = upper_tail(unmasked_only, unmasked_only + repeat_only)
+    return {"unmasked_only": unmasked_only, "repeat_only": repeat_only, "p_one_sided": float(p), "significant": p <= TWIN_ALPHA}
+
+
+def one_way(to_linked: int, from_linked: int) -> dict:
+    """Answer 31's second test: the exact two-sided McNemar test on `linked` masked against unmasked."""
+    p = min(fractions.Fraction(1), 2 * upper_tail(max(to_linked, from_linked), to_linked + from_linked))
+    return {"to_linked": to_linked, "from_linked": from_linked, "p_two_sided": float(p), "significant": p <= TWIN_ALPHA}
+
+
 def twin_reading(records: list[dict]) -> dict:
-    """Answer 29 as worded: of the twin pairs both of whose verdicts came back, those whose two
-    verdicts differ, with the Wilson 95% interval; none closes the topic, any leaves it to the owner."""
+    """Answer 31: of the twin pairs whose masked, unmasked and repeated verdicts all came back, a brand
+    effect only when either test is significant at alpha 0.05; else no measurable brand effect."""
     asked = [one for record in records for one in record["stage4"] if "twin" in one]
-    read = [one for one in asked if one.get("verdict") in ANSWERED and one["twin"].get("verdict") in ANSWERED]
-    differ = sum(one["verdict"] != one["twin"]["verdict"] for one in read)
-    interval = trial_b.wilson(differ, len(read))
-    if interval is None:
+    read = [one for one in asked if all(side.get("verdict") in ANSWERED for side in (one, one["twin"], one["repeat"]))]
+    unmasked = [one["verdict"] != one["twin"]["verdict"] for one in read]
+    repeated = [one["verdict"] != one["repeat"]["verdict"] for one in read]
+    linked = [(one["verdict"] == "linked", one["twin"]["verdict"] == "linked") for one in read]
+    excess = excess_flips(sum(u and not r for u, r in zip(unmasked, repeated)), sum(r and not u for u, r in zip(unmasked, repeated)))
+    lean = one_way(sum(after and not before for before, after in linked), sum(before and not after for before, after in linked))
+    if not read:
         reading = "not_read"
     else:
-        reading = "verdicts_differ" if differ else "no_brand_effect"
+        reading = "brand_effect" if excess["significant"] or lean["significant"] else "no_measurable_brand_effect"
     return {
         "candidates": sum(1 for record in records for one in record["stage4"] if one.get("unmasked_differs")),
         "twins": dict(sorted(collections.Counter(one["twin"]["selected_by"] for one in asked).items())),
         "read": len(read),
-        "differ": differ,
-        "interval": interval,
+        "unmasked_differ": sum(unmasked),
+        "repeat_differ": sum(repeated),
+        "unmasked_interval": trial_b.wilson(sum(unmasked), len(read)),
+        "repeat_interval": trial_b.wilson(sum(repeated), len(read)),
+        "excess_flips": excess,
+        "one_way": lean,
         "reading": reading,
     }
 
@@ -932,12 +964,12 @@ def read_oracle(path: str | None) -> dict[str, str]:
 STAGE4_GROUP_CALLS = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
 
 
-TWIN_GROUP_CALLS = twin_share(STAGE4_GROUP_CALLS)
+TWIN_GROUP_CALLS = len(TWIN_SENDS) * twin_share(STAGE4_GROUP_CALLS)
 
 
 def group_bound(stage2_ceiling_micros: int) -> int:
-    """The most one group can cost: every stage-2 and stage-4 call and every twin its share can owe
-    at its ceiling, each retried once."""
+    """The most one group can cost: every stage-2 and stage-4 call and both sends of every twin its
+    share can owe at its ceiling, each retried once."""
     return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + (STAGE4_GROUP_CALLS + TWIN_GROUP_CALLS) * STAGE4_CEILING)
 
 
@@ -949,7 +981,7 @@ class Chain:
         self.memory = VerdictMemory()
         self.stage2_ceiling = stage2_ceiling(prompt)
         self.candidates, self.twins = 0, 0
-        self.spare: list[tuple[str, str, dict, bytes]] = []
+        self.spare: list[tuple[str, str, dict, tuple[bytes, bytes]]] = []
 
     def stage2_request(self, first: dict, draw: int) -> tuple[str | None, dict | None, bytes]:
         """The outcome that keeps a draw from being sent, else None; the planned request; its body."""
@@ -1043,13 +1075,12 @@ class Chain:
         self.choose_twins(first["group_id"], planned)
         if sender is not None and not reserved:
             keys = [one["key"] for one, _entry, bodies in planned if bodies is not None]
-            keys += [one["twin"]["key"] for one, _entry, bodies in planned if bodies is not None and "twin" in one and "outcome" not in one["twin"]]
+            keys += [key for one, _entry, bodies in planned if bodies is not None for key in twin_keys(one)]
             sender.reserve(sum(2 * STAGE4_CEILING for key in keys if not sender.store.is_final(key)))
         for one, entry, bodies in planned:
             if bodies is not None:
                 self.ask(one, bodies[0], first["group_id"], sender)
-                if "twin" in one:
-                    self.ask(one["twin"], bodies[1], first["group_id"], sender)
+                self.ask_twin(one, bodies, first["group_id"], sender)
             if one["arm"] == "category" and (one.get("verdict") in REUSABLE or one["outcome"] == "not_sent"):
                 entry["verdicts"][one["cik"]] = one.get("verdict")
         return requests
@@ -1063,19 +1094,23 @@ class Chain:
             if bodies is not None:
                 one["unmasked_differs"] = bodies[0] != bodies[1]
                 if one["unmasked_differs"]:
-                    found.append((twin_digest(group_id, one["draw"], one["cik"]), group_id, one, bodies[1]))
+                    found.append((twin_digest(group_id, one["draw"], one["cik"]), group_id, one, bodies))
         found.sort(key=lambda item: item[0])
         self.candidates += len(found)
         owed = max(0, twin_share(self.candidates) - self.twins)
-        for _digest, _group, one, body in found[:owed]:
-            self.mark_twin(one, body, "share")
+        for _digest, _group, one, bodies in found[:owed]:
+            self.mark_twin(one, bodies, "share")
         self.spare = [] if self.twins >= TWIN_FLOOR else self.spare + found[owed:]
 
-    def mark_twin(self, one: dict, body: bytes, selected_by: str) -> None:
-        worst = stage4_worst(body)
-        one["twin"] = {"key": request_key("stage4", body, 0), "bytes": len(body), "worst_case": worst, "selected_by": selected_by}
+    def mark_twin(self, one: dict, bodies: tuple[bytes, bytes], selected_by: str) -> None:
+        """The unmasked twin and answer 31's repeat: the masked body again, under its own key."""
+        masked, unmasked = bodies
+        worst = stage4_worst(unmasked)
+        one["twin"] = {"key": request_key("stage4", unmasked, 0), "bytes": len(unmasked), "worst_case": worst, "selected_by": selected_by}
+        one["repeat"] = {"key": request_key("stage4", masked, REPEAT_DRAW), "bytes": len(masked), "worst_case": stage4_worst(masked)}
         if worst > STAGE4_CEILING:
             one["twin"]["outcome"] = "per_call_ceiling"
+            one["repeat"]["outcome"] = "twin_over_ceiling"
         self.twins += 1
 
     def top_up(self, sender) -> None:
@@ -1085,13 +1120,13 @@ class Chain:
         if owed <= 0:
             return
         chosen = sorted(self.spare, key=lambda item: item[0])[:owed]
-        for _digest, _group, one, body in chosen:
-            self.mark_twin(one, body, "floor")
+        for _digest, _group, one, bodies in chosen:
+            self.mark_twin(one, bodies, "floor")
         if sender is not None:
-            keys = [one["twin"]["key"] for _d, _g, one, _b in chosen if "outcome" not in one["twin"]]
+            keys = [key for _d, _g, one, _b in chosen for key in twin_keys(one)]
             sender.reserve(sum(2 * STAGE4_CEILING for key in keys if not sender.store.is_final(key)))
-        for _digest, group_id, one, body in chosen:
-            self.ask(one["twin"], body, group_id, sender)
+        for _digest, group_id, one, bodies in chosen:
+            self.ask_twin(one, bodies, group_id, sender)
 
     def prepare(self, one: dict, category: dict, first: dict) -> tuple[bytes, bytes] | None:
         """The masked body and its unmasked twin, or None with the outcome that keeps the pair unsent."""
@@ -1109,6 +1144,12 @@ class Chain:
             one["outcome"] = "per_call_ceiling"
             return None
         return masked, unmasked
+
+    def ask_twin(self, one: dict, bodies: tuple[bytes, bytes], group_id: str, sender) -> None:
+        """A chosen pair's two twin sends after its masked one: unmasked, then the masked repeat."""
+        if "twin" in one:
+            self.ask(one["twin"], bodies[1], group_id, sender)
+            self.ask(one["repeat"], bodies[0], group_id, sender)
 
     def ask(self, one: dict, body: bytes, group_id: str, sender) -> None:
         """One stage-4 request, a pair's or its twin's, through the sender's caps; a twin over its
@@ -1133,7 +1174,7 @@ def summary(records: list[dict]) -> dict:
     stage4 = collections.Counter(one.get("outcome", "reused") for r in records for one in r["stage4"])
     worst = sum(read.get("request", {}).get("worst_case", 0) for r in records for read in r["draws"])
     worst += sum(one.get("worst_case", 0) for r in records for one in r["stage4"])
-    worst += sum(one["twin"]["worst_case"] for r in records for one in r["stage4"] if "twin" in one)
+    worst += sum(one[send]["worst_case"] for r in records for one in r["stage4"] if "twin" in one for send in TWIN_SENDS)
     return {
         "groups": len(records),
         "stage2_outcomes": dict(sorted(stage2.items())),
