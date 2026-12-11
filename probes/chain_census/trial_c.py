@@ -38,7 +38,7 @@ EXIT_STOPPED = 8
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
 REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
 # `None`: registered by name; its loader seal's sha256 is recorded once the seal exists.
-REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/3": None}
+REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/3": "25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674"}
 PROMPT_FILES = ("system.txt", "user.txt")
 PAIR_LINE = "system.txt+user.txt"
 PLACEHOLDER = "{state}"
@@ -128,11 +128,10 @@ ANSWERED = ("linked", "not_linked", "bad_passage")
 REUSABLE = ANSWERED
 ARMS = ("category", "near_negative", "random_control")
 # The twin arm, owner answer 29 (2026-12-11): docs/design/architecture.md, Trial C implementation
-# details, row "twin arm". Seed, share, floor and reading line fixed before any send.
+# details, row "twin arm". Seed, share, floor and reading rule fixed before any send.
 TWIN_SEED = "link-twin/1:"
 TWIN_SHARE_PERCENT = 20
 TWIN_FLOOR = 30
-BRAND_LINE = 0.10
 
 # ---- the verdict memory (D5) ------------------------------------------------------------------
 
@@ -213,8 +212,9 @@ def load_questions(seal_path: str, registry: dict[str, str | None] | None = None
     """The stage-4 question document: sealed, modelgate's schema, and the options the verdict reads."""
     name, hashes, folder = read_seal(seal_path, REGISTERED_QUESTIONS if registry is None else registry, "questions")
     files = [file for file in hashes if file.endswith(".json")]
+    files = [file for file in files if "/" not in file] or files
     if len(files) != 1:
-        raise probe.Refused("questions_mismatch", "the seal must name one .json question document")
+        raise probe.Refused("questions_mismatch", "the seal must name one .json question document beside it, or else one below it")
     doc = json.loads(sealed_bytes(folder, files[0], hashes, "questions"))
     if doc.get("schema") != QUESTIONS_SCHEMA or doc.get("name") != name:
         raise probe.Refused("questions_mismatch", f"the document is not a {QUESTIONS_SCHEMA} file named {name}")
@@ -795,16 +795,16 @@ def twin_digest(group_id: str, draw: int, cik: str) -> str:
 
 
 def twin_reading(records: list[dict]) -> dict:
-    """Of the twin pairs both of whose verdicts came back, the share where exactly one is `linked`,
-    with its Wilson 95% interval; "brand changes verdicts" only when the lower bound exceeds 10%."""
+    """Answer 29 as worded: of the twin pairs both of whose verdicts came back, those whose two
+    verdicts differ, with the Wilson 95% interval; none closes the topic, any leaves it to the owner."""
     asked = [one for record in records for one in record["stage4"] if "twin" in one]
     read = [one for one in asked if one.get("verdict") in ANSWERED and one["twin"].get("verdict") in ANSWERED]
-    differ = sum((one["verdict"] == "linked") != (one["twin"]["verdict"] == "linked") for one in read)
+    differ = sum(one["verdict"] != one["twin"]["verdict"] for one in read)
     interval = trial_b.wilson(differ, len(read))
     if interval is None:
         reading = "not_read"
     else:
-        reading = "brand_changes_verdicts" if interval["low"] > BRAND_LINE else "no_measurable_brand_effect"
+        reading = "verdicts_differ" if differ else "no_brand_effect"
     return {
         "candidates": sum(1 for record in records for one in record["stage4"] if one.get("unmasked_differs")),
         "twins": dict(sorted(collections.Counter(one["twin"]["selected_by"] for one in asked).items())),

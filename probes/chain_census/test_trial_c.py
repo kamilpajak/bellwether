@@ -218,10 +218,10 @@ class PromptSeal(unittest.TestCase):
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
 
-    def test_the_registry_holds_ripple_link_3_alone_with_no_seal_recorded_yet(self):
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/3": None})
+    def test_the_registry_holds_ripple_link_3s_seal_of_2026_12_11_alone(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/3": "25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674"})
 
-    def test_a_registered_name_with_no_recorded_seal_is_unsealed_and_ripple_link_2_is_unregistered(self):
+    def test_another_seal_named_ripple_link_3_is_refused_and_ripple_link_2_is_unregistered(self):
         with tempfile.TemporaryDirectory() as folder:
             seals = {}
             for name in ("ripple-link/3", "ripple-link/2"):
@@ -231,7 +231,14 @@ class PromptSeal(unittest.TestCase):
                 with self.assertRaises(probe.Refused) as refused:
                     trial_c.load_questions(seal)
                 codes.append(refused.exception.code)
-        self.assertEqual(codes, ["questions_unsealed", "questions_unregistered"])
+        self.assertEqual(codes, ["questions_mismatch", "questions_unregistered"])
+
+    def test_a_registered_name_with_no_recorded_seal_is_unsealed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal = write_sealed(pathlib.Path(folder), "ripple-link/test", {"q.json": json.dumps(QUESTIONS).encode()}, False)
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_questions(seal, {"ripple-link/test": None})
+        self.assertEqual(refused.exception.code, "questions_unsealed")
 
     def test_a_registered_seal_over_unchanged_read_only_files_loads(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -308,6 +315,21 @@ class PromptSeal(unittest.TestCase):
             seal.write_text(f"ripple-link/test seal\nsealed_at_utc 2026-06-01T00:00:00Z\n{hashlib.sha256(data).hexdigest()}  stage4/q.json\n", encoding="utf-8")
             doc = trial_c.load_questions(str(seal), {"ripple-link/test": hashlib.sha256(seal.read_bytes()).hexdigest()})
         self.assertEqual(doc["name"], "ripple-link/test")
+
+    def test_a_seal_over_a_whole_folder_reads_the_one_json_beside_it_and_not_the_desk_files_below(self):
+        desk = json.dumps({"pairs": []}).encode()
+        files = {"q.json": json.dumps(QUESTIONS).encode(), "notes.md": b"labels", "desk/pairs.json": desk, "desk-a29/pairs.json": desk}
+        codes = []
+        with tempfile.TemporaryDirectory() as folder:
+            for sub, more in (("one", {}), ("two", {"other.json": json.dumps(QUESTIONS).encode()})):
+                for below in ("desk", "desk-a29"):
+                    pathlib.Path(folder, sub, below).mkdir(parents=True)
+                seal = write_sealed(pathlib.Path(folder, sub), "ripple-link/test", {**files, **more}, False)
+                try:
+                    codes.append(trial_c.load_questions(seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()})["name"])
+                except probe.Refused as refused:
+                    codes.append(refused.code)
+        self.assertEqual(codes, ["ripple-link/test", "questions_mismatch"])
 
     def test_the_question_document_is_sealed_and_encoded_as_modelgate_encodes_it(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -514,6 +536,14 @@ class Stage4(unittest.TestCase):
         text = "(NASDAQ: ALL) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: ALL)"
         self.assertEqual(trial_c.mask_text(text, mask), "(NASDAQ: the company) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: the company)")
 
+    def test_a_ticker_is_hidden_only_as_written_in_capitals_and_after_otc_too(self):
+        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
+        self.assertEqual(trial_c.mask_text("(NYSE: all) (NYSE: All) (OTC: ALL)", mask), "(NYSE: all) (NYSE: All) (OTC: the company)")
+
+    def test_a_full_name_of_two_characters_is_hidden(self):
+        mask = trial_c.name_mask([("QZ Corp", None)])
+        self.assertEqual(trial_c.mask_text("QZ sells pumps; qz too.", mask), "the company sells pumps; the company too.")
+
     def test_a_ticker_of_two_words_is_hidden_whole_before_a_ticker_of_its_first_word(self):
         phrases = sorted(trial_c.name_mask([("Larkspur Homes Inc", "LKH"), ("Larkspur Homes Inc", "LKH-B")]))
         text = "(NYSE: LKH.B) and (NYSE: LKH) and (NYSE: LKH/B) and (NYSE: LKH B)"
@@ -595,6 +625,13 @@ class Stage4(unittest.TestCase):
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=rows)
         chain.corpus.advance(probe.micros(T))
         self.assertIn("homes", trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"])[0])
+
+    def test_the_passage_pick_scores_the_masked_text_so_a_name_holding_the_token_wins_no_pick(self):
+        text = "Helium Quarrow Inc ships crates. " * 100 + "\n" + "We sell liquid helium to labs. " + "Steel beams for bridges. " * 60
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Helium Quarrow Inc", "HQW", "NYSE"]])
+        chain.corpus.advance(probe.micros(T))
+        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"])
+        self.assertEqual((masked.startswith("We sell liquid helium"), unmasked.startswith("We sell liquid helium")), (True, True))
 
     def test_the_twin_passage_is_the_same_pick_with_its_names_as_written(self):
         text = "Steel beams for bridges. " * 150 + "\n" + "Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states. " * 5
@@ -1560,6 +1597,15 @@ class Twins(unittest.TestCase):
         small.top_up(None)
         self.assertEqual((small.twins, sum("twin" in one for one, _e, _b in few)), (2, 2))
 
+    def test_a_twin_body_over_the_stage_4_ceiling_is_never_sent(self):
+        chain = self.chain()
+        big = b"u" * (trial_c.STAGE4_CEILING * 1_000 // 42 + 1_000)
+        planned = [({"draw": 0, "cik": "1"}, {}, (b"m" * 1_000, big))]
+        chain.choose_twins("g1", planned)
+        sender = Caps.sender(self)
+        chain.ask(planned[0][0]["twin"], big, "g1", sender)
+        self.assertEqual((planned[0][0]["twin"]["outcome"], sender.transport.sent), ("per_call_ceiling", []))
+
     def test_the_floor_reserves_its_twins_before_any_send(self):
         need = 4 * 2 * trial_c.STAGE4_CEILING
         outcomes = []
@@ -1585,6 +1631,16 @@ class Twins(unittest.TestCase):
         self.assertEqual(twins, {**{pair: "share" for pair in order[:7]}, **{pair: "floor" for pair in order[7:30]}})
         self.assertEqual(result["summary"]["twin"], {"candidates": 32, "twins": {"floor": 23, "share": 7}, "read": 0, "differ": 0, "interval": None, "reading": "not_read"})
 
+    def test_the_runs_worst_case_counts_every_twin_body(self):
+        scenario = Scenario(self, filings=named_helium_filings())
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        requests = result["groups"][0]["stage4"]
+        twins = sum(one["twin"]["worst_case"] for one in requests if "twin" in one)
+        pairs = sum(one.get("worst_case", 0) for one in requests)
+        draws = sum(read["request"]["worst_case"] for read in result["groups"][0]["draws"])
+        self.assertEqual(result["summary"]["worst_case_micro_usd"], draws + pairs + twins)
+
     def test_both_bodies_of_a_twin_are_sent_inside_open_attempts_and_both_verdicts_recorded(self):
         scenario = Scenario(self, filings=named_helium_filings())
         transport = FakeTransport(scenario.store, stage4=by_brand)
@@ -1602,7 +1658,7 @@ class Twins(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(twin_rows, len({one["twin"]["key"] for one in twins}))
         reading = result["summary"]["twin"]
-        self.assertEqual((reading["read"], reading["differ"], reading["reading"]), (30, 30, "brand_changes_verdicts"))
+        self.assertEqual((reading["read"], reading["differ"], reading["reading"]), (30, 30, "verdicts_differ"))
 
     def test_a_twins_verdict_never_enters_the_verdict_memory(self):
         scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"}, filings=named_helium_filings())
@@ -1617,24 +1673,24 @@ def twin_record(*verdicts: tuple[str, str]) -> list[dict]:
 
 
 class TwinReading(unittest.TestCase):
-    """The reading rule, written before any send: Wilson 95% lower bound over 10%."""
+    """Answer 29 as worded, written before any send: no verdict difference closes the topic."""
 
     def reading(self, differ: int, same: int) -> dict:
         return trial_c.twin_reading(twin_record(*[("linked", "not_linked")] * differ, *[("linked", "linked")] * same))
 
-    def test_a_lower_bound_over_10_percent_reports_that_brand_changes_verdicts(self):
-        self.assertEqual(self.reading(16, 84)["reading"], "brand_changes_verdicts")
+    def test_no_verdict_difference_among_the_twins_read_closes_the_topic_owner_answer_29(self):
+        reading = self.reading(0, 30)
+        self.assertEqual((reading["read"], reading["differ"], reading["reading"]), (30, 0, "no_brand_effect"))
 
-    def test_a_lower_bound_at_or_under_10_percent_reports_no_measurable_brand_effect(self):
-        readings = [self.reading(15, 85), self.reading(11, 89)]
-        self.assertEqual([r["reading"] for r in readings], ["no_measurable_brand_effect"] * 2)
-        self.assertLess(readings[0]["interval"]["low"], trial_c.BRAND_LINE)
-        self.assertGreater(readings[1]["interval"]["rate"], trial_c.BRAND_LINE)
+    def test_a_single_verdict_difference_leaves_the_topic_open_whatever_its_interval_owner_answer_29(self):
+        reading = self.reading(1, 199)
+        self.assertEqual((reading["differ"], reading["reading"]), (1, "verdicts_differ"))
+        self.assertLess(reading["interval"]["low"], 0.01)
 
-    def test_a_difference_is_exactly_one_linked_and_an_unanswered_twin_is_not_read(self):
-        records = twin_record(("linked", "bad_passage"), ("not_linked", "bad_passage"), ("linked", "unanswered"), ("failed", "linked"))
+    def test_any_verdict_change_is_a_difference_and_an_unanswered_side_is_not_read(self):
+        records = twin_record(("linked", "bad_passage"), ("not_linked", "bad_passage"), ("not_linked", "not_linked"), ("linked", "unanswered"), ("failed", "linked"))
         reading = trial_c.twin_reading(records)
-        self.assertEqual((reading["read"], reading["differ"]), (2, 1))
+        self.assertEqual((reading["read"], reading["differ"]), (3, 2))
 
     def test_no_twin_read_is_reported_as_not_read(self):
         self.assertEqual(trial_c.twin_reading(twin_record())["reading"], "not_read")
