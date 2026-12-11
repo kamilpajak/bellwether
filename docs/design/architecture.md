@@ -3486,11 +3486,12 @@ Open, for the owner (not decided here):
 Amended 2026-12-11 (5), owner (answers 35 to 41 of `OWNER-RULINGS-2026-12-09.md`; the probe `hybrid_mask/1`, a rules + cheap-model hybrid for Trial C's address masking, registered before any gold label and any paid call; no model output and no gold label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
 - Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `892c1a8856ed9e502200157c9d2881f1938b763aa31e011893668e2344c1de99`, 116 lines.
+- The local file grew to 120 lines on 2026-12-11 (answer 42, a correction of answer 41's example; not registered here). Its first 116 lines still hash to `892c1a88…de99`; `FREEZE.json` records that 116-line hash.
 - Its first 99 lines are byte for byte the version amendment 2026-12-11 (4) registered (sha256 `e528f919…f6ad`); checked 2026-12-11.
 - Lines 100-103 add answer 35 (the first 103 lines hash to `737225f1…a1d7`, the version the plan was built from). Lines 104-116 add answers 36-41, asked on the plan's six open questions.
 - How 39-41 were asked: the owner did not understand a multi-select confirmation of open questions 2-4 ("Tego pytania nie rozumiem"); the main session re-asked each with an example.
 - Plan: `hybrid-mask/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3).
-- Frozen files: `hybrid-mask/FREEZE.json`, sha256 `7f6b0ae138aa7685fe7dffafdb557a4c70471c086ef3247b45839997dcff7e95`. It lists 51 files of the probe folder and 5 inputs outside it; 0 mismatches on 2026-12-11.
+- Frozen files: `hybrid-mask/FREEZE.json`, sha256 `2c26b5d88e49d76d6c75964679c21e7af07f337a54870b63eb54e9ed228d04be`. It lists 54 files of the probe folder and 5 inputs outside it; 0 mismatches on 2026-12-11.
 - This amendment is merged before any gold item is built; the commit is the probe's external timestamp.
 
 Owner answers 35 to 41, verbatim:
@@ -3512,40 +3513,47 @@ Owner answers 35 to 41, verbatim:
 | 40 | (open question 2) Honest Company writes "odwiedź naszą markę na BabyBrand.com" (no "Honest" in it). Hide it? Options: "Nie, zostaje (Recommended)" — as answer 29; "Tak, ukrywamy". | "Nie, zostaje (Recommended)" |
 | 41 | (open question 3) "We opened a store in Jackson" (a city, or Jackson Financial). When the model is unsure? Options: "Jako nazwę firmy (Recommended)"; "Jako miejsce". | "Jako nazwę firmy (Recommended)" |
 
-What the answers decide for `hybrid_mask/1`:
+What the answers decide:
 
 | answer | decides |
 |---|---|
-| 35 | rule P is not adopted; the hybrid H is built and tested; answer 34's rule stays in force for Trial C until a later amendment says otherwise |
-| 36 | the name reading: a firm name written as a host is a name. Another firm's stays visible (`OTHER`); the filer's own is `OWN` → "[COMPANY]". Every bar is scored under it. Answer 34's reading (such a host is an address) is reported only |
+| 35 | rule P is not adopted; the hybrid H is built and tested |
+| 36 | the name reading, for `hybrid_mask/1` and for Trial C (row 36's own words): a firm name written as a host is a name. Another firm's stays visible (`OTHER`); the filer's own is `OWN` → "[COMPANY]". Every bar of the probe is scored under it. Answer 34's reading (such a host is an address) is reported only |
 | 37 | the brand reading: the full-name rule also hides the filer's name inside another legal body's name, and stays in the certain layer |
 | 38 | cap 0.70 USD |
 | 39 | the frame is the held filing texts of export A1800 (2026-12-07); no news story is masked or read |
-| 40 | a host used as a name of a filer brand or site that does not carry the company's name is `OTHER`, visible |
+| 40 | a host used as a name of a filer brand or site that does not carry the company's name is `OTHER`, visible. Gold `names_filer` is yes only when an `ADDRESS` host carries the company's own name, so B4 does not count such a brand's address as an own-name leak |
 | 41 | unsure between a web or mail location and a name → the name; unsure between a place (city, region, country) and a company → a company name |
 
 What answer 36 changes, and what it does not:
 
 | item | under answer 36 |
 |---|---|
-| answer 34's address reading, for `hybrid_mask/1` | replaced: another firm's name written as a host is kept. The bars count C wrong where it hides one |
+| answer 34's address reading | superseded on this point for `hybrid_mask/1` and Trial C (row 36): another firm's name written as a host is kept. The probe's bars count C wrong where it hides one |
 | arm C in the probe | unchanged: `trial_c.mask_text` at `d038e01`, answer 34 as sealed, the rule Trial C runs today |
-| Trial C's `ripple-link/4`, its seal and `PAIR-LABELS-v4.md`'s input bullet ("a firm name written as a host … included") | unchanged and sealed until the probe's result is registered. A different address rule in Trial C needs `ripple-link/5` and a new seal (amendment 2026-12-11 (4), "Open, for the owner") |
-| answer 34's open row "a firm name written as a host … becomes https://example.com" | answered for `hybrid_mask/1` by 36 |
+| Trial C's `ripple-link/4`, its seal and `PAIR-LABELS-v4.md`'s input bullet ("a firm name written as a host … included") | sealed and unchanged. Its code and that bullet still hide another firm's name written as a host, so they contradict answer 36 until `ripple-link/5` and a new seal exist (amendment 2026-12-11 (4), "Open, for the owner"). Below, "Open, for the owner" asks what Trial C does until then |
+| answer 34's open row "a firm name written as a host … becomes https://example.com" | answered by 36, for `hybrid_mask/1` and Trial C |
 
-- Answer 40's example uses the host as a location ("visit our brand at BabyBrand.com"). Registered here as the plan's question 2 asked it: a host used as a name. A host used as a location stays `ADDRESS` (hidden), as answer 34 says; the certain layer hides every `www.` and `http(s)://` link. To be confirmed with the owner before any gold item; another reading needs a dated amendment before any gold item.
+- Answer 40's example uses the host as a location ("visit our brand at BabyBrand.com").
+- Registered here as the plan's question 2 asked it: a host used as a name.
+- A host used as a location stays `ADDRESS` (hidden), as answer 34 says; the certain layer hides every `www.` and `http(s)://` link.
+- To be confirmed with the owner before any gold item; another reading needs a dated amendment before any gold item.
 - Answer 41's example is a place, not a web location: one line was added to the model prompt and the gold instruction for it (the location-vs-name line was there already).
 
 Probe `hybrid_mask/1` (registered here before any gold label and any paid call):
 
 | item | registered value |
 |---|---|
-| question | does a hybrid H (rigid rules where no wrong match was found, one cheap model label for every other host- or name-shaped span) mask Trial C's passages with fewer errors than the current rule C (answer 34) and than rule P |
+| question | does a hybrid H (rigid rules where no wrong match was found under the brand reading, one cheap model label for every other host- or name-shaped span) mask Trial C's passages with fewer errors than the current rule C (answer 34) and than rule P |
 | input | export A1800 (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`): its roster at A and its 6,382 held `candidate` sections with text, read by `measure.py` (sha256 `3608ed12…b62a`) into `held.pkl` (`f74bcf32…7fa1`). No story line is parsed |
 | population | 5,705 texts; 677 left out as `no_roster_names_at_A` (no CIK of the section has a roster row at A); `trial_a.passages_of` (≤ 3,500 B): 138,714 passages |
 | certain layer | generator v3 (`generator_v3.py`): links `http(s)://` and `www.` in any case and mail, each passing test L; a lower-case host with a path and one of the 29 endings, passing test P2; the exchange-notation ticker (answer 26); answer 29's full name with ≥ 1 capital, not glued (test N), not phrase-like, not after a capitalised word. Links and paths → "https://example.com"; names and tickers → "[COMPANY]". 103,098 spans |
-| certainty | criterion written before labelling (`certain/CRITERION.md`, sha256 `53174e15…63c4`). Fresh seeded sample of 50 per rule: 0 wrong each, exact one-sided 95 % upper bound 5.82 %. Under the brand reading (answer 37) the name rule passes; under the strict reading it would fail, 9 of 150, exact upper 10.24 % |
-| certain layer, second reader | a blind agent who did not write the rules labels the 250 fresh items and the 100 round-1 name items, one label per item, before gold; its counts go to the owner with the word "certain" |
+| certainty criterion | written before labelling (`certain/CRITERION.md`, 2026-12-11T16:26Z, sha256 `53174e15…63c4`). It counts another body sharing the filer's name as a wrong name match (the strict reading) |
+| certainty, link, mail and path rules | fresh seeded sample of 50 per rule: 0 wrong each, exact one-sided 95 % upper bound 5.82 % |
+| certainty, name rule | fails `CRITERION.md` as written: 9 of 150 wrong (round 1 2 of 100; fresh 7 of 50), exact upper 10.24 %. 0 of 50 fresh only under the brand reading |
+| certainty, ticker rule | every A1800 match labelled: 0 of 86; the exact upper bound 3.42 % applies to text outside A1800 only |
+| criterion changed after the labels | answer 37 made the brand reading the definition of "wrong" for the name rule after these labels existed. The author's first fresh labels had already scored the name rule under it (50 of 50 `OK`); a re-read found the 7. `certain/CRITERION-ADDENDUM-2026-12-11.md` (sha256 `83895431…f643`) states this; `CRITERION.md` is unchanged |
+| certain layer, second reader | a blind agent who did not write the rules labels the 250 fresh items and the 100 round-1 name items, one label per item, before gold, under `CRITERION.md` plus the addendum. A match inside another legal body's name gets its own label `OTHER_BODY`: right under the brand reading, also reported as wrong under the strict reading. Its counts go to the owner with the word "certain" |
 | candidates | every other span the generator finds, 12 types: 5 bare-host types, host + path not P2, odd links (incl. a host after `/` or `@`), a name with no capital, a glued name, a phrase-like name, a name after a capitalised word, a name found only after a length-preserving fold. 11,847 in 5,362 passages (3.87 %) |
 | model | route `deepseek/deepseek-v4.1-flash`, build `deepseek/deepseek-v4.1-flash-20260910`, through OpenRouter, as stage 2 pins it. The route list read before the first send must show that build at ≤ 0.0505 / 0.48 USD per Mtok and list `response_format` and `structured_outputs`, else stop with no send |
 | provider | of those, the lowest input price, then output price, then name; at most 3; `allow_fallbacks` false, `require_parameters` true; an answer from another provider is outcome `wrong_provider` |
@@ -3557,7 +3565,16 @@ Probe `hybrid_mask/1` (registered here before any gold label and any paid call):
 | sample | Part R 400 proportional to each type's units (not `C_name_variant`); Part S each type topped up to 30 (165); Part O the first 150 loose-own units. 715 units from 578 texts. Part R in 351 clusters (shared passage, CIK or string); it stands for 1,111 occurrences |
 | sends | 675 calls (659 passages, 2,032 spans), then a byte-equal repeat of 68 calls, reported only |
 | systems | H; P = `pmask.py` (`3b387149…59a7`) with `rule.py` (`ea49214b…ee56`); C = `trial_c.mask_text` at `d038e01`. P's and C's renderings computed before any send |
-| scoring | `score.py`, frozen in `FREEZE.json`, run with reading `name`; tested on synthetic gold (14 of 14 cases, 2026-12-11) |
+| scoring | `score.py`, frozen in `FREEZE.json`, run with reading `name`; after the send it also reads `send.py`'s attempt log `requests.jsonl` for stop events; tested on synthetic gold (22 of 22 cases, 2026-12-11) |
+
+Decision on the second reader's result (registered before the reader runs; `certain/CRITERION-ADDENDUM-2026-12-11.md`):
+
+| reader's result for a rule | then |
+|---|---|
+| 0 items `WRONG_KIND` or `WRONG_EDGE` | the rule stays certain; continue to gold |
+| ≥ 1 item `WRONG_KIND` or `WRONG_EDGE` | stop before any gold item; those items go to the owner with the reader's label and reason |
+| the owner confirms ≥ 1 of them wrong | the rule leaves the certain layer and its matches become candidates. This changes `candidates.jsonl`, `sample.jsonl` and `send-input.jsonl`, so it needs `hybrid_mask/2`, a new freeze and a dated amendment before any gold item |
+| the owner overturns every one | the rule stays certain; continue to gold; the report gives the reader's count and the owner's overturns |
 
 Gold procedure (before any send):
 
@@ -3565,7 +3582,7 @@ Gold procedure (before any send):
 |---|---|---|---|
 | 1 | labellers A and B: a new agent instance per batch of 50 items, 0 USD | `prompt/gold-instruction.txt`; per item the filer's names and tickers and the whole passage (≤ 3,500 B, rebuilt from `held.pkl`, checked by `passage_sha256`) with one span marked; items in ascending `sha256("hybrid-mask/1:gold:" + item_id)` | one JSON line: label, `names_filer`, `host_as_name`, `span_edge`, `unsure`, reason ≤ 20 words |
 | 2 | adjudicator C, a new agent instance | items where A and B differ in label, `names_filer` or `host_as_name`, or either is unsure; both lines, unattributed | the gold line, naming the decision step 1-4 |
-| 3 | the owner, exactly 10 items, one sitting | 5 adjudicated items and 5 Part R units where P and C differ (hidden vs visible), each pool in ascending `sha256("hybrid-mask/1:owner:" + item_id)` | his label replaces gold |
+| 3 | the owner, exactly 10 items, one sitting | 5 adjudicated items and 5 Part R units where P and C differ (hidden vs visible) and that were not adjudicated, each pool in ascending `sha256("hybrid-mask/1:owner:" + item_id)`; if a pool has fewer than 5, the other fills | his label replaces gold |
 | 4 | — | — | gold file frozen, sha256 recorded, before any send |
 
 - Items sit in a folder outside the plan folder holding only item id, names, tickers and the marked passage. Labelling agents get read access to that folder only; their tool-call logs are kept next to the gold file.
@@ -3578,31 +3595,45 @@ Bars and decision map (`score.py`, written before any gold label or send):
 | bar | rule |
 |---|---|
 | reading | every bar uses the name reading (answer 36); the answer-34 reading is reported only |
-| B0 gold (before send) | labellers agree on hide vs keep on ≥ 90 % of 715 units, on `names_filer` on ≥ 90 % of units both label `ADDRESS`, on `host_as_name` on ≥ 90 %; owner checks exactly 10 and overturns ≤ 1; else stop at 0 USD and revise the instruction as `hybrid_mask/2` |
+| B0 gold (before send) | labellers agree on hide vs keep on ≥ 90 % of the 715 sampled units, on `names_filer` on ≥ 90 % of those both label `ADDRESS`, on `host_as_name` on ≥ 90 %; owner checks exactly 10 and overturns ≤ 1; else stop at 0 USD and revise the instruction as `hybrid_mask/2`. A sampled unit without both labellers' fields stops `score.py` with `missing_input:labeller_fields`, exit 4 |
 | B1 room (before send) | on Part R, C and P each have ≥ 8 errors; else no send |
 | B2 | Part R, H vs C: D = c − b ≥ 8 AND exact cluster sign-flip p < 0.05 (one sign per cluster) |
 | B3 | Part R, H vs P: the same |
 | B4 leak | own-flagged gold units of all parts rendered visible by H ≤ ⌊0.05 × n⌋ |
 | B5 loss | gold keep units of Part R not rendered visible by H ≤ ⌊0.03 × n⌋ |
-| B6 failed calls | ≤ 13 of the 675 main calls end in `fallback_a34`; the send stops at the 14th |
+| B6 failed calls | ≤ 13 of the 675 main calls end in `fallback_a34`; the send stops at the 14th with the logged reason `b6_exceeded` |
 
 | decision (`score.py`) | condition | then |
 |---|---|---|
+| `stop_b0_gold` (before send) | B0 fails | 0 USD spent; the instruction is revised as `hybrid_mask/2`; C stays |
+| `no_room` (before send) | B0 holds; B1 fails | no send; C stays; the report gives C's and P's Part R error counts |
+| `send` (before send) | B0 and B1 hold | the send runs |
 | `adopt` | run complete; B2-B6 hold; occurrence-weighted C − H > 0 and P − H > 0 on Part R | a later amendment can adopt H |
 | `to_owner_h_beats_c_not_shown_better_than_p` | run complete; B2, B4, B5, B6 hold; B3 fails; occurrence-weighted C − H > 0 | the owner gets "H beats C, not shown better than P" with both counts; C stays until he rules |
 | `to_owner_occurrence_contradiction` | the unit-level bars hold as in one of the rows above, but an occurrence-weighted difference is ≤ 0 | the owner gets both measures; C stays until he rules |
-| `not_adopted_run_incomplete` | a stop at the cap, `b6_exceeded`, `cost_above_worst`, or a main call neither answered nor fallen back | C stays |
+| `not_adopted_run_incomplete` | `requests.jsonl` holds a stop with reason `cost_cap`, `b6_exceeded` or `cost_above_worst` (main or repeat phase), or a main call has no label row | C stays |
 | `not_adopted` | anything else | C stays; the report gives all three systems' errors |
 
-- False adoption simulated on the drawn Part R with no gain: 0.0333 (vs P) and 0.0345 (vs C) with independent units; 0.0408 and 0.0400 with one outcome per cluster (`power.py`, 4,000 seeded runs).
-- Power of B2 and B3 together at H 10 % error: 0.936 with P's and C's per-type error rates as estimated from the certain-layer hand labels under the name reading (C 20.3 %, P 18.0 %); 0.495 at their pessimistic values. The estimates come from one unblinded labeller; three types' rates are assumptions.
+- False adoption simulated on the drawn Part R with no gain (`power.py`, 4,000 seeded runs, 2026-12-11):
+
+| test | independent units | one outcome per cluster |
+|---|---|---|
+| B3, H error = P's 18.0 % | 0.0333 | 0.0408 |
+| B2, H error = C's 20.3 % | 0.0345 | 0.0400 |
+
+- Power of B2 and B3 together at H 10 % error (`power.py`, 2026-12-11): 0.936 with P's and C's per-type error rates as estimated under the name reading (C 20.3 %, P 18.0 %).
+- The same at their pessimistic values (C 15.9 %, P 14.2 %): 0.495.
+- Those rates come from the certain-layer hand labels of one unblinded labeller; the rates of three types are assumptions.
 - 8 = 2 % of 400. Below 2 points a win is within the residual error expected in an adjudicated agent gold (assumed 1-2 %, not measured).
+- B2 against C mostly measures answer 36's reading: `C_host_cap_29`, where C hides a firm name written as a host, holds 44.6 of C's 81.3 expected Part R errors (54.9 %; pessimistic 28.5 of 63.4, 44.9 %). Construction: `power.py`'s per-type C rates × Part R units per type, 2026-12-11.
+- So B2 can pass mainly because H keeps other firms' X.com visible. A rule with no model that keeps a capitalised bare host visible gains on that type too: P renders 65 of Part R's 95 `C_host_cap_29` units visible where C hides them (`sample.jsonl`).
+- Any `adopt` or `to_owner_*` outcome goes to the owner together with `score.py`'s B2 and B3 split by gold `host_as_name` (`B2_B3_split`).
 
 | cost item | registered value |
 |---|---|
 | cap | 0.70 USD for the probe (answer 38), every send, retry, repeat and provider probe. Each attempt is charged its worst case when it opens and corrected when it returns; a billed cost above the worst case stops the run |
-| expected | 0.0415 USD: 639,662 input tokens at 4.824 B a token (mask-probe/1's 200 sends) and 48,296 output tokens at 2.5 B a token (an assumption), at 0.0498 / 0.1992 USD per Mtok |
-| worst case | 0.595 USD, every call retried once; max 1,329 µUSD a call |
+| expected | 0.0415 USD: 639,662 input tokens at 4.824 B a token (mask-probe/1's 200 sends) and 48,296 output tokens at 2.5 B a token (an assumption), at 0.0498 / 0.1992 USD per Mtok (Baidu, route list read 2026-12-10T19:21:54Z) |
+| worst case | a call: wire bytes × 0.0505 + `max_tokens` × 0.48 µUSD, max 1,329 µUSD; all 743 calls, each retried once: 0.595 USD (`sample.out`, 2026-12-11) |
 | key | `OPENROUTER_API_KEY`, read from an env file on the VPS; never printed |
 | attempt log | a row before the route read and before every send, and a result row after it, written whether or not anything came back |
 
@@ -3617,12 +3648,34 @@ Bars and decision map (`score.py`, written before any gold label or send):
 | `prompt/user.template.txt`: 231 B | `f846fc1b5d94502714f39ab114d2f16ab9685d72553dc3d941a25811ddad6213` |
 | `prompt/item.template.txt`: 52 B | `2d6cb9f4453dd998bebc6f5838409a45c7076d79f4e82be7bf188faf117a1c1a` |
 | `prompt/response_format.json`: 667 B | `b440281c4b7ec9d2e6ee35249dd5f0f1f8175785f4dba1ab553cc7d4528a2a4f` |
-| `prompt/gold-instruction.txt`: 3,761 B | `8cae1b44d2157412fd0fc686d69f0e5db39fc64b160f3f0a3ddd947ea05f9887` |
+| `prompt/gold-instruction.txt`: 3,834 B | `85f606cbebc60c4408574fc6bbb01ed27496c56247c6e3b41e054ab2fc22ed9b` |
+| `certain/CRITERION-ADDENDUM-2026-12-11.md`: the brand reading and the second reader | `83895431af27593d523a6939d84df9cf9a8c46e0f5bcac91d798409293fbf643` |
 
 - This block is `REGISTRATION-DRAFT.md` as frozen, with the `FREEZE.json` sha256 filled in.
-- Known weaknesses: gold is agent work and the labellers read the model's definitions (gold errors that follow the wording favour H); P's and C's error estimates for power come from one unblinded labeller; the certain layer's prospective check is one sample of 50 per rule read by the rules' author (a blind second reader comes before gold); 4 measured split links stay certain; the 200-character window can miss a cue the gold reader sees; the provider takes no seed.
-- What is decided: only how Trial C masks web and mail addresses and host- or name-shaped spans. Adopting H needs a later amendment with the result, `PAIR-LABELS-v5.md`, `ripple-link/5` and a new seal, code and tests on #161, and the label call's place in Trial C's order of sends and 1.50 USD cap.
-- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; answer 34's rule in Trial C and `ripple-link/4`'s seal; the twin arm's seed, share, floor, repeat, read rule, both tests and alpha 0.05; answer 33's 100-pair floor. No threshold of Trials A-D is added, removed or changed.
+Known weaknesses:
+
+- Gold is agent work.
+- The labellers read the model's definitions, so gold errors that follow the wording favour H.
+- P's and C's error estimates for power come from one unblinded labeller.
+- The certain layer's prospective check is one sample of 50 per rule, read by the rules' author; a blind second reader comes before gold.
+- The name rule's definition of "wrong" was set by answer 37 after its labels existed.
+- 4 measured split links stay certain.
+- The 200-character window can miss a cue the gold reader sees.
+- The provider takes no seed.
+
+What is decided:
+
+- Only how Trial C masks web and mail addresses and host- or name-shaped spans.
+- Adopting H needs a later amendment with the result, `PAIR-LABELS-v5.md`, `ripple-link/5` and a new seal, code and tests on #161, and the label call's place in Trial C's order of sends and 1.50 USD cap.
+
+Unchanged:
+
+- Every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D.
+- Trial C's 1.50 USD cap.
+- Trial C's sealed code and `ripple-link/4`'s seal; they keep answer 34's rule, which answer 36 supersedes on a firm name written as a host (see "What answer 36 changes").
+- The twin arm's seed, share, floor, repeat, read rule, both tests and alpha 0.05.
+- Answer 33's 100-pair floor.
+- No threshold of Trials A-D is added, removed or changed.
 - No model output and no gold label existed when this amendment was written: `send.py` had run only against a local fake server (127.0.0.1).
 - Code: no file in the repository changes here.
 
@@ -3631,6 +3684,7 @@ Open, for the owner (not decided here):
 | question | what turns on it |
 |---|---|
 | answer 40's example used the host as a location ("visit our brand at BabyBrand.com"); registered as a host used as a name | if the owner means a filer site without its name stays visible also as a location, the `ADDRESS` label, answer 34's address rule and the certain layer's links change; that needs a dated amendment before any gold item |
+| what Trial C does before `ripple-link/5` exists | answer 36 covers Trial C, but its sealed code and `PAIR-LABELS-v4.md`'s input bullet still hide another firm's name written as a host. Either Trial C waits for `ripple-link/5` (after the probe's result), or it runs on answer 34's code and the report states the contradiction |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
