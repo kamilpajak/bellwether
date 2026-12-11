@@ -3702,3 +3702,21 @@ fn the_coverage_script_treats_a_killed_read_as_past_its_bound() -> TestResult {
     );
     Ok(())
 }
+
+/// The read's `--at` is not before the script started: a whole-second `--at` read the store as of
+/// before the run's last close (2026-12-11, a close at 06:10:41.195539Z left out of a read at 41Z).
+#[test]
+fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
+    let before = Utc::now();
+    let (_, _, _, calls) = coverage(0)?;
+    let at = calls
+        .split_whitespace()
+        .skip_while(|word| *word != "--at")
+        .nth(1)
+        .map(DateTime::parse_from_rfc3339);
+    assert!(
+        matches!(at, Some(Ok(at)) if at >= before),
+        "--at {at:?} is before {before}"
+    );
+    Ok(())
+}
