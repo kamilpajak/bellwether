@@ -820,10 +820,12 @@ def one_way(to_linked: int, from_linked: int) -> dict:
 
 
 def twin_reading(records: list[dict]) -> dict:
-    """Answer 31: of the twin pairs whose masked, unmasked and repeated verdicts all came back, a brand
-    effect only when either test is significant at alpha 0.05; else no measurable brand effect."""
+    """Answer 31: of the twin pairs whose masked, unmasked and repeated verdicts all came back, each
+    distinct key triple once, a brand effect only when either test is significant at alpha 0.05; else
+    no measurable brand effect."""
     asked = [one for record in records for one in record["stage4"] if "twin" in one]
-    read = [one for one in asked if all(side.get("verdict") in ANSWERED for side in (one, one["twin"], one["repeat"]))]
+    answered = [one for one in asked if all(side.get("verdict") in ANSWERED for side in (one, one["twin"], one["repeat"]))]
+    read = list({(one["key"], one["twin"]["key"], one["repeat"]["key"]): one for one in answered}.values())
     unmasked = [one["verdict"] != one["twin"]["verdict"] for one in read]
     repeated = [one["verdict"] != one["repeat"]["verdict"] for one in read]
     linked = [(one["verdict"] == "linked", one["twin"]["verdict"] == "linked") for one in read]
@@ -836,6 +838,7 @@ def twin_reading(records: list[dict]) -> dict:
     return {
         "candidates": sum(1 for record in records for one in record["stage4"] if one.get("unmasked_differs")),
         "twins": dict(sorted(collections.Counter(one["twin"]["selected_by"] for one in asked).items())),
+        "read_pairs": len(answered),
         "read": len(read),
         "unmasked_differ": sum(unmasked),
         "repeat_differ": sum(repeated),
