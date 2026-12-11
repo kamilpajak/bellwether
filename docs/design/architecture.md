@@ -3343,7 +3343,7 @@ What each answer replaces:
 | answer | replaces | now |
 |---|---|---|
 | 32 | answer 29's "if none, brand does not influence the verdict and the topic is closed", which amendment (2) left open for `no_measurable_brand_effect` | `no_measurable_brand_effect` means "no effect detected at N twin pairs". It does not mean the brand has no influence |
-| 33 | #161's "the owner decides before Trial D" for every reading | the Trial D rule below |
+| 33 | #161's "the owner decides before Trial D", written for a brand effect only (amendment (2)'s row "what follows `brand_effect`"); nothing for the other readings | the Trial D rule below, one row per reading |
 
 Answer 32, what the report prints:
 
@@ -3381,7 +3381,7 @@ Answer 33, what Trial C's twin reading means for Trial D:
 | `brand_effect` | any | the owner decides before Trial D |
 | `not_read` | 0, so < 100 | the owner decides before Trial D |
 
-- The 100-pair floor is answer 33's, set before any send. Its basis is the table above: at 100 twins a real 10-point excess over 3 % is read about 0.55-0.66 of the time, at 30 about 0.08-0.09.
+- The 100-pair floor is answer 33's, set before any send. Its basis is the table above: at 100 twins a real unmasking flip rate of 10 % against a 3 % repeat flip rate, an excess of 7 points, is read about 0.55-0.66 of the time, at 30 about 0.08-0.09.
 - What the owner decides in the other rows, and Trial D's own design, are not decided here.
 
 Closed by these answers (open rows of amendment 2026-12-11 (2)):
