@@ -39,7 +39,7 @@ EXIT_STOPPED = 8
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
 REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
 # `None`: registered by name; its loader seal's sha256 is recorded once the seal exists.
-REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/3": "25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674"}
+REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/4": None}
 PROMPT_FILES = ("system.txt", "user.txt")
 PAIR_LINE = "system.txt+user.txt"
 PLACEHOLDER = "{state}"
@@ -72,8 +72,10 @@ SIGN_WORDS = re.compile(
 TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
-MASK = "the company"
-# Owner answers 29 and 30 (2026-12-11), with 22, 26 and 23's "never a single common word".
+MASK = "[COMPANY]"
+MASK_ADDRESS = "https://example.com"
+# Owner answer 34 (2026-12-11) for both placeholders; answers 29 and 30 (2026-12-11), with 22, 26 and
+# 23's "never a single common word", for what is hidden.
 # Rules: docs/design/architecture.md, Trial C implementation details, row "name masking".
 NAME, TICKER = "name", "ticker"
 NAME_MIN = 2
@@ -114,7 +116,7 @@ QUESTIONS_SCHEMA = "modelgate.questions/1"
 MAX_QUESTIONS_BYTES = 22_600
 STATE_HEADINGS = (
     "Category of companies:\n",
-    "\n\nPassage of one company's annual report (its names written as \"the company\"):\n",
+    f"\n\nPassage of one company's annual report (its names written as \"{MASK}\" and its web and mail addresses as \"{MASK_ADDRESS}\"):\n",
     "\n\nNews story (its first 6,000 bytes):\n",
 )
 VERDICT_READS = {
@@ -737,11 +739,15 @@ def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], str]]) -> list[
     return sorted(spans)
 
 
-def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], str]], written: str = MASK) -> str:
-    """Each span `name_spans` finds becomes `written`."""
+def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], str]], written: str = MASK, address: str | None = MASK_ADDRESS) -> str:
+    """Each span `name_spans` finds becomes `written`, and each web or mail address `address`;
+    `address` None leaves the addresses as written."""
+    spans = [(start, end, written) for start, end in name_spans(text, mask)]
+    if address is not None:
+        spans += [(start, end, address) for start, end in address_spans(text)]
     out, last = [], 0
-    for start, end in name_spans(text, mask):
-        out += [text[last:start], written]
+    for start, end, by in sorted(spans):
+        out += [text[last:start], by]
         last = end
     out.append(text[last:])
     return "".join(out)
@@ -753,7 +759,7 @@ def cut_bytes(text: str, limit: int) -> str:
 
 def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[str]) -> tuple[str, str] | None:
     """The filer's passage that scores highest for the category tokens, scored with its names
-    masked; ≤ 3,500 B with its names masked, and as written for the twin arm."""
+    blanked and its addresses as written; ≤ 3,500 B masked, and as written for the twin arm."""
     filing = corpus.best.get(cik)
     if filing is None:
         return None
@@ -761,7 +767,7 @@ def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[st
     passages = trial_a.passages_of(section_text(register, filing))
     if not passages:
         return None
-    counted = [probe.tokens_of(mask_text(p, mask, " ")) for p in passages]
+    counted = [probe.tokens_of(mask_text(p, mask, " ", None)) for p in passages]
     lengths = [sum(c.values()) for c in counted]
     mean = (sum(lengths) / len(lengths)) or 1.0
     eligible, posting = corpus.eligible, corpus.index.posting

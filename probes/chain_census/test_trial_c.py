@@ -220,20 +220,20 @@ class PromptSeal(unittest.TestCase):
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
 
-    def test_the_registry_holds_ripple_link_3s_seal_of_2026_12_11_alone(self):
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/3": "25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674"})
+    def test_the_registry_holds_ripple_link_4_alone_by_name_with_no_seal_yet_owner_answer_34(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/4": None})
 
-    def test_another_seal_named_ripple_link_3_is_refused_and_ripple_link_2_is_unregistered(self):
+    def test_a_seal_named_ripple_link_4_is_unsealed_and_ripple_link_3_is_unregistered(self):
         with tempfile.TemporaryDirectory() as folder:
             seals = {}
-            for name in ("ripple-link/3", "ripple-link/2"):
+            for name in ("ripple-link/4", "ripple-link/3"):
                 seals[name] = write_sealed(pathlib.Path(folder, name.replace("/", "-")), name, {"q.json": json.dumps({**QUESTIONS, "name": name}).encode()}, False)
             codes = []
             for name, seal in seals.items():
                 with self.assertRaises(probe.Refused) as refused:
                     trial_c.load_questions(seal)
                 codes.append(refused.exception.code)
-        self.assertEqual(codes, ["questions_mismatch", "questions_unregistered"])
+        self.assertEqual(codes, ["questions_unsealed", "questions_unregistered"])
 
     def test_a_registered_name_with_no_recorded_seal_is_unsealed(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -503,8 +503,9 @@ class Stage4(unittest.TestCase):
         self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
         mask = trial_c.name_mask([("Borealis Mining Corp", "BORE")])
         passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
-        self.assertEqual(passage, "the company sells helium; the company buys BORE kits.")
-        state = trial_c.stage4_state("Users of liquid helium.", "the company sells helium.", "s" * 7_000)
+        self.assertEqual(passage, "[COMPANY] sells helium; [COMPANY] buys BORE kits.")
+        state = trial_c.stage4_state("Users of liquid helium.", "[COMPANY] sells helium.", "s" * 7_000)
+        self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and its web and mail addresses as "https://example.com"):\n[COMPANY] sells helium.', state)
         body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
         self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
         self.assertTrue(body.endswith(b',"questions":{"q":1}}'))
@@ -514,7 +515,7 @@ class Stage4(unittest.TestCase):
     def test_a_common_word_of_the_name_stays_in_the_passage(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
         passage = trial_c.mask_text("Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states.", mask)
-        self.assertEqual(passage, "the company (NYSE: the company) builds homes in 13 states.")
+        self.assertEqual(passage, "[COMPANY] (NYSE: [COMPANY]) builds homes in 13 states.")
 
     def test_the_first_word_alone_is_never_hidden_owner_answer_29(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
@@ -525,31 +526,31 @@ class Stage4(unittest.TestCase):
     def test_a_name_that_starts_with_a_place_is_hidden_whole_and_nothing_less_owner_answer_29(self):
         mask = trial_c.name_mask([("Texas Larkspur Inc", None), ("Zapatero Texas Corp", None)])
         passage = trial_c.mask_text("Texas Larkspur sells in Texas; Zapatero too; Zapatero Texas, Corp. too.", mask)
-        self.assertEqual(passage, "the company sells in Texas; Zapatero too; the company too.")
+        self.assertEqual(passage, "[COMPANY] sells in Texas; Zapatero too; [COMPANY] too.")
 
     def test_a_ticker_is_hidden_only_in_exchange_notation_owner_answer_26(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
         text = "ALL drivers. (NYSE: ALL), Nasdaq Global Select Market:ALL, under the symbol “ALL”, symbol ALL; NYSE ALL; all."
         passage = trial_c.mask_text(text, mask)
-        self.assertEqual(passage, "ALL drivers. (NYSE: the company), Nasdaq Global Select Market:the company, under the symbol “ALL”, symbol ALL; NYSE ALL; all.")
+        self.assertEqual(passage, "ALL drivers. (NYSE: [COMPANY]), Nasdaq Global Select Market:[COMPANY], under the symbol “ALL”, symbol ALL; NYSE ALL; all.")
 
     def test_an_exchange_name_counts_only_as_registered_and_as_a_whole_word(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
         text = "(NASDAQ: ALL) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: ALL)"
-        self.assertEqual(trial_c.mask_text(text, mask), "(NASDAQ: the company) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: the company)")
+        self.assertEqual(trial_c.mask_text(text, mask), "(NASDAQ: [COMPANY]) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: [COMPANY])")
 
     def test_a_ticker_is_hidden_only_as_written_in_capitals_and_after_otc_too(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
-        self.assertEqual(trial_c.mask_text("(NYSE: all) (NYSE: All) (OTC: ALL)", mask), "(NYSE: all) (NYSE: All) (OTC: the company)")
+        self.assertEqual(trial_c.mask_text("(NYSE: all) (NYSE: All) (OTC: ALL)", mask), "(NYSE: all) (NYSE: All) (OTC: [COMPANY])")
 
     def test_a_full_name_of_two_characters_is_hidden(self):
         mask = trial_c.name_mask([("QZ Corp", None)])
-        self.assertEqual(trial_c.mask_text("QZ sells pumps; qz too.", mask), "the company sells pumps; the company too.")
+        self.assertEqual(trial_c.mask_text("QZ sells pumps; qz too.", mask), "[COMPANY] sells pumps; [COMPANY] too.")
 
     def test_a_ticker_of_two_words_is_hidden_whole_before_a_ticker_of_its_first_word(self):
         phrases = sorted(trial_c.name_mask([("Larkspur Homes Inc", "LKH"), ("Larkspur Homes Inc", "LKH-B")]))
         text = "(NYSE: LKH.B) and (NYSE: LKH) and (NYSE: LKH/B) and (NYSE: LKH B)"
-        self.assertEqual(trial_c.mask_text(text, frozenset(phrases)), "(NYSE: the company) and (NYSE: the company) and (NYSE: the company) and (NYSE: the company B)")
+        self.assertEqual(trial_c.mask_text(text, frozenset(phrases)), "(NYSE: [COMPANY]) and (NYSE: [COMPANY]) and (NYSE: [COMPANY]) and (NYSE: [COMPANY] B)")
 
     def test_the_mask_is_the_name_less_legal_forms_and_a_leading_the_and_the_ticker_owner_answer_29(self):
         mask = trial_c.name_mask([("The Larkspur Homes Co /DE/", "LKH-B"), ("Q Corp", "Q")])
@@ -564,30 +565,30 @@ class Stage4(unittest.TestCase):
         phrases = sorted(trial_c.name_mask([("Larkspur Inc", None), ("Larkspur Homes Inc", None)]))
         for mask in (phrases, phrases[::-1]):
             with self.subTest(first=mask[0]):
-                self.assertEqual(trial_c.mask_text("Larkspur Homes builds homes.", mask), "the company builds homes.")
+                self.assertEqual(trial_c.mask_text("Larkspur Homes builds homes.", mask), "[COMPANY] builds homes.")
 
     def test_the_short_form_is_not_hidden_owner_answer_29(self):
         mask = trial_c.name_mask([("Larkspur Homes USA Inc", "LKH")])
         passage = trial_c.mask_text("Larkspur Homes builds homes. Larkspur Homes USA, Inc is listed.", mask)
-        self.assertEqual(passage, "Larkspur Homes builds homes. the company is listed.")
+        self.assertEqual(passage, "Larkspur Homes builds homes. [COMPANY] is listed.")
 
     def test_a_single_common_word_of_the_name_is_never_hidden_alone(self):
         mask = trial_c.name_mask([("Kettle Holding Co Inc", "JVX")], frozenset({"kettle"}))
         passage = trial_c.mask_text("Kettle Holding Company roasts and sells kettle corn; Kettle stores too.", mask)
-        self.assertEqual(passage, "the company roasts and sells kettle corn; Kettle stores too.")
+        self.assertEqual(passage, "[COMPANY] roasts and sells kettle corn; Kettle stores too.")
 
     def test_a_one_word_short_form_is_not_hidden_owner_answer_29(self):
         mask = trial_c.name_mask([("Zapatero Global Inc", None)], frozenset({"kettle"}))
-        self.assertEqual(trial_c.mask_text("Zapatero sells kettles; Zapatero Global too.", mask), "Zapatero sells kettles; the company too.")
+        self.assertEqual(trial_c.mask_text("Zapatero sells kettles; Zapatero Global too.", mask), "Zapatero sells kettles; [COMPANY] too.")
 
     def test_a_full_name_whose_first_word_is_common_is_hidden_whole_and_the_word_alone_stays(self):
         mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
-        self.assertEqual(trial_c.mask_text("Beacon Global sells a radio beacon. Beacon too.", mask), "the company sells a radio beacon. Beacon too.")
+        self.assertEqual(trial_c.mask_text("Beacon Global sells a radio beacon. Beacon too.", mask), "[COMPANY] sells a radio beacon. Beacon too.")
 
     def test_a_ticker_that_is_a_common_word_is_hidden_in_exchange_notation(self):
         mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")], frozenset({"all"}))
         passage = trial_c.mask_text("We insure all drivers. ALL trades (NYSE: ALL); Allway Insurance too.", mask)
-        self.assertEqual(passage, "We insure all drivers. ALL trades (NYSE: the company); the company too.")
+        self.assertEqual(passage, "We insure all drivers. ALL trades (NYSE: [COMPANY]); [COMPANY] too.")
 
     def test_a_one_word_name_that_is_common_is_not_hidden_at_all(self):
         mask = trial_c.name_mask([("KETTLE", None)], frozenset({"kettle"}))
@@ -602,7 +603,7 @@ class Stage4(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(trial_c.name_forms(name)[1], short)
         mask = trial_c.name_mask([("Ironwood of America Corp", None)])
-        self.assertEqual(trial_c.mask_text("an ironwood of the coast; Ironwood of America lends", mask), "an ironwood of the coast; the company lends")
+        self.assertEqual(trial_c.mask_text("an ironwood of the coast; Ironwood of America lends", mask), "an ironwood of the coast; [COMPANY] lends")
 
     def test_a_roster_mark_and_joined_letters_are_not_part_of_the_name(self):
         cases = {
@@ -619,7 +620,7 @@ class Stage4(unittest.TestCase):
         texts = {}
         for name, text in (("Beacon Corp", "Beacon Corporation makes a beacon; the beacon group."), ("Beacon Corporation", "Beacon Corp makes a beacon.")):
             texts[name] = trial_c.mask_text(text, trial_c.name_mask([(name, None)], frozenset({"beacon"})))
-        self.assertEqual(texts, {"Beacon Corp": "the company makes a beacon; the beacon group.", "Beacon Corporation": "the company makes a beacon."})
+        self.assertEqual(texts, {"Beacon Corp": "[COMPANY] makes a beacon; the beacon group.", "Beacon Corporation": "[COMPANY] makes a beacon."})
 
     def test_the_passage_pick_counts_a_word_of_the_filers_name(self):
         text = "Steel beams for bridges. " * 150 + "\n" + "We build homes in 13 states. " * 5
@@ -635,13 +636,20 @@ class Stage4(unittest.TestCase):
         masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"])
         self.assertEqual((masked.startswith("We sell liquid helium"), unmasked.startswith("We sell liquid helium")), (True, True))
 
-    def test_the_twin_passage_is_the_same_pick_with_its_names_as_written(self):
-        text = "Steel beams for bridges. " * 150 + "\n" + "Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states. " * 5
+    def test_the_twin_passage_is_the_same_pick_with_its_names_and_addresses_as_written(self):
+        text = "Steel beams for bridges. " * 150 + "\n" + "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
         chain.corpus.advance(probe.micros(T))
         masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"])
-        self.assertEqual(unmasked, "Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states. " * 5)
-        self.assertEqual(masked, "the company (NYSE: the company) builds homes in 13 states. " * 5)
+        self.assertEqual(unmasked, "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5)
+        self.assertEqual(masked, "[COMPANY] (NYSE: [COMPANY], https://example.com) builds homes in 13 states. " * 5)
+
+    def test_the_passage_pick_scores_each_address_as_written_not_as_the_example_address(self):
+        text = "Visit www.larkspur.com for news. " * 100 + "\n" + "We sell an example kit to labs. " + "Steel beams for bridges. " * 60
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
+        chain.corpus.advance(probe.micros(T))
+        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["example"])
+        self.assertEqual((masked.startswith("We sell an example kit"), unmasked.startswith("We sell an example kit")), (True, True))
 
     def test_a_company_that_develops_the_product_is_linked_owner_answer_24(self):
         self.assertEqual(trial_c.verdict(jev(company="develops_not_yet_sold"), QUESTIONS_ORDERS), "linked")
@@ -686,70 +694,84 @@ class MaskProbeOneErrors(unittest.TestCase):
             "We are Larkspur Homes Inc.\nOverview\nIt is Larkspur Homes Inc. The end is Larkspur Homes Inc."
         )
         expected = (
-            "the company (“the company,” “we”) builds homes. References to the company, a Delaware corporation. "
-            'the company is a builder; it changed its name to "the company" from "Old Name Inc." '
-            "We are the company.\nOverview\nIt is the company. The end is the company."
+            "[COMPANY] (“[COMPANY],” “we”) builds homes. References to [COMPANY], a Delaware corporation. "
+            '[COMPANY] is a builder; it changed its name to "[COMPANY]" from "Old Name Inc." '
+            "We are [COMPANY].\nOverview\nIt is [COMPANY]. The end is [COMPANY]."
         )
         self.assertEqual(trial_c.mask_text(text, mask), expected)
 
     def test_a_period_after_a_name_word_that_is_no_legal_form_goes_too(self):
         mask = trial_c.name_mask([("Larkspur Financial Bancorp", None)])
-        self.assertEqual(trial_c.mask_text("Larkspur Financial Bancorp., an Ohio corporation", mask), "the company, an Ohio corporation")
+        self.assertEqual(trial_c.mask_text("Larkspur Financial Bancorp., an Ohio corporation", mask), "[COMPANY], an Ohio corporation")
 
     def test_a_legal_form_of_one_letter_words_and_its_period_go_too(self):
         mask = trial_c.name_mask([("Larkspur Partners LP", None), ("Kettle Fjord A/S", None)])
         text = "Larkspur Partners, L.P. is a fund; Larkspur Partners, L.P. Its units; Kettle Fjord A/S ships."
-        self.assertEqual(trial_c.mask_text(text, mask), "the company is a fund; the company. Its units; the company ships.")
+        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY] is a fund; [COMPANY]. Its units; [COMPANY] ships.")
 
     def test_a_lower_case_legal_word_after_the_name_is_text_and_stays(self):
         mask = trial_c.name_mask([("Larkspur Holding Limited", None)])
         text = "Larkspur Holding Limited, incorporated in Seychelles, and Larkspur incorporated a unit."
-        self.assertEqual(trial_c.mask_text(text, mask), "the company, incorporated in Seychelles, and the company incorporated a unit.")
+        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY], incorporated in Seychelles, and [COMPANY] incorporated a unit.")
 
-    def test_a_web_or_mail_address_holding_the_name_is_left_whole_owner_answer_29(self):
+    def test_every_web_or_mail_address_holding_the_name_becomes_the_example_address_owner_answer_34(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
         text = (
             "Visit www.larkspur.com, https://ir.larkspur.com/governance/ and http://www.larkspurhomes.com/ir. "
             "Write to ir-info@larkspur.com. See https://investors.lkh.com and larkspur.com.tr."
         )
-        self.assertEqual(trial_c.mask_text(text, mask), text)
+        expected = (
+            "Visit https://example.com, https://example.com and https://example.com. "
+            "Write to https://example.com. See https://example.com and https://example.com."
+        )
+        self.assertEqual(trial_c.mask_text(text, mask), expected)
 
-    def test_a_name_of_two_words_split_by_punctuation_inside_an_address_is_never_replaced(self):
+    def test_a_name_of_two_words_split_by_punctuation_inside_an_address_goes_with_the_whole_address(self):
         mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
         text = "See www.beacon-global.com or www.beacon.org; Beacon-Global too."
-        self.assertEqual(trial_c.mask_text(text, mask), "See www.beacon-global.com or www.beacon.org; the company too.")
+        self.assertEqual(trial_c.mask_text(text, mask), "See https://example.com or https://example.com; [COMPANY] too.")
 
-    def test_an_address_without_the_name_is_left_whole(self):
+    def test_an_address_without_the_name_becomes_the_example_address_too(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "HOME")])
         text = "Filings at www.sec.gov/edgar, write to help@example.org, see www.homeowners.org; Larkspur Homes too."
-        self.assertEqual(trial_c.mask_text(text, mask), "Filings at www.sec.gov/edgar, write to help@example.org, see www.homeowners.org; the company too.")
+        self.assertEqual(trial_c.mask_text(text, mask), "Filings at https://example.com, write to https://example.com, see https://example.com; [COMPANY] too.")
 
-    def test_a_name_match_that_reaches_into_an_address_is_dropped(self):
+    def test_a_name_match_that_reaches_into_an_address_is_dropped_and_the_address_replaced(self):
         mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        self.assertEqual(trial_c.mask_text("Listed on Larkspur Homes.com; Larkspur Homes sells.", mask), "Listed on Larkspur Homes.com; the company sells.")
+        self.assertEqual(trial_c.mask_text("Listed on Larkspur Homes.com; Larkspur Homes sells.", mask), "Listed on Larkspur https://example.com; [COMPANY] sells.")
+
+    def test_a_possessive_keeps_its_ending_after_the_placeholder(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        text = "Larkspur Homes Inc.'s homes, Larkspur Homes’ sales and Larkspur Homes's staff."
+        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY]'s homes, [COMPANY]’ sales and [COMPANY]'s staff.")
+
+    def test_no_address_placeholder_leaves_every_address_as_written(self):
+        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
+        text = "Larkspur Homes at www.larkspur.com and ir@larkspur.com."
+        self.assertEqual(trial_c.mask_text(text, mask, " ", None), "  at www.larkspur.com and ir@larkspur.com.")
 
     def test_a_ticker_after_symbol_or_ticker_without_an_exchange_name_stays_owner_answer_30(self):
         mask = trial_c.name_mask([("Lantern Gas Corp", "LNG")])
         text = "We ship LNG under the symbol LNG and the ticker “LNG”; Symbol LNG; changed our trading symbol to LNG. (NYSE American: LNG)"
-        expected = "We ship LNG under the symbol LNG and the ticker “LNG”; Symbol LNG; changed our trading symbol to LNG. (NYSE American: the company)"
+        expected = "We ship LNG under the symbol LNG and the ticker “LNG”; Symbol LNG; changed our trading symbol to LNG. (NYSE American: [COMPANY])"
         self.assertEqual(trial_c.mask_text(text, mask), expected)
 
     def test_a_run_of_the_names_first_words_is_not_hidden_owner_answer_29(self):
         mask = trial_c.name_mask([("Crimson Ridge Resorts Inc", "CRR")])
         text = "Crimson Ridge operates casinos. Crimson Ridge Resorts, Inc. is listed. Crimson employs 9,000. Crimson Bank lends; Crimson, Inc. hires; crimson ridge."
-        expected = "Crimson Ridge operates casinos. the company is listed. Crimson employs 9,000. Crimson Bank lends; Crimson, Inc. hires; crimson ridge."
+        expected = "Crimson Ridge operates casinos. [COMPANY] is listed. Crimson employs 9,000. Crimson Bank lends; Crimson, Inc. hires; crimson ridge."
         self.assertEqual(trial_c.mask_text(text, mask), expected)
 
     def test_a_run_of_first_words_is_not_hidden_when_the_first_word_is_common(self):
         mask = trial_c.name_mask([("Granite Financial Bankshares Inc", None)], frozenset({"granite"}))
         text = "Granite Financial lends. Granite counters; Granite Peak Bank; GRANITE FINANCIAL BANKSHARES."
-        self.assertEqual(trial_c.mask_text(text, mask), "Granite Financial lends. Granite counters; Granite Peak Bank; the company.")
+        self.assertEqual(trial_c.mask_text(text, mask), "Granite Financial lends. Granite counters; Granite Peak Bank; [COMPANY].")
 
     def test_a_name_that_starts_with_a_place_is_its_full_name_and_its_ticker(self):
         mask = trial_c.name_mask([("Alaska Larkspur Silver Corp", "LKSVF")])
         expected = {(("alaska", "larkspur", "silver"), trial_c.NAME), (("LKSVF",), trial_c.TICKER)}
         self.assertEqual(mask, expected)
-        self.assertEqual(trial_c.mask_text("Alaska Larkspur trades as OTC: LKSVF, symbol LKSVF.", mask), "Alaska Larkspur trades as OTC: the company, symbol LKSVF.")
+        self.assertEqual(trial_c.mask_text("Alaska Larkspur trades as OTC: LKSVF, symbol LKSVF.", mask), "Alaska Larkspur trades as OTC: [COMPANY], symbol LKSVF.")
 
 
 QUESTIONS_ORDERS = {q["id"]: [o["id"] for o in q["options"]] for q in QUESTIONS["questions"]}
@@ -803,7 +825,7 @@ class CommonWords(unittest.TestCase):
         register = trial_c.read_register(census(folder, filings, rows))
         text = "Steel Processing divisions; New Process Steel, L.P.; SHEET STEEL PRODUCTS; Steel Larkspur Inc. ships."
         passage = trial_c.mask_text(text, register["masks"]["7007"])
-        self.assertEqual((register["common"], passage), ({"steel"}, "Steel Processing divisions; New Process Steel, L.P.; SHEET STEEL PRODUCTS; the company ships."))
+        self.assertEqual((register["common"], passage), ({"steel"}, "Steel Processing divisions; New Process Steel, L.P.; SHEET STEEL PRODUCTS; [COMPANY] ships."))
 
     def test_the_register_masks_each_filers_full_name_and_ticker_and_nothing_else_owner_answer_29(self):
         folder = tempfile.mkdtemp()
