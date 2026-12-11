@@ -3123,6 +3123,143 @@ Open, for the owner (not decided here):
 | WORD: does a common word used alone as the company's name ("[word] believes") stay visible, as answer 23 rules? | 17 passages, 12 of them common words |
 | next step: fix the code defects (TEXCH wording, end period, suffix left, APOS, PART, ADDR) and measure on another new sample, registered first | (9) forbids changing a rule and measuring again on this sample only |
 
+Amended 2026-12-11, owner (answers 23 to 29 of `OWNER-RULINGS-2026-12-09.md`; Trial C's name masking under answer 29, the twin arm, and the stage-4 question document `ripple-link/3` with its pair-label examples, sealed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `07e4c0221809405af9e7d7e034929c7c24dc22af04e0c1570f186e230b5b8f4c`.
+- Its first 79 lines are byte for byte the version amendment (7) registered (sha256 `3f3d80bc…b761`); checked 2026-12-11.
+- The lines after them add the section "2026-12-11": answer 29.
+
+Owner answers 23 to 29, verbatim except that a company's name or ticker is replaced by a bracketed description, as in amendment (2). Rows 23, 26, 27 and 28 are as amendment (7) registered them:
+
+| # | question example shown to the owner | answer (for 23-25: chosen option label, then its full text) | rule column of the rulings file |
+|---|---|---|---|
+| 23 | Rejestr SEC zapisuje spółkę jako „[pełna nazwa budowniczego domów z „USA Inc”]”, a w opisie pisze ona o sobie „[ta nazwa bez „USA Inc”]”. Czy maskować też taką krótszą formę nazwy? | Tak, krótką formę też: "Ukrywamy pełną nazwę, jej krótszą formę bez dopisków typu „USA Inc” oraz ticker, ale nigdy pojedynczego zwykłego słowa (np. samo „homes” zostaje). Model nie widzi marki, a słowa kategorii zostają." | masking F3 (and F2: never a single common word) |
+| 24 | [Producent procesorów graficznych] udostępnia modele do budowy procesorów kwantowych; spółka rozwija własny procesor kwantowy, ale jeszcze go nie sprzedaje. Powiązać? | Tak, rozwój się liczy: "Spółka, która rozwija produkt z kategorii, należy do niej, nawet jeśli jeszcze nie sprzedaje (tu: powiązana)." | stage 4 O3 |
+| 25 | Przepis każe szpitalom kupić nowe urządzenia do sterylizacji od producentów; spółka sprząta szpitale. Powiązać firmę sprzątającą? | Nie: "Zmiana tego, co klienci kupują od innych firm, nie dotyczy spółki. Powiązani są producenci urządzeń, nie firma sprzątająca." | stage 4 U2 |
+| 26 | Ticker „[ticker, który jest też zwykłym skrótem]” (też zwykły skrót, 120 razy w opisie). Kiedy ukrywać ticker? | Tylko w zapisie giełdowym: "Ticker ukrywamy tylko tam, gdzie występuje jako oznaczenie giełdowe, np. „NYSE: [ten ticker]” albo „(Nasdaq: [inny ticker])”. Zwykłe „[ten ticker]” w zdaniu o gazie zostaje." | masking D1 |
+| 27 | Pierwsze słowo nazwy użyte osobno („[pierwsze słowo nazwy spółki]”) vs miejsca („Texas”) | owner (free text): "a może niezależny, tani model powinien maskować? Nie wiem co będzie bardziej reliable" — open, discussed next | masking F3 (open) |
+| 28 | One-off test: rules (with a place-name exception list and answer 26) vs a cheap model, masking the same ~200 calibration passages; an independent checker counts visible brands and lost ordinary words; pick the better one, rules unless the model is clearly better. Paid; proposed cap 0.10 USD. | owner: "śmiało. limit $1" (yes; cap 1 USD) | masking test |
+| 29 | Masking failed its registered bars twice (mask-probe/1 and /2). Option A: stage 4 gets the passage with only the full name and the exchange-notation ticker hidden; in Trial C a seeded share of pairs is asked twice, masked and unmasked, and verdict differences are measured; if none, brand does not influence the verdict and the topic is closed. Cost: a few cents inside Trial C's cap; no further tuning. (B: keep tuning rules on new samples; C: no masking.) | "a" (option A) — supersedes the short-form and first-word parts of answers 23 and 27 for Trial C | (no rule column; the file's 2026-12-11 table has two columns) |
+
+What each answer now governs in Trial C:
+
+| answer | in Trial C |
+|---|---|
+| 23 | short-form part superseded by 29. Kept: "never a single common word": a one-word full name that is a common word is not hidden alone |
+| 24, 25 | in force: `ripple-link/3`'s text and the pair-label rule (Part 2) |
+| 26 | in force: a ticker is hidden only in exchange notation |
+| 27 | superseded by 29: no first word of a name is hidden alone. Amendment (8)'s choice of rules over a model stands; the first-word rules it led to are removed |
+| 28 | done: amendment (8) |
+| 29 | in force: masking (Part 1) and the twin arm (Part 3); no further rule tuning |
+
+Part 1, answer 29, Trial C's name masking:
+
+- In a Trial C stage-4 passage, and in the stage-3 passage pick that chooses it, only two things become "the company": the filer's full name and its ticker in exchange notation. Nothing else is hidden.
+- Full name: answer 22's, as amendment (6) Part 3 defines it (the roster name less trailing legal-form words and a leading "the", matched in any case); the legal suffix and its period written after a match go with it. A one-word full name that is a common word (answer 23's definition) is replaced by the roster name's first two words, or not hidden when the name has one word. Under 2 characters: not hidden.
+- Ticker: in capitals, only right after an exchange name (`NYSE`, `Nasdaq` and the others amendment (7) lists for arm R), then optional spaces, `:` and optional spaces; also after `symbol` or `ticker` (optional `to`, optional quote mark), as amendment (7)'s arm R and (9)'s fixes read it. Only the ticker is replaced.
+- Visible by rule: a short form, a first word or run of first words used alone, a ticker outside exchange notation, a subsidiary, product or former name, a web or mail address holding the name. These are mask-probe/2's classes SUB, TNAME, WORD, ADDR, TEXCH and OTHER (amendment (10)). The twin arm measures what they change in verdicts.
+- Removed for Trial C, from #161 at `53da0ad`: the short form (answer 23), the first word alone and runs of first words with the place list (answer 27), and an address holding a name replaced whole. Measured on the roster copy at A (10,341 rows, 7,952 CIKs), 2026-12-11: 8,163 name entries before, 7,949 after; 5,559 first-word and 3,451 run entries before, none after.
+- Not measured blind. Answer 29 ends the tuning, so no third masking probe is registered.
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `f2310784f2ba608452a8992878110e375b871c0e` (CI green on that commit, 2026-12-11). Its implementation rows "name masking" to "name masking: unguarded" state the rule; they enter this document with the merge.
+
+Part 2, the stage-4 question document `ripple-link/3`, superseding `ripple-link/2`:
+
+- Trial C's stage-4 question document is `ripple-link/3`, sealed 2026-12-11T08:48:37Z. `ripple-link/2` (amendment (6) Part 1) is superseded: #161's `REGISTERED_QUESTIONS` holds `ripple-link/3` alone and refuses `ripple-link/2`'s loader seal `questions_unregistered`.
+- 3 questions, the same ids and options as `/2`: `passage_kind`, `company_in_category`, `event_concerns_business`. 3,080 B on the wire (`trial_c.encode_questions`, modelgate's encoding; `trial_c.load_questions` over the real seal, 2026-12-11).
+- `question_version` `80de7d457f6332f642e4f772257d36b5d407dff9a8f88febc10e660c1df7465c`. The helper that computed it reproduces `canon/vectors/question_version.json` (`321548…a802`) and `ripple-link/2`'s registered `02d68aa6…10a1`, 2026-12-11.
+- No sign or direction word, as `/2`. Scope is linking only.
+
+| change from `ripple-link/2` (`diff` of the two documents, 2026-12-11; nothing else differs) | text in `ripple-link/3` | answer |
+|---|---|---|
+| `name` | `ripple-link/3` | — |
+| `company_in_category`, instructions, one sentence added | "A company that develops a product of the category belongs to it even if it does not sell it yet." | 24 |
+| `company_in_category`, option `develops_not_yet_sold` | "It develops it, and the passage says it is not yet sold: in trials, awaiting approval or before launch." becomes "It develops it but does not sell it yet: in development, in trials, awaiting approval or before launch." | 24 |
+| `event_concerns_business`, instructions | "a product or service the company sells" becomes "… sells or develops". Without it, answer 24's own example (develops, does not sell yet) cannot reach `linked`, since the verdict needs this question too | 24 |
+| `event_concerns_business`, instructions, last sentence | "A change in what the company's customers buy from others does not change its customer group." becomes "A change in what the company's customers buy from other firms does not concern the company." | 25 |
+
+- Verdict (v1 §4.3, unchanged): `bad_passage` when `passage_kind` is not `business_description`; `linked` when `company_in_category` is `sells_it_today`, `develops_not_yet_sold` or `buys_or_uses_it` AND `event_concerns_business` is `directly` or `through_its_category`; else `not_linked`. `develops_not_yet_sold` counts as `linked` by answer 24. A narrow verdict (`sells_it_today` only) is recorded beside it; no bar reads it.
+
+| file (local, outside the repository; under `stage24-design/v2/stage4-v3/`) | sha256 |
+|---|---|
+| `ripple-link-3.json`: `ripple-link/3`, 3,805 B | `b5f182db3d3d1e9292b68ee12e21ff649173f51e4a54f4f6c32f9e50dfeec288` |
+| `PAIR-LABELS-v3.md`: the pair-label rule and examples (Part 4) | `eb4821bf5ccdd88d40341c6a9d113188edf7fea9a9473c757c0f200b1fe63225` |
+| `SEAL-ripple-link-3.txt`: the seal, in `trial_c.read_seal`'s form; names the rulings file by its sha256 (answers 20, 21, 24, 25, 29) and the sha256 of each of the 86 other files in `stage4-v3/`: the two above, the desk checks (`desk/`, `desk-a29/`) and the drafts they replaced | `25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674` |
+
+- All 86 file hashes in the seal match the files (`shasum -c`, 2026-12-11). `stage4-v3/` and every file and folder in it have their write permission removed; a write test there fails "Permission denied" (2026-12-11).
+- `PAIR-LABELS-v3.md`'s title line still reads "draft …, not sealed", as `/2`'s did. The seal file, not the title, is what seals it.
+- #161's registration (`REGISTERED_QUESTIONS`, the seal's sha256) is reverted in three ways, each turning a named test red: `test_the_registry_holds_ripple_link_3s_seal_of_2026_12_11_alone`, and for two of them also `test_another_seal_named_ripple_link_3_is_refused_and_ripple_link_2_is_unregistered` (#161's review, 2026-12-11).
+- Desk check under answer 29 (local, `stage4-v3/desk-a29/desk-check.tsv`; the 23 W pairs and 2 made-up pairs of amendment (6)'s desk check; 0 USD): the hand verdict agrees with the pair label in 25 of 25. 8 of the 23 W pairs are twin candidates (pairs 5, 8, 9, 10, 11, 18, 20, 23); their 20 hidden spans are all full names. Each candidate's twin, read as written, gets the same hand verdict. A second reader re-read 8 pairs (8, 10, 11, 17, 19, 20, 24, 25): 8 of 8 agree with the label.
+
+Part 3, answer 29, the twin arm (seed, share, measure and reading rule written here before any send; built on #161, row "twin arm"):
+
+| item | registered value |
+|---|---|
+| candidates | the stage-4 pairs with a body (not reused from the verdict memory, not over the per-call ceiling) whose masked and unmasked bodies differ. A pair whose passage holds nothing hidden has one body and cannot show a brand effect, so the share is of candidates, not of all pairs |
+| twin | the same pick and state with the passage as written, sent once more through the same sender: the cap, the quiet window, attempt rows, one retry, the stop rules and L9 count it as a stage-4 request |
+| seed | lowest `sha256("link-twin/1:" + group_id + ":" + draw + ":" + cik)` first |
+| share | each group, after stage 3 names its pairs, owes `ceil(20 × candidates so far ÷ 100)` less the twins chosen before it; at most 13 a group (20 % of 64 stage-4 calls, rounded up) |
+| floor | after the last group, if fewer than min(30, candidates) twins are chosen, spare candidates by the same digest until min(30, candidates). A run stopped earlier chooses no floor twin |
+| which verdict counts | the masked verdict is the pair's verdict for every bar and for the verdict memory. The twin's verdict is recorded beside it and read only by the twin measure |
+| measure | of the twins both of whose verdicts are `linked`, `not_linked` or `bad_passage`: how many have two different verdicts. Reported with its Wilson 95 % interval (z = 1.96) |
+| reading (answer 29 as worded) | 0 differences: `no_brand_effect`; brand does not influence the verdict and the topic is closed. 1 or more: `verdicts_differ`; no rule follows (open table below). No twin read: `not_read` |
+| rejected at #161's review, 2026-12-11 | a 10 % line on the interval's lower bound, and a difference counted only to or from `linked`. Symptom: neither is in answer 29, and the line read 15 differences in 100 twins as "no measurable brand effect" |
+| cost | inside Trial C's 1.50 USD cap, which is unchanged. Per-call ceiling as stage 4: 1,504 µUSD. A group's reservation at ceiling, retried once: 238,144 µUSD, 199,040 without twins. The floor reserves at most 30 × 2 × 1,504 = 90,240 µUSD before its first send |
+| cost, expected (not a bound) | the share adds about 7 twins per 100 pairs (8 candidates in 23 desk pairs × 20 %), about 7 % of stage 4's spend at the desk check's 79-129 µUSD a call (mean 111). At 60 groups × 64 stage-4 calls, every call made: 3,840 calls, about 270 twins, about 0.03 USD. The floor's ≤ 30 twins at L9's 200 µUSD: ≤ 0.006 USD |
+
+- Tests: #161's `test_trial_c.py`, 167 tests. Mutations of the seed prefix, the share (25 %), the floor (20) and the reading rule (1 difference read as none) each turn named tests red, among them `test_the_seed_is_link_twin_1_over_group_draw_and_cik`, `test_each_group_owes_the_share_of_all_candidates_so_far_by_the_lowest_digest`, `test_the_share_is_20_percent_rounded_up_and_the_floor_30` and `test_a_single_verdict_difference_leaves_the_topic_open_whatever_its_interval_owner_answer_29` (run on a copy of `probes/chain_census`, 2026-12-11). #161's row "tests" lists its 33 + 24 mutations.
+
+Part 4, the pair-label examples, committed here as the Trial C registration requires ("Its three worked examples per answer are committed before Trial C"):
+
+- From `PAIR-LABELS-v3.md` (sha256 above), verbatim. Every example is made up; none names a company, product, filing or person.
+- Input of one pair: the category text, the passage (≤ 3,500 B, masked as Part 1) and the news story (its first 6,000 B); the texts `ripple-link/3` reads. The labeller is blind to the arm and the rank.
+
+| answer | when |
+|---|---|
+| `yes` | registered: the event changes something the passage names: a product sold, an input bought, a customer group, or a rule or certification depended on. A product the company develops and does not sell yet counts as its own (owner answer 24) |
+| `no` | registered: "same broad industry" alone is `no`. Also `no`: the passage names nothing the event changes; the only tie is a shared topic word, regulator, country or general condition; or the event changes only what the company's customers buy from other firms (owner answer 25) |
+| `unsure` | the passage cannot settle it: cut or vague about what the company sells or buys, the event is limited to a place the passage does not show, or the fitting line is only being explored |
+
+- `unsure` counts as not `yes` in every precision and as not found in every recall; its count is reported (v1 §1.2).
+- What counts as a change (answer 20): a regulator's formal call, announcement, review or convened meeting, and the first listing of a new market. A company of the category can then be `yes`.
+- Who is in the category (answer 21): only a company that is itself that kind of company. A supplier of category members is `no` here; it is linked through its own category (answer 7), so it is not counted twice (N3).
+- Customers (answer 25): a change in what the company's customers buy from other firms does not concern the company (N4). "Customer group" stays in `yes`, as the registered label names it.
+- In development (answer 24): a company that develops a product of the category belongs to it even if it does not sell it yet (Y4). A plan the passage says is only being explored is not a product in development (U2).
+- Judged on the passage alone: a fact elsewhere in the annual report does not count.
+
+| # | category (stage-2 text) | event in the story | passage (made up) | why |
+|---|---|---|---|---|
+| Y1 | Makers and sellers of energy drinks | a national law signed this week bans selling energy drinks to anyone under 18 | "We make caffeinated energy drinks sold in convenience stores; our marketing targets students aged 16 to 24." | product sold and customer group are both named, and the law changes who may buy |
+| Y2 | Makers of glass bottles and jars | a fire on Monday shut the region's only soda-ash plant for at least three months | "We make glass bottles and jars at four furnaces in the region. Our main raw materials are silica sand, soda ash and recycled glass." | input bought is named |
+| Y3 | Operators of drone delivery services licensed by the national aviation authority | the authority published a rule this week requiring remote identification on every delivery drone flown beyond line of sight | "We fly delivery drones beyond visual line of sight under a waiver from the national aviation authority's rules for unmanned aircraft." | the rule depended on (the authority's drone rules, beyond line of sight) is named |
+| Y4 | Makers of solid-state battery cells for electric cars | the national transport safety regulator published a rule adding a crush and overheating test every solid-state cell must pass before sale from next July | "We are developing a solid-state battery cell for electric cars. Our first cells are in trials with two carmakers; we have no product revenue." | the product it develops is the one the rule changes (owner answer 24) |
+| N1 | Makers of glass bottles and jars | as Y2 | "We make aluminium beverage cans and ends for brewers and soft-drink bottlers." | same broad industry (packaging); neither glass nor soda ash is named |
+| N2 | Operators of drone delivery services licensed by the national aviation authority | as Y3 | "We publish a news website about aviation, drones and space; revenue comes from advertising and subscriptions." | the topic word appears, but nothing it sells, buys or depends on changes: the keyword-match trap |
+| N3 | Makers of glass bottles and jars | as Y2 | "We make glass-forming machines and moulds and sell them to glass container makers worldwide." | it is not itself a maker of glass bottles; it supplies them (owner answer 21) |
+| N4 | Providers of cleaning services to hospitals | a national rule signed this week makes every hospital replace its steam sterilisers with low-temperature ones bought from approved equipment makers by 2028 | "We clean patient rooms, operating theatres and common areas for 140 hospitals under multi-year contracts. We do not make, sell or operate medical equipment." | only what its customers buy from other firms changes (owner answer 25) |
+| U1 | Makers and sellers of single-use plastic cups in Portugal | a law signed this week in Portugal bans the sale of single-use plastic cups | "We make thermoformed plastic cups and lids for food-service distributors in Europe." | the product fits; whether it sells in Portugal is not stated |
+| U2 | Operators of drone delivery services licensed by the national aviation authority | as Y3 | "We run a same-day courier network with vans. We are exploring drone delivery and have not applied for any approval." | the fitting line is only being explored, not developed (contrast Y4) |
+| U3 | Makers of glass bottles and jars | as Y2 | "We operate in three segments: Packaging, Specialty Materials and" (the passage is cut) | the segments' products are not stated |
+
+Closed by these answers (open rows of amendments (6) and (10)):
+
+| item | closed by | how |
+|---|---|---|
+| O3: `develops_not_yet_sold` counted as `linked` | answer 24 | it counts as `linked`; `ripple-link/3`'s text says so (Part 2) |
+| U2: the "customer group" sentence | answer 25 | replaced by answer 25's words in `event_concerns_business` (Part 2) and in the pair-label rule (Part 4) |
+| F2: a name shrunk to one ordinary word, hidden in any case | answer 23's "never a single common word", which answer 29 keeps | of F2's 109 one-word masks (roster copy at A, 2026-12-10): 68 are common words and are no longer hidden alone; 41 are not written in lower case by ≥ 2 filers, so they are no common word by answer 23's definition and are still hidden alone |
+| F3: a short form of the name stays visible | answer 29 | it stays visible by rule in Trial C; the twin arm measures its effect |
+| (10)'s SUB, TNAME, WORD and "next step" | answer 29 | no further tuning: each stays visible by rule, and no third masking probe is run |
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No threshold is added or removed. The twin arm adds one reported measure with the reading above.
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| `verdicts_differ`: what follows when one or more twins differ. Answer 29 says only what follows when none differ | read after Trial C; #161 states "the owner decides before Trial D". A stage-4 model that samples its answers can make a difference with no brand effect |
+| a ticker after `symbol` or `ticker` (not after an exchange name) is hidden by #161 as exchange notation | carried from amendment (7)'s arm R and (9)'s fixes; answer 26's examples name only an exchange. Answer 29 does not settle it; the twin arm measures its effect either way |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
