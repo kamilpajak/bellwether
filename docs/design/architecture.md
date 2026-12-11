@@ -3323,6 +3323,85 @@ Open, for the owner (not decided here):
 | test 2 on `linked` against the rest | set at #161's build, since every bar reads `linked`; answer 31 says "McNemar test on the masked/unmasked pairs" without naming the outcome |
 | a vendor that answers byte-equal requests from a cache | the repeat would show no flip and the noise floor would read too low; not checked at 0 USD |
 
+Amended 2026-12-11 (3), owner (answers 32 and 33 of `OWNER-RULINGS-2026-12-09.md`; what the twin arm's reading means and what follows it for Trial D, written before any send; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `613481ed19bc2452d974e7aaa7a71b9ac35de023fb1ec24697306fa06dcb8ecb`, 95 lines.
+- Its first 90 lines are byte for byte the version amendment 2026-12-11 (2) registered (sha256 `32a149ca…5297`); checked 2026-12-11.
+- Lines 91-95 add a third table under "2026-12-11": answers 32 and 33.
+- The file grew later the same day: its first 95 lines still hash to the sha256 above, and the lines after them add answer 34, which this amendment does not record.
+- How they were answered: the owner answered "[No preference]" and the recommended options were adopted by default.
+
+Owner answers 32 and 33, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 32 | How to word "no measurable brand effect": "not detected at N twin pairs" (report N and the smallest detectable excess) vs "brand has no influence, topic closed" | owner: "[No preference]" → the recommended option is adopted by default ("not detected at N pairs"); owner may override before Trial C |
+| 33 | What each reading means for Trial D: rule with a 100-pair floor (no effect at >= 100 pairs → Trial D unmasked and masking code removed; brand effect or < 100 pairs → owner decides) vs always owner vs always masked | owner: "[No preference]" → the recommended option (100-pair rule) is adopted by default; owner may override before Trial D |
+
+What each answer replaces:
+
+| answer | replaces | now |
+|---|---|---|
+| 32 | answer 29's "if none, brand does not influence the verdict and the topic is closed", which amendment (2) left open for `no_measurable_brand_effect` | `no_measurable_brand_effect` means "no effect detected at N twin pairs". It does not mean the brand has no influence |
+| 33 | #161's "the owner decides before Trial D" for every reading | the Trial D rule below |
+
+Answer 32, what the report prints:
+
+- N: the twin pairs read, each distinct key triple once (`read`; amendment (2)'s row "read").
+- The smallest detectable excess: per registered test, the smallest count that test reads as significant at alpha 0.05, given the opposite count observed in the run and N.
+
+| test | opposite count, observed | smallest count read as `brand_effect` | smallest detectable excess |
+|---|---|---|---|
+| 1, "clearly more frequent" | c, the repeat-only pairs | smallest b with P(X ≥ b) ≤ 0.05, X ~ Binomial(b + c, ½), b + c ≤ N | (b − c) ÷ N |
+| 2, "lean one way" | m, the smaller of `to` and `from` | smallest k with 2 × P(X ≥ k) ≤ 0.05, X ~ Binomial(k + m, ½), k + m ≤ N | (k − m) ÷ N |
+
+- None when no count fits in N pairs: with no opposite flip, test 1 needs N ≥ 5 and test 2 needs N ≥ 6.
+- Thresholds (`trial_c.smallest_excess` over `fractions` and `math.comb`, 2026-12-11; test 1's row matches the b/c table of the local `masking-worth/REVIEW.md` §1b):
+
+| opposite count | 0 | 1 | 2 | 3 | 5 | 8 | 12 |
+|---|---|---|---|---|---|---|---|
+| test 1: b needed | 5 | 7 | 9 | 10 | 13 | 18 | 23 |
+| test 2: k needed | 6 | 8 | 10 | 12 | 15 | 20 | 25 |
+
+- Example: at the registered estimate of 268 twins with c = 8 (3 % of 268): b ≥ 18, an excess of 10 ÷ 268 = 3.7 points.
+- This is a threshold on observed counts, not a power figure. The chance of reading a real excess as `brand_effect` is lower; REVIEW §1b simulated it (20,000 runs per cell, flips independent, flip rates assumed, not measured, 2026-12-11):
+
+| twins read | 3 % vs 3 % (false alarm) | 10 % vs 3 %, flips 50/50 | 10 % vs 3 %, 80 % toward `linked` |
+|---|---|---|---|
+| 30 | 0.00 | 0.08 | 0.09 |
+| 100 | 0.01 | 0.55 | 0.66 |
+| 268 | 0.05 | 0.95 | 0.98 |
+
+Answer 33, what Trial C's twin reading means for Trial D:
+
+| twin reading | N, twin pairs read | Trial D |
+|---|---|---|
+| `no_measurable_brand_effect` | ≥ 100 | stage 4 reads the passage unmasked, and the masking code is removed |
+| `no_measurable_brand_effect` | < 100 | the owner decides before Trial D |
+| `brand_effect` | any | the owner decides before Trial D |
+| `not_read` | 0, so < 100 | the owner decides before Trial D |
+
+- The 100-pair floor is answer 33's, set before any send. Its basis is the table above: at 100 twins a real 10-point excess over 3 % is read about 0.55-0.66 of the time, at 30 about 0.08-0.09.
+- What the owner decides in the other rows, and Trial D's own design, are not decided here.
+
+Closed by these answers (open rows of amendment 2026-12-11 (2)):
+
+| item | closed by | how |
+|---|---|---|
+| what follows `brand_effect` | 33 | the owner decides before Trial D, at any N |
+| whether `no_measurable_brand_effect` closes the topic, as answer 29's "if none" did | 32, 33 | it does not say the brand has no influence (32). At N ≥ 100 it ends masking for Trial D; below 100 the owner decides (33) |
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; the twin arm's candidates, twin, seed, share, floor, repeat, read rule, both tests and alpha 0.05; `ripple-link/3`; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No Trial C threshold is added, removed or changed. The 100-pair floor is read once, after Trial C, for Trial D.
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `ecc019d2d5a475021b2514d6620c12e45cde6e6a` (CI green on that commit, 2026-12-11): `twin_reading` reports `smallest_detectable`, per test `against` (the opposite count), `needed` and `excess_share`, beside `read`. Tests `test_no_measurable_brand_effect_prints_the_pairs_read_and_the_smallest_excess_each_test_reads_owner_answer_32`, `test_the_smallest_excess_is_the_registered_tests_threshold_and_none_when_the_pairs_read_cannot_hold_it` and `test_the_smallest_excess_is_a_share_of_the_key_triples_read_not_of_the_pairs_answered`; 11 mutations, each alone, on a copy of `probes/chain_census`: 9 red on a named test, 2 equivalent survivors (#161's row "tests"). `probes/chain_census` 367 tests, OK (2026-12-11).
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass. Trial D's code does not exist; answer 33's rule has no code reader yet.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| test 2 on `linked` against the rest | as amendment (2) states; answers 32 and 33 do not settle it |
+| a vendor that answers byte-equal requests from a cache | still open, not checked at 0 USD. The repeat would show no flip, so c, test 1's threshold and the printed smallest excess would all read too low, and test 1 would over-detect. Reasoned, not measured: this pushes the reading toward `brand_effect` (owner decides), not toward an unmasked Trial D |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
