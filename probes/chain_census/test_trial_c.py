@@ -220,10 +220,10 @@ class PromptSeal(unittest.TestCase):
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
 
-    def test_the_registry_holds_ripple_link_4_alone_by_name_with_no_seal_yet_owner_answer_34(self):
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/4": None})
+    def test_the_registry_holds_ripple_link_4s_seal_of_2026_12_11_alone_owner_answer_34(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/4": "a1addc0bf831bb5cde2951906835c6262ce5f808c05cde0dab334993410d266f"})
 
-    def test_a_seal_named_ripple_link_4_is_unsealed_and_ripple_link_3_is_unregistered(self):
+    def test_another_seal_named_ripple_link_4_is_refused_and_ripple_link_3_is_unregistered(self):
         with tempfile.TemporaryDirectory() as folder:
             seals = {}
             for name in ("ripple-link/4", "ripple-link/3"):
@@ -233,7 +233,7 @@ class PromptSeal(unittest.TestCase):
                 with self.assertRaises(probe.Refused) as refused:
                     trial_c.load_questions(seal)
                 codes.append(refused.exception.code)
-        self.assertEqual(codes, ["questions_unsealed", "questions_unregistered"])
+        self.assertEqual(codes, ["questions_mismatch", "questions_unregistered"])
 
     def test_a_registered_name_with_no_recorded_seal_is_unsealed(self):
         with tempfile.TemporaryDirectory() as folder:

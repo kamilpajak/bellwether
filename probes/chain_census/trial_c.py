@@ -39,7 +39,7 @@ EXIT_STOPPED = 8
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
 REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
 # `None`: registered by name; its loader seal's sha256 is recorded once the seal exists.
-REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/4": None}
+REGISTERED_QUESTIONS: dict[str, str | None] = {"ripple-link/4": "a1addc0bf831bb5cde2951906835c6262ce5f808c05cde0dab334993410d266f"}
 PROMPT_FILES = ("system.txt", "user.txt")
 PAIR_LINE = "system.txt+user.txt"
 PLACEHOLDER = "{state}"
