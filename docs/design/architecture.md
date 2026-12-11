@@ -3483,18 +3483,20 @@ Open, for the owner (not decided here):
 | a firm name written as a host (a firm called X.com), the filer's or another firm's, becomes "https://example.com" | answer 34's "every web and mail address", read as worded. Answer 29 kept another firm's name visible; 870 of 5,147 bare hosts in A1800 start with a roster full name. 0 of the 23 desk pairs hold one. A different ruling needs `ripple-link/5`, since `PAIR-LABELS-v4.md`'s input bullet states this case |
 | addresses with an ending outside the 29 stay visible | 279 found by a looser pattern, 1.4 % of the 19,660 the rule finds (A1800, 2026-12-11). The 29 endings are written from memory |
 
-Amended 2026-12-11 (5), owner (answers 35 to 41 of `OWNER-RULINGS-2026-12-09.md`; the probe `hybrid_mask/1`, a rules + cheap-model hybrid for Trial C's address masking, registered before any gold label and any paid call; no model output and no gold label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+Amended 2026-12-11 (5), owner (answers 35 to 44 of `OWNER-RULINGS-2026-12-09.md`; the probe `hybrid_mask/1`, a rules + cheap-model hybrid for Trial C's address masking, registered before any gold label and any paid call; no model output and no gold label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
-- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `892c1a8856ed9e502200157c9d2881f1938b763aa31e011893668e2344c1de99`, 116 lines.
-- The local file grew to 120 lines on 2026-12-11 (answer 42, a correction of answer 41's example; not registered here). Its first 116 lines still hash to `892c1a88…de99`; `FREEZE.json` records that 116-line hash.
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `aa908a09501e8cb3fe5cff6e921a413f1470d27624bc42fb4c67df0777ac52fd`, 125 lines; `FREEZE.json` records this hash of the whole file.
 - Its first 99 lines are byte for byte the version amendment 2026-12-11 (4) registered (sha256 `e528f919…f6ad`); checked 2026-12-11.
 - Lines 100-103 add answer 35 (the first 103 lines hash to `737225f1…a1d7`, the version the plan was built from). Lines 104-116 add answers 36-41, asked on the plan's six open questions.
+- Its first 116 lines hash to `892c1a88…de99`, the version this amendment cited before answers 42-44; checked 2026-12-11.
+- Lines 117-120 add answer 42: open question 3 re-asked with a web example, because answer 41's example was a place.
+- Lines 121-125 add answers 43 and 44: 43 clarifies answer 40; 44 answers this amendment's earlier open row on Trial C.
 - How 39-41 were asked: the owner did not understand a multi-select confirmation of open questions 2-4 ("Tego pytania nie rozumiem"); the main session re-asked each with an example.
 - Plan: `hybrid-mask/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3).
-- Frozen files: `hybrid-mask/FREEZE.json`, sha256 `2c26b5d88e49d76d6c75964679c21e7af07f337a54870b63eb54e9ed228d04be`. It lists 54 files of the probe folder and 5 inputs outside it; 0 mismatches on 2026-12-11.
+- Frozen files: `hybrid-mask/FREEZE.json`, sha256 `d963c233dd82fae8cf397b002f6a88d4b2c4d8ce64593e5a6a29f4b6cfa7f4ca`. It lists 54 files of the probe folder and 5 inputs outside it; 0 mismatches on 2026-12-11.
 - This amendment is merged before any gold item is built; the commit is the probe's external timestamp.
 
-Owner answers 35 to 41, verbatim:
+Owner answers 35 to 44, verbatim:
 
 | # | question put to the owner | answer |
 |---|---|---|
@@ -3513,6 +3515,15 @@ Owner answers 35 to 41, verbatim:
 | 40 | (open question 2) Honest Company writes "odwiedź naszą markę na BabyBrand.com" (no "Honest" in it). Hide it? Options: "Nie, zostaje (Recommended)" — as answer 29; "Tak, ukrywamy". | "Nie, zostaje (Recommended)" |
 | 41 | (open question 3) "We opened a store in Jackson" (a city, or Jackson Financial). When the model is unsure? Options: "Jako nazwę firmy (Recommended)"; "Jako miejsce". | "Jako nazwę firmy (Recommended)" |
 
+| # | question put to the owner (correction of answer 41) | answer |
+|---|---|---|
+| 42 | Answer 41 was asked with a geographic example ("Jackson": city or company), but the plan's open question 3 meant WEB location vs name. Re-asked: "Customers order through Chewy.com" — web address or the store's name? When the model is unsure: "Nazwa, zostaje widoczne (Recommended)" (stays visible; if it is the filer, "[COMPANY]"); "Adres, ukrywamy" ("https://example.com"). | "Nazwa, zostaje widoczne (Recommended)" — unsure between web address and name → name. Answer 41 (city vs company → company) stays as given and covers the geographic case |
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 43 | (clarifies answer 40) Honest writes "Zamów na BabyBrand.com" (its brand, without "Honest"); the host works as a link one visits, not as a name. Answer 40's example ("odwiedź naszą markę na BabyBrand.com") was similar and got "zostaje". Options: "Link ukrywamy (Recommended)" — any host used as a link is "https://example.com" whoever owns it (answer 34); "BabyBrand.com" stays visible only where it is used as a name; "Marka zawsze zostaje". | "Link ukrywamy (Recommended)" — answer 40 holds for a brand host used as a NAME; a host used as a link is ADDRESS |
+| 44 | Answer 36 also covers Trial C, but sealed ripple-link/4 still states answer 34's address reading. What does Trial C do before the hybrid_mask/1 result? Options: "Czeka na wynik (Recommended)" — Trial C starts only after Trial B anyway; ripple-link/5 is sealed after the result; "Może ruszyć na starej" (ripple-link/4). | "Czeka na wynik (Recommended)" — Trial C does not send before hybrid_mask/1's result is registered and ripple-link/5 is sealed |
+
 What the answers decide:
 
 | answer | decides |
@@ -3522,8 +3533,11 @@ What the answers decide:
 | 37 | the brand reading: the full-name rule also hides the filer's name inside another legal body's name, and stays in the certain layer |
 | 38 | cap 0.70 USD |
 | 39 | the frame is the held filing texts of export A1800 (2026-12-07); no news story is masked or read |
-| 40 | a host used as a name of a filer brand or site that does not carry the company's name is `OTHER`, visible. Gold `names_filer` is yes only when an `ADDRESS` host carries the company's own name, so B4 does not count such a brand's address as an own-name leak |
-| 41 | unsure between a web or mail location and a name → the name; unsure between a place (city, region, country) and a company → a company name |
+| 40 | a host used as a name of a filer brand or site that does not carry the company's name is `OTHER`, visible; only where it is used as a name (answer 43). Gold `names_filer` is yes only when an `ADDRESS` host carries the company's own name, so B4 does not count such a brand's address as an own-name leak |
+| 41 | unsure between a place (city, region, country) and a company → a company name |
+| 42 | unsure between a web or mail location and a name → the name (`OWN` or `OTHER`). Already in `prompt/system.txt` line 17 and `prompt/gold-instruction.txt` line 14; no file changed |
+| 43 | a host used as a link one visits is `ADDRESS` → "https://example.com", whoever owns it, a filer brand host without the company's name included. Already so in `prompt/system.txt` step 2, `prompt/gold-instruction.txt` step 2 and `score.py` (`must_hide`: every gold `ADDRESS` is hidden); no file changed |
+| 44 | Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
 
 What answer 36 changes, and what it does not:
 
@@ -3531,14 +3545,14 @@ What answer 36 changes, and what it does not:
 |---|---|
 | answer 34's address reading | superseded on this point for `hybrid_mask/1` and Trial C (row 36): another firm's name written as a host is kept. The probe's bars count C wrong where it hides one |
 | arm C in the probe | unchanged: `trial_c.mask_text` at `d038e01`, answer 34 as sealed, the rule Trial C runs today |
-| Trial C's `ripple-link/4`, its seal and `PAIR-LABELS-v4.md`'s input bullet ("a firm name written as a host … included") | sealed and unchanged. Its code and that bullet still hide another firm's name written as a host, so they contradict answer 36 until `ripple-link/5` and a new seal exist (amendment 2026-12-11 (4), "Open, for the owner"). Below, "Open, for the owner" asks what Trial C does until then |
+| Trial C's `ripple-link/4`, its seal and `PAIR-LABELS-v4.md`'s input bullet ("a firm name written as a host … included") | sealed and unchanged. Its code and that bullet still hide another firm's name written as a host, so they contradict answer 36 until `ripple-link/5` and a new seal exist (amendment 2026-12-11 (4), "Open, for the owner"). Answer 44: Trial C does not send before then |
 | answer 34's open row "a firm name written as a host … becomes https://example.com" | answered by 36, for `hybrid_mask/1` and Trial C |
 
-- Answer 40's example uses the host as a location ("visit our brand at BabyBrand.com").
-- Registered here as the plan's question 2 asked it: a host used as a name.
-- A host used as a location stays `ADDRESS` (hidden), as answer 34 says; the certain layer hides every `www.` and `http(s)://` link.
-- To be confirmed with the owner before any gold item; another reading needs a dated amendment before any gold item.
-- Answer 41's example is a place, not a web location: one line was added to the model prompt and the gold instruction for it (the location-vs-name line was there already).
+- Answer 40's example uses the host as a location ("visit our brand at BabyBrand.com"); answer 43 settles it: answer 40 holds for a filer brand host used as a name.
+- A filer brand host without the company's name used as a link is `ADDRESS` → "https://example.com" (answer 43); the certain layer hides every `www.` and `http(s)://` link.
+- Answer 41's example is a place, not a web location: one line was added to the model prompt and the gold instruction for it.
+- Answer 42 is the location-vs-name line that was there already: "If you are unsure between ADDRESS and a name, choose the name (OWN or OTHER)." (`prompt/system.txt` line 17).
+- No prompt, gold-instruction or scoring file changed for answers 42-44.
 
 Probe `hybrid_mask/1` (registered here before any gold label and any paid call):
 
@@ -3559,7 +3573,7 @@ Probe `hybrid_mask/1` (registered here before any gold label and any paid call):
 | provider | of those, the lowest input price, then output price, then name; at most 3; `allow_fallbacks` false, `require_parameters` true; an answer from another provider is outcome `wrong_provider` |
 | call | one per passage holding a candidate; ≤ 16 candidates a call in text order; each shown with 200 characters each side and the filer's roster names and tickers; temperature 0; `reasoning` off; strict `json_schema` (label enum `ADDRESS`, `OWN`, `OTHER`, `PLAIN`); `max_tokens` 32 + the bytes of the longest possible answer pretty-printed; the span echoed and compared byte for byte |
 | system prompt | `prompt/system.txt`, the name reading (answer 36), 2,581 B. `send.py` accepts no other system file: `prompt/a34/system.txt` ends in exit 2 `input_sha256_mismatch` before any network call |
-| labels | `ADDRESS` → "https://example.com"; `OWN` → "[COMPANY]"; `OTHER` and `PLAIN` → as written. Unsure between location and name → the name; unsure between a place and a company → a company name (answer 41) |
+| labels | `ADDRESS` → "https://example.com"; `OWN` → "[COMPANY]"; `OTHER` and `PLAIN` → as written. Unsure between a web or mail location and a name → the name (answer 42); unsure between a place and a company → a company name (answer 41). A host used as a link is `ADDRESS`, whoever owns it (answer 43) |
 | failure | after one retry, a call not `ok` writes its spans as answer 34's rule does (`fallback_a34:<outcome>`) |
 | unit | Parts R and S: (type, span lower case) across filers, one seeded occurrence scored; Part O: (lowest CIK, type, span lower case) |
 | sample | Part R 400 proportional to each type's units (not `C_name_variant`); Part S each type topped up to 30 (165); Part O the first 150 loose-own units. 715 units from 578 texts. Part R in 351 clusters (shared passage, CIK or string); it stands for 1,111 occurrences |
@@ -3652,6 +3666,7 @@ Bars and decision map (`score.py`, written before any gold label or send):
 | `certain/CRITERION-ADDENDUM-2026-12-11.md`: the brand reading and the second reader | `83895431af27593d523a6939d84df9cf9a8c46e0f5bcac91d798409293fbf643` |
 
 - This block is `REGISTRATION-DRAFT.md` as frozen, with the `FREEZE.json` sha256 filled in.
+
 Known weaknesses:
 
 - Gold is agent work.
@@ -3665,7 +3680,8 @@ Known weaknesses:
 
 What is decided:
 
-- Only how Trial C masks web and mail addresses and host- or name-shaped spans.
+- How Trial C masks web and mail addresses and host- or name-shaped spans.
+- When Trial C may send: not before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed (answer 44).
 - Adopting H needs a later amendment with the result, `PAIR-LABELS-v5.md`, `ripple-link/5` and a new seal, code and tests on #161, and the label call's place in Trial C's order of sends and 1.50 USD cap.
 
 Unchanged:
@@ -3679,12 +3695,12 @@ Unchanged:
 - No model output and no gold label existed when this amendment was written: `send.py` had run only against a local fake server (127.0.0.1).
 - Code: no file in the repository changes here.
 
-Open, for the owner (not decided here):
+Closed by owner answers 43 and 44 (open for the owner in this amendment's first version):
 
-| question | what turns on it |
+| question | answer |
 |---|---|
-| answer 40's example used the host as a location ("visit our brand at BabyBrand.com"); registered as a host used as a name | if the owner means a filer site without its name stays visible also as a location, the `ADDRESS` label, answer 34's address rule and the certain layer's links change; that needs a dated amendment before any gold item |
-| what Trial C does before `ripple-link/5` exists | answer 36 covers Trial C, but its sealed code and `PAIR-LABELS-v4.md`'s input bullet still hide another firm's name written as a host. Either Trial C waits for `ripple-link/5` (after the probe's result), or it runs on answer 34's code and the report states the contradiction |
+| answer 40's example used the host as a location ("visit our brand at BabyBrand.com") | answer 43: a filer brand host without the company's name stays visible only where it is used as a name; used as a link it is `ADDRESS` → "https://example.com". The `ADDRESS` label, answer 34's address rule and the certain layer's links stay as registered |
+| what Trial C does before `ripple-link/5` exists | answer 44: Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
