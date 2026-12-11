@@ -2656,7 +2656,7 @@ Desk check of `ripple-link/4` under answer 34 (local, `stage4-v4/desk-a34/`; 202
 | reading | value |
 |---|---|
 | passage pick | the same in 23 of 23 W pairs |
-| hidden spans | 20 names in 8 pairs, as before; 1 address in 1 pair (pair 10, a market-research citation URL, 120 B, which also holds 8 names) |
+| hidden spans | 20 names in 8 pairs, as before; 1 address in 1 pair (pair 10, a market-research citation URL, 104 B, which also holds 8 names) |
 | masked passage | byte-equal in 15 of 23 W pairs; 2-6 B shorter in 7 (names only); 101 B shorter in pair 10; no masked passage is over 3,500 B before the cut |
 | twin passage | byte-equal to its answer-29 twin in 23 of 23; only the heading differs |
 | hand verdict | unchanged in 25 of 25: in each changed pair only the placeholder text differs, and pair 10's lost URL is a citation no answer turns on |
