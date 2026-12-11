@@ -580,3 +580,35 @@ SEC_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
 
 - Built before it runs: `probe.py` reading `company.<day>.idx` by the rule above, in its own reviewed change; the run after the reader fix is deployed.
 - Not covered: everything "What this run cannot settle" lists for the annual-forms run; a February or March day.
+
+## 2026-12-11, before any request: the script for the `company.<day>.idx` run
+
+- Nothing above is edited. This section states how `probe.py --index company` reads the section dated 2026-12-10; the run goes in a later dated section.
+
+| the 2026-12-10 section's choice | how `probe.py --index company` reads it |
+|---|---|
+| file | `company.<day>.idx` (`index_url(day, "company")`); its write instant cross-read against the quarter listing's entry of that name |
+| a row's form | `company_rows`: the words from the byte where the first heading line starting `Company Name` has `Form Type`, up to the CIK, joined by one space; CIK, date and path from the end. No row unless a space ends the name's column and a word starts at the form column. `sec_edgar::company_row`'s rule, with Rust's `str::lines`, `trim` and `split_whitespace` mirrored |
+| a body with no such heading line | `index_unreadable`, exit 2 |
+| form match | whole, against the eight forms: `NT 10-K` is not `10-K` |
+| a line after the separator that reads as no row | counted per day, `lines_unread` and `lines_unread_naming_form`; no refusal, because the 2026-12-10 section names none. `filingvault` fails a day on such a line when it holds a listed form |
+| days | 2026-12-07, 12-08 and 12-09, no other: `days_not_registered`, exit 2, before any request |
+| forms | `--forms annual` only: `family_not_registered`, exit 2, before any request |
+| ceiling | 24 by default; `--budget` above 24 is `budget_above_registration` |
+| pace | at least 1 s from the end of one answer to the next request, the gap the daily-index format probe measured |
+| contact | the User-Agent is the value of `BELLWETHER_FEED_CONTACT`, as the format probe sent it; unset or with no address: `contact_absent`, `contact_unaddressed`. Neither printed nor written |
+| other request headers | `Accept-Encoding: identity`, as on every earlier run of this script; the format probe sent `gzip` and asked no document. The script decodes no gzip body, so a gzip answer would read as no acceptance field |
+| the outcome table | `against_standing_entry`: `entry_stands` at or below 86,741 s, `replaces_entry_with_owner_yes` above; `standing_entry_seconds` beside it |
+| files | `observation_lag_results.annual.company.<UTC date>.json` and `quarter_index.2026Q4.annual.company.<UTC date>.json`; `result_exists` before any request when the first exists |
+| `probe_id` | `edgar_index_write_annual-<UTC date of the run, %Y%m%d>`, as registered |
+
+- Changed for the `form.` runs too: their 0.5 s pace is measured from the end of an answer, no longer from the start of the previous request.
+- Otherwise the `form.` construction is unchanged: one synthetic `form.` world (2 days, 33 rows each, 8-K and annual rows, some documents answering 503) replayed offline through the script before and after this change, under `--forms 8-K` and `--forms annual`, gave equal result files apart from `fetched_at` and equal stdout (2026-12-11).
+- Tests: `test_probe.py`, `python3 -B -m unittest discover -s probes/observation_lag`, run by no gate. Its fixture for the form rule is `providers/sec-edgar/tests/fixtures/company.20261207.idx`, read against the rows that crate's `a_company_row_reads_its_form_from_the_form_type_column` expects.
+
+### Running it
+
+```
+BELLWETHER_FEED_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
+  --days 2026-12-07 2026-12-08 2026-12-09 --forms annual --index company
+```
