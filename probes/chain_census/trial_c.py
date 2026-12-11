@@ -819,6 +819,19 @@ def one_way(to_linked: int, from_linked: int) -> dict:
     return {"to_linked": to_linked, "from_linked": from_linked, "p_two_sided": float(p), "significant": p <= TWIN_ALPHA}
 
 
+def smallest_significant(against: int, room: int, sides: int) -> int | None:
+    """The smallest count, against `against` discordant pairs the other way, that a test of `sides`
+    sides reads as significant within `room` pairs; None when no count that fits is."""
+    return next((k for k in range(against, room + 1) if sides * upper_tail(k, k + against) <= TWIN_ALPHA), None)
+
+
+def smallest_excess(against: int, read: int, sides: int) -> dict:
+    """Answer 32: the smallest excess over `against` a test could read as a brand effect at `read`
+    pairs, as a count and as a share of the pairs read."""
+    count = smallest_significant(against, read - against, sides) if read else None
+    return {"against": against, "needed": count, "excess_share": None if count is None else (count - against) / read}
+
+
 def twin_reading(records: list[dict]) -> dict:
     """Answer 31: of the twin pairs whose masked, unmasked and repeated verdicts all came back, each
     distinct key triple once, a brand effect only when either test is significant at alpha 0.05; else
@@ -846,6 +859,10 @@ def twin_reading(records: list[dict]) -> dict:
         "repeat_interval": trial_b.wilson(sum(repeated), len(read)),
         "excess_flips": excess,
         "one_way": lean,
+        "smallest_detectable": {
+            "excess_flips": smallest_excess(excess["repeat_only"], len(read), 1),
+            "one_way": smallest_excess(min(lean["to_linked"], lean["from_linked"]), len(read), 2),
+        },
         "reading": reading,
     }
 

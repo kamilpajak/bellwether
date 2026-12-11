@@ -1806,6 +1806,23 @@ class TwinReading(unittest.TestCase):
     def test_no_twin_read_is_reported_as_not_read(self):
         self.assertEqual(trial_c.twin_reading(twin_record())["reading"], "not_read")
 
+    def test_no_measurable_brand_effect_prints_the_pairs_read_and_the_smallest_excess_each_test_reads_owner_answer_32(self):
+        reading = self.reading((3, (self.NOT, self.NOT, self.LINKED)), (1, (self.LINKED, self.NOT, self.LINKED)), (3, (self.NOT, self.LINKED, self.NOT)), (23, (self.NOT,) * 3))
+        self.assertEqual((reading["read"], reading["reading"], reading["smallest_detectable"]),
+                         (30, "no_measurable_brand_effect", {"excess_flips": {"against": 3, "needed": 10, "excess_share": 7 / 30},
+                                                              "one_way": {"against": 1, "needed": 8, "excess_share": 7 / 30}}))
+
+    def test_the_smallest_excess_is_the_registered_tests_threshold_and_none_when_the_pairs_read_cannot_hold_it(self):
+        self.assertEqual([trial_c.smallest_excess(c, 268, 1)["needed"] for c in (0, 3, 5, 8, 12)], [5, 10, 13, 18, 23])
+        self.assertEqual([trial_c.smallest_excess(3, n, 1)["needed"] for n in (12, 13)], [None, 10])
+        self.assertEqual([trial_c.smallest_excess(0, n, 2)["needed"] for n in (5, 6)], [None, 6])
+        self.assertEqual(trial_c.twin_reading(twin_record())["smallest_detectable"]["excess_flips"], {"against": 0, "needed": None, "excess_share": None})
+
+    def test_the_smallest_excess_is_a_share_of_the_key_triples_read_not_of_the_pairs_answered(self):
+        flips, steady = [(self.NOT, self.LINKED, self.NOT)] * 3, [(self.NOT,) * 3] * 24
+        twice = trial_c.twin_reading(twin_record(*flips, *flips, *steady, keys=[0, 1, 2, 0, 1, 2, *range(3, 27)]))
+        self.assertEqual((twice["read_pairs"], twice["read"], twice["smallest_detectable"]["excess_flips"]), (30, 27, {"against": 0, "needed": 5, "excess_share": 5 / 27}))
+
 
 class Transport(unittest.TestCase):
     def transport(self, opened) -> store_mod.UrllibTransport:
