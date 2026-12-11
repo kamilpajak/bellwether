@@ -613,3 +613,89 @@ SEC_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
 BELLWETHER_FEED_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
   --days 2026-12-07 2026-12-08 2026-12-09 --forms annual --index company
 ```
+
+## 2026-12-11, the annual-forms run on `company.<day>.idx`
+
+- The run the sections dated 2026-12-10 and 2026-12-11 register. Nothing above is edited.
+- Made 2026-12-11T10:29:35Z to 10:30:01Z (`fetched_at` 10:30:01Z), with `probe.py` as on the main branch at `111ac21`, after both sections were merged there:
+
+```
+BELLWETHER_FEED_CONTACT='<name and address>' python3 -I probes/observation_lag/probe.py \
+  --days 2026-12-07 2026-12-08 2026-12-09 --forms annual --index company
+```
+
+- Run through a recorder that wraps `Vendor.get` only and keeps each request's head, status and body as the script read it; the construction is not changed by it. The `User-Agent` value is not kept.
+- 21 requests of the registered 24: 1 quarter listing, 3 daily indexes, 3, 5 and 9 documents.
+- Every answer was 200, the 17 document requests with `Range: bytes=0-16383` included; the script's read cap cut each document body at 16,385 B.
+- Pace: consecutive answers ended 1.143 s to 1.531 s apart. The 1 s from an answer's end is the script's own wait; the recorder's call instants fall before that wait, so they do not measure the gap.
+- Exit 0. No refusal code was reached; `against_standing_entry` is `entry_stands`.
+- Not committed, because they name the sampled filings' accession numbers: the results file `observation_lag_results.annual.company.20261211.json` and the listing copy `quarter_index.2026Q4.annual.company.20261211.json`. Both are kept outside the repository with the request log and the 21 raw answers.
+
+### The three index files
+
+| quantity, per index file | `company.20261207.idx` | `company.20261208.idx` | `company.20261209.idx` |
+|---|---|---|---|
+| write instant, `Last-Modified` header | 2026-12-08T03:07:21Z | 2026-12-09T03:07:13Z | 2026-12-10T03:07:19Z |
+| write instant, quarter listing | equal; 0 s from the header | equal; 0 s from the header | equal; 0 s from the header |
+| bytes downloaded | 611,601 | 551,141 | 521,659 |
+| size the listing states, rounded to KB | 598 KB | 539 KB | 510 KB |
+| rows of all forms | 4,166 | 3,754 | 3,553 |
+| lines after the separator that read as no row | 0 | 0 | 0 |
+| floor: write instant minus the day's start in `America/New_York` | 79,641 s | 79,633 s | 79,639 s |
+
+- Rows of all forms equal the `company.` line counts the daily-index format probe read on 2026-12-10 (architecture §12.3), and the listed sizes equal the ones it read.
+
+### The rows
+
+| quantity | 2026-12-07 | 2026-12-08 | 2026-12-09 | construction |
+|---|---|---|---|---|
+| rows of the eight forms | 3 | 5 | 9 | the form read whole from the `Form Type` column, `rows_of_form` |
+| `10-K` | 2 | 2 | 7 | `rows_by_form` |
+| `10-K/A` | 1 | 1 | 2 | `rows_by_form` |
+| `20-F` | 0 | 1 | 0 | `rows_by_form` |
+| `40-F/A` | 0 | 1 | 0 | `rows_by_form` |
+| `10-KT`, `40-F`, `10-KT/A`, `20-F/A` | 0 each | 0 each | 0 each | `rows_by_form` |
+| rows whose `Date Filed` is not the index's own day | 0 of 3 | 0 of 5 | 0 of 9 | `rows_of_form_off_day` |
+| sampled and usable | 3 and 3 | 5 and 5 | 9 and 9 | the under-12 rule: all rows, each once |
+| earliest acceptance | 2026-12-07T17:44:54Z | 2026-12-08T19:27:13Z | 2026-12-09T12:55:16Z | after the day's start, 05:00:00Z, on every day |
+| median | 21,087 s | 20,957 s | 21,303 s | index `floor(0.5 × n)` ascending |
+| p90 | 33,747 s | 27,600 s | 51,123 s | index `min(floor(0.9 × n), n − 1)` ascending |
+| max | 33,747 s | 27,600 s | 51,123 s | one write instant per day |
+
+- The rows per form equal the format probe's annual-form counts on all three days.
+- Probes by form, three days: `10-K` 11, `10-K/A` 4, `20-F` 1, `40-F/A` 1; 17 in all.
+- No probe: `10-KT`, `40-F`, `10-KT/A`, `20-F/A`.
+
+### The verdict
+
+| quantity | value | construction |
+|---|---|---|
+| registered `seconds` | **79,641 s = 22.12 h** | the larger of (a) the MAX of 17 per-filing lags, 51,123 s, and (b) the largest floor, 79,641 s (2026-12-07); `scalar_set_by` is `index_day_floor` |
+| (b) above (a) | by 28,518 s | no sampled row was accepted before its index day began in New York, the case the floor was registered for |
+| band of this run's scalar | ≤ 24 h | the band table, read off the scalar |
+| `probe_id` | `edgar_index_write_annual-20261211` | the UTC date of the run |
+| `probes` / `leaks` | 17 / 0 | 17 of 17 sampled documents answered with an acceptance field; 0 by construction |
+| median, deciding nothing | 21,087 s = 5.86 h | the 17 lags, index 8 ascending |
+| p90, deciding nothing | 47,423 s = 13.17 h | the 17 lags, index 15 ascending; 1 of 17 above it |
+| against the standing entry | 7,100 s below 86,741 s | `against_standing_entry`: `entry_stands` |
+
+- The outcome, by the table of the section dated 2026-12-10: "scalar at or below 86,741 s": the entry stands.
+- The entry is unchanged: `probe_id` `edgar_index_write_annual-20261125`, `probes` 23, `leaks` 0, `seconds` 86,741, band 24 h – 7 d read off it. `services/filingvault/policy/observation-lag.json` is not edited.
+
+### Beside the 2026-11-25 run
+
+| run | index days | write instant, New York | floor per day | MAX of the lags | scalar, set by |
+|---|---|---|---|---|---|
+| 2026-11-25, `form.` | 2026-11-10, 11-12 | 22:01:42, 22:02:22 | 79,302 s, 79,342 s | 86,741 s | 86,741 s, `max_lag` |
+| 2026-12-11, `company.` | 2026-12-07, 12-08, 12-09 | 22:07:21, 22:07:13, 22:07:19 | 79,641 s, 79,633 s, 79,639 s | 51,123 s | 79,641 s, `index_day_floor` |
+
+- The three `company.` files were last written 291 s to 339 s later after their day's start than the two November `form.` files.
+- 86,741 s is above each of the three floors, by 7,100 s to 7,108 s. By the test of the section "a floor under the registered scalar", the standing entry dates no on-time row of these three days before its index was written.
+
+### What the run did not reach
+
+- Every refusal code stayed closed: both statements of the write instant were served on all three days and agreed, every day carried rows of the eight forms, every sampled document answered, every lag was positive, every write instant sat inside the allowance.
+- The 12-or-more spacing rule: no day reached 12 rows.
+- A late row: 0 of 17 rows carried a `Date Filed` other than its index's day.
+- A line that reads as no row: 0 on all three days.
+- Not covered, as registered: everything "What this run cannot settle" lists for the annual-forms run; a February or March day; any day after 2026-12-09.
