@@ -3402,6 +3402,87 @@ Open, for the owner (not decided here):
 | test 2 on `linked` against the rest | as amendment (2) states; answers 32 and 33 do not settle it |
 | a vendor that answers byte-equal requests from a cache | still open, not checked at 0 USD. The repeat would show no flip, so c, test 1's threshold and the printed smallest excess would all read too low, and test 1 would over-detect. Reasoned, not measured: this pushes the reading toward `brand_effect` (owner decides), not toward an unmasked Trial D |
 
+Amended 2026-12-11 (4), owner (answer 34 of `OWNER-RULINGS-2026-12-09.md`; Trial C's masking placeholders and address rule, and the stage-4 question document `ripple-link/4` with its pair-label input, sealed; written before any send; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e528f919c46e1ef770de66107c50643e90658ab2f9bc1db72962357f1fb6f0ad`, 99 lines.
+- Its first 95 lines are byte for byte the version amendment 2026-12-11 (3) registered (sha256 `613481ed…8ecb`); checked 2026-12-11.
+- Lines 96-99 add a fourth table under "2026-12-11": answer 34.
+- How it was answered: the owner proposed the change after seeing masked passages; the main session chose the concrete form and told the owner, who may change it before Trial C.
+
+Owner answer 34, verbatim:
+
+| # | question / proposal | answer |
+|---|---|---|
+| 34 | Owner's own proposal (2026-12-11, after seeing masked passages): "To maskowanie moim zdaniem zaśmiecało odbiór. Nie lepiej zamiast company pisać <example_compeny> lub inny tego rodzaju placeholder, a dla url pisać https://example.com lub coś podobnego?" Main session proposed the concrete form: masked full name and exchange ticker → "[COMPANY]"; every web and mail address → "https://example.com" (mail too, as the same placeholder). | owner's proposal; concrete form chosen by the main session and told to the owner, who may change it before Trial C |
+
+What answer 34 replaces:
+
+| replaces | now |
+|---|---|
+| amendment 2026-12-11 Part 1: the full name and the exchange-notation ticker "become 'the company'" | they become "[COMPANY]". What is hidden is unchanged (answers 22, 23's "never a single common word", 26, 29, 30) |
+| amendment 2026-12-11 Part 1, "visible by rule": "a web or mail address holding the name" | every web or mail address the address rule below finds, the filer's or any other, becomes "https://example.com". Mask-probe/2's class ADDR is hidden where the rule finds the address. SUB, TNAME, WORD, TEXCH and OTHER stay visible by rule |
+| amendment 2026-12-11 Part 2: stage-4 question document `ripple-link/3` | `ripple-link/4` (below). `ripple-link/3` is superseded |
+| amendment 2026-12-11 Part 4: the input bullet of `PAIR-LABELS-v3.md` | the input bullet of `PAIR-LABELS-v4.md` (below). Every rule line and worked example of Part 4 is unchanged |
+
+The masking under answer 34, Trial C stages 3 and 4:
+
+| item | registered value |
+|---|---|
+| name placeholder | "[COMPANY]" for the filer's full name, with its legal suffix and period, and for its ticker in exchange notation. A possessive ending stays after it (`[COMPANY]'s`) |
+| address placeholder | "https://example.com" for every web and mail address, the filer's or any other; a mail address too |
+| address rule | any `http://` or `https://` address, any `www.` address, any mail address, and a bare host ending in one of 29 endings (`com`, `net`, `org`, `gov`, `edu`, `info`, `biz`, `io`, `ai`, `co`, `us`, `ca`, `uk`, `de`, `fr`, `nl`, `ch`, `il`, `in`, `cn`, `hk`, `tw`, `jp`, `kr`, `sg`, `au`, `mx`, `br`, `tr`), with any path. Trailing punctuation stays outside the address. A firm name written as a host (a firm called X.com) is an address to the rule. A host with another ending stays as written |
+| order | names and tickers are matched outside addresses only; then both placeholders are written; then the passage is cut to 3,500 B |
+| stage 3, the passage pick | unchanged: passages are scored with names blanked and addresses as written, so answer 34 picks no other passage (23 of 23 desk pairs, below) |
+| stage 4, the masked body | the passage as above. The passage heading names both placeholders: `its names written as "[COMPANY]" and every web or mail address as "https://example.com"` |
+| twin arm | the twin's passage stays as written, addresses included. Since answer 34 an address alone makes the masked and unmasked bodies differ, so such a pair is a twin candidate and its twin reads the name and the addresses together. Seed, share, floor, repeat, read rule, both tests and alpha 0.05 are unchanged |
+
+- Measured 2026-12-11 with `trial_c.address_spans` on the 6,382 filing texts of export A1800 (no news story read): 19,660 addresses found (`www.` 9,380; `http(s)://` 4,859; mail 274; bare host 5,147).
+- A looser host pattern (any `.` plus 2-24 lower-case letters) finds 279 more real addresses with an ending outside the 29 (`.xyz`, `.tech`, `.bank`, `.eu` among them): 1.4 % of the found count. They stay as written.
+- Of the 5,147 bare hosts, 870 start with the words of a roster full name: 603 the filer's own (178 filers), 267 another filer's (149 filers). Answer 29 did not hide another firm's name; written as a host, answer 34's rule now hides it.
+- An address written against the next sentence takes that sentence's first word (`…gov.The`): 5 of the 19,660.
+
+The stage-4 question document `ripple-link/4`, superseding `ripple-link/3`:
+
+- `ripple-link/4` is `ripple-link/3` with only its `name` changed (`diff` of the two documents, 2026-12-11). No text of the document is the mask, so no other word changes.
+- `question_version` `45bdebc8dc31aa338291bd493bee7485e11a98b13d4ac8509e74dfa69e4880af` (`ripple-link/3`: `80de7d45…465c`). Recomputed 2026-12-11 by the Python copy of `canon::digest::question_version`, which reproduces `canon/vectors/question_version.json` (`321548…a802`).
+- 3,080 B on the wire, as `/3`. No sign or direction word, as `/3`.
+- Sealed 2026-12-11T12:39:28Z. #161's `REGISTERED_QUESTIONS` holds `ripple-link/4` alone and refuses `ripple-link/3`'s seal as `questions_unregistered`.
+
+| file (local, outside the repository; under `stage24-design/v2/stage4-v4/`) | sha256 |
+|---|---|
+| `ripple-link-4.json`: `ripple-link/4`, 3,805 B | `74c37318b792713ea3c3d77c5129fd3b9d4e63b2371cabc809f7a1b68aa26469` |
+| `PAIR-LABELS-v4.md`: the pair-label rule and examples | `3014ef22fe8ed0f5dedf78d04b6d62e58dbbeca9ba8d59d3a5e4b1b49f5f1239` |
+| `SEAL-ripple-link-4.txt`: the seal, in `trial_c.read_seal`'s form; names the rulings file by its sha256 (answers 20, 21, 24, 25, 29, 34) and the sha256 of each of the 161 other files in `stage4-v4/`: the two above, the draft's notes, both answer-34 desk checks (`desk-a34/`, `desk-a34-review/`) and the helper that computed `question_version` | `a1addc0bf831bb5cde2951906835c6262ce5f808c05cde0dab334993410d266f` |
+
+- All 161 file hashes in the seal match the files (`shasum -c`, 2026-12-11). `stage4-v4/` and every file and folder in it have their write permission removed; a write test there fails "Permission denied" (2026-12-11).
+- `PAIR-LABELS-v4.md`'s title line still reads "draft …, not sealed", as `/3`'s did. The seal file, not the title, is what seals it.
+- `PAIR-LABELS-v4.md` is `PAIR-LABELS-v3.md` with its title, a provenance bullet, the input bullet and the verdict heading changed (`diff`, 2026-12-11). Its input bullet, verbatim:
+
+> - Input of one pair: the category text (stage 2's `text`, companies only), the passage (≤ 3,500 B; the filer's full name, with a legal suffix and its period, and its ticker in exchange notation such as "(NYSE: [ticker])", written "[COMPANY]"; a name that is one common word is not hidden alone: owner answer 29 of 2026-12-11 with answers 22, 26 and 23's "never a single common word". Every web or mail address, the filer's or any other, is written "https://example.com" (owner answer 34): any `http://`, `https://`, `www.` or mail address, and a bare host ending in one of 29 common endings such as `.com`, a firm name written as a host (a firm called X.com) included; a host with a rarer ending stays as written. No short form or first word is hidden. "[COMPANY]" stands for the hidden name and "https://example.com" for a hidden address; the words "the company" in a passage are the filing's own text) and the news story (its first 6,000 B). The same three texts `ripple-link/4` reads.
+
+Desk check under answer 34 (local, `stage4-v4/desk-a34/` and `desk-a34-review/`; the 23 W pairs and 2 made-up pairs of amendment 2026-12-11's desk check; 0 USD, no model call):
+
+| reading | value |
+|---|---|
+| passage pick | the same in 23 of 23 W pairs |
+| hidden spans | 20 names in 8 pairs (5, 8, 9, 10, 11, 18, 20, 23), as under answer 29; 1 address in 1 pair (pair 10, a market-research citation URL of 104 B; the pair also holds 8 names; its masked passage is 101 B shorter: 85 for the address, 2 for each name) |
+| pairs with an address and no hidden name | 0 of 23 |
+| twin passage | byte-equal to its answer-29 twin in 23 of 23; only the heading differs |
+| hand verdict | unchanged in 25 of 25. At review, the masked text was read against its twin in the 8 pairs with a hidden span, and the verdict read again from the texts in 6 of them (5, 8, 10, 18, 20, 23): unchanged |
+| worst case a body | 324-545 µUSD, twins the same; the heading adds 2-3 µUSD, pair 10's shorter address saves 2. The per-call ceiling of 1,504 µUSD is unchanged |
+
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `d038e01b75fea99a53a3ce6ec4423d772ea7f086` (CI green on that commit, 2026-12-11): placeholders at `dff9543`, heading and address-rule tests at `25f7fd0`, `ripple-link/4`'s seal registered at `fe6cb73`, pair 10's address size corrected from 120 B to 104 B at `d038e01`. Its rows "stage-4 questions", "stage-4 request", "name masking", "name masking: the mask-probe/1 fixes still in force", "name masking: unguarded", "twin arm" and "tests" state the rule; they enter this document with the merge.
+- Tests on #161's head: `test_trial_c.py`, 188 tests, among them `test_the_registry_holds_ripple_link_4s_seal_of_2026_12_11_alone_owner_answer_34` and `test_another_seal_named_ripple_link_4_is_refused_and_ripple_link_3_is_unregistered`; `probes/chain_census` 373 tests, OK (2026-12-11). 19 mutations, each alone, on a copy of `probes/chain_census`: 19 red on a named test, 4 of them only after the review's 3 new tests (#161's row "tests").
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; the twin arm's seed, share, floor, repeat, read rule, both tests and alpha 0.05; answer 33's 100-pair floor for Trial D; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No threshold is added, removed or changed.
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| a firm name written as a host (a firm called X.com), the filer's or another firm's, becomes "https://example.com" | answer 34's "every web and mail address", read as worded. Answer 29 kept another firm's name visible; 870 of 5,147 bare hosts in A1800 start with a roster full name. 0 of the 23 desk pairs hold one. A different ruling needs `ripple-link/5`, since `PAIR-LABELS-v4.md`'s input bullet states this case |
+| addresses with an ending outside the 29 stay visible | 279 found by a looser pattern, 1.4 % of the 19,660 the rule finds (A1800, 2026-12-11). The 29 endings are written from memory |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
