@@ -3702,6 +3702,173 @@ Closed by owner answers 43 and 44 (open for the owner in this amendment's first 
 | answer 40's example used the host as a location ("visit our brand at BabyBrand.com") | answer 43: a filer brand host without the company's name stays visible only where it is used as a name; used as a link it is `ADDRESS` → "https://example.com". The `ADDRESS` label, answer 34's address rule and the certain layer's links stay as registered |
 | what Trial C does before `ripple-link/5` exists | answer 44: Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
 
+Amended 2026-12-11 (6), owner (answers 45 to 47 of `OWNER-RULINGS-2026-12-09.md`; `hybrid_mask/1`'s second-reader result, two deviations from its gold procedure and their remedy, and the owner form's follow-up question; written before the fresh adjudicator runs and before the owner's 10-item sitting; no output of the probe's model existed and no paid call was made; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `c76b6835fad9acd54bdc08d1906db374348b1274b7ba7986ea868c7e9fdbd120`, 131 lines.
+- Its first 125 lines are byte for byte the version amendment 2026-12-11 (5) registered (sha256 `aa908a09…52fd`); checked 2026-12-11.
+- Lines 126-131 add answers 45-47 (a blank line, a table header, its separator, three rows).
+- `hybrid-mask/FREEZE.json` (sha256 `d963c233…f4ca`) is not rewritten. Checked 2026-12-11: its 54 probe files 0 mismatches; of its 5 external inputs, 4 match and the rulings file differs only by lines 126-131.
+- Paths below are relative to the probe's local state folder, outside the repository, as in amendment (5).
+
+Owner answers 45 to 47, verbatim:
+
+| # | question put to the owner (hybrid_mask/1 second reader, addendum decision table) | answer |
+|---|---|---|
+| 45 | Reader item name-071, WRONG_KIND: filer Hafnia Ltd, fleet table "«Hafnia» Exceed" (a vessel) → "[COMPANY] Exceed". Is hiding "Hafnia" in the vessel name correct? Options: "Poprawne, ukrywamy (Recommended)"; "Błąd, powinno zostać". | "Poprawne, ukrywamy (Recommended)" — overturned, not wrong |
+| 46 | Reader item name-036, WRONG_KIND: filer NANOVIRICIDES, INC., "The «nanoviricides» technology platform can be harnessed against these viruses" → "The [COMPANY] technology platform". Correct? Options: "Poprawne, ukrywamy (Recommended)"; "Błąd, powinno zostać". | "Błąd, powinno zostać" — confirmed wrong |
+| 47 | Item name-036 is a lower-case match from round 1; the frozen certain layer v3 makes no certain match there (it is candidate `t2459-p32-2655`, type C_name_lower, sent to the model). The addendum's literal row says one confirmed wrong item → hybrid_mask/2. Options: "Dopisz wyjaśnienie, jedziemy (Recommended)" — dated amendment: the confirmed error concerns the old rule, the frozen rule (≥ 1 capital) has 0 confirmed wrong and stays certain; the "nanoviricides" gold is corrected to stay visible; continue; "Trzymamy się litery, wersja 2". | "Dopisz wyjaśnienie, jedziemy (Recommended)" |
+
+What the answers decide:
+
+| answer | decides |
+|---|---|
+| 45 | name-071 ("«Hafnia» Exceed", a vessel of filer Hafnia Ltd) is not a wrong match: the reader's `WRONG_KIND` is overturned |
+| 46 | name-036 ("The «nanoviricides» technology platform", filer NANOVIRICIDES, INC.) is a wrong match: the span stays visible |
+| 47 | a dated explanation is registered (this amendment) and the probe continues as `hybrid_mask/1`; the addendum's literal row 3 (`hybrid_mask/2`) is not applied |
+
+Second reader's result (`certain/CRITERION-ADDENDUM-2026-12-11.md`, plan §10 step 4):
+
+| rule | items | `OK` | `OTHER_BODY` | `WRONG_KIND` | `WRONG_EDGE` |
+|---|---|---|---|---|---|
+| `mail_c`, fresh | 50 | 50 | — | 0 | 0 |
+| `path_c`, fresh | 50 | 50 | — | 0 | 0 |
+| `scheme_c`, fresh | 50 | 50 | — | 0 | 0 |
+| `www_c`, fresh | 50 | 50 | — | 0 | 0 |
+| `name_c`, fresh | 50 | 42 | 8 | 0 | 0 |
+| `name`, round 1 | 100 | 76 | 22 | 2 (name-036, name-071) | 0 |
+
+- Construction: one label per line of `hybrid-mask-gold/reader/batch-01.jsonl` to `batch-04.jsonl`, 350 lines, 350 distinct ids, the same id set as `hybrid-mask-reader-items/`; counted 2026-12-11.
+- Link, mail and path rules: 0 wrong of 50 each, exact one-sided 95 % upper bound 5.82 %, as amendment (5) states.
+- Strict reading, reported only (`OTHER_BODY` and `WRONG_KIND` counted wrong): fresh 8 of 50, round 1 24 of 100. The rules' author found 7 and 2 (amendment (5)).
+- The ticker rule is not in the reader's sample: every A1800 match was labelled (amendment (5)).
+- Addendum row 2 applies to the name rule: ≥ 1 `WRONG_KIND`. Both items went to the owner as answers 45 and 46.
+
+| file (local) | sha256 |
+|---|---|
+| `hybrid-mask-gold/reader/batch-01.jsonl` | `75e8960a574e64ae1e4a25c5f0e1b983a4aae61076a3e2cfc2a3e1ad2666ec8c` |
+| `hybrid-mask-gold/reader/batch-02.jsonl` | `24143c8688f540fad3bd3de22bcfa2563c092ab67290c62d61b44631f6d1270a` |
+| `hybrid-mask-gold/reader/batch-03.jsonl` | `906bae02d94296092deeb757b3f76110f1c48d82ab323490464aeafae7c361c0` |
+| `hybrid-mask-gold/reader/batch-04.jsonl` | `73c9d3b1520da0ae42f2a4247114f458d61bdb5af7a62117070c7e64e8667928` |
+| `hybrid-mask-gold/ITEMS-MANIFEST.json`: 715 gold items in 15 batches, 350 reader items in 4 batches, each batch's sha256 | `4574099683e320c7e37cb66caa34500b5994c6a57e7c78921f3b3a234f0812b1` |
+| `hybrid-mask-gold/item-unit-map.json`: item id → sampled unit | `48d1d7309b122d7d42396259483bc042957ea37ed0b623587192d583f3bbabbd` |
+| `hybrid-mask-gold/scripts/build_items.py`: builds both item sets, checks the frozen inputs' sha256 | `7e2b2ca6dedec2bfd79bd6ea3c2c49f465e3e7e622057849cbdd0f349f2c0ecc` |
+
+Why the confirmed wrong item does not remove the name rule (answer 47):
+
+- name-036 is the only lower-case match among round 1's 100 name items (`certain/sample.tsv`, the text between « and » holds no capital; counted 2026-12-11).
+- The frozen certain layer v3 needs ≥ 1 capital for a name match (amendment (5), row "certain layer").
+- `grep '"t2459-p32-2655"' hybrid-mask/candidates.jsonl` (sha256 `772c2954…ead0`): the same span (text 2459, passage 32, characters 2655-2668, "nanoviricides") is candidate `t2459-p32-2655`, type `C_name_lower`, `v2_rule` null.
+- `python3 -B hybrid-mask-gold/scripts/name036_check.py` (sha256 `866606f800fcb11971c4b23b21bb57a7f2b6b88d184822a8ab8501a6dada672d`) runs `scripts/generator_v3.py` `generate` on that passage as `scripts/plan/build.py` does; output `name036_check.out` (sha256 `cffbefbf43c98c5c6546561bc5fe4d6a6ad70e7bfc5a255fe6da73016fa78f1f`), 2026-12-11:
+
+| output line | value |
+|---|---|
+| `generator_v3.py` sha256 | `1d1b3eab…6631`, the value in `FREEZE.json` |
+| `held.pkl` sha256 | `f74bcf32…7fa1`, the value in `FREEZE.json` |
+| v3 certain spans overlapping characters 2655-2668 | none |
+| v3 candidates overlapping them | `C_name_lower` 2655-2668 "nanoviricides" |
+| v3 certain `name_c` spans in the passage | none |
+
+- So the frozen name rule has 0 owner-confirmed wrong items: name-036 is not its match, and name-071 was overturned (answer 45).
+- The rule stays certain. `candidates.jsonl`, `sample.jsonl` and `send-input.jsonl` do not change.
+- name-036's span is in `send-input.jsonl` (span id `t2459-p32-2655`): the model labels it as a candidate and the probe scores it against gold.
+
+Gold for item `9958b42220e5` (answer 46):
+
+- Item `9958b42220e5` is the name-036 span: unit `t2459-p32-2655` in `hybrid-mask-gold/item-unit-map.json` (Part S, `C_name_lower`, the same text, passage and characters as above).
+- Its gold so far: `OWN` (A and B `OWN`; one of them unsure; first adjudicator `OWN`, step 3, unsure).
+- Gold becomes `PLAIN`, `names_filer` n/a, `host_as_name` no, `span_edge` exact (the last two as A and B agree), from answer 46.
+- It is an owner label outside the 10-item check: `owner_checked` false, so it is not counted in B0's owner part (`score.py` needs exactly 10 checked).
+- It is not one of the 10 form items (`owner-key.json`).
+
+Deviation 1: the second reader ran in parallel with gold labelling:
+
+- Plan §10 orders step 4 (second reader) before step 5 (gold). Addendum row 2 says a wrong item stops the probe "before any gold item".
+- What happened: the gold items and the reader items were built by one script run (`ITEMS-MANIFEST.json`, written 18:22:55Z); labellers A and B and the reader then ran at the same time.
+- File modification times, 2026-12-11: label files of A and B 18:24:53Z to 18:29:51Z; reader files 18:29:47Z to 18:30:03Z.
+- Labellers saw no rule's output, no model output and no reader label (amendment (5), gold procedure). So the A and B labels do not depend on the reader's result.
+- The reader's result reached gold only through answer 46, on item `9958b42220e5`, as registered above.
+
+Deviation 2: the first adjudicator was not a fresh instance:
+
+- Plan §5 step 2 needs adjudicator C to be a new agent instance that sees both lines unattributed.
+- The agent that adjudicated had seen attributed A and B lines for 2 items during a completeness check.
+- On items disputed only because a labeller was unsure, it changed fields A and B agreed on:
+
+| field A and B agreed on | items the first C changed | of them disputed only by unsure |
+|---|---|---|
+| label | 3 (`e0ad4253ab3e`, `f655d38f7bd2`, `b403a1742501`) | 3 |
+| `names_filer` | 3 (the same items) | 3 |
+| `host_as_name` | 22 | 22 |
+
+- Construction: `hybrid-mask-gold/gold-pre-owner.jsonl`, the 239 `adjudicated` rows, a field counted where `a_` and `b_` agree and gold differs; 2026-12-11.
+- `labels-A/` and `labels-B/`: 15 files and 715 lines each (counted 2026-12-11); not hashed here, because this amendment's author did not open them.
+- The 239 disputed items: label differs on 42, `names_filer` on 36, `host_as_name` on 19, either reading unsure on 232; 189 are disputed only because of unsure (counted from `adjudication-input.jsonl`, 2026-12-11).
+
+Remedy, registered before it runs:
+
+| item | registered value |
+|---|---|
+| who | a fresh adjudicator C: a new agent instance, 0 USD |
+| items | all 239 disputed items of `hybrid-mask-gold/adjudication-input.jsonl`, in that file's order; then the 2 agreed items whose `span_edge` differs (`5b2d22feb5a7`, `b8bd58f6055e`), for `span_edge` only |
+| reads | `hybrid-mask/prompt/gold-instruction.txt`, `FRESH-C-RULES.md`, `adjudication-input.jsonl`, `fresh-c/span-edge-input.jsonl` and the item passages (`fresh-c/items.jsonl`); nothing else |
+| rule on agreed fields | where A and B agree on a field, C keeps that field unless the instruction makes it impossible (`names_filer` is n/a for every label but `ADDRESS`) |
+| exact instructions | `hybrid-mask-gold/FRESH-C-RULES.md`, sha256 `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
+| output | `fresh-c/adjudicated-fresh.jsonl`, 241 lines; it is gold for those items, apart from `9958b42220e5` (answer 46) and the owner's 10 |
+| first C's output | `adjudicated.jsonl` and `gold-pre-owner.jsonl` are kept unchanged and reported only: agreement between the two Cs per field |
+| tool-call log | kept next to the gold file, as for A and B |
+
+- `span-edge-input.jsonl` is built as `adjudication-input.jsonl` was: both lines with every field, unattributed, the pair shuffled by Python `random.Random("hybrid-mask/1:adj:" + item_id).shuffle`. That is the PRNG the first input used (scratchpad `disputes.py`, sha256 `f6ebab5c…bd0a`).
+- `items.jsonl` holds each of the 241 items' lines copied byte for byte from `hybrid-mask-gold-items/` (sha256 per batch in `ITEMS-MANIFEST.json`), in input order.
+- The sha256 of `span-edge-input.jsonl` and `items.jsonl` are written to `fresh-c/INPUTS.sha256` before C starts; a check confirms each `items.jsonl` line equals its source line.
+- After C: a check confirms 241 lines and the item ids. A line that changes an agreed field without the instruction forcing it is reported; gold takes the agreed value there.
+- The gold built from the fresh C goes to a new file; `gold-pre-owner.jsonl` stays as it is.
+
+| file (local, `hybrid-mask-gold/`) | sha256 |
+|---|---|
+| `adjudication-input.jsonl`: 239 items, two unattributed readings each | `723ae345321fedf404e12657e9047a10c72481dacda20274d655489b31fcf108` |
+| `adjudicated.jsonl`: the first C's 239 lines, reported only | `41f7712e79f51b8eb5c0b6edb1a1713ee9c363ce57dcae6848cec7a96dc51f36` |
+| `gold-pre-owner.jsonl`: 715 rows (476 agreed, 239 first C), reported only | `c8bb3f9c33d6a0ef37303ae9134e0c230d49e72dec0cb49b01eb2d4d7be10fdc` |
+| `gold-pre-owner.jsonl.sha256`: holds `c8bb3f9c…0fdc`, the line above | `953d9d783180b54098204e57c173da0f7f24a0f690282bfef91fd58cb8503d06` |
+| `FRESH-C-RULES.md`: the fresh C's instructions | `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
+
+The owner's 10 items:
+
+- Selected as plan §5 step 3 says, in `hybrid-mask-gold/owner-key.json` (sha256 `9733232dab4accf3e0ec85a4d167071f9b8cc66cbe4fb21ae9c3172ba00766a6`): 5 from the 239 adjudicated, 5 from the Part R pool, each pool in ascending `sha256("hybrid-mask/1:owner:" + item_id)`.
+- They stay as selected: the dispute pool is fixed by A and B, not by C.
+- Part R pool: the 76 Part R units with `pc_discordant` true in `sample.jsonl` (P and C differ on visible vs hidden: 65 `HIDE_ADDR` by C and `VISIBLE` by P, 11 the other way); 22 of them were adjudicated; 54 remain.
+- Left out of that pool as not "hidden vs visible": 2 Part R units `MANGLED` by C and `HIDE_NAME` by P, and 18 `HIDE_ADDR` by C and `HIDE_NAME` by P.
+- The fill rule was not needed: pools of 239 and 54, both ≥ 5.
+- Form: `hybrid-mask-gold/OWNER-FORM.md`, sha256 `425711e3c4e69ce34c3755a5c50c55c0385fb0735066ad3753ae09b3117530c1`, in Polish; it shows no rule, model, labeller or adjudicator output.
+
+Owner form rule (not registered before; registered here, before the sitting):
+
+| item | registered value |
+|---|---|
+| what the form asks | one label per item only: ADRES, NASZA SPÓŁKA, INNA FIRMA, ZWYKŁY TEKST (`ADDRESS`, `OWN`, `OTHER`, `PLAIN`) |
+| follow-up | if the owner picks ADRES, he is asked in the same sitting one yes/no question: "Czy to adres naszej spółki?"; the answer sets `names_filer` |
+| `names_filer` for other labels | n/a, as the gold instruction requires |
+| `host_as_name`, `span_edge` | keep the gold value; `host_as_name` affects only the answer-34 reading, which is reported only |
+| `owner_overturned` | true if the owner's label differs from gold's, or both are `ADDRESS` and the follow-up answer differs from gold's `names_filer`; computed once the fresh C's gold and the owner's labels both exist |
+
+Network:
+
+- One network call happened since amendment (5): a build agent ran `git fetch --dry-run` against GitHub. It is read-only; nothing was fetched or written.
+- No paid call, no call to the probe's model and no VPS access happened; the labellers, the reader and the adjudicator were agent instances at 0 USD.
+
+Known weaknesses added by this amendment:
+
+- The follow-up asks whether the address is "naszej spółki" (the company's). Gold `names_filer` asks whether the host carries the company's own name (answers 40 and 43). For a filer brand host without the company's name the two can differ.
+- The fresh C reads the same instruction as A and B and the first C; it removes the exposure to attributed lines, not instruction-wording error.
+- The name rule's certainty rests on answer 47: its only owner-confirmed wrong item is not a match of the frozen rule. The reader's strict-reading count (8 of 50 fresh) is reported only.
+
+Unchanged:
+
+- `FREEZE.json`, `candidates.jsonl`, `sample.jsonl`, `send-input.jsonl`, `prompt/*`, `score.py` and `send.py`.
+- Every bar B0-B6, the decision map, the cap of 0.70 USD, and amendment (5)'s procedure apart from what this amendment registers.
+- Gold step 4: the gold file is frozen and its sha256 recorded before any send.
+- Every bar, cap and seal of Trials A-D; Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed (answer 44).
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
