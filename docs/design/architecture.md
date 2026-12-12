@@ -9706,6 +9706,72 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - The held listings already name `company.` for every day: 359 days in the 5 past-quarter listings and the 2026-12-10 listing, 356 of them with `form.` too, `company.` written 0 s (283) or 1 s (73) after `form.`. 0 of 313 days answered by 2026-12-09 had `company.` written after their first answer, so no held day reads `rewritten` after the switch. Computed 2026-12-10 from those blobs, read-only from the VPS, and the store copy of 2026-12-09 11:31Z.
   - `edgar-press` keeps `DailyIndex::Form`: no unit runs it.
   - The gauge for the next such change: §12.2, `FilingvaultListingDayUnread`. Gates: §8 row FV12.
+- The quarterly-index completeness probe, `sec_fullindex_vs_daily`: does `company.<day>.idx` carry every filing SEC's quarterly full index lists for the days after the format change? Owner request 2026-12-10; standing owner permission for registered probes, 2026-11-28; probe-only PRs, 2026-11-30. Registered 2026-12-12, before any request and before any daily file is read for it:
+
+  | known before registering, 0 requests to SEC | value | construction |
+  |---|---|---|
+  | when SEC rewrites the quarterly full index | early on Saturdays: the owner's statement, 2026-12-10 | one measured write: `full-index/2026/QTR1/form.idx`, `Last-Modified` Sat, 28 Nov 2026 08:45:11 GMT, a closed quarter (the second 40-F probe, 2026-11-30, §12.10) |
+  | size of one quarter's `form.idx` | 57,792,529 B decoded, 5,610,093 B gzip | the same request, 2026 Q1 |
+  | daily files on the Mac | `company.20261204.idx`, `company.20261207.idx` to `company.20261209.idx`: requests 10 and 7 to 9 of the daily-index format probe (above), kept bodies; the store's `form.20261204.idx`, the copy that probe's control read | file names listed 2026-12-12; no content read for this probe |
+  | daily files not on the Mac | `company.20261210.idx`, `company.20261211.idx` | the same listing |
+
+  | registered 2026-12-12, before the run | value |
+  |---|---|
+  | requests | at most 8 in this run, retries included: the 4 of the next table in its order, plus at most 1 retry each; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), as the daily-index format probe's. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | robots | request 1 read with Python's `urllib.robotparser`; nothing else is sent unless it allows `/Archives/edgar/full-index/` to `*` |
+  | redirects | none followed; a 3xx is recorded and stops the run |
+  | decoding and body limit | a gzip body is decoded before anything reads it; 256 MiB decoded. Not `discover::BODY_LIMIT` (64 MiB): one quarter's `form.idx` already reached 57,792,529 B (above). A longer body is cut, recorded `truncated` and not readable |
+  | retry | one per request, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt other than 200 or disallowing as above; request 2 other than 200; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding a phrase of `sec_edgar::TRAFFIC_PAGE_PHRASES`; any status other than 200, 403 or 404. Request 4 answering 403 with `AccessDenied` or 404 is no stop: `form.idx` is recorded absent. Nothing is sent after a stop |
+  | request log | one line per request, written before it is sent and completed after: url, request start and answer end (UTC), status (`none` and the transport error when nothing returned), raw and decoded bytes, sha256 of raw and decoded body, `truncated`, every response header |
+  | kept | raw bodies, headers and the request log in a `full-index/` folder beside the daily-index format probe's kept bodies, outside the tree, in durable storage |
+  | committed | counts, statuses, write instants, header lines and form types only; no body, no accession |
+  | client | a Python script (`http.client`, no redirect followed), run from the Mac, not from the VPS |
+
+  | # | url | why |
+  |---|---|---|
+  | 1 | `https://www.sec.gov/robots.txt` | the robots check |
+  | 2 | `https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/` | the listing: which files exist, and each one's write time |
+  | 3 | `…/full-index/2026/QTR4/company.idx` | the quarterly side of the comparison |
+  | 4 | `…/full-index/2026/QTR4/form.idx` | recorded only: present or absent, and its identities against request 3's |
+
+  - Identity of a row: (form type, CIK, date filed, accession), as the daily-index format probe defines it.
+    - Read from the end of the line: path, date filed, CIK, as `sec_edgar::index_row`. Accession from the path `edgar/data/<CIK>/<accession>.txt`.
+    - Form type: in a `company.` file, from the byte where its own heading line's `Form Type` starts up to the CIK, as `sec_edgar::IndexTable::row`; in a `form.` file, the text before the column where its heading's `Company Name` starts. Trimmed.
+    - Form types are compared on their first 15 characters, `sec_edgar::FORM_TYPE_WIDTH`: `company.<day>.idx` cuts there (`SEC STAFF LETTER`, the probe above).
+    - Sets, not lines: identical duplicate lines count once (40, 43 and 25 on 12-07 to 12-09, the probe above).
+    - A line after the dashed separator that does not read whole is counted per file, never guessed.
+  - Dates: date filed 2026-12-07, 12-08, 12-09, 12-10 and 12-11, the window; and 2026-12-04, the control. Rows dated 12-05 or 12-06 are counted and recorded, not in the rule.
+  - Source of the daily files, fixed now:
+    - 12-04, 12-07 to 12-09: the kept bodies listed above, on the Mac.
+    - 12-10, 12-11: the raw blob of the newest usable `index` attempt of that day in the filings store, copied to the Mac.
+    - Store reads: read-only, after 09:45Z, never in the 2 minutes before :00, :16, :30 or :46 UTC; bytes copied to the Mac; nothing written on the VPS, no temporary file there either.
+    - Recorded per daily file: its source, the attempt's `received_at` where it is a store blob, its sha256, rows, identities, lines not read whole.
+  - The daily union: the identities of `company.<day>.idx` for 12-04 and 12-07 to 12-11 together. A row filed on one day and listed in a later day's file (a late row, §12.3) is found there.
+  - Was the quarterly file rebuilt to include the window: yes when its header's `Last Data Received` reads December 11, 2026 or later, and it holds at least one row dated 2026-12-11. Recorded with request 2's listed write and request 3's `Last-Modified`.
+  - A post-acceptance correction (PAC), recognised only this way: a quarterly identity missing from the daily union whose accession the daily union holds under another form type, CIK or date filed. The accession was disseminated that day and a field changed after it, which is what a PAC changes.
+    - SEC's description of the index files: <https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data>. Not read for this registration: no request to it is allowed, so the rule rests on the accession test, not on that page's text.
+    - A quarterly identity whose accession is nowhere in the daily union is missing, never a PAC.
+  - The control, 2026-12-04, the last day with both `form.<day>.idx` and `company.<day>.idx` (the probe above): it checks that the quarterly file and this comparison find nothing missing in the era before the change. Every quarterly identity dated 2026-12-04 is looked up in the daily union with the store's `form.20261204.idx` in place of `company.20261204.idx`. Without it, a missing row on 12-07 to 12-11 could come from how the quarterly file is built and not from the new daily files.
+  - Decision rule, read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | void | a stop; request 3 not 200 or `truncated`; a quarterly line not read whole whose text holds a date of the window or the control; a daily file of the window or the control not readable from its source | stop and report to the owner; nothing concluded |
+    | not rebuilt | the quarterly file was not rebuilt to include the window (above) | no conclusion; the run is repeated unchanged on Saturday 2026-12-19 after 10:00Z, with its own budget of 8 requests, its date added here as a dated line before it is sent; a second `not rebuilt` goes to the owner |
+    | control fails | a quarterly identity dated 2026-12-04 is missing from the control's union and is no PAC | the missing rows of every day, the control's included, reported to the owner by form type; nothing concluded about the new files |
+    | complete | every quarterly identity dated 2026-12-07 to 2026-12-11 is in the daily union, or is a PAC | the daily files are complete for these dates; PACs reported by count and form type |
+    | incomplete | otherwise | the missing rows reported to the owner by form type and day; any reader change is its own PR, with the owner's yes |
+
+  - Recorded, deciding nothing:
+    - Request 4: status; when 200, its identities in the window against request 3's, both ways.
+    - Daily identities in the window that the quarterly file does not hold, by form type and day: a filing SEC withdrew or corrected after the daily file was written.
+    - The same comparison against `company.20261204.idx`; the probe above found it equal to `form.20261204.idx` (3,562 identities each).
+  - Not shown by it:
+    - A row SEC added to a daily file after our copy: the 12-07 to 12-09 copies were taken 2026-12-10T10:04Z; such a row reads missing here.
+    - Any day outside the window; any later change to the quarterly file.
+    - Whether SEC documents the Saturday rewrite: one measured write, above.
 - A read made before the fill and one made after differ at the same instant; `--through-seq` makes a read reproducible (§12.5).
 
 **Discovery and the ledger.**
