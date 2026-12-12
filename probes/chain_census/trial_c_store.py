@@ -1,0 +1,553 @@
+"""Trial C's own store, its send gate and its one socket (architecture section 3.5, Trial C).
+
+The store follows modelgate's ledger: every table refuses UPDATE and DELETE, one writer holds the
+LOCK file, a request's blob is on disk before its row, an attempt is `opened` before the socket and
+`answered` and `finalised` in one transaction after it. A send needs a `SendAuthority`, which only
+`authorise` returns, and only for `--send` with the R-1 pass marker whose sha256 is registered here.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import decimal
+import errno
+import fcntl
+import hashlib
+import http.client
+import json
+import math
+import os
+import pathlib
+import sqlite3
+import stat
+import urllib.error
+import urllib.request
+
+import probe
+
+USER_VERSION = 2
+EXIT_TRANSIENT = 7
+LOCK = "LOCK"
+DATABASE = "trial-c.sqlite"
+BLOBS = "blobs"
+OUTCOMES = ("ok", "empty", "unparseable", "failed")
+FINAL = ("ok", "empty", "unparseable")
+DDL = """
+CREATE TABLE run_events (run_id TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL, detail TEXT NOT NULL,
+  PRIMARY KEY (run_id, event));
+CREATE TABLE requests (idempotency_key TEXT PRIMARY KEY, stage TEXT NOT NULL CHECK (stage IN ('route', 'stage2', 'stage4')),
+  group_id TEXT NOT NULL, request_sha256 TEXT NOT NULL, body_bytes INTEGER NOT NULL, worst_case INTEGER NOT NULL);
+CREATE TABLE attempt_events (attempt_id TEXT NOT NULL, event TEXT NOT NULL
+  CHECK (event IN ('opened', 'answered', 'finalised', 'abandoned')),
+  idempotency_key TEXT NOT NULL REFERENCES requests (idempotency_key), at TEXT NOT NULL, worst_case INTEGER,
+  status INTEGER, failure TEXT, response_sha256 TEXT, outcome TEXT, cost INTEGER, model TEXT, provider TEXT,
+  pinned_provider TEXT, price_input INTEGER, price_output INTEGER, route_read TEXT,
+  PRIMARY KEY (attempt_id, event));
+"""
+APPEND_ONLY = "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'append only'); END;"
+TABLES = ("run_events", "requests", "attempt_events")
+
+# The R-1 pass marker this trial sends under. None until the commit that registers R-1's pass in
+# docs/design/architecture.md section 3.5 writes the marker's sha256 here (owner answer 13).
+R1_MARKER_SHA256: str | None = None
+R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
+R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed"}
+
+# Public vendor addresses, as modelgate's `wire::ENDPOINT`; no argument names another.
+STAGE2_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+STAGE4_ENDPOINT = "https://openrouter.ai/api/v1/systemone"
+STAGE2_ROUTE = "deepseek/deepseek-v4.1-flash"
+ROUTE_LIST_ENDPOINT = f"https://openrouter.ai/api/v1/models/{STAGE2_ROUTE}/endpoints"
+KEY_FILE_VARIABLE = "BELLWETHER_MODEL_KEY_FILE"
+CALL_TIMEOUT_S = 60
+RESPONSE_LIMIT_BYTES = 1 << 20
+
+
+def now_text(at: dt.datetime) -> str:
+    return at.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# ---- the send gate ---------------------------------------------------------------------------
+
+
+class SendAuthority:
+    """Proof that `authorise` read a registered R-1 pass marker. Nothing else constructs one."""
+
+    _seal = object()
+
+    def __init__(self, seal: object, marker_sha256: str):
+        if seal is not SendAuthority._seal:
+            raise probe.Refused("send_unauthorised", "a send authority is made only by authorise()")
+        self.marker_sha256 = marker_sha256
+
+
+def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
+    """None for a dry run. For `--send`: the marker file, its registered sha256 and its verdicts."""
+    if not send:
+        return None
+    if not marker_path:
+        raise probe.Refused("send_needs_r1_marker", "--send needs --r1-marker: no paid call before R-1 passes")
+    if R1_MARKER_SHA256 is None:
+        raise probe.Refused("r1_marker_unregistered", "no R-1 pass marker is registered: R-1 has not passed")
+    path = pathlib.Path(marker_path)
+    if not path.is_file():
+        raise probe.Refused("r1_marker_absent", f"{marker_path} does not exist", probe.EXIT_ABSENT)
+    raw = path.read_bytes()
+    digest = sha256(raw)
+    if digest != R1_MARKER_SHA256:
+        raise probe.Refused("r1_marker_mismatch", f"{marker_path} has sha256 {digest[:12]}…, not the registered one")
+    try:
+        marker = json.loads(raw)
+    except ValueError as why:
+        raise probe.Refused("r1_marker_unparseable", f"{marker_path}: {why}") from why
+    if not isinstance(marker, dict) or marker.get("schema") != R1_MARKER_SCHEMA:
+        raise probe.Refused("r1_marker_unparseable", f"{marker_path} is not a {R1_MARKER_SCHEMA} object")
+    missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
+    if missed:
+        raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass: {missed}")
+    return SendAuthority(SendAuthority._seal, digest)
+
+
+# ---- the key and the socket ------------------------------------------------------------------
+
+
+def read_key(env) -> str:
+    """modelgate's `ApiKey::read` rules: the file a variable names, mode 600, one trailing newline."""
+    named = env(KEY_FILE_VARIABLE)
+    if not named:
+        raise probe.Refused("credential_key_missing", f"{KEY_FILE_VARIABLE} is not set")
+    path = pathlib.Path(named)
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError as why:
+        raise probe.Refused("input_absent", f"{KEY_FILE_VARIABLE} names a file that is not there", probe.EXIT_ABSENT) from why
+    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise probe.Refused("credential_key_exposed", f"{KEY_FILE_VARIABLE} names a file readable by group or others")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as why:
+        raise probe.Refused("io_failed", f"{KEY_FILE_VARIABLE} names a file that could not be read") from why
+    value = text[:-1] if text.endswith("\n") else text
+    if not value:
+        raise probe.Refused("credential_key_missing", f"{KEY_FILE_VARIABLE} names a file that holds no key")
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise probe.Refused("input_unparseable", f"{KEY_FILE_VARIABLE} names a key with a control character or space")
+    return value
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the Authorization header to an address this file does not name."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Answer:
+    """A status and its bytes, or the kind of transport failure, never the client's own text."""
+
+    def __init__(self, status: int | None, body: bytes, failure: str | None):
+        self.status, self.body, self.failure = status, body, failure
+
+
+class UrllibTransport:
+    """The only socket of Trial C. Made only from a SendAuthority and the key file."""
+
+    def __init__(self, authority: SendAuthority, env):
+        if not isinstance(authority, SendAuthority):
+            raise probe.Refused("send_unauthorised", "a transport needs a SendAuthority")
+        self._key = read_key(env)
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def send(self, endpoint: str, body: bytes) -> Answer:
+        """A POST of `body`, or for the route list a GET that carries no body."""
+        if endpoint not in (STAGE2_ENDPOINT, STAGE4_ENDPOINT, ROUTE_LIST_ENDPOINT):
+            raise probe.Refused("invalid_argument", "an endpoint this file does not name")
+        listing = endpoint == ROUTE_LIST_ENDPOINT
+        request = urllib.request.Request(endpoint, data=None if listing else body, method="GET" if listing else "POST")
+        request.add_header("Authorization", f"Bearer {self._key}")
+        if not listing:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
+                return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
+        except urllib.error.HTTPError as answered:
+            try:
+                return Answer(answered.code, answered.read(RESPONSE_LIMIT_BYTES), None)
+            except (OSError, http.client.HTTPException):
+                return Answer(answered.code, b"", None)
+        except TimeoutError:
+            return Answer(None, b"", "timeout")
+        except urllib.error.URLError:
+            return Answer(None, b"", "connection_failed")
+        except OSError:
+            return Answer(None, b"", "io")
+        except http.client.HTTPException:
+            return Answer(None, b"", "protocol")
+
+
+# ---- the store -------------------------------------------------------------------------------
+
+
+def micros_of(cost) -> int | None:
+    """A vendor `usage.cost` in USD as micro-USD rounded up; 0 or not a cost is None (modelgate)."""
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost <= 0:
+        return None
+    return math.ceil(cost * 1_000_000)
+
+
+def reading_of(status: int | None, body: bytes, member: str) -> dict:
+    """modelgate's `response::read`, with `member` the field that holds an answer (`choices` for
+    stage 2's chat route, `answers` for stage 4's decide route): outcome, stated cost, model, provider."""
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    parsed = parsed if isinstance(parsed, dict) else None
+    usage = (parsed or {}).get("usage")
+    cost = micros_of(usage.get("cost")) if isinstance(usage, dict) else None
+    if status is None or not 200 <= status < 300:
+        outcome = "failed"
+    elif parsed is None:
+        outcome = "unparseable"
+    elif parsed.get(member):
+        outcome = "ok"
+    elif parsed.get("error") is not None:
+        outcome = "failed"
+    else:
+        outcome = "empty"
+    model = (parsed or {}).get("model")
+    provider = (parsed or {}).get("provider")
+    return {
+        "outcome": outcome,
+        "cost": cost,
+        "model": model if isinstance(model, str) else None,
+        "provider": provider if isinstance(provider, str) else None,
+    }
+
+
+class Store:
+    """One writer under LOCK; opened, swept and checked for its schema before any row is written."""
+
+    def __init__(self, root: str):
+        self.root = pathlib.Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / BLOBS).mkdir(exist_ok=True)
+        self._lock = open(self.root / LOCK, "a+b")
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as why:
+            self._lock.close()
+            if why.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                raise probe.Refused("store_locked", f"{root} is held by another writer", EXIT_TRANSIENT) from why
+            raise
+        self.db = sqlite3.connect(self.root / DATABASE, isolation_level=None)
+        self.db.execute("PRAGMA synchronous = FULL")
+        self.db.execute("PRAGMA temp_store = MEMORY")
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            self._create()
+        elif version != USER_VERSION:
+            raise probe.Refused("input_schema_mismatch", f"store user_version {version}, this code writes {USER_VERSION}")
+
+    def _create(self) -> None:
+        script = DDL + "".join(APPEND_ONLY.format(table=t, verb=v) for t in TABLES for v in ("UPDATE", "DELETE"))
+        self.db.executescript(f"BEGIN; {script} PRAGMA user_version = {USER_VERSION}; COMMIT;")
+
+    def close(self) -> None:
+        self.db.close()
+        self._lock.close()
+
+    def put_blob(self, data: bytes) -> str:
+        digest = sha256(data)
+        target = self.root / BLOBS / digest
+        if not target.exists():
+            partial = target.with_suffix(".partial")
+            with open(partial, "wb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(partial, target)
+        return digest
+
+    def blob(self, digest: str) -> bytes:
+        return (self.root / BLOBS / digest).read_bytes()
+
+    def run_event(self, run_id: str, event: str, at: dt.datetime, detail: dict) -> None:
+        self.db.execute("INSERT INTO run_events VALUES (?, ?, ?, ?)", (run_id, event, now_text(at), json.dumps(detail, sort_keys=True)))
+
+    def run_events(self, event: str) -> list[tuple[str, dict]]:
+        rows = self.db.execute("SELECT run_id, detail FROM run_events WHERE event = ? ORDER BY at, run_id", (event,))
+        return [(run_id, json.loads(detail)) for run_id, detail in rows]
+
+    def sweep(self, at: dt.datetime) -> int:
+        """Close every attempt a killed run left open: `abandoned`, counted as spent at its worst case."""
+        open_ = self.db.execute(
+            "SELECT o.attempt_id, o.idempotency_key FROM attempt_events o WHERE o.event = 'opened' AND NOT EXISTS "
+            "(SELECT 1 FROM attempt_events e WHERE e.attempt_id = o.attempt_id AND e.event IN ('answered', 'abandoned'))"
+        ).fetchall()
+        for attempt_id, key in open_:
+            self.db.execute(
+                "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at) VALUES (?, 'abandoned', ?, ?)",
+                (attempt_id, key, now_text(at)),
+            )
+        return len(open_)
+
+    def spent(self) -> int:
+        """Micro-USD over the whole store: the stated cost where one closed an attempt, else its worst case."""
+        rows = self.db.execute(
+            "SELECT o.worst_case, f.cost FROM attempt_events o LEFT JOIN attempt_events f "
+            "ON f.attempt_id = o.attempt_id AND f.event = 'finalised' WHERE o.event = 'opened'"
+        )
+        return sum(cost if cost else worst for worst, cost in rows)
+
+    def final_answer(self, key: str) -> tuple[str, bytes, str | None] | None:
+        """Outcome, response bytes and provider of a request already answered for good; never sent again."""
+        row = self.db.execute(
+            "SELECT f.outcome, a.response_sha256, f.provider FROM attempt_events f JOIN attempt_events a "
+            "ON a.attempt_id = f.attempt_id AND a.event = 'answered' WHERE f.event = 'finalised' AND f.idempotency_key = ? "
+            f"AND f.outcome IN ({', '.join('?' * len(FINAL))}) ORDER BY f.at LIMIT 1",
+            (key, *FINAL),
+        ).fetchone()
+        return None if row is None else (row[0], self.blob(row[1]), row[2])
+
+    def is_final(self, key: str) -> bool:
+        row = self.db.execute(
+            f"SELECT 1 FROM attempt_events WHERE event = 'finalised' AND idempotency_key = ? AND outcome IN ({', '.join('?' * len(FINAL))})",
+            (key, *FINAL),
+        ).fetchone()
+        return row is not None
+
+    def stage4_costs(self) -> list[int]:
+        """Stage-4 attempts in the order they closed: the stated cost, else the worst case."""
+        rows = self.db.execute(
+            "SELECT o.worst_case, f.cost FROM attempt_events f JOIN attempt_events o ON o.attempt_id = f.attempt_id "
+            "AND o.event = 'opened' JOIN requests r ON r.idempotency_key = f.idempotency_key "
+            "WHERE f.event = 'finalised' AND r.stage = 'stage4' AND f.outcome != 'failed' ORDER BY f.at, f.attempt_id"
+        )
+        return [cost if cost else worst for worst, cost in rows]
+
+    def open_attempt(self, key: str, stage: str, group_id: str, body: bytes, worst: int, attempt_id: str, at: dt.datetime,
+                     pins: tuple = (None, None, None, None)) -> None:
+        """The request blob, its row once, then `opened` with the pinned provider, the price and the route
+        read that confirmed them: written and committed before any byte leaves."""
+        digest = self.put_blob(body)
+        self.db.execute("BEGIN")
+        self.db.execute(
+            "INSERT OR IGNORE INTO requests VALUES (?, ?, ?, ?, ?, ?)", (key, stage, group_id, digest, len(body), worst)
+        )
+        self.db.execute(
+            "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at, worst_case, pinned_provider, price_input, "
+            "price_output, route_read) VALUES (?, 'opened', ?, ?, ?, ?, ?, ?, ?)",
+            (attempt_id, key, now_text(at), worst, *pins),
+        )
+        self.db.execute("COMMIT")
+
+    def close_attempt(self, attempt_id: str, key: str, answer: Answer, reading: dict, got: dt.datetime) -> None:
+        """The response blob first, then `answered` and `finalised` in one transaction."""
+        digest = self.put_blob(answer.body)
+        self.db.execute("BEGIN")
+        self.db.execute(
+            "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at, status, failure, response_sha256) "
+            "VALUES (?, 'answered', ?, ?, ?, ?, ?)",
+            (attempt_id, key, now_text(got), answer.status, answer.failure, digest),
+        )
+        self.db.execute(
+            "INSERT INTO attempt_events (attempt_id, event, idempotency_key, at, outcome, cost, model, provider) "
+            "VALUES (?, 'finalised', ?, ?, ?, ?, ?, ?)",
+            (attempt_id, key, now_text(got), reading["outcome"], reading["cost"], reading["model"], reading["provider"]),
+        )
+        self.db.execute("COMMIT")
+
+
+# ---- the guards around every call (registration: "Guards for every trial", Trial C, L9) --------
+
+CAP_MICROS = 1_500_000
+QUIET_S = 120
+HALF_HOUR_S = 1800
+FAILED_IN_A_ROW = 3
+L9_AFTER = 50
+L9_MAX_MICROS = 200
+
+
+class Stopped(Exception):
+    """A registered stop: the run ends with exit 8 and an `ended` row naming `code`."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def quiet_wait(at: dt.datetime) -> float:
+    """Seconds to wait so that no send falls within 2 minutes of :00 or :30."""
+    into = (at.minute % 30) * 60 + at.second + at.microsecond / 1e6
+    if into < QUIET_S:
+        return QUIET_S - into
+    if into > HALF_HOUR_S - QUIET_S:
+        return HALF_HOUR_S - into + QUIET_S
+    return 0.0
+
+
+def provider_letters(name: str) -> str:
+    return "".join(c for c in name.lower() if c.isalnum())
+
+
+def same_provider(pinned: str, answered: str) -> bool:
+    """Provider names compared on their letters and digits; the route's spelling is not verified."""
+    return provider_letters(pinned) == provider_letters(answered)
+
+
+class Route:
+    """Stage 2's registered route: the model the body names, the one pinned provider, the price in µUSD
+    per million input and output tokens, and stage 4's input price."""
+
+    def __init__(self, model: str, provider: str, price_input: int, price_output: int, stage4_price: int):
+        self.model, self.provider = model, provider
+        self.price_input, self.price_output, self.stage4_price = price_input, price_output, stage4_price
+
+
+def price_of(value) -> int | None:
+    """A route list price, USD per token as text, in µUSD per million tokens; None unless whole."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        micros = decimal.Decimal(str(value)) * 10**12
+        return int(micros) if micros.is_finite() and micros == micros.to_integral_value() else None
+    except (ArithmeticError, ValueError):
+        return None
+
+
+def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
+    """The route list against the registration: a stop code or None, why, and the provider it lists.
+    OpenRouter's spellings (`data.id`, `canonical_slug`, `endpoints[].provider_name`, `pricing`) are
+    not verified at 0 USD; a misspelling stops the run before its first stage-2 send."""
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        parsed = None
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("endpoints"), list):
+        return "route_unread", "the route list holds no endpoint list", None
+    if data.get("id") != STAGE2_ROUTE or data.get("canonical_slug", route.model) != route.model:
+        return "route_changed", f"the route list names {data.get('id')!r} / {data.get('canonical_slug')!r}", None
+    listed = [e for e in data["endpoints"] if isinstance(e, dict) and isinstance(e.get("provider_name"), str)]
+    listed = [e for e in listed if same_provider(route.provider, e["provider_name"])]
+    if not listed:
+        return "route_changed", f"the route list does not list the pinned provider {route.provider!r}", None
+    for endpoint in listed:
+        pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
+        price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
+        if price != (route.price_input, route.price_output):
+            return "price_changed", f"the pinned provider is listed at {price} µUSD per million tokens", endpoint["provider_name"]
+    return None, "the registered route, provider and price", listed[0]["provider_name"]
+
+
+class Sender:
+    """Every vendor call of a run: cap, quiet window, attempt rows, one retry, and the stop rules."""
+
+    def __init__(self, store: Store, transport, run_id: str, route: Route, clock, sleep, cap: int = CAP_MICROS):
+        self.store, self.transport, self.run_id, self.route = store, transport, run_id, route
+        self.clock, self.sleep, self.cap = clock, sleep, cap
+        self.failed_in_a_row = 0
+        self.attempts = 0
+
+    def start(self, detail: dict) -> None:
+        """Sweep, refuse a store a stop rule already closed or whose first run pinned other values, and
+        record the run's pins and prices."""
+        at = self.clock()
+        self.store.sweep(at)
+        broken = self.store.run_events("cost_estimate_broken")
+        if broken:
+            raise Stopped("cost_estimate_broken", f"run {broken[0][0]} saw a cost above its worst case")
+        started = self.store.run_events("started")
+        if started and started[0][1] != detail:
+            changed = sorted(k for k in detail.keys() | started[0][1].keys() if detail.get(k) != started[0][1].get(k))
+            raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
+        self.check_l9()
+        self.store.run_event(self.run_id, "started", at, detail)
+
+    def next_attempt(self) -> str:
+        self.attempts += 1
+        return f"{self.run_id}-{self.attempts:06d}"
+
+    def clear_to_send(self, stage: str, group_id: str) -> str | None:
+        """Wait out the quiet window; for stage 2 then read the route list, again if the read ended
+        inside a window. The route read's attempt id, or None for stage 4."""
+        while True:
+            wait = quiet_wait(self.clock())
+            if wait:
+                self.sleep(wait)
+            if stage != "stage2":
+                return None
+            route_read = self.check_route(group_id)
+            if not quiet_wait(self.clock()):
+                return route_read
+
+    def check_route(self, group_id: str) -> str:
+        """Read the route list inside its own attempt row; stop unless it lists the registered route
+        with the pinned provider at the registered price. The read's attempt id."""
+        attempt_id = self.next_attempt()
+        key = sha256(f"trial-c/1:route:{attempt_id}".encode())
+        self.store.open_attempt(key, "route", group_id, b"", 0, attempt_id, self.clock())
+        answer = self.transport.send(ROUTE_LIST_ENDPOINT, b"")
+        code, why, listed = route_verdict(answer.body, self.route) if 200 <= (answer.status or 0) < 300 else ("route_unread", f"status {answer.status}, {answer.failure}", None)
+        outcome = "ok" if code is None else "failed"
+        self.store.close_attempt(attempt_id, key, answer, {"outcome": outcome, "cost": None, "model": STAGE2_ROUTE, "provider": listed}, self.clock())
+        if code is not None:
+            raise Stopped(code, f"route read {attempt_id}: {why}")
+        return attempt_id
+
+    def end(self, reason: str) -> None:
+        self.store.run_event(self.run_id, "ended", self.clock(), {"reason": reason, "spent": self.store.spent()})
+
+    def reserve(self, bound: int) -> None:
+        """Group-atomic sends: a group starts only when the worst case of what it has left to send fits."""
+        if self.store.spent() + bound > self.cap:
+            raise Stopped("cost_cap_reached", f"the next group's worst case {bound} µUSD does not fit under the cap")
+
+    def check_l9(self) -> None:
+        costs = self.store.stage4_costs()
+        if len(costs) >= L9_AFTER and sum(costs[:L9_AFTER]) > L9_MAX_MICROS * L9_AFTER:
+            raise Stopped("l9_cost_over", f"the first {L9_AFTER} stage-4 requests cost over {L9_MAX_MICROS} µUSD each")
+
+    def call(self, stage: str, group_id: str, key: str, body: bytes, worst: int) -> tuple[str, bytes]:
+        """The outcome and response bytes; an answered request is read back and never sent again."""
+        done = self.store.final_answer(key)
+        if done is not None:
+            outcome, body, provider = done
+            if stage == "stage2" and provider and not same_provider(self.route.provider, provider):
+                raise Stopped("route_changed", f"request {key[:12]} was answered by another provider in an earlier run")
+            return outcome, body
+        endpoint, member = (STAGE2_ENDPOINT, "choices") if stage == "stage2" else (STAGE4_ENDPOINT, "answers")
+        for attempt in range(2):
+            if self.store.spent() + worst > self.cap:
+                raise Stopped("cost_cap_reached", f"a call of worst case {worst} µUSD does not fit under the cap")
+            route_read = self.clear_to_send(stage, group_id)
+            if stage == "stage2":
+                pins = (self.route.provider, self.route.price_input, self.route.price_output, route_read)
+            else:
+                pins = (None, self.route.stage4_price, None, None)
+            attempt_id = self.next_attempt()
+            self.store.open_attempt(key, stage, group_id, body, worst, attempt_id, self.clock(), pins)
+            answer = self.transport.send(endpoint, body)
+            reading = reading_of(answer.status, answer.body, member)
+            self.store.close_attempt(attempt_id, key, answer, reading, self.clock())
+            if reading["cost"] is not None and reading["cost"] > worst:
+                self.store.run_event(self.run_id, "cost_estimate_broken", self.clock(), {"attempt_id": attempt_id})
+                raise Stopped("cost_estimate_broken", f"attempt {attempt_id} cost {reading['cost']} µUSD over {worst}")
+            if stage == "stage2" and reading["provider"] and not same_provider(self.route.provider, reading["provider"]):
+                raise Stopped("route_changed", f"attempt {attempt_id} was answered by another provider")
+            if reading["outcome"] != "failed":
+                self.failed_in_a_row = 0
+                if stage == "stage4":
+                    self.check_l9()
+                return reading["outcome"], answer.body
+            self.failed_in_a_row += 1
+            if self.failed_in_a_row >= FAILED_IN_A_ROW:
+                raise Stopped("three_failed", f"{FAILED_IN_A_ROW} calls failed in a row")
+            if not (answer.failure or answer.status == 429 or (answer.status or 0) >= 500):
+                break
+        return "failed", answer.body
