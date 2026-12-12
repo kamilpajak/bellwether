@@ -4026,7 +4026,7 @@ Categories and pairs (`PLAN.md` sections 3-4):
 | corpus | the visible rung at the story's T (deviation: Trial C's held rung is empty before 2026-12-02) |
 | exclusions | Trial C's, with the companies the story names always excluded (deviation: Trial C excludes them only after A-3) |
 | take | in BM25 order over the keyword tokens, the first 400: every twin candidate ranked 1-45, then the first 9 candidates of each roster-rank stratum below rank 45 (large ≤ 500, mid 501-2,000, small > 2,000 in the roster copy at A, SEC's own row order, undocumented); a CIK in at most 3 pairs |
-| result | 25 pairs ranked 1-10, 88 ranked 11-45, 232 ranked 46-400; 88 large, 110 mid, 140 small, 7 unranked; 325 hide a name or ticker, 20 only an address; 33-82 pairs per event |
+| result | 25 pairs ranked 1-10, 88 ranked 11-45, 232 ranked 46-400; 88 large, 110 mid, 140 small, 7 unranked; 325 hide a name or ticker, 20 only an address; 32-82 pairs per event |
 
 Reading, unchanged from answers 31 and 32:
 
