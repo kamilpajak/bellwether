@@ -21,6 +21,12 @@ const INCORPORATED: [&str; 2] = ["incorporated by reference", "incorporated here
 const QUOTES: [char; 4] = ['"', '\u{201c}', '\'', '\u{2018}'];
 const AMENDMENT: &str = "/A";
 const ITEM_WORDS: [&str; 2] = ["items", "item"];
+/// `item` and `1a` typed with a letter for a digit. Measured 2026-12-12 over the 9,075 stored
+/// primaries (section 12.4): `ltem 1A.` (2 cuts), `Item lA.` and `ITEM IA.` ran through Risk Factors.
+const MISTYPED_ITEM: [&str; 2] = ["ltem", "1tem"];
+const MISTYPED_1A: [&str; 2] = ["la", "ia"];
+const ONE_A: &str = "1a";
+const ITEM: &str = "item";
 const LETTERED: &str = "lettered";
 const HTML_TAG: &[u8] = b"<html";
 
@@ -35,6 +41,9 @@ pub struct Rule {
     /// The item has lettered parts (20-F `Item 4.A`): a letter set apart from the number names
     /// a part of that item, and only a letter joined to it (`4A`) another item.
     pub lettered_parts: bool,
+    /// A next item's number and title with no `Item` before them (`1A. Risk Factors`), each as
+    /// [`normalized`] words joined by one space.
+    pub titles: Vec<String>,
 }
 
 impl Rule {
@@ -89,6 +98,7 @@ impl Rules {
                     headings: Vec::new(),
                     next: Vec::new(),
                     lettered_parts: false,
+                    titles: Vec::new(),
                 });
                 continue;
             }
@@ -100,6 +110,7 @@ impl Rules {
                 "heading" => rule.headings.push(normalized(rest).join(" ")),
                 "next" if rule.next.is_empty() => rule.next = words,
                 "parts" if rest == LETTERED && !rule.lettered_parts => rule.lettered_parts = true,
+                "title" if words.len() >= 2 => rule.titles.push(normalized(rest).join(" ")),
                 _ => return Err(refused("an unknown or repeated directive")),
             }
         }
@@ -249,9 +260,16 @@ fn letter_in_parentheses(text: &str) -> bool {
 
 /// A block's [`normalized`] words with its item label in one spelling: `Item1A.`, `Item 1.A.`
 /// and `Item 1 A.` all read `item 1a`. With `lettered_parts`, or in parentheses (`Item 1(a)`),
-/// a letter set apart stays a word.
-fn heading_words(text: &str, lettered_parts: bool) -> Vec<String> {
+/// a letter set apart stays a word. A block that is a `title` of the rule, a trailing page number
+/// dropped (`1A. Risk Factors`), reads with `item` before it.
+fn heading_words(text: &str, rule: &Rule) -> Vec<String> {
+    let lettered_parts = rule.lettered_parts;
     let mut words = normalized(text);
+    if let Some(first) = words.first_mut() {
+        if MISTYPED_ITEM.contains(&first.as_str()) {
+            ITEM.clone_into(first);
+        }
+    }
     let glued = words.first().and_then(|first| {
         ITEM_WORDS.iter().find_map(|item| {
             let number = first.strip_prefix(item)?;
@@ -260,6 +278,14 @@ fn heading_words(text: &str, lettered_parts: bool) -> Vec<String> {
     });
     if let Some(label) = glued {
         words.splice(0..1, label);
+    }
+    if let [first, number, ..] = words.as_mut_slice() {
+        if is_item_word(first) && MISTYPED_1A.contains(&number.as_str()) {
+            ONE_A.clone_into(number);
+        }
+    }
+    if rule.titles.contains(&without_page(words.clone()).join(" ")) {
+        words.insert(0, ITEM.to_owned());
     }
     let apart = !lettered_parts
         && matches!(words.as_slice(), [first, number, letter, ..]
@@ -289,7 +315,7 @@ fn joined(tokens: &Tokens, rule: &Rule) -> Tokens {
     let mut blocks = Vec::with_capacity(tokens.blocks.len());
     let mut rest = tokens.blocks.iter().peekable();
     while let Some(block) = rest.next() {
-        let label = heading_words(&block.text, rule.lettered_parts);
+        let label = heading_words(&block.text, rule);
         let title = rest.peek().copied().filter(|title| {
             is_label(&label)
                 && rule.names_section(&[label.clone(), normalized(&title.text)].concat())
@@ -354,7 +380,7 @@ impl<'a> Read<'a> {
         let words = tokens
             .blocks
             .iter()
-            .map(|block| heading_words(&block.text, rule.lettered_parts))
+            .map(|block| heading_words(&block.text, rule))
             .collect();
         Self {
             tokens,
@@ -392,8 +418,19 @@ impl<'a> Read<'a> {
             .map(|index| self.tokens.blocks[index].start)
     }
 
-    /// Method step 2: the contents list's link naming the section; its end the next entry's
-    /// target, or the following item heading.
+    /// The first block after `after` heading an item of the rule's `next` list.
+    fn following_next(&self, after: usize) -> Option<usize> {
+        (after + 1..self.words.len())
+            .find(|index| {
+                item_of(&self.words[*index])
+                    .is_some_and(|item| self.rule.next.iter().any(|next| next == item))
+            })
+            .map(|index| self.tokens.blocks[index].start)
+    }
+
+    /// Method step 2: the contents list's link naming the section; its end the next entry's target
+    /// or the first heading of a `next` item after the start, whichever comes first; with no next
+    /// entry, the following item heading.
     fn by_contents(&self) -> Option<Result<Span, Refusal>> {
         let entry = |link: &Link| {
             self.block_at(link.at)
@@ -420,10 +457,14 @@ impl<'a> Read<'a> {
                 .flatten()
                 .filter(|end| *end > start)
         });
-        let end = next.or_else(|| {
-            self.block_at(start)
-                .and_then(|block| self.following_heading(block))
-        });
+        let body = self.block_at(start);
+        let end = match next {
+            Some(next) => Some(
+                body.and_then(|block| self.following_next(block))
+                    .map_or(next, |heading| heading.min(next)),
+            ),
+            None => body.and_then(|block| self.following_heading(block)),
+        };
         Some(
             end.map(|end| Span {
                 method: Method::ContentsAnchor,

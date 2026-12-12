@@ -640,3 +640,113 @@ fn a_parts_directive_reads_lettered_once_and_nothing_else() {
         [Ok(vec![false]), Ok(vec![true]), Err(5), Err(6)]
     );
 }
+
+/// A linked document whose contents list has no usable Item 1A entry: its next entry is
+/// `next_entry`, and the body holds `inside` after the section's prose, then Item 1A and Item 2.
+fn linked_without_1a(inside: &str) -> String {
+    let rows = "<tr><td><a href=\"#i1\">Item 1. Business</a></td></tr><tr><td>Item 1A. Risk Factors</td></tr><tr><td><a href=\"#i2\">Item 2. Properties</a></td></tr>";
+    format!(
+        "<html><body><table>{rows}</table><div id=\"i1\"><p>Item 1. Business</p></div>{}{inside}{}<p>Item 1A. Risk Factors</p>{}<div id=\"i2\"><p>Item 2. Properties</p></div>{}</body></html>",
+        prose("a", SECTION_WORDS),
+        prose("b", 100),
+        prose("c", 400),
+        prose("d", 300)
+    )
+}
+
+/// Version 3: a contents cut ends at the first heading of a `next` item after its start when that
+/// comes before the next entry's target. Measured 2026-12-12 over 9,075 stored primaries: 21 10-K
+/// contents cuts ran through Risk Factors to the next linked entry.
+#[test]
+fn a_contents_cut_ends_at_the_bodys_item_1a_heading_before_the_next_entry() {
+    let document = linked_without_1a("");
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .rfind("Item 1. Business")
+            .zip(document.rfind("Item 1A. Risk Factors"))
+            .map(|(start, end)| (Method::ContentsAnchor, start, end)))
+    );
+}
+
+/// Only an item of the rule's `next` list ends a contents cut early. Symptom of the unrestricted
+/// read, 2026-12-12: an `Item 7.` cross-reference line cut a 10-K from 8,248 words to 740.
+#[test]
+fn a_cross_reference_to_another_item_does_not_end_a_contents_cut() {
+    let document = linked_without_1a("<p>Item 7. Management's Discussion and Analysis</p>");
+    assert_eq!(
+        span(&document, "10-K").map(|placed| placed.map(|placed| placed.2)),
+        Ok(document.rfind("Item 1A. Risk Factors"))
+    );
+}
+
+/// `ltem 1A.`, `Item lA.` and `ITEM IA.` read item 1A. Measured 2026-12-12: 7 stored 10-K cuts
+/// ran through Risk Factors from such a heading.
+#[test]
+fn item_1a_typed_with_a_letter_for_a_digit_ends_item_1() {
+    let ends: Vec<bool> = [
+        "ltem 1A. Risk Factors",
+        "Item lA. Risk Factors",
+        "ITEM IA. RISK FACTORS",
+    ]
+    .iter()
+    .map(|spelling| {
+        let document = between("<p>Item 1. Business</p>", &format!("<p>{spelling}</p>"));
+        let end = span(&document, "10-K")
+            .ok()
+            .flatten()
+            .map(|placed| placed.2);
+        end.is_some() && end == at(&document, spelling)
+    })
+    .collect();
+    assert_eq!(ends, [true; 3]);
+}
+
+/// A `title` of the rules file heads its item with no `Item` before it; any other block starting
+/// with a lettered number does not. Symptom of reading every lettered `next` number, 2026-12-12:
+/// `$1B - $2B`, `1B/2` (a trial phase) and two wrapped cross-references ended 5 stored cuts early.
+#[test]
+fn only_a_title_of_the_rules_heads_an_item_with_no_item_word() {
+    let ends_at = |block: &str, heading: &str| {
+        let document = between(
+            "<p>Item 1. Business</p>",
+            &format!("<p>{block}</p>{}{RISK}", prose("e", 50)),
+        );
+        let end = span(&document, "10-K")
+            .ok()
+            .flatten()
+            .map(|placed| placed.2);
+        end.is_some() && end == at(&document, heading)
+    };
+    assert_eq!(
+        [
+            ends_at("1A. Risk Factors", "1A. Risk Factors"),
+            ends_at("1B/2", "Item 1A."),
+            ends_at("$1B - $2B", "Item 1A."),
+            ends_at("1C. Cybersecurity to", "Item 1A."),
+        ],
+        [true; 4]
+    );
+}
+
+/// `title` takes an item number and at least one word of its title.
+#[test]
+fn a_title_directive_needs_a_number_and_a_title() {
+    let read = |last: &str| {
+        Rules::parse(&format!(
+            "form 10-K\nitem 1\nheading item 1 business\nnext 1a\n{last}"
+        ))
+        .map(|rules| {
+            rules
+                .rules
+                .iter()
+                .map(|rule| rule.titles.clone())
+                .collect::<Vec<_>>()
+        })
+        .map_err(|why| why.line)
+    };
+    assert_eq!(
+        [read("title 1A. Risk Factors\n"), read("title 1a\n")],
+        [Ok(vec![vec!["1a risk factors".to_owned()]]), Err(5)]
+    );
+}
