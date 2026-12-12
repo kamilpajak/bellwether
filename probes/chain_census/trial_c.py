@@ -29,7 +29,7 @@ import trial_c_store as store_mod
 
 SCHEMA = "chain_census.trial_c/1"
 GROUPS_SCHEMA = "chain_census.trial_c.groups/1"
-EXTRACT_VERSION = "d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8"
+EXTRACT_VERSION = "9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e"
 MAX_GROUPS = 60
 LABELS = ("category", "not_category")
 EXIT_STOPPED = 8
@@ -405,7 +405,7 @@ def read_register(path: str) -> dict:
                 if record.get("schema") != probe.EXPORT_SCHEMA:
                     raise probe.Refused("input_schema_mismatch", f"export schema {record.get('schema')!r}")
                 if record.get("extract_version") != EXTRACT_VERSION:
-                    raise probe.Refused("extract_version_mismatch", f"the export reads cut {str(record.get('extract_version'))[:8]}, not cut v2")
+                    raise probe.Refused("extract_version_mismatch", f"the export reads cut {str(record.get('extract_version'))[:8]}, not cut v3")
                 meta = record
             elif kind == "roster":
                 rosters.append(probe.Roster(record))

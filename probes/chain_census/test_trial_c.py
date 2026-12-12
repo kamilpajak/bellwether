@@ -55,6 +55,8 @@ CATEGORY = {"answer": "category", "categories": [{"text": "Users of liquid heliu
 NO_CATEGORY = {"answer": "no_category", "categories": []}
 STORY = "Acme Widgets Inc (Nasdaq: ACME) says a helium plant stopped. Borealis Mining Corp agreed. " + base.FILLER
 T = base.T
+# Cut v2 (architecture §12.4): Trial C reads cut v3 since the cut v3 amendment.
+CUT_V2 = "d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8"
 CLOCK = dt.datetime(2026, 6, 9, 12, 10, tzinfo=dt.timezone.utc)
 GROUP_BOUND_FITS = 10_000_000
 
@@ -928,6 +930,12 @@ class Run(unittest.TestCase):
     def test_an_export_of_another_cut_version_is_refused(self):
         scenario = Scenario(self)
         census(scenario.folder, helium_filings(), version="0" * 64)
+        status, _result, err = scenario.main(scenario.argv())
+        self.assertEqual((status, json.loads(err)["error"]["code"]), (2, "extract_version_mismatch"))
+
+    def test_an_export_of_cut_v2_is_refused(self):
+        scenario = Scenario(self)
+        census(scenario.folder, helium_filings(), version=CUT_V2)
         status, _result, err = scenario.main(scenario.argv())
         self.assertEqual((status, json.loads(err)["error"]["code"]), (2, "extract_version_mismatch"))
 
