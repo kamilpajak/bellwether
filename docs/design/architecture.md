@@ -4276,6 +4276,202 @@ Questions of this amendment:
 | what row 7 leads to: masking moves 6 % of verdicts, "Veltrano Group" moves 5 %, and the U-over-P excess is at most 5 points | owner answer 58: row 9's action (Trials C and D unmasked with exactly U's bytes, masking code removed, `hybrid_mask/2` closed unsent); row 7 is `remove_masking_byte_sensitivity` |
 | whether the categories and pairs note needs a repository record before stage 4 | decided by default, not by the owner: no separate commit; `send4.py` logs the note's sha256 in its `started` event before the first stage-4 send. Rejected: a dated commit (an external timestamp, at the cost of a merge between stage 2 and stage 4) |
 
+Amended 2026-12-12 (3), result of `mask_worth/2` (registered in amendment (2) above, merge `b74d519`; scored by the frozen `score.py`, decision row 9; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: pairs `mw2-pairs/` (`PAIRS-NOTE.json`, `pairs.jsonl`, `send-input-4.jsonl`, `categories.jsonl`); stage-2 log `mw2-run2/`; stage-4 log and responses `mw2-run4/`; score `mw2-score.json`.
+- `mw2-run2/` and `mw2-run4/` are copies of the VPS run folders, made on 2026-12-12.
+- This amendment needed no VPS access.
+- The result: `remove_masking`, reading `no_measurable_masking_effect`, worded "not detected at 300 pairs".
+
+How it ran (times UTC, 2026-12-12; read from the two `requests.jsonl` logs):
+
+| step | when | facts |
+|---|---|---|
+| stage 2 (`send2.py`, VPS) | 09:47:33-10:35:32 | run 1 stopped `route_unread` at 09:47:44 after 5 stage-2 calls: a `URLError` on a route read, a registered restartable stop |
+| stage 2, restart | 09:48:10 | restarted once by a loop that restarted only on the registered restartable stops; the log ends in `finished`; no owner stop anywhere in it |
+| stage 2, `started` events | 2 | both name freeze `7ae851fd…f0e0`, merge `b74d519`, input `19a5ad39…963b` |
+| stage 2, answers | 1,138 of 1,138 | 4 transport failures retried (`RemoteDisconnected` 1, `TimeoutError` 2, `URLError` 1), each charged at its worst case; 1,144 route reads, 1 failed |
+| stage 2, provider | 1 pinned, no fallback | every answer names `deepseek/deepseek-v4.1-flash` from the pinned provider |
+| pairs (`build/pairs.py`, Mac) | note written 10:41:20 | `PAIRS-NOTE.json` sha256 `327f47a4da227a8a15f5c419ae245e4df8960ba1c4666a99c46b1488b4400c64`, status `ready`, stage-2 end `finished` |
+| stage 4 (`send4.py`, VPS) | 10:41:36-11:24:35 | 1 `started` event naming that note and freeze `7ae851fd…f0e0`; `main_finished` at 11:16:44; the log ends in `finished`; no stop |
+| stage 4, answers | 1,471 | 1,200 main (U, M, M2, P) and 271 identification; 2 transport failures (`TimeoutError` 1, `RemoteDisconnected` 1), both after `main_finished`, retried and charged at their worst case; every answer names `typesafe/jev-1.13-20260917` |
+
+Stage 2's categories and the pairs (`PAIRS-NOTE.json`):
+
+| item | count |
+|---|---|
+| stage-2 outcomes, 1,138 stories | `ok` 123, `no_category` 979, `names_a_company` 34, `schema_violation` 2 |
+| categories read / dropped by D5 / kept | 127 / 14 / 113 |
+| categories that gave pairs | 31 |
+| pairs / events | 300 (the target) / 30 |
+| pairs by band | top10 75, 11-45 225 |
+| pairs by stratum | large 46, mid 75, small 170, unranked 9 |
+| pairs by kind | name 277, address_only 23 |
+| candidates skipped | nothing masked 1,015; CIK cap 24; event cap 49 |
+| main rounds' worst case / retry room | 611,703 µUSD / 249,280 µUSD (450 attempts) |
+
+Checks made before this amendment (Mac, read-only, 2026-12-12):
+
+| check | result |
+|---|---|
+| `check_freeze.py` | exit 0; 37 files checked; 0 mismatches; `FREEZE.json` sha256 `7ae851fdc522ec7aaee711e07201f59f04a95f5f3609f72e004ef1b693faf0e0` |
+| stage-2 log `requests.jsonl` | sha256 `7ae8957b…b7fa`, equal to the note's `stage2_log_sha256` |
+| `pairs.jsonl` / `send-input-4.jsonl` / `categories.jsonl` | `59db3eed…f333` / `739f38e3…527f` / `c203f79d…bebe`, each equal to the note's value |
+| stage-4 log `requests.jsonl` | sha256 `1939113e9eea7b8e6589d7b36a9e7887027db86319df2ec8619cd2428066c953`; the note was written before it, so the note holds no hash of it; its only `started` event names the note |
+| `python3 -B -I mask-worth-2/score.py mw2-pairs mw2-run2 mw2-run4 <note sha256>`, rerun from the state folder | exit 0, empty stderr; output byte-identical to `mw2-score.json`, sha256 `3d405c9cecc8b9c1387b8197f9fe301af333edb646aea53c0549dd3c55b82be5` |
+
+Result (`mw2-score.json`; per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; intervals are Wilson 95 %):
+
+| measure | value |
+|---|---|
+| pairs planned / read | 300 / 300; row 1's floor is max(100, ⌈0.9 × 300⌉) = 270 |
+| U flips (M ≠ U) | 13 of 300, 4.33 % (2.55-7.27 %) |
+| M2 flips (M ≠ M2), the noise floor | 9 of 300, 3.00 % (1.59-5.60 %) |
+| P flips (M ≠ P) | 10 of 300, 3.33 % (1.82-6.03 %) |
+| U and M2 both flip | 4 |
+| u-only / r-only | 9 / 5 |
+| excess flip rate, (u-only − r-only) / read | 4 / 300 = 1.33 points |
+| one-sided 95 % upper bound, pairs independent (Newcombe method 10, z = 1.645) | 3.60 points |
+| one-sided 95 % upper bound, events as units (CR1, Student t at 29 degrees of freedom) | 3.43 points |
+| bound used by row 9 (the larger) against its limit | 3.60 ≤ 5 points |
+| U-over-P bound (row 7's; row 7 not reached) | 3.19 points independent, 3.22 by event |
+| largest u-only count in one event | 2 (in 2 of 30 events) |
+| cache share | 1 of 300 pairs has identical M and M2 probability tables (0.33 %); 0 pairs have identical M and M2 response bytes |
+
+| test (registered in amendment (2)) | counts | p | significant at 0.05 |
+|---|---|---|---|
+| 1: u-only against r-only, one-sided | 9 against 5 | 0.212 | no |
+| 2: McNemar on `linked`, M against U, two-sided | to `linked` 3, from `linked` 8 | 0.227 | no |
+| row 2: r-only against u-only, one-sided | 5 against 9 | 0.910 | no |
+| 3: u-only against p-only, one-sided | 8 against 5 | 0.291 | no |
+| 4: U against P on test 2's side (`from_linked`), one-sided | 8 against 4 | 0.194 | not counted: test 2 not significant |
+| 5: p-only against r-only, one-sided | 6 against 5 | 0.500 | no |
+| 6: p-only against u-only, one-sided | 5 against 8 | 0.867 | no |
+| 7: test 4 reversed | 4 against 8 | 0.927 | not counted: test 2 not significant |
+
+- Robustness was not computed: it applies only to a significant test, and none is.
+- Smallest excess the frozen tests would have detected here (`smallest_detectable`): test 1, 13 u-only against 5 r-only, 2.67 points; test 2, 12 against 3, 3.00 points; test 3, 13 against 5, 2.67 points.
+- Tied top options: 16 of 1,200 stage-4 answers, in 16 pairs, had two options tied for the greatest probability in one question; `score.py`'s `top` gave each to the option listed first, as `trial_c.verdict` does.
+- 14 of the 16 ties lie across the verdict boundary; the first-listed option put all 14 on the counted side (`business_description`, or `linked`'s options).
+- 4 of the 16 pairs are u-only or r-only (2 each); in 3 of them the tied arm is U, M or M2, which decides that flag; in 1 the tie is in arm P alone.
+- Test 1 without the 16 pairs: 7 u-only against 3 r-only over 284 pairs, one-sided p 0.172 (176 of 1,024), not significant; row 9 still holds.
+- Construction: a scratch script calling the frozen `score.py`'s own parse and verdict functions over `mw2-run4/responses/`, 2026-12-12.
+
+Placebo readings (reported; no row past row 2 reads them when tests 1 and 2 are not significant):
+
+- P flips 10 of 300 (3.33 %), between M2's 9 and U's 13.
+- No excess of P over M2 detected at 300 pairs: p-only against r-only 6 against 5 (test 5, p 0.500).
+- No excess of U over P detected at 300 pairs: u-only against p-only 8 against 5 (test 3, p 0.291).
+
+Identification arm (round 5, reported only; chance = 1 of 4 options = 25 %):
+
+| measure | value |
+|---|---|
+| pairs with an identification question / asked / read | 271 of 300 (`pairs.jsonl` holds none for 29) / 271 / 271 |
+| the model picks the true filer over M's masked passage | 251 of 271, 92.6 % (Wilson 95 % 88.9-95.2 %) |
+| U flips among those pairs, filer picked / not picked | 10 / 1 |
+
+- Reading, reported only: in 92.6 % of these pairs the masked passage still told the model which of 4 filers wrote it.
+
+Verdict mix (1,200 verdicts = 300 pairs × 4 arms; argmax per question as `trial_c.verdict`; by-arm, by-band, by-stratum and by-kind counts computed on 2026-12-12 by a scratch script calling the frozen `score.py`'s own parse and verdict functions, totals equal to `mw2-score.json`):
+
+| group | linked | not_linked | bad_passage | verdicts |
+|---|---|---|---|---|
+| all | 152 (12.7 %) | 743 (61.9 %) | 305 (25.4 %) | 1,200 |
+| arm U | 34 | 191 | 75 | 300 |
+| arm M | 39 | 184 | 77 | 300 |
+| arm M2 | 41 | 183 | 76 | 300 |
+| arm P | 38 | 185 | 77 | 300 |
+| band top10 | 59 | 186 | 55 | 300 |
+| band 11-45 | 93 | 557 | 250 | 900 |
+| stratum large | 32 | 118 | 34 | 184 |
+| stratum mid | 28 | 216 | 56 | 300 |
+| stratum small | 90 | 391 | 199 | 680 |
+| stratum unranked | 2 | 18 | 16 | 36 |
+| kind name | 147 | 704 | 257 | 1,108 |
+| kind address_only | 5 | 39 | 48 | 92 |
+
+Flips by band, stratum and kind (`mw2-score.json`):
+
+| group | read pairs | U flips | M2 flips | P flips | u-only | r-only |
+|---|---|---|---|---|---|---|
+| band top10 | 75 | 4 | 3 | 4 | 2 | 1 |
+| band 11-45 | 225 | 9 | 6 | 6 | 7 | 4 |
+| stratum large | 46 | 3 | 1 | 5 | 3 | 1 |
+| stratum mid | 75 | 2 | 2 | 0 | 1 | 1 |
+| stratum small | 170 | 7 | 6 | 4 | 4 | 3 |
+| stratum unranked | 9 | 1 | 0 | 1 | 1 | 0 |
+| kind name | 277 | 11 | 9 | 9 | 7 | 5 |
+| kind address_only | 23 | 2 | 0 | 1 | 2 | 0 |
+
+Cost (µUSD; "charged" counts an attempt with no stated cost at its worst case, as registered; route reads cost 0):
+
+| part | attempts | charged | stated by the vendor | registered expectation |
+|---|---|---|---|---|
+| stage 2 | 1,142 (1,138 answered, 4 failed) | 139,017 | 133,602 | 253,712-323,631; limit 319,600 |
+| stage 4, U / M / M2 / P | 1,200 | 147,120 | 147,120 | about 149,700 |
+| stage 4, identification | 273 (271 answered, 2 failed) | 12,229 | 11,904 | about 11,200 |
+| total | 2,615 | 298,366 | 292,626 | about 410,000-480,000 |
+| cap (answers 54 and 55) | | 1,000,000 | | 29.8 % of it used |
+
+- Stage-4 charged split: `main_finished` logs 286,137 spent over both stages; 286,137 − 139,017 = 147,120 for the main rounds; 298,366 − 286,137 = 12,229 for identification.
+
+Decision (`score.decide`, the first row that holds):
+
+| row | condition, as measured | holds |
+|---|---|---|
+| 1 | `main_finished` logged; 298,366 ≤ 1,000,000 µUSD; 300 read ≥ 270 | no |
+| 2 | r-only against u-only, 5 against 9 | no |
+| 3-8 | each needs test 1 or 2 significant; neither is | no |
+| 9 | tests 1 and 2 not significant; bound 3.60 ≤ 5 points | yes: `remove_masking` |
+
+- Result fields: `decision` `remove_masking`, `row` 9, `reading` `no_measurable_masking_effect`, `wording` "not detected at 300 pairs", `why` "not detected and the excess is at most 0.0360".
+
+Consequences of row 9: registered in amendment (2) and answers 57 and 58, except rows whose source says "inferred". This amendment records them; it does not make them:
+
+| consequence | source | state on 2026-12-12 |
+|---|---|---|
+| Trial C runs unmasked with exactly U's bytes: `trial_c.stage4_body(ripple-link/4, …)` with the passage as written, the "[COMPANY]" heading included; another heading is a new measurement | row 9; `mask_worth/1` row 7 | not done; a later amendment makes the change |
+| Trial D runs unmasked | answer 57 | not done |
+| the masking code is removed from #161 entirely | answer 57 | not done; #161 stays a draft at `d038e01` |
+| `ripple-link/5` is sealed without masking | inferred from answers 44 and 57; neither row 9 nor answer 57 names `ripple-link/5` | not sealed. Open for that amendment: row 9 measured the bytes `ripple-link/4` produces, so any text `ripple-link/5` changes is outside what this probe measured |
+| Trial C's send gate | answer 44 in full: "Trial C does not send before hybrid_mask/1's result is registered and ripple-link/5 is sealed"; amendment (6) reads it on `hybrid_mask/2`'s result; amendment 2026-12-12 (answer 54) adds "R-1 passes" | open, for the owner or the later amendment; this amendment picks no reading. `hybrid_mask/2` closes without a result, so its "result is registered" condition can never be met as written |
+| Trial C's twin arm (answers 29-31) | inferred: under row 9 there is no masked body to twin; `mask_worth/1`'s open questions already state "with no masking Trial C has no twin to send" | open for the later amendment; not listed as unchanged below |
+| answer 53's Trial C rule (the share-class suffix hidden too, from `ripple-link/5`) | inferred: a masking rule, with no object once masking is removed (answer 57) | open for the later amendment; not superseded by any answer |
+| answer 33's Trial D rule | superseded by answer 57 in the `remove_masking` case | superseded |
+| `hybrid_mask/2` (amendment (6)) is closed unsent | row 9 | closed; details below |
+
+`hybrid_mask/2` at its close (no paid call of it was sent):
+
+| item | value |
+|---|---|
+| frozen files | `hybrid-mask-2/FREEZE.json` at its registered bytes, sha256 `171ec1c66782f093bacc0815a1ade93cb865de18122441c9cfcd85bb2bc02859` (checked 2026-12-12) |
+| ticker reader | passed with owner answer 53 (1 `WRONG_EDGE` of 86 items, confirmed by the owner) |
+| gold before the owner's items | `hybrid-mask-2-gold/gold-pre-owner.jsonl`, sha256 `924e2812d5640d81884578bc9bfb63fd6dc1788b75b1f2e652dd0ccb5043247c`, 1,015 items: 756 agreed by labellers A and B, 259 disputes adjudicated by a fresh labeller C. "Agreed" = every dispute field (`label`, `body`, `names_filer`, `host_as_name`) equal and neither labeller unsure (`assemble.py`); all 259 disputes carry an unsure flag (`gold-pre-owner.meta.json`, `dispute_reasons`) |
+| A/B agreement on hide vs keep (one field only, a narrower measure than "agreed") | parts R+S+O 688 of 715, 96.22 %; part N 298 of 300, 99.33 %; all 986 of 1,015 |
+| the owner's 10 items | never done |
+| kept | every file on disk, unchanged; nothing of it is used by Trial C or D |
+
+Incidents (none changed an input or an output of `mask_worth/2`):
+
+| # | when (UTC) | what happened | effect |
+|---|---|---|---|
+| 1 | 2026-12-12T09:15Z | the main session ran `ls` and `grep` on the VPS inside the 06:00-09:41:30Z quiet window, from a broken wait loop | read-only; nothing written; stage 2 started at 09:47:33, after the window |
+| 2 | 2026-12-12T10:29:08Z and 10:29:22Z | two read-only VPS reads by the SEC full-index probe (§12) inside the 2 minutes before :30 | read-only; recorded in that probe's `RESULT.md`; they fell during this probe's stage 2 |
+| 3 | 2026-12-11T21:13:26Z | during `hybrid_mask/2` gold work the main session ran `hybrid-mask-2/scripts/freeze.py` believing it a check; it rewrote that probe's `FREEZE.json` with the grown rulings file's hash | restored at once to the registered bytes, `171ec1c6…2859`; note `hybrid-mask-2-gold/OWNER-RULING-53-NOTE.md`; checks since then use a read-only script outside the probe folder |
+
+Observation, recorded and not acted on:
+
+- `bad_passage` is 305 of 1,200 verdicts (25.4 %): the model's top answer to `passage_kind` was not `business_description`.
+- It is not a masking finding: the four arms hold 75-77 `bad_passage` verdicts each, and 74 of the 300 pairs read `bad_passage` in all four arms (79 in at least one).
+- It concerns Trial C's stage-4 passage pick (`trial_c.best_passage` at `d038e01`, reused read-only here), which chooses the passage every arm shows.
+- By group (verdict mix table above): top10 18.3 %, 11-45 27.8 %; large 18.5 %, mid 18.7 %, small 29.3 %, unranked 44.4 %; name 23.2 %, address_only 52.2 %.
+- Nothing is changed by it here: no bar, rule or threshold of Trials A-D moves.
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; the files of `mask_worth/1`, `mask_worth/2` and `hybrid_mask/2`.
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
