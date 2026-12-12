@@ -4472,6 +4472,88 @@ Observation, recorded and not acted on:
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; the files of `mask_worth/1`, `mask_worth/2` and `hybrid_mask/2`.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local. The two rows, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 63 | Fix the "bad passages" now: ripple-link/5 wording (rules, licences and certifications the company works under count as business description) plus a test on about 600 pre-2026-12-08 passages (305 bad + about 300 good as control), est. 0.07 USD, cap 0.20 USD; design and bars registered before any send; result goes into ripple-link/5 before sealing. Options: "Tak, limit 0,20 USD (Recommended)"; "Tak, ale bez płatnego testu". | "Tak, limit 0,20 USD (Recommended)" |
+| 66 | Passage-fix test (passage_fix/1): wording-only fix (F2), 605 calls, about 0.08 USD, cap 0.20 USD; the owner labels at most 10 English passages. Options: "Tak, jak zaprojektowano (Recommended)"; "Tak, ale bez moich ocen". | "Tak, jak zaprojektowano (Recommended)" |
+
+- Plan: `passage-fix/DESIGN.md`, local, outside the repository (CONTRIBUTING rule 3).
+- Frozen files: `passage-fix/FREEZE.json`, sha256 `939988cf3faa4a3ac07e110412e31223b85950d70e078e96393dbd51ccc57fc0`; 14 probe files and 16 external inputs (the owner rulings file as append-only, through row 66).
+- `check_freeze.py` on 2026-12-12T14:48Z: exit 0, 30 files checked, 0 mismatches; `--probe-only` exit 0, 14 files checked.
+- Basis: `mask_worth/2`'s 305 `bad_passage` verdicts of 1,200 come from `passage_kind` = `other_section_text` alone; in a blind sample of 40 bad U passages, 14 of 18 disagreements with the question's own definition are rule text (`bad-passage/REPORT.md`, 2026-12-12).
+- A first version of the plan (frozen 2026-12-12, `413f2785…b4ea`) was reviewed before registration and never registered; it is kept unchanged in `passage-fix-superseded/2026-12-12-a/`. Its review changed the gold, the bars and the decision map below.
+
+| item | registered value |
+|---|---|
+| change | `ripple-link/5` = `ripple-link/4` with two `passage_kind` option texts extended (DESIGN §3); candidate `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7` |
+| the other `ripple-link/5` | ripple-link/4's wording under the new name, `question_version` `8bdb8a842d8193da7c974ed5dac9bed96d9c7a7af132ea7b9466263d8b82daca`; every seal names `ripple-link/5` by `question_version` |
+| bodies | `mask_worth/2`'s frozen bodies with the heading they were sent with (heading (a), Trial C's registered form): 305 bad (U 75, M 77, M2 76, P 77) and 225 good U under the new wording; the 75 bad U again unchanged, interleaved; 605 requests |
+| input | `pf-input/NOTE.json` sha256 `8d3ec3756adf53694e37a1b89248c25e311b667979623c011fc636c6c57251c4` |
+| route | `typesafe/jev-1.13-20260917`, `/api/v1/systemone`, as Trial C |
+| cost | expected 75,656 µUSD; cap 200,000 µUSD (0.20 USD, answers 63 and 66); ceiling 600 µUSD per call; rounds 1-2 must fit the cap at their worst (194,706), else `reserve_short` |
+| gold | two blind agents on 109 passages (69 bad U; 40 good U as blinding decoys that no bar reads) under the candidate rubric |
+| the owner's 10 items | bad-U items only: agent disputes first, at most 8, then agreed items as an audit up to 10 (at least 2 audits) |
+| gold refusals (`send.py`, before any call) | `gold_not_frozen` unless the gold hashes as given and covers exactly the 69 bad-U passages sent and the 109 label items; `gold_insufficient` when unresolved > 20 % of the 69 bad-U items, or fewer than 15 bad-U pairs have gold business or gold other, or the owner differs from the agents on 2 or more audited items; nothing is then paid and the owner decides |
+| restart and scoring | `send.py` refuses `resume_refused` when an earlier start of the run folder logged another merge, freeze, note or gold; `score.py` checks its own folder against `FREEZE.json` and that every `started` event names the same four |
+| no send before | this amendment is merged and `gold.tsv` is frozen |
+
+Text-change floors (`build.floors_of`, frozen in the note; over the 225 pairs of `mask_worth/2` whose U verdict is linked or not_linked; the floor is the largest changed-text arm):
+
+| floor | M | M2 | P | floor used |
+|---|---|---|---|---|
+| good → `bad_passage` | 2 | 2 | 3 | 3 / 225 = 1.33 % |
+| linked ↔ not_linked | 11 | 11 | 10 | 11 / 225 = 4.89 % |
+
+- Byte-identical repeat (M against M2), reported only: swap 6 of 222 pairs where both are good; `bad_passage` on one side only 2 of 225.
+
+Bars (U bodies; GB and GO = read bad-U pairs whose gold is business, or other/not readable; Wilson bounds one-sided 95 %; exact tests one-sided binomial):
+
+| bar | construction | holds when | harmful when |
+|---|---|---|---|
+| Q1 | on GB: R_N = share the new wording answers business; exact McNemar, new against unchanged | p ≤ 0.05 and R_N ≥ 0.50 | — |
+| Q1 robust | Q1's test without the event holding most pairs that answer business under the new wording only (ties: lowest event id) | p ≤ 0.05 | — |
+| Q1 held-out | on GB pairs whose passage was not read while the wording was written (31 of 69 bad-U passages unread) | b > c | — |
+| Q2 | on GO: answers business under the new wording | Wilson upper ≤ 0.30 | Wilson lower > 0.30 |
+| Q3 | on good U: answers not business | Wilson upper ≤ 0.05, or not above the flip floor (exact p > 0.05) | Wilson lower > 0.05 |
+| Q4 guard | on good U: verdict linked/not_linked and different from the old one | not above the swap floor (exact p > 0.05) | — |
+| drift guard | on bad-U pairs: the unchanged resend answers business | share ≤ 0.10 | — |
+
+Decision map (`score.py`, the first row that holds):
+
+| row | decision | condition | then |
+|---|---|---|---|
+| 1 | `no_conclusion` | no `main_finished`; spent > 200,000 µUSD; under 90 % read; or unresolved > 20 % | owner |
+| 2 | `to_owner_labels` | GB < 15, GO < 15, or the owner differs on ≥ 2 audited items | owner |
+| 3 | `to_owner_drift` | drift guard fails | owner |
+| 4 | `keep_v4_wording_harmful` | Q2 or Q3 harmful | `ripple-link/5` sealed as `8bdb8a84…`; F5 or F1-limited only by a new registration |
+| 5 | `keep_v4_wording_no_effect` | Q1's p > 0.05 | as row 4 |
+| 6 | `to_owner_harm_unclear` | Q2 or Q3 neither holds nor is harmful | owner, with the numbers |
+| 7 | `to_owner_partial_effect` | Q1's p ≤ 0.05 and R_N < 0.50 | owner, with the numbers |
+| 8 | `adopt_into_ripple_link_5` | Q1 holds and is robust, the held-out guard holds, Q4 holds | `ripple-link/5` sealed as `78b118d4…` by a dated amendment naming this result |
+| 9 | `to_owner` | anything else | owner, with the numbers |
+
+Power (`tools/power.py 2000`, 2026-12-12T14:42Z: the frozen scorer on simulated answers over the real 605 requests; gold business 0.43 per bad-U passage; unchanged arm business 0.03; seed 63; 2,000 runs per row):
+
+| scenario (R_N, F, good → bad, swap) | row 4 | row 6 | row 7 | row 8 | row 9 |
+|---|---|---|---|---|---|
+| works, harm at the floors (0.7, 0.10, 0.0133, 0.0489) | 0 | 0.071 | 0.010 | 0.894 | 0.024 |
+| partial effect (0.4, 0.10, 0.0133, 0.0489) | 0 | 0.069 | 0.765 | 0.132 | 0.003 |
+| works only on seen passages (0.7 seen / 0.03 unseen, 0.10, 0.0133, 0.0489) | 0 | 0.071 | 0.740 | 0.059 | 0.115 |
+| flips 8 % (0.7, 0.10, 0.08, 0.0489) | 0.633 | 0.364 | 0 | 0.001 | 0 |
+| no effect (all 0.03): row 5 in 0.997 | 0 | 0 | 0.002 | 0 | 0 |
+
+- Tests and checks (2026-12-12, local, 0 USD): `test_passage_fix.py` 78 tests OK; `tools/mutate.py` 75 mutations, 75 red; `tools/rehearse.py` against a fake vendor on 127.0.0.1: 605 sends, all read, a two-random-labeller gold refused `gold_insufficient`.
+- Decided by default, owner may override: the 3 pairs whose pick lies after an Item 1A heading stay in every bar and are reported apart; a significant effect below R_N 0.50 goes to the owner, not to row 5.
+- Cut v3 (answers 64 and 65): this test's passages are cut v2 texts frozen in `mask_worth/2`'s bodies, so cut v3 moves none of them; the test needs no VPS change and no cut, so it is off the 2026-12-15 path; the cause it targets, rule text inside a correct Item 1, stays under cut v3 (DESIGN §12).
+- Trial C still sends only after Trial B passes R-1 and `ripple-link/5` is sealed (answer 59).
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2`.
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
