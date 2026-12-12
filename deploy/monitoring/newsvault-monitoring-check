@@ -103,15 +103,17 @@ END {
 pick() {
     printf '%s\n' "$fields" | awk -F '\t' -v d="$1" -v k="$2" '$1 == d && $2 == k { print $3 }'
 }
-# Seconds since the epoch of an RFC 3339 time as Go writes it, its fraction dropped.
-epoch='function epoch(t,   y, mo, d, off, era, yoe, doy) {
+# Seconds since the epoch of an RFC 3339 time as Go writes it, with its fraction: whole seconds read
+# a load 0.4 s before the file's change in the same second as after it (2026-12-12).
+epoch='function epoch(t,   y, mo, d, off, frac, era, yoe, doy) {
     y = substr(t, 1, 4) + 0; mo = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
     off = substr(t, 12, 2) * 3600 + substr(t, 15, 2) * 60 + substr(t, 18, 2)
-    t = substr(t, 20); sub(/^\.[0-9]+/, "", t)
+    t = substr(t, 20); frac = 0
+    if (match(t, /^\.[0-9]+/)) { frac = ("0" substr(t, 1, RLENGTH)) + 0; t = substr(t, RLENGTH + 1) }
     if (t ~ /^[+-][0-9][0-9]:[0-9][0-9]$/) off -= (substr(t, 1, 1) "1") * (substr(t, 2, 2) * 3600 + substr(t, 5, 2) * 60)
     y -= (mo <= 2); era = int(y / 400); yoe = y - era * 400
     doy = int((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1
-    return (era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy - 719468) * 86400 + off
+    return (era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy - 719468) * 86400 + off + frac
 }'
 
 drift=0
@@ -175,7 +177,7 @@ if [ ! -f "$installed" ]; then
     :
 elif info=$(curl -fsS --max-time 10 "$prometheus/api/v1/status/runtimeinfo"); then
     fields=$(printf '%s\n' "$info" | awk "$walk")
-    changed=$(date -r "$installed" +%s)
+    changed=$(date -r "$installed" +%s.%N)
     reload=$(printf '%s\n' "$fields" | awk -F '\t' -v changed="$changed" "$epoch"'
         $1 == 2 && $2 == "reloadConfigSuccess" { success = $3 }
         $1 == 2 && $2 == "lastConfigTime" { at = epoch($3) }
