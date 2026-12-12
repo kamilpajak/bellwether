@@ -4100,7 +4100,8 @@ Amended 2026-12-12 (2), owner (answers 55-57 of `OWNER-RULINGS-2026-12-09.md`; t
 
 - Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `a8a7bed3537826e3d103c85015814b1789d542063d89067bd51e1df55c656a4e`; answers 55-57 are its last rows.
 - Plan: `mask-worth-2/PLAN.md`, local, outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
-- Frozen files: `mask-worth-2/FREEZE.json`, sha256 `79834074f78da61a53cf976a70cfc3f33580feaa1bfe38b737dcc7a4e8c5224e`: 20 probe files and 16 external inputs, among them #161's five `probes/chain_census` modules at `d038e01`, and `mask_worth/1`'s `FREEZE.json` and `PLAN.md`. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches, 2026-12-12.
+- Frozen files: `mask-worth-2/FREEZE.json`, sha256 `5061bef0e07097f53f1334b8daa45d8fef20fe0487eb860089b60c3cc93dfc2f`: 20 probe files and 17 external inputs, among them #161's six imported `probes/chain_census` modules at `d038e01` (`export.py` included), and `mask_worth/1`'s `FREEZE.json` and `PLAN.md`. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches, 2026-12-12.
+- The owner rulings file is append-only: `FREEZE.json` pins its first 25,415 bytes (sha256 `a8a7bed3…6a4e`); rows appended later pass the check, a changed row does not.
 - `mask_worth/1` is superseded and never sent: its folder `mask-worth-test/` stays unchanged as a draft (`FREEZE.json` `75d59f58…6b5b`). The `mask_worth/1` text above is not edited; where this amendment differs, this amendment holds.
 - Rule: the procedure is registered, not its outputs. Categories, pairs and stage-4 bodies come from a paid stage-2 run and are frozen in a dated note before the first stage-4 send.
 - No request of `mask_worth/2` is sent before this amendment is merged; the merge commit is logged by both senders.
@@ -4128,6 +4129,7 @@ Stage 2 of `mask_worth/2` (paid, `send2.py`; `PLAN.md` section 3):
 | worst case per call | body bytes × 0.0505 + 1,000 × 0.48 µUSD, rounded up; at most 1,632 µUSD |
 | shared cap | before each call: spent + this call's worst case ≤ 1,000,000 − 680,400 = 319,600 µUSD, else stop `reserve_reached`. 680,400 µUSD = the main run's largest worst case (300 pairs × 4 arms × 567 µUSD) |
 | stop | all 1,138, or `reserve_reached`; stories after a stop get no category (a seeded tail) |
+| end that feeds pairs | a log ending in `finished` or a `reserve_reached` stop, with no owner stop anywhere in it; else the pair builder refuses (`stage2_owner_stop` or `stage2_not_ended`) and no pairs are built |
 | checks | `trial_c.read_stage2` checks 1-8; protected names = the story's issuer, tagged and named companies |
 | dedup | Trial C's D5, in time order (T, group, index): dropped when an earlier kept category of another story, within 7 days, has keyword-token Jaccard ≥ 0.3 and ≥ 6 shared top-10 filers (visible rung at T) |
 | the 9 categories of `mask_worth/1` | dropped. 8 were the seal's reference answers and 1 was agent-written, under a writer stop rule amended twice after reading yields. Their 8 stories are among the 1,138 and get stage 2's own answer. Rejected: a separate stratum (more stage-4 sends under the one cap; a stratum chosen partly by an agent) |
@@ -4144,8 +4146,9 @@ Pairs (`build/pairs.py`, 0 USD, after stage 2 ends; `PLAN.md` section 4):
 | category order | ascending `sha256("mask-worth/2:category:" + group_id + ":" + index)` |
 | within a category | candidates interleaved by stratum (first of large, mid, small, unranked, then the second of each), ties by BM25 rank |
 | caps | a CIK in at most 2 pairs; an event (one W story) in at most 12 pairs |
-| stop | 300 pairs; fewer than 200 → note status `below_floor`, `send4.py` refuses, the owner decides |
-| note | `PAIRS-NOTE.json`, dated, written last and never rebuilt in place: sha256 of the stage-2 log, `categories.jsonl`, `pairs.jsonl`, `send-input-4.jsonl` and `FREEZE.json`, the stage-2 spend and counts. `send4.py` takes its sha256 as an argument and logs it before the first stage-4 send |
+| stop | 300 pairs |
+| floor | fewer than 200 pairs → note status `below_floor`, `send4.py` refuses; no stage-4 request of this registration is sent and the probe closes as `below_floor`. Any later send needs a new registration, stating its power at the pair count found, before its first stage-4 send. Rejected: sending as is down to 100 read pairs (review sims at 150 pairs, p_r 3 %: removal at no effect 0.72; answer 55 chose 200-300 pairs) |
+| note | `PAIRS-NOTE.json`, dated, written last and never rebuilt in place: sha256 of the stage-2 log, `categories.jsonl`, `pairs.jsonl`, `send-input-4.jsonl`, `FREEZE.json`, `build/pairs.py` and `placebo.py`; the stage-2 end and spend; the room left for retries; counts |
 
 Arms (`PLAN.md` section 5):
 
@@ -4174,6 +4177,20 @@ Cost (one cap of 1,000,000 µUSD over stage 2 and stage 4, answers 54 and 55):
 
 - Stated risk: stage 2 above 319,600 µUSD stops before its last stories; the upper estimate is 4,031 µUSD over.
 - `send4.py` checks before every attempt: stage-2 spent + stage-4 spent + this attempt's worst case ≤ 1,000,000; and before any send: stage-2 spent + the main rounds' worst case ≤ 1,000,000 (`reserve_short`).
+- Stated assumption: the 680,400 µUSD reserve covers no retried attempt charged at its worst. At the registered worst case (stage 2 at 319,600, all 1,200 bodies at 13,500 B) one such retry stops round 4 with `cost_cap`, and row 1 holds.
+- The note records the room left for retries. With stage 2 at its limit and the rehearsal's mean body (11,377 B) it is 106,800 µUSD, 188 retries at 567 µUSD. Rejected: a reserve raised by k × 567 µUSD (it lowers the stage-2 limit inside the expected stage-2 range).
+
+The frozen chain (each step refuses with a named error, exit 4 or 8, unless the step before it matches):
+
+| step | checks |
+|---|---|
+| on the Mac | `check_freeze.py` exit 0: probe files and external inputs |
+| `send2.py` (VPS) | takes the freeze sha256 as an argument; its own folder matches that `FREEZE.json` (`check_freeze.py --probe-only`); logs the sha256 in `started` |
+| `build/pairs.py` | the whole freeze matches the sha256 given; every stage-2 `started` event names it; the note records it |
+| `send4.py` (VPS) | its own folder matches the sha256 given; the note and every stage-2 `started` event name it; the stage-2 log, its end and its spend equal the note's; logs both sha256 values in `started` |
+| `score.py` | takes the note sha256; `pairs.jsonl`, `send-input-4.jsonl` and the stage-2 log hash to the note's values; every stage-4 `started` event names the note |
+
+- The freeze sha256 is an argument, not a constant: the senders are hashed in `FREEZE.json`, so a constant inside them could not name it. The operator passes the value registered above.
 
 Reading (per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; a pair is read when all four arms read `linked`, `not_linked` or `bad_passage`):
 
@@ -4181,9 +4198,14 @@ Reading (per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; a pair is read w
 |---|---|---|
 | 1 | one-sided exact binomial, u-only against r-only (answer 31) | 0.05 |
 | 2 | two-sided exact McNemar on `linked`, M against U (answer 31) | 0.05 |
-| 3 | one-sided exact binomial, u-only against p-only | 0.05 |
-| 4 | two-sided exact McNemar on `linked`, U against P | 0.05 |
+| 3 (brand) | one-sided exact binomial, u-only against p-only | 0.05 |
+| 4 (brand) | one-sided exact binomial over the pairs where U and P disagree on `linked`: U on the side test 2 leans to (toward `linked` when to ≥ from) against P on it; counted only when test 2 is significant | 0.05 |
 | 5 | one-sided exact binomial, p-only against r-only | 0.05 |
+| 6 (artefact) | test 3 reversed: p-only against u-only | 0.05 |
+| 7 (artefact) | test 4 reversed; counted only when test 2 is significant | 0.05 |
+
+- Robust: a test stays significant after dropping the event that holds most of its deciding side (for test 2, of its larger side).
+- Rejected: test 4 two-sided. A placebo-only artefact (the fictional name read as less linked, U unchanged) made it fire with no brand effect: `keep_masking` in 0.332 / 0.143 of runs at a 3-point artefact and 0.698 / 0.347 at 5 points (p_r 1 / 3 %; 300 pairs, s 5 points, δ 0, 1,000 runs; review 2026-12-12).
 
 Decision map of `mask_worth/2` (`score.decide`, the first row that holds; it replaces `mask_worth/1`'s map):
 
@@ -4192,38 +4214,53 @@ Decision map of `mask_worth/2` (`score.decide`, the first row that holds; it rep
 | 1 | `no_conclusion` | no `main_finished` event; or stage-2 + stage-4 spent > 1,000,000 µUSD; or read pairs < max(100, ⌈0.9 × planned⌉) | nothing concluded; the owner decides |
 | 2 | `to_owner_inconclusive` | r-only significantly above u-only | the noise floor is broken; owner |
 | 3 | `to_owner_inconclusive` | of tests 1-2 only test 1 significant, and not over the pairs whose M and M2 tables differ | possible vendor cache; owner |
-| 4 | `to_owner_inconclusive` | test 1 or 2 significant, but not after dropping the event holding most of its deciding flips | owner |
-| 5 | `keep_masking` | test 1 or 2 significant, rows 2-4 not holding, and test 3 or 4 significant and robust to dropping one event | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
-| 6 | `to_owner_byte_sensitivity` | test 1 or 2 significant, tests 3 and 4 not significant, test 5 significant | masking changes verdicts, but a fictional name changes them as much: the name's presence, not the firm; owner |
-| 7 | `to_owner_inconclusive` | test 1 or 2 significant, anything else | owner |
-| 8 | `remove_masking` | tests 1 and 2 not significant, and the one-sided 95 % upper bound on the excess flip rate ≤ 5 points | Trial C runs unmasked with exactly U's bytes; Trial D also runs unmasked and the masking code is removed entirely (answer 57, which supersedes answer 33's Trial D rule in this case); `hybrid_mask/2` closed unsent. A later amendment makes the change |
-| 9 | `to_owner_inconclusive` | anything else | owner, with the numbers |
+| 4 | `to_owner_inconclusive` | test 1 or 2 significant, and none of the significant ones is robust | owner |
+| 5 | `to_owner_placebo_artifact` | test 1 or 2 significant, rows 2-4 not holding, and test 6 or a counted test 7 significant | the placebo moves verdicts away from M more than the real name does, so it is no clean control here; owner |
+| 6 | `keep_masking` | test 1 or 2 significant, rows 2-5 not holding, and at least one of test 3 and a counted test 4 significant and robust | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
+| 7 | `to_owner_byte_sensitivity` | test 1 or 2 significant; test 3 and a counted test 4 not significant; test 5 significant over all read pairs and over the pairs whose M and M2 tables differ; the one-sided 95 % upper bound on the U-over-P excess flip rate ≤ 5 points | no brand effect beyond the placebo detected, bound ≤ 5 points; action: the owner's answer to the open question below, registered before this amendment is merged |
+| 8 | `to_owner_inconclusive` | test 1 or 2 significant, anything else | owner |
+| 9 | `remove_masking` | tests 1 and 2 not significant, and the one-sided 95 % upper bound on the excess flip rate ≤ 5 points | Trial C runs unmasked with exactly U's bytes; Trial D also runs unmasked and the masking code is removed entirely (answer 57, which supersedes answer 33's Trial D rule in this case); `hybrid_mask/2` closed unsent. A later amendment makes the change |
+| 10 | `to_owner_inconclusive` | anything else | owner, with the numbers |
 
-- The bound: as `mask_worth/1` (the larger of Newcombe method 10 at z = 1.645 and the events-as-units bound), over all read pairs, which are all band pairs now. Student t at K − 1 degrees of freedom is computed (`score.t95`), equal to the table to 6 decimals at 1, 2, 7, 15, 24, 30, 60 and 120. Limit 5 points, construction unchanged.
+- The bound of row 9: as `mask_worth/1` (the larger of Newcombe method 10 at z = 1.645 and the events-as-units bound), over all read pairs, which are all band pairs now. Student t at K − 1 degrees of freedom is computed (`score.t95`), equal to the table to 6 decimals at 1, 2, 7, 15, 24, 30, 60 and 120. Limit 5 points, construction unchanged.
+- The bound of row 7: the same construction on P(U flips) − P(P flips) (Newcombe on the paired u / p table, CR1 on d = u − p per event). Same 5-point limit.
+- The result's `reading` is `masking_effect` or `no_measurable_masking_effect`; it never names a brand effect, which only row 6 states.
 
-How often each row holds (`build/power.py`, 2,000 runs per cell, seed 56, 2026-12-12; events of 12 pairs; M2 flips with p_r, P with p_r + s, U with p_r + s + δ; p_r, s and δ assumed, no stage-4 repeat has been sent; cells P(remove) / P(keep) / P(row 6)):
+How often each row holds (`build/power.py`, 2,000 runs per cell, seed 56, 2026-12-12; events of 12 pairs; three verdicts, M linked / not_linked / bad_passage with 0.40 / 0.45 / 0.15; M2 flips with p_r; byte sensitivity s moves U and P together; U also flips with p_r and δ, P with p_r; p_r, s and δ assumed, no stage-4 repeat has been sent; cells P(remove) / P(keep) / P(row 7)):
 
 | pairs | s (points) | δ (points) | p_r 1 % | p_r 3 % | p_r 8 % |
 |---|---|---|---|---|---|
-| 300 | 0 | 0 | 0.96 / 0.00 / 0.00 | 0.89 / 0.00 / 0.00 | 0.63 / 0.01 / 0.00 |
-| 300 | 0 | 5 | 0.03 / 0.81 / 0.00 | 0.04 / 0.55 / 0.02 | 0.03 / 0.28 / 0.03 |
-| 300 | 5 | 0 | 0.03 / 0.03 / 0.82 | 0.04 / 0.02 / 0.58 | 0.04 / 0.02 / 0.34 |
-| 300 | 5 | 5 | 0.00 / 0.50 / 0.32 | 0.00 / 0.41 / 0.37 | 0.00 / 0.32 / 0.35 |
-| 200 | 0 | 0 | 0.98 / 0.00 / 0.00 | 0.80 / 0.00 / 0.00 | 0.50 / 0.01 / 0.01 |
-| 200 | 0 | 5 | 0.05 / 0.52 / 0.00 | 0.04 / 0.31 / 0.02 | 0.04 / 0.14 / 0.03 |
+| 300 | 0 | 0 | 0.97 / 0.00 / 0.00 | 0.89 / 0.01 / 0.00 | 0.62 / 0.01 / 0.00 |
+| 300 | 0 | 3 | 0.26 / 0.39 / 0.01 | 0.29 / 0.16 / 0.01 | 0.18 / 0.07 / 0.01 |
+| 300 | 0 | 5 | 0.03 / 0.84 / 0.00 | 0.05 / 0.53 / 0.00 | 0.05 / 0.25 / 0.00 |
+| 300 | 5 | 0 | 0.03 / 0.00 / 0.87 | 0.06 / 0.01 / 0.60 | 0.06 / 0.02 / 0.21 |
+| 300 | 5 | 3 | 0.00 / 0.50 / 0.31 | 0.00 / 0.30 / 0.29 | 0.01 / 0.15 / 0.12 |
+| 300 | 5 | 5 | 0.00 / 0.88 / 0.05 | 0.00 / 0.66 / 0.06 | 0.00 / 0.36 / 0.04 |
+| 200 | 0 | 0 | 0.98 / 0.00 / 0.00 | 0.81 / 0.00 / 0.00 | 0.45 / 0.01 / 0.00 |
+| 200 | 0 | 5 | 0.05 / 0.53 / 0.00 | 0.05 / 0.30 / 0.00 | 0.05 / 0.12 / 0.00 |
 
-- The rest of each cell is `to_owner_inconclusive`. Full grid, the clustered cells and the cache cells: `mask-worth-2/build/power.out`.
-- Pure byte sensitivity (s 5, δ 0) yields `keep_masking` in 0.013-0.032 of runs.
-- Limit: a brand effect of 5 points on top of 5 points of byte sensitivity goes to row 6 in 0.32-0.37 of runs.
-- The bound covers the true excess in 0.944-0.984 of runs (pairs independent) and 0.922-0.963 (clustered).
-- `mask_worth/1` with 113 band pairs gave removal 0.54 at no effect and p_r 3 %; here 0.89 at 300 pairs, 0.80 at 200.
+| placebo artefact a (300 pairs, s 5, δ 0) | P(keep) | P(row 5) | P(row 7) |
+|---|---|---|---|
+| 3 points, p_r 1 % | 0.000 | 0.60 | 0.30 |
+| 3 points, p_r 3 % | 0.002 | 0.26 | 0.42 |
+| 5 points, p_r 1 % | 0.000 | 0.84 | 0.06 |
+| 5 points, p_r 3 % | 0.001 | 0.52 | 0.17 |
+
+- The rest of each cell is `to_owner_inconclusive` or row 5. Full grid, the clustered, lean, artefact and cache cells: `mask-worth-2/build/power.out`.
+- Pure byte sensitivity (s 5, δ 0) yields `keep_masking` in 0.004-0.015 of runs.
+- Row 7 at a brand of 5 points on top of 5 points of byte sensitivity: 0.04-0.06. A brand of 3 points is under the 5-point limit, so row 7 may hold: 0.12-0.31.
+- Grey zone: δ 3 points at 300 pairs and p_r 3 % gives remove 0.29, keep 0.16, owner 0.55; at p_r 8 %: 0.18, 0.07, 0.75.
+- Removal at an excess of exactly 5 points: 0.03-0.05 (pairs independent) and 0.07 (clustered: δ × Gamma(1, 1), p_r × Gamma(2, ½) per event). The bound covers the true excess in 0.945-0.983 of runs (independent) and 0.954-0.982 (clustered).
+- `mask_worth/1` with 113 band pairs gave removal 0.54 at no effect and p_r 3 %; here 0.89 at 300 pairs, 0.81 at 200.
 
 Tests and rehearsal (2026-12-12):
 
-- `score_test.py`: 55 tests, OK; every decision row 1-9 has a named test. No test opens a socket: the transport is replaced at import.
-- Mutations (`build/mutate.py`, each alone on a copy): 77 of `score.py`, `send2.py`, `send4.py`, `sendlib.py`, `placebo.py` and `build/pairs.py`, 77 red on a named test (`build/mutate.out`). Among them every new rule: rows 5-7 and the placebo tests, the shared cap in both senders, the stage-2 reserve, the route read before each send, the provider pin, order and fallback, the note checks, the pair caps, band, stop and order, and the placebo's map-back check.
+- `score_test.py`: 73 tests, OK; every decision row 1-10 has a named test. No test opens a socket: the transport is replaced at import.
+- Mutations (`build/mutate.py`, each alone on a copy): 117 of `score.py`, `send2.py`, `send4.py`, `sendlib.py`, `placebo.py`, `check_freeze.py` and `build/pairs.py`, 117 red on a named test (`build/mutate.out`). Among them every rule: rows 4-7 and the seven tests, the shared cap in both senders, the stage-2 reserve and end, the route read before each send, the provider pin, order and fallback, every check of the frozen chain, the append-only rulings entry, the pair caps, band, stop and order, and the placebo's map-back check.
 - One mutation (the missing-key error turned into an empty key) let a key-less run reach the sender loop through `main()` in the first mutation pass. It was stopped while still waiting out the 06:00-09:41Z quiet window, before any socket; the tests now replace the transport, and that mutation goes red in 1.6 s.
+- Review of head `bd681dc` (2026-12-12): 18 findings, each run before a verdict; all 18 accepted, 3 of them with part of the remedy rejected. The table is `mask-worth-2/PLAN.md` §12.
 - Rehearsal (`build/rehearse.py`, a fake vendor on 127.0.0.1 only, a fake key): `send2.py` over the real 1,138 bodies, `build/pairs.py`, `send4.py`, `score.py`, all exit 0. Seen in the log: the provider fallback after a 404, the retry after a 503. Only the fake key reached the server and no log holds it. Fake answers gave 8 categories (1 dropped by D5) and 75 pairs from 7 events, `below_floor` at the real floor; the rehearsal lowers the floor to 50 to reach stage 4. At 3.83 B per token the real stage-2 bodies cost 255,813 µUSD.
+- Rehearsal rerun on this revision (code frozen as `27f552f6…357f`, which differs from the registered `FREEZE.json` in `PLAN.md` alone): all four steps exit 0, 1,508 posts to 127.0.0.1 only, stage-2 end `finished`, the same 75 pairs from 7 events. A stage 2 ending in `model_changed` makes `build/pairs.py` exit 8 `stage2_owner_stop` with no note.
 
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap and twin arm; answer 33's 100-pair floor except its Trial D rule in the `remove_masking` case (answer 57); `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; `hybrid_mask/2`'s frozen files.
 - Code: no file in the repository changes here; #161 stays a draft and is imported read-only at `d038e01`.
@@ -4232,7 +4269,7 @@ Open, for the owner (not decided here):
 
 | question | example |
 |---|---|
-| what row 6 (`to_owner_byte_sensitivity`) leads to | masking moves 6 % of verdicts and "Veltrano Group" moves 5 %: keep masking for consistency, or drop it because it hides no firm knowledge |
+| what row 7 (`to_owner_byte_sensitivity`) leads to; answered and registered before this amendment is merged | masking moves 6 % of verdicts, "Veltrano Group" moves 5 %, and the U-over-P excess is at most 5 points: remove masking as row 9 does, because it hides no firm knowledge measured here; or keep it for consistency |
 | whether the categories and pairs note needs a repository record before stage 4 | the note's sha256 is logged by `send4.py` before its first send; a dated commit would add an external timestamp but costs a merge between stage 2 and stage 4 |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
