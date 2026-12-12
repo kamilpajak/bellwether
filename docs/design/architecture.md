@@ -3982,7 +3982,8 @@ Amended 2026-12-12, owner (answer 54 of `OWNER-RULINGS-2026-12-09.md`; the probe
 - Lines 146-149 add answer 53 (a `hybrid_mask/2` ticker reader item). It is not registered here: `hybrid_mask/2` is paused (below).
 - Lines 150-155 add answer 54.
 - Plan: `mask-worth-test/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
-- Frozen files: `mask-worth-test/FREEZE.json`, sha256 `8aa0d3321449e2a9b6dca2a59af073567cb7c0c73951f848aae4c63d6fc26be7`: 37 probe files (every file of the folder but itself) and 17 external inputs, #161's five `probes/chain_census` modules at `d038e01` among them. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches of 54, 2026-12-12.
+- Frozen files: `mask-worth-test/FREEZE.json`, sha256 `75d59f58b361c08a7f44fe44c257c75706738f1bd916a6f08b6504c7d77e6b5b`: 37 probe files (every file of the folder but itself) and 31 external inputs, among them #161's five `probes/chain_census` modules at `d038e01` and the 14 label files that chose the `flagged` stories. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches of 68, 2026-12-12.
+- Review notes live in `mask-worth-review/`, outside the frozen folder. Review of 2026-12-12: 13 findings, each re-run; 11 applied, 1 applied in another form, 1 left to the owner (`PLAN.md` §11).
 - No request of `mask_worth/1` is sent before this amendment is merged; the merge commit is the probe's external timestamp, and `send.py` logs it.
 
 Owner answer 54, verbatim:
@@ -4004,7 +4005,7 @@ What answer 54 decides:
 | item | registered value |
 |---|---|
 | pairs | 345: one category × one company passage whose masked and unmasked stage-4 bodies differ |
-| arms per pair | U (passage as written), M (masked), M2 (M's bytes again, the noise floor). U keeps the heading that says names are "[COMPANY]", as Trial C's twin does |
+| arms per pair | U (passage as written), M (masked), M2 (M's bytes again, the noise floor). U keeps the heading that says names are "[COMPANY]", as Trial C's twin does, so U and M differ only in the passage |
 | question | `ripple-link/4` (seal `a1addc0b…266f`, `REGISTERED_QUESTIONS` on #161) |
 | model and route | `typesafe/jev-1.13-20260917` at `https://openrouter.ai/api/v1/systemone`; no provider pin, as Trial C's stage 4 (the dated build id is the pin) |
 | body | `trial_c.stage4_body`: category text, passage (≤ 3,500 B), story (first 6,000 B) |
@@ -4016,6 +4017,8 @@ What answer 54 decides:
 | cap | 1,000,000 µUSD (answer 54). `send.py` checks spent + the next attempt's worst case ≤ cap before every attempt; a closed attempt counts at its stated cost, else at its worst case; an attempt never closed counts at its worst case |
 | stops | `cost_cap`, `cost_above_worst`, `model_changed`, `three_failed` (3 failed attempts in a row); one retry on a transport failure, 429 or 5xx |
 | sender | `send.py`, stdlib, on the VPS: key from an env file, never printed; `send-input.jsonl` must hash to `132f1de9…024b`; attempt `open` logged before the socket and `close` after it, whether or not anything came back; mask-probe/1's quiet windows; a request answered for good is never resent |
+| resume | after `cost_cap`, `three_failed` or a crash the sender may be restarted without the owner; after `model_changed` or `cost_above_worst` it refuses to start (exit 8, `resume_refused`, log untouched) and the owner decides |
+| exit codes | 0 finished; 8 stopped or refused; 4 `input_missing`, `input_not_frozen` or `key_missing`, before any send; 2 usage |
 
 Categories and pairs (`PLAN.md` sections 3-4):
 
@@ -4042,39 +4045,43 @@ Decision map (`score.decide`, the first row that holds; written before any send)
 
 | # | decision | condition | then |
 |---|---|---|---|
-| 1 | `no_conclusion` | the main rounds did not finish (a stop in rounds 1-3), or spent > 1,000,000 µUSD, or fewer than max(100, ⌈0.9 × 345⌉) = 311 pairs read | nothing concluded; masking and `hybrid_mask/2` stay as they are; the owner decides |
-| 2 | `to_owner_inconclusive` | only test 1 significant, and ≥ 95 % of read pairs have equal M and M2 probability tables (a possible vendor cache) | owner |
-| 3 | `to_owner_inconclusive` | a test significant, but not after dropping the event holding most of that test's flips | owner |
-| 4 | `keep_masking` | test 1 or test 2 significant, rows 2 and 3 not holding | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
-| 5 | `to_owner_inconclusive` | neither test significant over all pairs, but one significant over the 113 pairs ranked 1-45 | owner |
-| 6 | `remove_masking` | neither test significant, and the one-sided 95 % upper bound on the excess flip rate ≤ 5 points | recommend Trial C without masking (labeller and model both read the passage as written); `hybrid_mask/2` closed unsent. A later amendment makes the change |
-| 7 | `to_owner_inconclusive` | anything else | owner, with the numbers |
+| 1 | `no_conclusion` | no `main_finished` event in the log, or spent > 1,000,000 µUSD, or fewer than max(100, ⌈0.9 × 345⌉) = 311 pairs read | nothing concluded; masking and `hybrid_mask/2` stay as they are; the owner decides |
+| 2 | `to_owner_inconclusive` | c significantly above b (one-sided exact binomial, alpha 0.05): the noise floor is broken | owner |
+| 3 | `to_owner_inconclusive` | only test 1 significant, and not significant over the pairs whose M and M2 probability tables differ (a cached M2 always has M's table) | owner |
+| 4 | `to_owner_inconclusive` | a test significant, but not after dropping the event holding most of that test's flips | owner |
+| 5 | `keep_masking` | test 1 or test 2 significant, rows 2-4 not holding | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
+| 6 | `to_owner_inconclusive` | neither test significant over all pairs, but one significant over the 113 pairs ranked 1-45 | owner |
+| 7 | `remove_masking` | neither test significant, and the one-sided 95 % upper bound on the excess flip rate over the pairs ranked 1-45 ≤ 5 points | recommend Trial C without masking, with exactly U's bytes (the "[COMPANY]" heading included; another heading is a new measurement); `hybrid_mask/2` closed unsent. A later amendment makes the change |
+| 8 | `to_owner_inconclusive` | anything else | owner, with the numbers |
 
 | the bound | construction |
 |---|---|
+| pairs read | the 113 ranked 1-45 (Trial C's band); the same bound over all read pairs is reported, no rule |
 | excess flip rate | P(M ≠ U) − P(M ≠ M2), estimated (b − c) ÷ N |
 | pairs independent | Newcombe (1998) method 10 on the paired 2×2, Wilson limits at z = 1.645 |
-| events as units | mean of (M ≠ U) − (M ≠ M2), CR1 cluster variance over the 8 events, Student t at 7 degrees of freedom (1.894579) |
+| events as units | mean of (M ≠ U) − (M ≠ M2), CR1 cluster variance over the events present (8), Student t at K − 1 degrees of freedom (7: 1.894579) |
 | bound read | the larger of the two |
-| limit | 5 points. Only twin candidates can change in Trial C (8 of 23 desk pairs, 34.8 %, amendment 2026-12-11), so 5 points among candidates move at most 1.74 points of all Trial C verdicts, under L6's 3 % repeat line |
+| limit | 5 points. Only twin candidates can change in Trial C (8 of 23 desk pairs, 34.8 %, amendment 2026-12-11), so 5 points among candidates move at most 1.74 points of all Trial C verdicts, under L6's 3 % repeat line. L6 bounds random noise and this excess is a one-way bias; at the 34.8 %'s Wilson upper limit (55.1 %) the 5 points move 2.76 points, still under 3 |
 
-How often each row holds (`build/power.py` over the 345 frozen pairs, 2,000 runs per cell, seed 54, 2026-12-12; repeat flip rate p_r assumed, since no stage-4 repeat has been sent; jev's K3 of 2026-11-30 changed the top option in 1.88 % of 7,872 choice answers; brand flips lean 50/50; "clustered" multiplies the excess per event by Gamma(1, 1) and p_r by Gamma(2, ½)):
+How often each row holds (`build/power.py` over the 345 frozen pairs, their events and bands, 2,000 runs per cell, seed 54, 2026-12-12; repeat flip rate p_r assumed, since no stage-4 repeat has been sent; jev's K3 of 2026-11-30 changed the top option in 1.88 % of 7,872 choice answers; excess δ in every band; brand flips lean 50/50; "clustered" multiplies δ per event by Gamma(1, 1) and p_r by Gamma(2, ½)):
 
-| true excess (points) | P(remove) / P(keep), p_r 1 % | p_r 3 % | p_r 5 % | clustered, p_r 3 % |
-|---|---|---|---|---|
-| 0 | 0.98 / 0.00 | 0.91 / 0.01 | 0.78 / 0.02 | 0.90 / 0.01 |
-| 2 | 0.48 / 0.24 | 0.48 / 0.14 | 0.38 / 0.11 | 0.46 / 0.16 |
-| 3 | 0.20 / 0.51 | 0.26 / 0.32 | 0.19 / 0.23 | 0.27 / 0.30 |
-| 5 | 0.02 / 0.88 | 0.04 / 0.69 | 0.03 / 0.56 | 0.07 / 0.56 |
-| 7 | 0.00 / 0.96 | 0.00 / 0.90 | 0.00 / 0.82 | 0.03 / 0.73 |
+| true excess (points) | P(remove) / P(keep), p_r 1 % | p_r 3 % | p_r 5 % | p_r 8 % | clustered, p_r 3 % |
+|---|---|---|---|---|---|
+| 0 | 0.82 / 0.00 | 0.54 / 0.01 | 0.37 / 0.02 | 0.25 / 0.02 | 0.55 / 0.01 |
+| 2 | 0.25 / 0.25 | 0.21 / 0.15 | 0.16 / 0.13 | 0.14 / 0.11 | 0.22 / 0.14 |
+| 3 | 0.10 / 0.50 | 0.11 / 0.32 | 0.10 / 0.24 | 0.09 / 0.18 | 0.13 / 0.29 |
+| 5 | 0.00 / 0.88 | 0.02 / 0.68 | 0.03 / 0.55 | 0.03 / 0.45 | 0.04 / 0.55 |
+| 7 | 0.00 / 0.96 | 0.00 / 0.90 | 0.01 / 0.81 | 0.01 / 0.69 | 0.02 / 0.75 |
 
-- The rest of each cell is `to_owner_inconclusive`. Full grid, lean 0.8 and the bound's coverage (0.954-0.978 independent, 0.861-0.985 clustered): `PLAN.md` section 7b.
-- Known weakness, measured: 232 of 345 pairs rank below 45. An excess of 5 points only among the 113 pairs ranked 1-45 is recommended for removal in 0.38-0.47 of runs, 10 points in 0.04-0.09 (p_r 1-5 %). Row 5 guards it; it does not close the gap.
-- Tests: `score_test.py`, 25 tests, OK; 17 mutations of `score.py` and `send.py`, each alone on a copy: 17 red on a named test (`build/mutate.out`, 2026-12-12). Among them every decision row, the strict parse, the cap at every call's worst case, the attempt log on a transport failure, and the key never reaching the log.
+- The rest of each cell is `to_owner_inconclusive`. Full grid, the bound's coverage (0.957-0.993 independent, 0.886-0.994 clustered) and the cache cells: `PLAN.md` section 7b.
+- Main limit, measured: only 113 pairs rank 1-45. With no effect, removal comes out 0.37-0.82 of the time at p_r 1-5 % (0.25 at 8 %); most of the rest goes to the owner. The earlier all-pairs bound gave 0.78-0.98, but it also recommended removal in 0.536-0.610 of runs at an excess of 5 points confined to ranks 1-45 (deep pairs calm); the bound over ranks 1-45 gives 0.035-0.038 there.
+- Vendor cache: row 3 needs no threshold. With no effect and M2 cached in half or 90 % of pairs, `keep_masking` comes out ≤ 0.021 (the earlier ≥ 95 % equal-table guard: 0.118-0.551). Its price: if jev's repeats are often table-equal by nature, an effect only test 1 finds goes to the owner (excess 5 points, natural equal share 0, 0.3, 0.7: keep 0.68, 0.46, 0.02).
+- Tests: `score_test.py`, 39 tests, OK; 46 mutations of `score.py` and `send.py`, each alone on a copy: 46 red on a named test (`build/mutate.out`, 2026-12-12). Among them every decision row, the strict parse, the cap at every call's worst case, an attempt never closed counted at its worst case, the frozen-input hash, the quiet windows, the retry, the stops, the resume refusal, the exit codes and the key never reaching the log.
 
 What a reading does not say:
 
-- `remove_masking` does not say the brand has no influence: short forms, first words, subsidiaries and products stay visible in U and M alike.
+- `remove_masking` does not say the brand has no influence: short forms, first words, subsidiaries and products stay visible in U and M alike. U's heading says the names are "[COMPANY]" while U shows them; if that makes the model ignore the names, it hides a brand effect.
+- `keep_masking` does not say the brand is the cause: M2 repeats M's bytes exactly, so a model that reacts to any change of input bytes flips U against M as well. No arm measures that (open question below).
 - The rule measured over-masks vessel, product, street and person names (answers 48-52) and writes "(NYSE:[COMPANY]-B)" (answer 53). That makes U and M differ more, so it errs toward finding an effect.
 
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap and its twin arm; answer 33's 100-pair floor; `ripple-link/4` and its seal; `ripple-category/3`; rubric `link-pre/6`; Trial A's masks; `hybrid_mask/2`'s frozen files.
@@ -4085,7 +4092,9 @@ Open, for the owner (not decided here):
 | question | what turns on it |
 |---|---|
 | what `remove_masking` means for Trial C's twin arm and for Trial D | with no masking Trial C has no twin to send, so answer 33's rule has no reading; Trial D's masking is then the owner's |
-| whether 9 categories in 8 events are enough | the decision reads 345 pairs, but pairs of one event share a story and a category; the event bound and row 3 account for it, at the cost of more `to_owner_inconclusive` |
+| whether 9 categories in 8 events are enough | pairs of one event share a story and a category; the event bound and row 4 account for it, at the cost of more `to_owner_inconclusive` |
+| whether to add pairs ranked 1-45 before sending | removal at no effect is 0.37-0.82 with 113 such pairs; about 200-300 would give 0.87-0.95 at p_r 3 % (review estimate, Newcombe bound only). More pairs need more categories, i.e. paid stage-2 calls |
+| whether to add a placebo arm | it would separate the brand from sensitivity to any byte change. A placebo token ("[FIRM]") changes fewer bytes than a name does; an unrelated name of the same length carries a brand of its own. Expected cost +44,000 µUSD, worst case +168,848 µUSD, inside the 1 USD cap; it changes answer 31's twin reading, so it is the owner's |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
