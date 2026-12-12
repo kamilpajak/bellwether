@@ -5,9 +5,7 @@ Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them
 
 from __future__ import annotations
 
-import collections
 import datetime as dt
-import fractions
 import hashlib
 import http.client
 import io
@@ -23,6 +21,7 @@ from unittest import mock
 
 import probe
 import test_trial_a as base
+import trial_a
 import trial_c
 import trial_c_store as store_mod
 
@@ -93,11 +92,6 @@ def helium_text(n: int) -> str:
 def helium_filings(count: int = 50, held: str = base.EARLY) -> list[dict]:
     """CIK 2000 + i holds `helium` (50 - i) times: rank i on a helium query."""
     return [base.filing(f"h{i}", 2000 + i, helium_text(50 - i), held_at=held) for i in range(count)]
-
-
-def named_helium_filings(count: int = 50) -> list[dict]:
-    """As `helium_filings`, each section opening with its filer's roster name, so masking changes it."""
-    return [base.filing(f"h{i}", 2000 + i, f"Gasco{i} Holdings Inc. " + helium_text(50 - i)) for i in range(count)]
 
 
 def census(folder: str, filings: list[dict], rows: list | None = None, at: str = base.END, version: str = trial_c.EXTRACT_VERSION) -> str:
@@ -495,169 +489,52 @@ class Stage3(unittest.TestCase):
 
 class Stage4(unittest.TestCase):
 
-    def test_the_body_is_model_state_and_questions_and_the_passage_hides_the_filers_names(self):
+    def test_the_body_is_model_state_and_questions_and_the_heading_is_the_one_mask_worth_2_measured(self):
         scenario = Scenario(self, filings=[base.filing("named", 1002, "Borealis Mining Corp sells liquid helium. " * 3)])
         replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
         status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
         planned = [one for one in result["groups"][0]["stage4"] if one["cik"] == "1002"]
         self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
-        mask = trial_c.name_mask([("Borealis Mining Corp", "BORE")])
-        passage = trial_c.mask_text("Borealis Mining Corp sells helium; Borealis-Mining buys BORE kits.", mask)
-        self.assertEqual(passage, "[COMPANY] sells helium; [COMPANY] buys BORE kits.")
-        state = trial_c.stage4_state("Users of liquid helium.", "[COMPANY] sells helium.", "s" * 7_000)
-        self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and every web or mail address as "https://example.com"):\n[COMPANY] sells helium.', state)
+        state = trial_c.stage4_state("Users of liquid helium.", "Borealis Mining Corp sells helium.", "s" * 7_000)
+        self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and every web or mail address as "https://example.com"):\nBorealis Mining Corp sells helium.', state)
         body = trial_c.stage4_body({"wire": '{"q":1}'}, state)
         self.assertTrue(body.startswith(b'{"model":"typesafe/jev-1.13-20260917","state":"Category of companies:\\n'))
         self.assertTrue(body.endswith(b',"questions":{"q":1}}'))
         self.assertEqual(state.count("s" * 6_000), 1)
         self.assertNotIn("s" * 6_001, state)
 
-    def test_a_common_word_of_the_name_stays_in_the_passage(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        passage = trial_c.mask_text("Larkspur Homes Inc (NYSE: LKH) builds homes in 13 states.", mask)
-        self.assertEqual(passage, "[COMPANY] (NYSE: [COMPANY]) builds homes in 13 states.")
-
-    def test_the_first_word_alone_is_never_hidden_owner_answer_29(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        passage = trial_c.mask_text("Larkspur builds homes; LARKSPUR too; Larkspur, Inc. hires; a larkspur flower.", mask)
-        self.assertEqual(passage, "Larkspur builds homes; LARKSPUR too; Larkspur, Inc. hires; a larkspur flower.")
-        self.assertEqual({kind for _phrase, kind in mask}, {trial_c.NAME, trial_c.TICKER})
-
-    def test_a_name_that_starts_with_a_place_is_hidden_whole_and_nothing_less_owner_answer_29(self):
-        mask = trial_c.name_mask([("Texas Larkspur Inc", None), ("Zapatero Texas Corp", None)])
-        passage = trial_c.mask_text("Texas Larkspur sells in Texas; Zapatero too; Zapatero Texas, Corp. too.", mask)
-        self.assertEqual(passage, "[COMPANY] sells in Texas; Zapatero too; [COMPANY] too.")
-
-    def test_a_ticker_is_hidden_only_in_exchange_notation_owner_answer_26(self):
-        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
-        text = "ALL drivers. (NYSE: ALL), Nasdaq Global Select Market:ALL, under the symbol “ALL”, symbol ALL; NYSE ALL; all."
-        passage = trial_c.mask_text(text, mask)
-        self.assertEqual(passage, "ALL drivers. (NYSE: [COMPANY]), Nasdaq Global Select Market:[COMPANY], under the symbol “ALL”, symbol ALL; NYSE ALL; all.")
-
-    def test_an_exchange_name_counts_only_as_registered_and_as_a_whole_word(self):
-        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
-        text = "(NASDAQ: ALL) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: ALL)"
-        self.assertEqual(trial_c.mask_text(text, mask), "(NASDAQ: [COMPANY]) (nasdaq: ALL) (ZOTC: ALL) (OTCQX: [COMPANY])")
-
-    def test_a_ticker_is_hidden_only_as_written_in_capitals_and_after_otc_too(self):
-        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")])
-        self.assertEqual(trial_c.mask_text("(NYSE: all) (NYSE: All) (OTC: ALL)", mask), "(NYSE: all) (NYSE: All) (OTC: [COMPANY])")
-
-    def test_a_full_name_of_two_characters_is_hidden(self):
-        mask = trial_c.name_mask([("QZ Corp", None)])
-        self.assertEqual(trial_c.mask_text("QZ sells pumps; qz too.", mask), "[COMPANY] sells pumps; [COMPANY] too.")
-
-    def test_a_ticker_of_two_words_is_hidden_whole_before_a_ticker_of_its_first_word(self):
-        phrases = sorted(trial_c.name_mask([("Larkspur Homes Inc", "LKH"), ("Larkspur Homes Inc", "LKH-B")]))
-        text = "(NYSE: LKH.B) and (NYSE: LKH) and (NYSE: LKH/B) and (NYSE: LKH B)"
-        self.assertEqual(trial_c.mask_text(text, frozenset(phrases)), "(NYSE: [COMPANY]) and (NYSE: [COMPANY]) and (NYSE: [COMPANY]) and (NYSE: [COMPANY] B)")
-
-    def test_the_mask_is_the_name_less_legal_forms_and_a_leading_the_and_the_ticker_owner_answer_29(self):
-        mask = trial_c.name_mask([("The Larkspur Homes Co /DE/", "LKH-B"), ("Q Corp", "Q")])
-        expected = {(("larkspur", "homes"), trial_c.NAME), (("LKH", "B"), trial_c.TICKER), (("Q",), trial_c.TICKER)}
-        self.assertEqual(mask, expected)
-
-    def test_name_words_parted_by_other_punctuation_are_not_the_name(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        self.assertEqual(trial_c.mask_text("larkspur; homes in 13 states.", mask), "larkspur; homes in 13 states.")
-
-    def test_the_longest_name_of_two_filers_is_hidden_whole_in_either_order(self):
-        phrases = sorted(trial_c.name_mask([("Larkspur Inc", None), ("Larkspur Homes Inc", None)]))
-        for mask in (phrases, phrases[::-1]):
-            with self.subTest(first=mask[0]):
-                self.assertEqual(trial_c.mask_text("Larkspur Homes builds homes.", mask), "[COMPANY] builds homes.")
-
-    def test_the_short_form_is_not_hidden_owner_answer_29(self):
-        mask = trial_c.name_mask([("Larkspur Homes USA Inc", "LKH")])
-        passage = trial_c.mask_text("Larkspur Homes builds homes. Larkspur Homes USA, Inc is listed.", mask)
-        self.assertEqual(passage, "Larkspur Homes builds homes. [COMPANY] is listed.")
-
-    def test_a_single_common_word_of_the_name_is_never_hidden_alone(self):
-        mask = trial_c.name_mask([("Kettle Holding Co Inc", "JVX")], frozenset({"kettle"}))
-        passage = trial_c.mask_text("Kettle Holding Company roasts and sells kettle corn; Kettle stores too.", mask)
-        self.assertEqual(passage, "[COMPANY] roasts and sells kettle corn; Kettle stores too.")
-
-    def test_a_one_word_short_form_is_not_hidden_owner_answer_29(self):
-        mask = trial_c.name_mask([("Zapatero Global Inc", None)], frozenset({"kettle"}))
-        self.assertEqual(trial_c.mask_text("Zapatero sells kettles; Zapatero Global too.", mask), "Zapatero sells kettles; [COMPANY] too.")
-
-    def test_a_full_name_whose_first_word_is_common_is_hidden_whole_and_the_word_alone_stays(self):
-        mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
-        self.assertEqual(trial_c.mask_text("Beacon Global sells a radio beacon. Beacon too.", mask), "[COMPANY] sells a radio beacon. Beacon too.")
-
-    def test_a_ticker_that_is_a_common_word_is_hidden_in_exchange_notation(self):
-        mask = trial_c.name_mask([("Allway Insurance Inc", "ALL")], frozenset({"all"}))
-        passage = trial_c.mask_text("We insure all drivers. ALL trades (NYSE: ALL); Allway Insurance too.", mask)
-        self.assertEqual(passage, "We insure all drivers. ALL trades (NYSE: [COMPANY]); [COMPANY] too.")
-
-    def test_a_one_word_name_that_is_common_is_not_hidden_at_all(self):
-        mask = trial_c.name_mask([("KETTLE", None)], frozenset({"kettle"}))
-        self.assertEqual((mask, trial_c.mask_text("Kettle sells kettle corn.", mask)), (frozenset(), "Kettle sells kettle corn."))
-
-    def test_a_place_suffix_is_dropped_from_the_short_form(self):
-        self.assertEqual(trial_c.name_forms("Larkspur International Inc"), (["larkspur", "international"], ["larkspur"]))
-
-    def test_a_place_word_after_a_connector_stays_in_the_short_form(self):
-        self.assertEqual(trial_c.name_forms("Ironwood of America Corp"), (["ironwood", "of", "america"], ["ironwood", "of", "america"]))
-        for name, short in (("Ironwood Fund for America Inc", ["ironwood", "fund", "for", "america"]), ("Ironwood de America Inc", ["ironwood", "de", "america"])):
-            with self.subTest(name=name):
-                self.assertEqual(trial_c.name_forms(name)[1], short)
-        mask = trial_c.name_mask([("Ironwood of America Corp", None)])
-        self.assertEqual(trial_c.mask_text("an ironwood of the coast; Ironwood of America lends", mask), "an ironwood of the coast; [COMPANY] lends")
-
-    def test_a_roster_mark_and_joined_letters_are_not_part_of_the_name(self):
-        cases = {
-            "Larkspur Motor Corp /ADR": ["larkspur", "motor"],
-            "LARKSPUR SUPPLY CORP /NEW/": ["larkspur", "supply"],
-            "Larkspur Hollow & Co/MN": ["larkspur", "hollow"],
-            "Larkspur Fjord A/S": ["larkspur", "fjord"],
-            "Banco Larkspur S.A.": ["banco", "larkspur"],
-            "Larkspur Holdings (US), Inc.": ["larkspur"],
-        }
-        self.assertEqual({name: trial_c.name_forms(name)[1] for name in cases}, cases)
-
-    def test_a_spelled_out_legal_form_in_the_text_matches_the_rosters_short_one(self):
-        texts = {}
-        for name, text in (("Beacon Corp", "Beacon Corporation makes a beacon; the beacon group."), ("Beacon Corporation", "Beacon Corp makes a beacon.")):
-            texts[name] = trial_c.mask_text(text, trial_c.name_mask([(name, None)], frozenset({"beacon"})))
-        self.assertEqual(texts, {"Beacon Corp": "[COMPANY] makes a beacon; the beacon group.", "Beacon Corporation": "[COMPANY] makes a beacon."})
-
     def test_the_passage_pick_counts_a_word_of_the_filers_name(self):
         text = "Steel beams for bridges. " * 150 + "\n" + "We build homes in 13 states. " * 5
         rows = [[6000, "Larkspur Homes Inc", "LKH", "NYSE"]]
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=rows)
         chain.corpus.advance(probe.micros(T))
-        self.assertIn("homes", trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"])[0])
+        self.assertIn("homes", trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"]))
 
-    def test_the_passage_pick_scores_the_masked_text_so_a_name_holding_the_token_wins_no_pick(self):
+    def test_the_passage_pick_scores_the_text_as_written_so_a_name_holding_the_token_counts(self):
         text = "Helium Quarrow Inc ships crates. " * 100 + "\n" + "We sell liquid helium to labs. " + "Steel beams for bridges. " * 60
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Helium Quarrow Inc", "HQW", "NYSE"]])
         chain.corpus.advance(probe.micros(T))
-        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"])
-        self.assertEqual((masked.startswith("We sell liquid helium"), unmasked.startswith("We sell liquid helium")), (True, True))
+        self.assertTrue(trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"]).startswith("Helium Quarrow Inc ships"))
 
-    def test_the_twin_passage_is_the_same_pick_with_its_names_and_addresses_as_written(self):
+    def test_of_two_passages_that_score_alike_the_earlier_is_picked(self):
+        text = "We sell helium kits. " * 100 + "\n" + "We sell helium vats. " * 100
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)])
+        chain.corpus.advance(probe.micros(T))
+        self.assertTrue(trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"]).startswith("We sell helium kits."))
+
+    def test_the_passage_keeps_its_names_tickers_and_addresses_as_written(self):
         text = "Steel beams for bridges. " * 150 + "\n" + "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
         chain.corpus.advance(probe.micros(T))
-        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"])
-        self.assertEqual(unmasked, "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5)
-        self.assertEqual(masked, "[COMPANY] (NYSE: [COMPANY], https://example.com) builds homes in 13 states. " * 5)
+        passage = trial_c.best_passage(chain.register, chain.corpus, "6000", ["home"])
+        self.assertEqual(passage, "Larkspur Homes Inc (NYSE: LKH, www.larkspur.com) builds homes in 13 states. " * 5)
 
-    def test_the_masked_passage_is_cut_to_3500_bytes_after_its_addresses_grow(self):
-        line = "We sell kits at a.co now. "
-        text = "Steel beams for bridges. " * 150 + "\n" + line * 100
-        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
+    def test_the_passage_is_one_of_the_pieces_passages_of_cuts_at_3500_bytes(self):
+        text = "Steel beams for bridges. " * 150 + "\n" + "We sell kits at a.co now. " * 200
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)])
         chain.corpus.advance(probe.micros(T))
-        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["kit"])
-        self.assertEqual((masked, unmasked), (("We sell kits at https://example.com now. " * 100)[:3500], line * 100))
-
-    def test_the_passage_pick_scores_each_address_as_written_not_as_the_example_address(self):
-        text = "Visit www.larkspur.com for news. " * 100 + "\n" + "We sell an example kit to labs. " + "Steel beams for bridges. " * 60
-        chain = Stage3.chain_for(self, [base.filing("h", 6000, text)], rows=[[6000, "Larkspur Homes Inc", "LKH", "NYSE"]])
-        chain.corpus.advance(probe.micros(T))
-        masked, unmasked = trial_c.best_passage(chain.register, chain.corpus, "6000", ["example"])
-        self.assertEqual((masked.startswith("We sell an example kit"), unmasked.startswith("We sell an example kit")), (True, True))
+        passage = trial_c.best_passage(chain.register, chain.corpus, "6000", ["kit"])
+        self.assertEqual((passage, len(passage.encode()) <= trial_a.PASSAGE_BYTES), (trial_a.passages_of(text)[2], True))
 
     def test_a_company_that_develops_the_product_is_linked_owner_answer_24(self):
         self.assertEqual(trial_c.verdict(jev(company="develops_not_yet_sold"), QUESTIONS_ORDERS), "linked")
@@ -690,205 +567,7 @@ class Stage4(unittest.TestCase):
         self.assertTrue(any(one["category"] == 1 for one in record["stage4"]))
 
 
-class MaskProbeOneErrors(unittest.TestCase):
-    """Arm R's error classes in `mask_rules_vs_model` (mask-probe/1, amendment (8), 2026-12-10): each
-    fixture has the shape of a span the blind checker quoted, with an invented filer name."""
-
-    def test_a_legal_forms_period_goes_with_it_unless_it_also_ends_the_sentence(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        text = (
-            "Larkspur Homes, Inc. (“Larkspur Homes,” “we”) builds homes. References to Larkspur Homes Inc., a Delaware corporation. "
-            'Larkspur Homes Inc. is a builder; it changed its name to "Larkspur Homes Inc." from "Old Name Inc." '
-            "We are Larkspur Homes Inc.\nOverview\nIt is Larkspur Homes Inc. The end is Larkspur Homes Inc."
-        )
-        expected = (
-            "[COMPANY] (“[COMPANY],” “we”) builds homes. References to [COMPANY], a Delaware corporation. "
-            '[COMPANY] is a builder; it changed its name to "[COMPANY]" from "Old Name Inc." '
-            "We are [COMPANY].\nOverview\nIt is [COMPANY]. The end is [COMPANY]."
-        )
-        self.assertEqual(trial_c.mask_text(text, mask), expected)
-
-    def test_a_period_after_a_name_word_that_is_no_legal_form_goes_too(self):
-        mask = trial_c.name_mask([("Larkspur Financial Bancorp", None)])
-        self.assertEqual(trial_c.mask_text("Larkspur Financial Bancorp., an Ohio corporation", mask), "[COMPANY], an Ohio corporation")
-
-    def test_a_legal_form_of_one_letter_words_and_its_period_go_too(self):
-        mask = trial_c.name_mask([("Larkspur Partners LP", None), ("Kettle Fjord A/S", None)])
-        text = "Larkspur Partners, L.P. is a fund; Larkspur Partners, L.P. Its units; Kettle Fjord A/S ships."
-        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY] is a fund; [COMPANY]. Its units; [COMPANY] ships.")
-
-    def test_a_lower_case_legal_word_after_the_name_is_text_and_stays(self):
-        mask = trial_c.name_mask([("Larkspur Holding Limited", None)])
-        text = "Larkspur Holding Limited, incorporated in Seychelles, and Larkspur incorporated a unit."
-        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY], incorporated in Seychelles, and [COMPANY] incorporated a unit.")
-
-    def test_every_web_or_mail_address_holding_the_name_becomes_the_example_address_owner_answer_34(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        text = (
-            "Visit www.larkspur.com, https://ir.larkspur.com/governance/ and http://www.larkspurhomes.com/ir. "
-            "Write to ir-info@larkspur.com. See https://investors.lkh.com and larkspur.com.tr."
-        )
-        expected = (
-            "Visit https://example.com, https://example.com and https://example.com. "
-            "Write to https://example.com. See https://example.com and https://example.com."
-        )
-        self.assertEqual(trial_c.mask_text(text, mask), expected)
-
-    def test_a_name_of_two_words_split_by_punctuation_inside_an_address_goes_with_the_whole_address(self):
-        mask = trial_c.name_mask([("Beacon Global Corp", None)], frozenset({"beacon"}))
-        text = "See www.beacon-global.com or www.beacon.org; Beacon-Global too."
-        self.assertEqual(trial_c.mask_text(text, mask), "See https://example.com or https://example.com; [COMPANY] too.")
-
-    def test_a_ticker_in_exchange_notation_inside_an_address_goes_with_the_whole_address(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        text = "Quotes at https://www.nyse.com/quote/NYSE:LKH and (NYSE: LKH)."
-        self.assertEqual(trial_c.mask_text(text, mask), "Quotes at https://example.com and (NYSE: [COMPANY]).")
-
-    def test_a_bare_host_is_an_address_for_each_of_the_29_endings_and_no_other(self):
-        endings = "com net org gov edu info biz io ai co us ca uk de fr nl ch il in cn hk tw jp kr sg au mx br tr".split()
-        written = {ending: trial_c.mask_text(f"See larkspur.{ending} now.", frozenset()) for ending in [*endings, "xyz"]}
-        expected = {ending: "See https://example.com now." for ending in endings} | {"xyz": "See larkspur.xyz now."}
-        self.assertEqual((len(endings), written), (29, expected))
-
-    def test_an_address_without_the_name_becomes_the_example_address_too(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "HOME")])
-        text = "Filings at www.sec.gov/edgar, write to help@example.org, see www.homeowners.org; Larkspur Homes too."
-        self.assertEqual(trial_c.mask_text(text, mask), "Filings at https://example.com, write to https://example.com, see https://example.com; [COMPANY] too.")
-
-    def test_a_name_match_that_reaches_into_an_address_is_dropped_and_the_address_replaced(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        self.assertEqual(trial_c.mask_text("Listed on Larkspur Homes.com; Larkspur Homes sells.", mask), "Listed on Larkspur https://example.com; [COMPANY] sells.")
-
-    def test_a_possessive_keeps_its_ending_after_the_placeholder(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        text = "Larkspur Homes Inc.'s homes, Larkspur Homes’ sales and Larkspur Homes's staff."
-        self.assertEqual(trial_c.mask_text(text, mask), "[COMPANY]'s homes, [COMPANY]’ sales and [COMPANY]'s staff.")
-
-    def test_no_address_placeholder_leaves_every_address_as_written(self):
-        mask = trial_c.name_mask([("Larkspur Homes Inc", "LKH")])
-        text = "Larkspur Homes at www.larkspur.com and ir@larkspur.com."
-        self.assertEqual(trial_c.mask_text(text, mask, " ", None), "  at www.larkspur.com and ir@larkspur.com.")
-
-    def test_a_ticker_after_symbol_or_ticker_without_an_exchange_name_stays_owner_answer_30(self):
-        mask = trial_c.name_mask([("Lantern Gas Corp", "LNG")])
-        text = "We ship LNG under the symbol LNG and the ticker “LNG”; Symbol LNG; changed our trading symbol to LNG. (NYSE American: LNG)"
-        expected = "We ship LNG under the symbol LNG and the ticker “LNG”; Symbol LNG; changed our trading symbol to LNG. (NYSE American: [COMPANY])"
-        self.assertEqual(trial_c.mask_text(text, mask), expected)
-
-    def test_a_run_of_the_names_first_words_is_not_hidden_owner_answer_29(self):
-        mask = trial_c.name_mask([("Crimson Ridge Resorts Inc", "CRR")])
-        text = "Crimson Ridge operates casinos. Crimson Ridge Resorts, Inc. is listed. Crimson employs 9,000. Crimson Bank lends; Crimson, Inc. hires; crimson ridge."
-        expected = "Crimson Ridge operates casinos. [COMPANY] is listed. Crimson employs 9,000. Crimson Bank lends; Crimson, Inc. hires; crimson ridge."
-        self.assertEqual(trial_c.mask_text(text, mask), expected)
-
-    def test_a_run_of_first_words_is_not_hidden_when_the_first_word_is_common(self):
-        mask = trial_c.name_mask([("Granite Financial Bankshares Inc", None)], frozenset({"granite"}))
-        text = "Granite Financial lends. Granite counters; Granite Peak Bank; GRANITE FINANCIAL BANKSHARES."
-        self.assertEqual(trial_c.mask_text(text, mask), "Granite Financial lends. Granite counters; Granite Peak Bank; [COMPANY].")
-
-    def test_a_name_that_starts_with_a_place_is_its_full_name_and_its_ticker(self):
-        mask = trial_c.name_mask([("Alaska Larkspur Silver Corp", "LKSVF")])
-        expected = {(("alaska", "larkspur", "silver"), trial_c.NAME), (("LKSVF",), trial_c.TICKER)}
-        self.assertEqual(mask, expected)
-        self.assertEqual(trial_c.mask_text("Alaska Larkspur trades as OTC: LKSVF, symbol LKSVF.", mask), "Alaska Larkspur trades as OTC: [COMPANY], symbol LKSVF.")
-
-
 QUESTIONS_ORDERS = {q["id"]: [o["id"] for o in q["options"]] for q in QUESTIONS["questions"]}
-
-
-class CommonWords(unittest.TestCase):
-    """Owner answer 23's "single common word", read from the export's held sections."""
-
-    ROWS = [[7001, "Kettle Holding Co Inc", "JVX", "Nasdaq"], [7002, "Zapatero Global Inc", "ZPT", "NYSE"]]
-
-    def common(self, filings: list[dict]) -> frozenset[str]:
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        return trial_c.read_register(census(folder, filings, self.ROWS))["common"]
-
-    def test_a_word_two_other_filers_write_in_lower_case_is_common(self):
-        filings = [base.filing("a", 7003, "we sell kettle corn"), base.filing("b", 7004, "a kettle. And more")]
-        self.assertEqual(self.common(filings), {"kettle"})
-
-    def test_one_other_filer_is_not_enough(self):
-        self.assertEqual(self.common([base.filing("a", 7003, "we sell kettle corn")]), set())
-
-    def test_the_carriers_own_section_and_a_co_filed_one_do_not_count(self):
-        filings = [base.filing("own", 7001, "kettle corn"), base.filing("co", 7005, "kettle corn", ciks=["7001", "7005"]), base.filing("a", 7003, "kettle")]
-        self.assertEqual(self.common(filings), set())
-
-    def test_a_capital_letter_or_a_web_or_mail_address_does_not_count(self):
-        texts = ["Zapatero and Kettle stores", "Kettle or Zapatero", "see www.zapatero.com", "write to zapatero@example.org", "zapatero/kettle", "a zapatero.Kettle"]
-        self.assertEqual(self.common([base.filing(f"f{n}", 7010 + n, text) for n, text in enumerate(texts)]), set())
-
-    def test_the_end_of_a_sentence_counts(self):
-        filings = [base.filing("a", 7003, "we sell zapatero."), base.filing("b", 7004, "the zapatero, and")]
-        self.assertEqual(self.common(filings), {"zapatero"})
-
-    def test_a_ticker_written_in_lower_case_by_two_filers_is_common(self):
-        filings = [base.filing("a", 7003, "the zpt unit"), base.filing("b", 7004, "zpt")]
-        self.assertEqual(self.common(filings), {"zpt"})
-
-    def test_the_register_hides_no_common_word_alone(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        filings = [base.filing("a", 7003, "kettle corn"), base.filing("b", 7004, "kettle"), base.filing("own", 7001, "Kettle sells kettle corn")]
-        masks = trial_c.read_register(census(folder, filings, self.ROWS))["masks"]
-        self.assertEqual(masks["7001"], {(("kettle", "holding"), trial_c.NAME), (("JVX",), trial_c.TICKER)})
-
-    def test_a_first_name_word_two_other_filers_write_in_lower_case_is_common_and_never_hidden_alone(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        rows = [*self.ROWS, [7007, "Steel Larkspur Inc", "SLK", "NYSE"]]
-        filings = [base.filing("a", 7003, "we roll steel coils"), base.filing("b", 7004, "steel. And more")]
-        register = trial_c.read_register(census(folder, filings, rows))
-        text = "Steel Processing divisions; New Process Steel, L.P.; SHEET STEEL PRODUCTS; Steel Larkspur Inc. ships."
-        passage = trial_c.mask_text(text, register["masks"]["7007"])
-        self.assertEqual((register["common"], passage), ({"steel"}, "Steel Processing divisions; New Process Steel, L.P.; SHEET STEEL PRODUCTS; [COMPANY] ships."))
-
-    def test_the_register_masks_each_filers_full_name_and_ticker_and_nothing_else_owner_answer_29(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        rows = [*self.ROWS, [7006, "Texas Larkspur Inc", "TXL", "NYSE"]]
-        masks = trial_c.read_register(census(folder, [base.filing("a", 7003, "kettle")], rows))["masks"]
-        expected = {
-            "7001": {(("kettle",), trial_c.NAME), (("JVX",), trial_c.TICKER)},
-            "7002": {(("zapatero", "global"), trial_c.NAME), (("ZPT",), trial_c.TICKER)},
-            "7006": {(("texas", "larkspur"), trial_c.NAME), (("TXL",), trial_c.TICKER)},
-        }
-        self.assertEqual(masks, expected)
-
-    def test_two_sections_of_one_filer_count_as_one_filer(self):
-        filings = [base.filing("a", 7003, "kettle corn"), base.filing("a2", 7003, "a kettle")]
-        self.assertEqual(self.common(filings), set())
-
-    def test_a_section_that_is_not_held_does_not_count(self):
-        for changed in ({"form": "10-K/A"}, {"held_at": None}, {"section": None}):
-            with self.subTest(changed=changed):
-                filings = [base.filing("a", 7003, "kettle corn"), base.filing("b", 7004, "a kettle", **changed)]
-                self.assertEqual(self.common(filings), set())
-
-    def test_carriers_are_read_from_the_roster_copy_at_the_exports_instant(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": base.END, "sets": ["production"], "options": base.OPTIONS, "extract_version": trial_c.EXTRACT_VERSION}
-        rosters = [base.roster(rows=self.ROWS[:1]), base.roster(at=base.LATER, rows=self.ROWS)]
-        filings = [base.filing("a", 7003, "the zapatero unit"), base.filing("b", 7004, "zapatero")]
-        lines = [*[meta], *rosters, *filings, {"type": "summary", "lines": {"roster": 2, "story": 0, "filing": 2}}]
-        self.assertEqual(trial_c.read_register(base.write_lines(folder, "census.ndjson", lines))["common"], {"zapatero"})
-
-    def test_a_roster_line_after_a_filing_line_or_a_filing_line_before_the_meta_line_is_refused(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        meta = {"type": "meta", "schema": probe.EXPORT_SCHEMA, "at": base.END, "sets": ["production"], "options": base.OPTIONS, "extract_version": trial_c.EXTRACT_VERSION}
-        filing, roster = base.filing("a", 7003, "kettle"), base.roster(rows=self.ROWS)
-        codes = []
-        for order in ([meta, filing, roster], [filing, meta, roster]):
-            lines = [*order, {"type": "summary", "lines": {"roster": 1, "story": 0, "filing": 1}}]
-            with self.assertRaises(probe.Refused) as refused:
-                trial_c.read_register(base.write_lines(folder, "census.ndjson", lines))
-            codes.append(refused.exception.code)
-        self.assertEqual(codes, ["input_schema_mismatch", "input_schema_mismatch"])
 
 
 class Memory(unittest.TestCase):
@@ -1070,7 +749,7 @@ class Caps(unittest.TestCase):
         with self.assertRaises(store_mod.Stopped) as stopped:
             sender.reserve(1_001)
         self.assertEqual(stopped.exception.code, "cost_cap_reached")
-        self.assertEqual((trial_c.TWIN_GROUP_CALLS, trial_c.group_bound(1_632)), (26, 277_248))
+        self.assertEqual(trial_c.group_bound(1_632), 199_040)
 
     def test_a_cost_over_the_worst_case_stops_this_run_and_every_later_one(self):
         sender = self.sender(FakeTransport(None, stage4=jev(cost=0.001)))
@@ -1365,7 +1044,7 @@ class Guards(unittest.TestCase):
         text = "Steel beams for bridges. " * 150 + "\n" + "We sell liquid helium to labs. " * 5
         chain = Stage3.chain_for(self, [base.filing("h", 6000, text)])
         chain.corpus.advance(probe.micros(T))
-        self.assertIn("helium", trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"])[0])
+        self.assertIn("helium", trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium"]))
 
     def test_a_roster_name_in_a_keyword_is_flagged_in_a_group_run(self):
         answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "gasco7 holdings"]}]}
@@ -1551,318 +1230,16 @@ class Resume(unittest.TestCase):
         self.assertEqual((short[1]["stopped"]["code"], short[2].sent, short[2].route_reads), ("cost_cap_reached", [], 0))
         self.assertEqual(exact[2].sent, whole.sent)
 
-    def test_a_rerun_of_a_group_stopped_in_stage_4_reserves_its_unanswered_twins_too(self):
-        scenario = Scenario(self, filings=named_helium_filings())
-        stopped = send_run(scenario, FakeTransport(scenario.store, statuses=[200, 200, 200, 200, 200, 503, 503, 503]))
-        self.assertEqual(stopped[1]["stopped"]["code"], "three_failed")
-        spent, before = spent_in(scenario.store), store_mod.Store(self.copy(scenario.store))
-        _s, result, _t = self.rerun(scenario, self.copy(scenario.store), store_mod.CAP_MICROS)
-        requests = result["groups"][0]["stage4"]
-        shared = [one[send]["key"] for one in requests if one.get("twin", {}).get("selected_by") == "share" for send in trial_c.TWIN_SENDS]
-        open_twins = [key for key in shared if not before.is_final(key)]
-        open_pairs = [one["key"] for one in requests if "key" in one and not before.is_final(one["key"])]
-        before.close()
-        need = 2 * trial_c.STAGE4_CEILING * (len(open_pairs) + len(open_twins))
-        short = self.rerun(scenario, self.copy(scenario.store), spent + need - 1)
-        exact = self.rerun(scenario, self.copy(scenario.store), spent + need)
-        self.assertGreater(len(open_twins), 0)
-        self.assertEqual((short[1]["stopped"]["code"], short[2].sent), ("cost_cap_reached", []))
-        self.assertTrue(exact[2].sent)
-
     def test_a_rerun_with_one_stage_2_draw_unanswered_reserves_that_draw_and_all_of_stage_4(self):
         scenario = Scenario(self)
         self.assertEqual(send_run(scenario, FakeTransport(scenario.store, statuses=[200, 503, 503]))[0], 0)
         spent = spent_in(scenario.store)
         ceiling = trial_c.stage2_ceiling(trial_c.load_prompt(scenario.prompt))
-        need = 2 * ceiling + 2 * (trial_c.STAGE4_GROUP_CALLS + trial_c.TWIN_GROUP_CALLS) * trial_c.STAGE4_CEILING
+        need = 2 * ceiling + 2 * trial_c.STAGE4_GROUP_CALLS * trial_c.STAGE4_CEILING
         short = self.rerun(scenario, self.copy(scenario.store), spent + need - 1)
         exact = self.rerun(scenario, self.copy(scenario.store), spent + need)
         self.assertEqual([(s, (r["stopped"] or {}).get("code"), len(t.sent)) for s, r, t in (short, exact)][0], (8, "cost_cap_reached", 0))
         self.assertEqual((exact[0], [e for e, _b in exact[2].sent][:1]), (0, [store_mod.STAGE2_ENDPOINT]))
-
-
-def second_send_links():
-    """A stage-4 answer that links only on the second send of the same bytes: the repeat, never the pair."""
-    sent = collections.Counter()
-
-    def answer(body: bytes) -> bytes:
-        sent[body] += 1
-        return jev() if sent[body] > 1 else jev(company="not_in_category")
-
-    return answer
-
-
-def by_brand(body: bytes) -> bytes:
-    """A stage-4 answer that links only when the passage shows the filer's name."""
-    return jev() if b"Gasco" in body else jev(company="not_in_category")
-
-
-class Twins(unittest.TestCase):
-    """Owner answer 29: a seeded share of stage-4 pairs asked masked and unmasked."""
-
-    def chain(self) -> trial_c.Chain:
-        chain = Stage3.chain_for(self, helium_filings(3))
-        chain.questions = {"orders": QUESTIONS_ORDERS}
-        return chain
-
-    @staticmethod
-    def planned(*pairs: tuple[int, str, bool]) -> list[tuple]:
-        bodies = {(draw, cik): (b"m" * 1_000 + f"{draw}:{cik}".encode(), b"u" * 1_000 + f"{draw}:{cik}".encode()) for draw, cik, _d in pairs}
-        return [({"draw": d, "cik": c}, {}, bodies[(d, c)] if differs else bodies[(d, c)][:1] * 2) for d, c, differs in pairs]
-
-    @staticmethod
-    def lowest(group_id: str, pairs: list[tuple[int, str]]) -> list[tuple[int, str]]:
-        return sorted(pairs, key=lambda pair: hashlib.sha256(f"link-twin/1:{group_id}:{pair[0]}:{pair[1]}".encode()).hexdigest())
-
-    def test_the_seed_is_link_twin_1_over_group_draw_and_cik(self):
-        self.assertEqual(trial_c.twin_digest("g1", 1, "2003"), hashlib.sha256(b"link-twin/1:g1:1:2003").hexdigest())
-
-    def test_the_share_is_20_percent_rounded_up_and_the_floor_30(self):
-        shares = [trial_c.twin_share(n) for n in (0, 1, 5, 6, 64, 146, 150)]
-        self.assertEqual((shares, trial_c.TWIN_FLOOR), ([0, 1, 1, 2, 13, 30, 30], 30))
-
-    def test_each_group_owes_the_share_of_all_candidates_so_far_by_the_lowest_digest(self):
-        chain = self.chain()
-        first = self.planned((0, "1", True), (0, "2", True), (1, "1", True), (1, "3", False))
-        second = self.planned((0, "4", True), (1, "4", True))
-        third = self.planned(*((d, str(c), True) for d in (0, 1) for c in (5, 6)))
-        for group_id, planned in (("g1", first), ("g2", second), ("g3", third)):
-            chain.choose_twins(group_id, planned)
-        twinned = [[(one["draw"], one["cik"]) for one, _e, _b in planned if "twin" in one] for planned in (first, second, third)]
-        self.assertEqual(twinned[0], self.lowest("g1", [(0, "1"), (0, "2"), (1, "1")])[:1])
-        self.assertEqual(twinned[1], [])
-        self.assertEqual(twinned[2], self.lowest("g3", [(d, str(c)) for d in (0, 1) for c in (5, 6)])[:1])
-        self.assertEqual((chain.candidates, chain.twins, len(chain.spare)), (9, 2, 7))
-        self.assertEqual([one["unmasked_differs"] for one, _e, _b in first], [True, True, True, False])
-
-    def test_the_floor_takes_spare_candidates_by_the_lowest_digest_until_30_or_all(self):
-        chain = self.chain()
-        pairs = [(d, str(c)) for d in (0, 1) for c in range(20)]
-        planned = self.planned(*((d, c, True) for d, c in pairs))
-        chain.choose_twins("g1", planned)
-        chain.top_up(None)
-        chosen = {(one["draw"], one["cik"]): one["twin"]["selected_by"] for one, _e, _b in planned if "twin" in one}
-        order = self.lowest("g1", pairs)
-        self.assertEqual(chosen, {**{pair: "floor" for pair in order[8:30]}, **{pair: "share" for pair in order[:8]}})
-        self.assertEqual({one["twin"]["outcome"] for one, _e, _b in planned if one.get("twin", {}).get("selected_by") == "floor"}, {"not_sent"})
-        small = self.chain()
-        few = self.planned((0, "1", True), (0, "2", True))
-        small.choose_twins("g1", few)
-        small.top_up(None)
-        self.assertEqual((small.twins, sum("twin" in one for one, _e, _b in few)), (2, 2))
-
-    def test_a_twin_body_over_the_stage_4_ceiling_is_never_sent_nor_its_repeat(self):
-        chain = self.chain()
-        big = b"u" * (trial_c.STAGE4_CEILING * 1_000 // 42 + 1_000)
-        planned = [({"draw": 0, "cik": "1"}, {}, (b"m" * 1_000, big))]
-        chain.choose_twins("g1", planned)
-        sender = Caps.sender(self)
-        chain.ask_twin(planned[0][0], planned[0][2], "g1", sender)
-        sides = (planned[0][0]["twin"]["outcome"], planned[0][0]["repeat"]["outcome"])
-        self.assertEqual((sides, sender.transport.sent), (("per_call_ceiling", "twin_over_ceiling"), []))
-
-    def test_the_repeat_is_the_masked_body_again_under_its_own_key_owner_answer_31(self):
-        chain = self.chain()
-        planned = self.planned((0, "1", True))
-        chain.choose_twins("g1", planned)
-        one, _entry, (masked, unmasked) = planned[0]
-        keys = (trial_c.request_key("stage4", masked, 0), one["twin"]["key"], one["repeat"]["key"])
-        self.assertEqual(one["repeat"], {"key": trial_c.request_key("stage4", masked, 1), "bytes": len(masked), "worst_case": trial_c.stage4_worst(masked)})
-        self.assertEqual((one["twin"]["key"], len(set(keys))), (trial_c.request_key("stage4", unmasked, 0), 3))
-        sender = Caps.sender(self)
-        chain.ask_twin(one, (masked, unmasked), "g1", sender)
-        self.assertEqual([body for _endpoint, body in sender.transport.sent], [unmasked, masked])
-
-    def test_the_floor_reserves_both_sends_of_its_twins_before_any_send(self):
-        need = 4 * 2 * 2 * trial_c.STAGE4_CEILING
-        outcomes = []
-        for cap in (need - 1, need):
-            chain = self.chain()
-            chain.choose_twins("g1", self.planned((0, "1", True), (0, "2", True), (0, "3", True), (0, "4", True), (0, "5", True), (0, "6", True)))
-            sender = Caps.sender(self, cap=cap)
-            try:
-                chain.top_up(sender)
-                outcomes.append(("completed", len(sender.transport.sent)))
-            except store_mod.Stopped as why:
-                outcomes.append((why.code, len(sender.transport.sent)))
-        self.assertEqual((trial_c.twin_share(6), outcomes), (2, [("cost_cap_reached", 0), ("completed", 8)]))
-
-    def test_a_dry_run_names_the_twins_and_sends_nothing(self):
-        scenario = Scenario(self, filings=named_helium_filings())
-        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
-        status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
-        requests = result["groups"][0]["stage4"]
-        twins = {(one["draw"], one["cik"]): one["twin"]["selected_by"] for one in requests if "twin" in one}
-        order = self.lowest("g1", [(one["draw"], one["cik"]) for one in requests])
-        self.assertEqual((status, len(requests)), (0, 32))
-        self.assertEqual(twins, {**{pair: "share" for pair in order[:7]}, **{pair: "floor" for pair in order[7:30]}})
-        reading = result["summary"]["twin"]
-        self.assertEqual({key: reading[key] for key in ("candidates", "twins", "read", "unmasked_interval", "reading")},
-                         {"candidates": 32, "twins": {"floor": 23, "share": 7}, "read": 0, "unmasked_interval": None, "reading": "not_read"})
-        self.assertEqual({one["repeat"]["outcome"] for one in requests if "twin" in one}, {"not_sent"})
-
-    def test_the_runs_worst_case_counts_every_twin_and_repeat_body(self):
-        scenario = Scenario(self, filings=named_helium_filings())
-        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
-        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
-        requests = result["groups"][0]["stage4"]
-        twins = sum(one[send]["worst_case"] for one in requests if "twin" in one for send in ("twin", "repeat"))
-        pairs = sum(one.get("worst_case", 0) for one in requests)
-        draws = sum(read["request"]["worst_case"] for read in result["groups"][0]["draws"])
-        self.assertEqual(result["summary"]["worst_case_micro_usd"], draws + pairs + twins)
-
-    def test_all_three_bodies_of_a_twin_are_sent_inside_open_attempts_and_all_verdicts_recorded(self):
-        scenario = Scenario(self, filings=named_helium_filings())
-        transport = FakeTransport(scenario.store, stage4=by_brand)
-        status, result, _err = send_run(scenario, transport)
-        requests = result["groups"][0]["stage4"]
-        twins = [one for one in requests if "twin" in one]
-        sent = [body for endpoint, body in transport.sent if endpoint == store_mod.STAGE4_ENDPOINT]
-        twin_keys = {one["twin"]["key"] for one in twins}
-        repeat_keys = {one["repeat"]["key"] for one in twins}
-        keys = {one["key"] for one in requests} | twin_keys | repeat_keys
-        self.assertEqual((status, len(twins), len(sent), len(repeat_keys)), (0, 30, len(keys), len(twin_keys)))
-        self.assertEqual(set(transport.rows_at_send), {("opened",)})
-        self.assertEqual({(one["verdict"], one["twin"]["verdict"], one["repeat"]["verdict"]) for one in twins}, {("not_linked", "linked", "not_linked")})
-        self.assertEqual(sum(b"Gasco" in body for body in sent), len(twin_keys))
-        masked = collections.Counter(body for body in sent if b"Gasco" not in body)
-        self.assertEqual(sum(masked.values()) - len(masked), len(repeat_keys))
-        rows = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE)).execute(
-            f"SELECT count(*) FROM requests WHERE idempotency_key IN ({', '.join('?' * len(keys))})", sorted(keys)
-        ).fetchone()[0]
-        self.assertEqual(rows, len(keys))
-        reading = result["summary"]["twin"]
-        triples = {(one["key"], one["twin"]["key"], one["repeat"]["key"]) for one in twins}
-        self.assertEqual((len(triples), reading["read_pairs"], reading["read"]), (17, 30, 17))
-        self.assertEqual((reading["unmasked_differ"], reading["repeat_differ"], reading["reading"]), (17, 0, "brand_effect"))
-
-    def test_the_masked_verdict_is_the_first_send_and_the_only_one_the_memory_keeps_owner_answer_31(self):
-        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"}, filings=named_helium_filings())
-        _status, result, _err = send_run(scenario, FakeTransport(scenario.store, stage4=second_send_links()))
-        twins = [one for one in result["groups"][0]["stage4"] if "twin" in one]
-        sides = {(one["verdict"], one["twin"]["verdict"], one["repeat"]["verdict"], "verdict_narrow" in one["repeat"]) for one in twins}
-        reused = {one["verdict"] for one in result["groups"][1]["stage4"] if "reused_from" in one}
-        self.assertEqual((sides, reused), ({("not_linked", "not_linked", "linked", True)}, {"not_linked"}))
-        reading = result["summary"]["twin"]
-        self.assertEqual((reading["unmasked_differ"], reading["repeat_differ"] == reading["read"] > 0, reading["reading"]), (0, True, "no_measurable_brand_effect"))
-
-    def test_the_repeats_worst_case_is_its_own_masked_body_not_the_twins(self):
-        chain = self.chain()
-        planned = [({"draw": 0, "cik": "1"}, {}, (b"m" * 1_000, b"u" * 3_000))]
-        chain.choose_twins("g1", planned)
-        one = planned[0][0]
-        self.assertEqual((one["repeat"]["worst_case"], one["twin"]["worst_case"]), (trial_c.stage4_worst(b"m" * 1_000), trial_c.stage4_worst(b"u" * 3_000)))
-        self.assertLess(one["repeat"]["worst_case"], one["twin"]["worst_case"])
-
-    def test_twin_keys_name_both_sends_and_none_of_a_twin_over_the_ceiling(self):
-        chain = self.chain()
-        planned = [({"draw": 0, "cik": "1"}, {}, (b"m" * 1_000, b"u" * 1_001)), ({"draw": 0, "cik": "2"}, {}, (b"m" * 1_000, b"u" * (trial_c.STAGE4_CEILING * 1_000 // 42 + 1_000)))]
-        for one, _entry, bodies in planned:
-            chain.mark_twin(one, bodies, "share")
-        self.assertEqual([trial_c.twin_keys(one) for one, _e, _b in planned], [[planned[0][0]["twin"]["key"], planned[0][0]["repeat"]["key"]], []])
-
-    def test_a_twins_verdict_never_enters_the_verdict_memory(self):
-        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"}, filings=named_helium_filings())
-        _status, result, _err = send_run(scenario, FakeTransport(scenario.store, stage4=by_brand))
-        reused = {one["verdict"] for one in result["groups"][1]["stage4"] if "reused_from" in one}
-        self.assertEqual(reused, {"not_linked"})
-
-
-def twin_record(*verdicts: tuple[str, str, str], keys: list[int] | None = None) -> list[dict]:
-    """Twin pairs as (masked, unmasked, repeat) verdicts; pair n's key triple is n's unless `keys` maps it."""
-    pairs = [
-        {"verdict": masked, "key": f"m{n}", "twin": {"verdict": unmasked, "key": f"u{n}", "selected_by": "share"},
-         "repeat": {"verdict": repeat, "key": f"r{n}"}, "unmasked_differs": True}
-        for n, (masked, unmasked, repeat) in zip(keys or range(len(verdicts)), verdicts)
-    ]
-    return [{"stage4": pairs}]
-
-
-class TwinReading(unittest.TestCase):
-    """Answer 31, written before any send: a brand effect only when unmasking flips verdicts clearly
-    more often than the unchanged repeat does, or when the masked/unmasked flips lean one way."""
-
-    NOT, LINKED, BAD = "not_linked", "linked", "bad_passage"
-
-    def reading(self, *counted: tuple[int, tuple[str, str, str]]) -> dict:
-        return trial_c.twin_reading(twin_record(*(verdicts for count, verdicts in counted for _ in range(count))))
-
-    def test_unmasking_flips_matched_by_repeat_flips_are_no_measurable_brand_effect(self):
-        reading = self.reading((3, (self.NOT, self.LINKED, self.LINKED)), (3, (self.LINKED, self.NOT, self.NOT)), (24, (self.LINKED,) * 3))
-        self.assertEqual((reading["unmasked_differ"], reading["repeat_differ"], reading["reading"]), (6, 6, "no_measurable_brand_effect"))
-
-    def test_five_unmasking_flips_with_a_steady_repeat_are_a_brand_effect_and_four_are_not(self):
-        five = self.reading((3, (self.NOT, self.LINKED, self.NOT)), (2, (self.LINKED, self.NOT, self.LINKED)), (25, (self.NOT,) * 3))
-        four = self.reading((2, (self.NOT, self.LINKED, self.NOT)), (2, (self.LINKED, self.NOT, self.LINKED)), (26, (self.NOT,) * 3))
-        self.assertEqual((five["excess_flips"]["p_one_sided"], five["one_way"]["significant"], five["reading"]), (1 / 32, False, "brand_effect"))
-        self.assertEqual((four["excess_flips"]["p_one_sided"], four["one_way"]["significant"], four["reading"]), (1 / 16, False, "no_measurable_brand_effect"))
-
-    def test_the_flip_test_is_one_sided_more_repeat_flips_are_no_brand_effect(self):
-        reading = self.reading((6, (self.BAD, self.BAD, self.NOT)), (24, (self.BAD,) * 3))
-        self.assertEqual((reading["excess_flips"]["unmasked_only"], reading["excess_flips"]["repeat_only"]), (0, 6))
-        self.assertEqual((reading["excess_flips"]["p_one_sided"], reading["reading"]), (1.0, "no_measurable_brand_effect"))
-
-    def test_flips_that_lean_one_way_are_a_brand_effect_even_when_the_repeat_flips_as_often(self):
-        six = self.reading((6, (self.NOT, self.LINKED, self.LINKED)), (24, (self.NOT,) * 3))
-        five = self.reading((5, (self.LINKED, self.NOT, self.NOT)), (25, (self.NOT,) * 3))
-        self.assertEqual((six["excess_flips"]["significant"], six["one_way"], six["reading"]),
-                         (False, {"to_linked": 6, "from_linked": 0, "p_two_sided": 1 / 32, "significant": True}, "brand_effect"))
-        self.assertEqual((five["one_way"]["from_linked"], five["one_way"]["p_two_sided"], five["reading"]), (5, 1 / 16, "no_measurable_brand_effect"))
-
-    def test_one_way_is_read_on_linked_alone_a_flip_to_bad_passage_counts_as_from_linked(self):
-        reading = self.reading((6, (self.LINKED, self.BAD, self.BAD)), (6, (self.NOT, self.BAD, self.BAD)))
-        self.assertEqual((reading["one_way"]["to_linked"], reading["one_way"]["from_linked"], reading["reading"]), (0, 6, "brand_effect"))
-
-    def test_exact_p_values_at_the_registered_alpha(self):
-        self.assertEqual(trial_c.TWIN_ALPHA, fractions.Fraction(1, 20))
-        self.assertEqual([trial_c.excess_flips(b, c)["p_one_sided"] for b, c in ((0, 0), (5, 0), (5, 1), (9, 3))], [1.0, 1 / 32, 7 / 64, 299 / 4096])
-        self.assertEqual([trial_c.one_way(b, c)["p_two_sided"] for b, c in ((0, 0), (3, 3), (0, 6), (9, 2))], [1.0, 1.0, 1 / 32, 134 / 2048])
-
-    def test_a_pair_is_read_only_when_all_three_verdicts_came_back(self):
-        records = twin_record(("linked", "bad_passage", "linked"), ("not_linked", "not_linked", "unanswered"), ("linked", "unanswered", "linked"), ("failed", "linked", "linked"))
-        reading = trial_c.twin_reading(records)
-        self.assertEqual((reading["read"], reading["unmasked_differ"], reading["repeat_differ"]), (1, 1, 0))
-
-    def test_pairs_that_flip_on_both_sends_are_concordant_and_left_out_of_test_1(self):
-        reading = self.reading((5, (self.LINKED, self.NOT, self.LINKED)), (5, (self.NOT, self.LINKED, self.LINKED)), (20, (self.NOT,) * 3))
-        self.assertEqual((reading["excess_flips"]["unmasked_only"], reading["excess_flips"]["repeat_only"]), (5, 0))
-        self.assertEqual((reading["one_way"]["p_two_sided"], reading["excess_flips"]["p_one_sided"], reading["reading"]), (1.0, 1 / 32, "brand_effect"))
-
-    def test_test_2_reads_the_unmasked_verdict_never_the_repeat(self):
-        reading = self.reading((6, (self.NOT, self.LINKED, self.NOT)), (6, (self.NOT, self.NOT, self.BAD)), (18, (self.NOT,) * 3))
-        self.assertEqual((reading["excess_flips"]["significant"], reading["one_way"]["to_linked"], reading["reading"]), (False, 6, "brand_effect"))
-
-    def test_each_flip_rate_has_its_own_wilson_interval(self):
-        reading = self.reading((3, (self.NOT, self.LINKED, self.NOT)), (1, (self.NOT, self.NOT, self.LINKED)), (26, (self.NOT,) * 3))
-        self.assertEqual((reading["unmasked_interval"], reading["repeat_interval"]), (trial_c.trial_b.wilson(3, 30), trial_c.trial_b.wilson(1, 30)))
-
-    def test_pairs_with_one_key_triple_are_read_once_since_their_verdicts_are_one_answer(self):
-        flips = [(self.NOT, self.LINKED, self.NOT), (self.NOT, self.LINKED, self.NOT), (self.LINKED, self.NOT, self.LINKED)]
-        steady = [(self.NOT,) * 3] * 24
-        twice = trial_c.twin_reading(twin_record(*flips, *flips, *steady, keys=[0, 1, 2, 0, 1, 2, *range(3, 27)]))
-        apart = trial_c.twin_reading(twin_record(*flips, *flips, *steady))
-        self.assertEqual((twice["read_pairs"], twice["read"], twice["excess_flips"]["unmasked_only"], twice["reading"]), (30, 27, 3, "no_measurable_brand_effect"))
-        self.assertEqual((apart["read"], apart["excess_flips"]["p_one_sided"], apart["reading"]), (30, 1 / 64, "brand_effect"))
-
-    def test_no_twin_read_is_reported_as_not_read(self):
-        self.assertEqual(trial_c.twin_reading(twin_record())["reading"], "not_read")
-
-    def test_no_measurable_brand_effect_prints_the_pairs_read_and_the_smallest_excess_each_test_reads_owner_answer_32(self):
-        reading = self.reading((3, (self.NOT, self.NOT, self.LINKED)), (1, (self.LINKED, self.NOT, self.LINKED)), (3, (self.NOT, self.LINKED, self.NOT)), (23, (self.NOT,) * 3))
-        self.assertEqual((reading["read"], reading["reading"], reading["smallest_detectable"]),
-                         (30, "no_measurable_brand_effect", {"excess_flips": {"against": 3, "needed": 10, "excess_share": 7 / 30},
-                                                              "one_way": {"against": 1, "needed": 8, "excess_share": 7 / 30}}))
-
-    def test_the_smallest_excess_is_the_registered_tests_threshold_and_none_when_the_pairs_read_cannot_hold_it(self):
-        self.assertEqual([trial_c.smallest_excess(c, 268, 1)["needed"] for c in (0, 3, 5, 8, 12)], [5, 10, 13, 18, 23])
-        self.assertEqual([trial_c.smallest_excess(3, n, 1)["needed"] for n in (12, 13)], [None, 10])
-        self.assertEqual([trial_c.smallest_excess(0, n, 2)["needed"] for n in (5, 6)], [None, 6])
-        self.assertEqual(trial_c.twin_reading(twin_record())["smallest_detectable"]["excess_flips"], {"against": 0, "needed": None, "excess_share": None})
-
-    def test_the_smallest_excess_is_a_share_of_the_key_triples_read_not_of_the_pairs_answered(self):
-        flips, steady = [(self.NOT, self.LINKED, self.NOT)] * 3, [(self.NOT,) * 3] * 24
-        twice = trial_c.twin_reading(twin_record(*flips, *flips, *steady, keys=[0, 1, 2, 0, 1, 2, *range(3, 27)]))
-        self.assertEqual((twice["read_pairs"], twice["read"], twice["smallest_detectable"]["excess_flips"]), (30, 27, {"against": 0, "needed": 5, "excess_share": 5 / 27}))
 
 
 class Transport(unittest.TestCase):

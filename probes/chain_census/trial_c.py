@@ -12,7 +12,6 @@ import argparse
 import array
 import collections
 import datetime as dt
-import fractions
 import hashlib
 import json
 import math
@@ -26,7 +25,6 @@ import unicodedata
 
 import probe
 import trial_a
-import trial_b
 import trial_c_store as store_mod
 
 SCHEMA = "chain_census.trial_c/1"
@@ -72,40 +70,6 @@ SIGN_WORDS = re.compile(
 TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
-MASK = "[COMPANY]"
-MASK_ADDRESS = "https://example.com"
-# Owner answer 34 (2026-12-11) for both placeholders; answers 29 and 30 (2026-12-11), with 22, 26 and
-# 23's "never a single common word", for what is hidden.
-# Rules: docs/design/architecture.md, Trial C implementation details, row "name masking".
-NAME, TICKER = "name", "ticker"
-NAME_MIN = 2
-EXCHANGE = (
-    r"(?:NYSE(?:[ \t]+(?:American|Arca|MKT))?"
-    r"|(?:Nasdaq|NASDAQ)(?:[ \t]+(?:Global[ \t]+Select|Global|Capital|Stock|GS|GM|CM)(?:[ \t]+Market)?)?"
-    r"|AMEX|Cboe|TSXV|TSX|OTCQX|OTCQB|OTC)"
-)
-BEFORE_TICKER = re.compile(r"(?<![A-Za-z0-9])" + EXCHANGE + r"\s*:\s*$")
-TICKER_LOOKBACK = 80
-LEGAL_FORMS = probe.LEGAL - {"the", "of", "and"}
-JOINED_FORMS = frozenset(("as", "bv", "cv", "spa", "sab"))
-LETTER_GAP = re.compile(r"[./]")
-SENTENCE_END = re.compile(r"[\"'”’)\]]*(?:[ \t]*(?:\r?\n|\Z)|\s+[A-Z])")
-TLD = r"(?:com|net|org|gov|edu|info|biz|io|ai|co|us|ca|uk|de|fr|nl|ch|il|in|cn|hk|tw|jp|kr|sg|au|mx|br|tr)"
-ADDRESS = re.compile(
-    r"(?:https?://|www\.)[^\s<>\"“”]+"
-    r"|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
-    r"|(?<![A-Za-z0-9.@/-])[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\." + TLD + r"(?:/[^\s<>\"“”]*)?(?![A-Za-z0-9@-])"
-)
-ADDRESS_TAIL = ".,;:!?)]}'\"’”"
-SHORT_SUFFIXES = frozenset(("usa", "us", "america", "americas", "international", "intl", "global", "worldwide", "adr"))
-CONNECTORS = frozenset(("the", "of", "and", "for", "de"))
-SPELLED = {"corporation": "corp", "incorporated": "inc", "company": "co", "limited": "ltd"}
-ANNOTATION = re.compile(r"\s*/\s*(?:[A-Za-z]{2,}[A-Za-z ]*)?/?\s*$")
-WRITTEN_LOWER = re.compile(r"(?<![A-Za-z0-9./@])[a-z0-9]+(?![A-Za-z0-9/@]|\.[A-Za-z0-9])")
-COMMON_FILERS = 2
-WORD = re.compile(r"[A-Za-z0-9]+")
-NAME_GAP = re.compile(r"[ ,.&'-]*")
-
 # ---- stage 4 (FINAL section 4.4, v1 section 4.3) ----------------------------------------------
 
 STAGE4_MODEL = "typesafe/jev-1.13-20260917"
@@ -114,9 +78,11 @@ STAGE4_CEILING = 1_504
 STAGE4_STORY_BYTES = 6_000
 QUESTIONS_SCHEMA = "modelgate.questions/1"
 MAX_QUESTIONS_BYTES = 22_600
+# The passage is sent as written, yet its heading keeps the bytes mask_worth/2's unmasked arm measured
+# (architecture section 3.5, amended 2026-12-12 (3), row 9); a truer heading waits for ripple-link/5.
 STATE_HEADINGS = (
     "Category of companies:\n",
-    f"\n\nPassage of one company's annual report (its names written as \"{MASK}\" and every web or mail address as \"{MASK_ADDRESS}\"):\n",
+    "\n\nPassage of one company's annual report (its names written as \"[COMPANY]\" and every web or mail address as \"https://example.com\"):\n",
     "\n\nNews story (its first 6,000 bytes):\n",
 )
 VERDICT_READS = {
@@ -128,15 +94,6 @@ NARROW = ("sells_it_today",)
 ANSWERED = ("linked", "not_linked", "bad_passage")
 REUSABLE = ANSWERED
 ARMS = ("category", "near_negative", "random_control")
-# The twin arm, owner answers 29 and 31 (2026-12-11): docs/design/architecture.md, Trial C
-# implementation details, row "twin arm". Seed, share, floor, both tests and alpha fixed before any send.
-TWIN_SEED = "link-twin/1:"
-TWIN_SHARE_PERCENT = 20
-TWIN_FLOOR = 30
-TWIN_SENDS = ("twin", "repeat")
-REPEAT_DRAW = 1
-TWIN_ALPHA = fractions.Fraction(5, 100)
-
 # ---- the verdict memory (D5) ------------------------------------------------------------------
 
 CACHE_JACCARD = 0.3
@@ -441,8 +398,6 @@ def read_register(path: str) -> dict:
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
     meta, rosters, filings, summary, stories, offset = None, [], [], None, 0, 0
     index = FullIndex(set())
-    carriers: dict[str, set[str]] | None = None
-    writers: dict[str, set[str]] = collections.defaultdict(set)
     with open(path, "rb") as handle:
         for line in handle:
             record = json.loads(line)
@@ -454,8 +409,6 @@ def read_register(path: str) -> dict:
                     raise probe.Refused("extract_version_mismatch", f"the export reads cut {str(record.get('extract_version'))[:8]}, not cut v2")
                 meta = record
             elif kind == "roster":
-                if carriers is not None:
-                    raise probe.Refused("input_schema_mismatch", "a roster line after a filing line: export.py writes every roster copy first")
                 rosters.append(probe.Roster(record))
             elif kind == "story":
                 stories += 1
@@ -463,13 +416,8 @@ def read_register(path: str) -> dict:
                 filing = probe.Filing(record)
                 filing.offset = offset
                 filings.append(filing)
-                if carriers is None:
-                    if meta is None:
-                        raise probe.Refused("input_schema_mismatch", "a filing line before the meta line")
-                    carriers = word_carriers(rosters, probe.micros(meta["at"]))
                 if filing.candidate and record.get("text") is not None:
                     index.add(filing, record["text"])
-                    written_lower(writers, carriers, filing, record["text"])
             elif kind == "summary":
                 summary = record
             offset += len(line)
@@ -479,31 +427,7 @@ def read_register(path: str) -> dict:
         raise probe.Refused("input_missing", f"the export counts {summary.get('lines')}, read otherwise")
     if not rosters or not filings:
         raise probe.Refused("input_missing", "the export holds no roster or no filing line")
-    at = probe.micros(meta["at"])
-    common = common_words(writers)
-    masks = name_masks_at(rosters, at, common)
-    return {"meta": meta, "at": at, "rosters": rosters, "filings": filings, "index": index, "path": path, "masks": masks, "common": common}
-
-
-def word_carriers(rosters: list[probe.Roster], at: int) -> dict[str, set[str]]:
-    """Each one-word form of the roster copy at `at` and the CIKs that carry it; none without a copy."""
-    if probe.roster_at(rosters, at) is None:
-        return {}
-    carriers: dict[str, set[str]] = collections.defaultdict(set)
-    for cik, rows in roster_rows_at(rosters, at).items():
-        for word in one_word_forms(rows):
-            carriers[word].add(cik)
-    return carriers
-
-
-def written_lower(writers: dict[str, set[str]], carriers: dict[str, set[str]], filing: probe.Filing, text: str) -> None:
-    """Adds the filer to each carried word this section writes in lower case, outside a web or mail
-    address, unless one of the section's filers carries the word."""
-    if not carriers:
-        return
-    for word in set(WRITTEN_LOWER.findall(text)) & carriers.keys():
-        if len(writers[word]) < COMMON_FILERS and not filing.ciks & carriers[word]:
-            writers[word].add(filing.lowest)
+    return {"meta": meta, "at": probe.micros(meta["at"]), "rosters": rosters, "filings": filings, "index": index, "path": path}
 
 
 def section_text(register: dict, filing: probe.Filing) -> str:
@@ -587,187 +511,20 @@ def category_search(corpus: probe.Corpus, category: dict, t: int, skip: set[str]
     }
 
 
-def name_words(name: str | None) -> list[str]:
-    """A roster name as lower-case words: a trailing `/..` mark of 0 or ≥ 2 letters dropped, a
-    leading `the` dropped, a trailing run of ≥ 2 one-letter words that spells a legal form joined
-    (`S.A.`, `A/S`), and spelled-out legal forms written short."""
-    words = probe.RUN.findall(ANNOTATION.sub("", name or "").lower())
-    words = words[1:] if words[:1] == ["the"] else words
-    run = len(words)
-    while run and len(words[run - 1]) == 1:
-        run -= 1
-    if len(words) - run >= 2 and "".join(words[run:]) in LEGAL_FORMS | JOINED_FORMS:
-        words = words[:run] + ["".join(words[run:])]
-    return [SPELLED.get(word, word) for word in words]
-
-
-def name_forms(name: str | None) -> tuple[list[str], list[str]]:
-    """The full name (less trailing legal forms), which answer 29 masks, and the short form (also
-    less trailing place words and `adr`, unless that leaves a connector such as `of` last), which
-    only the common-word definition still reads (`one_word_forms`)."""
-    full = name_words(name)
-    while full and full[-1] in LEGAL_FORMS | JOINED_FORMS:
-        full.pop()
-    short = list(full)
-    while short and short[-1] in LEGAL_FORMS | JOINED_FORMS | SHORT_SUFFIXES:
-        if short[-1] in SHORT_SUFFIXES and len(short) >= 2 and short[-2] in CONNECTORS:
-            break
-        short.pop()
-    return full, short
-
-
-def one_word_forms(rows: list[tuple[str | None, str | None]]) -> set[str]:
-    """Every form of these rows that is one word: a full name, a short form, the name's first word
-    or a ticker, lower case."""
-    found = {form[0] for name, _ticker in rows for form in name_forms(name) if len(form) == 1}
-    found |= {words[0] for name, _ticker in rows if (words := name_words(name))}
-    return found | {s[0].lower() for _name, ticker in rows if len(s := WORD.findall(ticker or "")) == 1}
-
-
-def name_mask(rows: list[tuple[str | None, str | None]], common: frozenset[str] = frozenset()) -> frozenset[tuple[tuple[str, ...], str]]:
-    """Answer 29, per roster row: the full name (`NAME`, any case; a one-word name that is a common
-    word takes the name's next word) and the ticker (`TICKER`, in exchange notation only)."""
-    mask: set[tuple[tuple[str, ...], str]] = set()
-    for name, ticker in rows:
-        words = name_words(name)
-        phrase = tuple(name_forms(name)[0])
-        if len(phrase) == 1 and phrase[0] in common:
-            phrase = tuple(words[:2]) if len(words) >= 2 else ()
-        if len("".join(phrase)) >= NAME_MIN:
-            mask.add((phrase, NAME))
-        symbol = tuple(WORD.findall((ticker or "").upper()))
-        if symbol:
-            mask.add((symbol, TICKER))
-    return frozenset(mask)
-
-
-def roster_rows_at(rosters: list[probe.Roster], at: int) -> dict[str, list[tuple[str | None, str | None]]]:
-    roster = probe.roster_at(rosters, at)
-    if roster is None:
-        raise probe.Refused("input_missing", "no roster copy is visible at the export's instant")
-    rows: dict[str, list] = collections.defaultdict(list)
-    for cik, name, ticker, _exchange in roster.rows:
-        rows[str(int(cik))].append((name, ticker))
-    return rows
-
-
-def common_words(writers: dict[str, set[str]]) -> frozenset[str]:
-    """Answer 23's "single common word": written in lower case in the held sections of at least
-    `COMMON_FILERS` filers, none of which carries that word as a one-word form."""
-    return frozenset(word for word, filers in writers.items() if len(filers) >= COMMON_FILERS)
-
-
-def name_masks_at(rosters: list[probe.Roster], at: int, common: frozenset[str] = frozenset()) -> dict[str, frozenset[tuple[tuple[str, ...], str]]]:
-    return {cik: name_mask(found, common) for cik, found in roster_rows_at(rosters, at).items()}
-
-
-def joined(text: str, words: list[re.Match], start: int, end: int) -> bool:
-    """Words start..end-1 are separated by spaces and `,.&'-` only."""
-    return all(NAME_GAP.fullmatch(text, words[n - 1].end(), words[n].start()) for n in range(start + 1, end))
-
-
-def overlaps(spans: list[tuple[int, int]], start: int, end: int) -> bool:
-    return any(s < end and start < e for s, e in spans)
-
-
-def taken_legal(text: str, words: list[re.Match], lower: list[str], at: int) -> int:
-    """How many words at `at` are one legal form written with a capital: a legal-form word, or ≥ 2
-    one-letter words parted by `.` or `/` that spell one (`L.P.`, `A/S`); 0 when none."""
-    if not words[at].group()[0].isupper():
-        return 0
-    if lower[at] in LEGAL_FORMS:
-        return 1
-    end = at + 1
-    while end < len(words) and len(lower[end]) == 1 and LETTER_GAP.fullmatch(text, words[end - 1].end(), words[end].start()):
-        end += 1
-    return end - at if len(lower[at]) == 1 and end - at >= 2 and "".join(lower[at:end]) in LEGAL_FORMS | JOINED_FORMS else 0
-
-
-def name_end(text: str, words: list[re.Match], lower: list[str], stop: int) -> tuple[int, int]:
-    """From the word after a match: the legal-form words taken in, and the span's end, which takes a
-    period right after them (`Inc.`, `L.P.`, `Bancorp.`) unless that period also ends the sentence."""
-    while stop < len(words) and joined(text, words, stop - 1, stop + 1) and (count := taken_legal(text, words, lower, stop)):
-        stop += count
-    end = words[stop - 1].end()
-    if text[end : end + 1] == "." and not SENTENCE_END.match(text, end + 1):
-        end += 1
-    return stop, end
-
-
-def address_spans(text: str) -> list[tuple[int, int]]:
-    """Each web or mail address, less trailing punctuation."""
-    spans = []
-    for found in ADDRESS.finditer(text):
-        end = found.end()
-        while end > found.start() and text[end - 1] in ADDRESS_TAIL:
-            end -= 1
-        spans.append((found.start(), end))
-    return spans
-
-
-def name_spans(text: str, mask: frozenset[tuple[tuple[str, ...], str]]) -> list[tuple[int, int]]:
-    """Character spans of `mask` in `text`, none inside a web or mail address: full names first, the
-    longest match at each word, spelled-out legal forms compared short; then tickers in exchange
-    notation."""
-    words = list(WORD.finditer(text))
-    lower = [SPELLED.get(found.group().lower(), found.group().lower()) for found in words]
-    names = [phrase for phrase, kind in mask if kind == NAME]
-    addresses = address_spans(text)
-    spans: list[tuple[int, int]] = []
-
-    def free(start: int, end: int) -> bool:
-        return not overlaps(addresses, start, end) and not overlaps(spans, start, end)
-
-    n = 0
-    while n < len(words):
-        stop, end = n, None
-        for phrase in names:
-            last = n + len(phrase)
-            if tuple(lower[n:last]) == phrase and joined(text, words, n, last) and last > stop:
-                stop, end = name_end(text, words, lower, last)
-        if end is None or not free(words[n].start(), end):
-            n += 1
-            continue
-        spans.append((words[n].start(), end))
-        n = stop
-    for symbol in sorted((phrase for phrase, kind in mask if kind == TICKER), key=lambda s: (-len(s), s)):
-        pattern = re.compile(r"(?<![A-Za-z0-9])" + r"[.\-/]".join(map(re.escape, symbol)) + r"(?![A-Za-z0-9])")
-        for found in pattern.finditer(text):
-            after = BEFORE_TICKER.search(text[max(0, found.start() - TICKER_LOOKBACK) : found.start()])
-            if after and free(found.start(), found.end()):
-                spans.append((found.start(), found.end()))
-    return sorted(spans)
-
-
-def mask_text(text: str, mask: frozenset[tuple[tuple[str, ...], str]], written: str = MASK, address: str | None = MASK_ADDRESS) -> str:
-    """Each span `name_spans` finds becomes `written`, and each web or mail address `address`;
-    `address` None leaves the addresses as written."""
-    spans = [(start, end, written) for start, end in name_spans(text, mask)]
-    if address is not None:
-        spans += [(start, end, address) for start, end in address_spans(text)]
-    out, last = [], 0
-    for start, end, by in sorted(spans):
-        out += [text[last:start], by]
-        last = end
-    out.append(text[last:])
-    return "".join(out)
-
-
 def cut_bytes(text: str, limit: int) -> str:
     return text.encode()[:limit].decode(errors="ignore")
 
 
-def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[str]) -> tuple[str, str] | None:
-    """The filer's passage that scores highest for the category tokens, scored with its names
-    blanked and its addresses as written; ≤ 3,500 B masked, and as written for the twin arm."""
+def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[str]) -> str | None:
+    """The filer's passage that scores highest for the category tokens, scored and sent as written
+    (≤ 3,500 B, as `trial_a.passages_of` cuts it); ties go to the earlier passage."""
     filing = corpus.best.get(cik)
     if filing is None:
         return None
-    mask = frozenset().union(*(register["masks"].get(c, frozenset()) for c in filing.ciks))
     passages = trial_a.passages_of(section_text(register, filing))
     if not passages:
         return None
-    counted = [probe.tokens_of(mask_text(p, mask, " ", None)) for p in passages]
+    counted = [probe.tokens_of(p) for p in passages]
     lengths = [sum(c.values()) for c in counted]
     mean = (sum(lengths) / len(lengths)) or 1.0
     eligible, posting = corpus.eligible, corpus.index.posting
@@ -777,7 +534,7 @@ def best_passage(register: dict, corpus: probe.Corpus, cik: str, tokens: list[st
         return sum(rarity[t] * probe.weight(counted[n][t], lengths[n], mean) for t in tokens if counted[n][t])
 
     chosen = max(range(len(passages)), key=lambda n: (score(n), -n))
-    return cut_bytes(mask_text(passages[chosen], mask), trial_a.PASSAGE_BYTES), cut_bytes(passages[chosen], trial_a.PASSAGE_BYTES)
+    return passages[chosen]
 
 
 # ---- stage 4: the request and the verdict ----------------------------------------------------
@@ -791,86 +548,6 @@ def stage4_state(category_text: str, passage: str, story: str) -> str:
 def stage4_body(questions: dict, state: str) -> bytes:
     """modelgate's `modelgate.request/2` layout: model, state, questions, in that order."""
     return f'{{"model":{quoted(STAGE4_MODEL)},"state":{quoted(state)},"questions":{questions["wire"]}}}'.encode()
-
-
-def twin_share(candidates: int) -> int:
-    """Twins owed after `candidates` twin candidates: 20%, rounded up."""
-    return -(-candidates * TWIN_SHARE_PERCENT // 100)
-
-
-def twin_keys(one: dict) -> list[str]:
-    """The keys of a pair's twin sends still to be asked."""
-    return [one[send]["key"] for send in TWIN_SENDS if send in one and "outcome" not in one[send]]
-
-
-def twin_digest(group_id: str, draw: int, cik: str) -> str:
-    return digest(f"{TWIN_SEED}{group_id}:{draw}:{cik}".encode())
-
-
-def upper_tail(k: int, n: int) -> fractions.Fraction:
-    """P(X ≥ k) for X ~ Binomial(n, 1/2), exact; 1 when n is 0."""
-    return fractions.Fraction(sum(math.comb(n, i) for i in range(k, n + 1)), 2**n)
-
-
-def excess_flips(unmasked_only: int, repeat_only: int) -> dict:
-    """Answer 31's first test: the one-sided exact test on the paired flip indicators, i.e. the
-    exact binomial on the discordant pairs, more unmasking flips than repeat flips."""
-    p = upper_tail(unmasked_only, unmasked_only + repeat_only)
-    return {"unmasked_only": unmasked_only, "repeat_only": repeat_only, "p_one_sided": float(p), "significant": p <= TWIN_ALPHA}
-
-
-def one_way(to_linked: int, from_linked: int) -> dict:
-    """Answer 31's second test: the exact two-sided McNemar test on `linked` masked against unmasked."""
-    p = min(fractions.Fraction(1), 2 * upper_tail(max(to_linked, from_linked), to_linked + from_linked))
-    return {"to_linked": to_linked, "from_linked": from_linked, "p_two_sided": float(p), "significant": p <= TWIN_ALPHA}
-
-
-def smallest_significant(against: int, room: int, sides: int) -> int | None:
-    """The smallest count, against `against` discordant pairs the other way, that a test of `sides`
-    sides reads as significant within `room` pairs; None when no count that fits is."""
-    return next((k for k in range(against, room + 1) if sides * upper_tail(k, k + against) <= TWIN_ALPHA), None)
-
-
-def smallest_excess(against: int, read: int, sides: int) -> dict:
-    """Answer 32: the smallest excess over `against` a test could read as a brand effect at `read`
-    pairs, as a count and as a share of the pairs read."""
-    count = smallest_significant(against, read - against, sides) if read else None
-    return {"against": against, "needed": count, "excess_share": None if count is None else (count - against) / read}
-
-
-def twin_reading(records: list[dict]) -> dict:
-    """Answer 31: of the twin pairs whose masked, unmasked and repeated verdicts all came back, each
-    distinct key triple once, a brand effect only when either test is significant at alpha 0.05; else
-    no measurable brand effect."""
-    asked = [one for record in records for one in record["stage4"] if "twin" in one]
-    answered = [one for one in asked if all(side.get("verdict") in ANSWERED for side in (one, one["twin"], one["repeat"]))]
-    read = list({(one["key"], one["twin"]["key"], one["repeat"]["key"]): one for one in answered}.values())
-    unmasked = [one["verdict"] != one["twin"]["verdict"] for one in read]
-    repeated = [one["verdict"] != one["repeat"]["verdict"] for one in read]
-    linked = [(one["verdict"] == "linked", one["twin"]["verdict"] == "linked") for one in read]
-    excess = excess_flips(sum(u and not r for u, r in zip(unmasked, repeated)), sum(r and not u for u, r in zip(unmasked, repeated)))
-    lean = one_way(sum(after and not before for before, after in linked), sum(before and not after for before, after in linked))
-    if not read:
-        reading = "not_read"
-    else:
-        reading = "brand_effect" if excess["significant"] or lean["significant"] else "no_measurable_brand_effect"
-    return {
-        "candidates": sum(1 for record in records for one in record["stage4"] if one.get("unmasked_differs")),
-        "twins": dict(sorted(collections.Counter(one["twin"]["selected_by"] for one in asked).items())),
-        "read_pairs": len(answered),
-        "read": len(read),
-        "unmasked_differ": sum(unmasked),
-        "repeat_differ": sum(repeated),
-        "unmasked_interval": trial_b.wilson(sum(unmasked), len(read)),
-        "repeat_interval": trial_b.wilson(sum(repeated), len(read)),
-        "excess_flips": excess,
-        "one_way": lean,
-        "smallest_detectable": {
-            "excess_flips": smallest_excess(excess["repeat_only"], len(read), 1),
-            "one_way": smallest_excess(min(lean["to_linked"], lean["from_linked"]), len(read), 2),
-        },
-        "reading": reading,
-    }
 
 
 def is_probability(value) -> bool:
@@ -990,13 +667,9 @@ def read_oracle(path: str | None) -> dict[str, str]:
 STAGE4_GROUP_CALLS = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
 
 
-TWIN_GROUP_CALLS = len(TWIN_SENDS) * twin_share(STAGE4_GROUP_CALLS)
-
-
 def group_bound(stage2_ceiling_micros: int) -> int:
-    """The most one group can cost: every stage-2 and stage-4 call and both sends of every twin its
-    share can owe at its ceiling, each retried once."""
-    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + (STAGE4_GROUP_CALLS + TWIN_GROUP_CALLS) * STAGE4_CEILING)
+    """The most one group can cost: every stage-2 and stage-4 call at its ceiling, each retried once."""
+    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + STAGE4_GROUP_CALLS * STAGE4_CEILING)
 
 
 class Chain:
@@ -1006,8 +679,6 @@ class Chain:
         self.corpus = probe.Corpus(register["index"], register["filings"], "held")
         self.memory = VerdictMemory()
         self.stage2_ceiling = stage2_ceiling(prompt)
-        self.candidates, self.twins = 0, 0
-        self.spare: list[tuple[str, str, dict, tuple[bytes, bytes]]] = []
 
     def stage2_request(self, first: dict, draw: int) -> tuple[str | None, dict | None, bytes]:
         """The outcome that keeps a draw from being sent, else None; the planned request; its body."""
@@ -1058,7 +729,7 @@ class Chain:
                 refused, planned, _body = self.stage2_request(first, draw)
                 unsent += refused is None and not sender.store.is_final(planned["key"])
         if unsent:
-            sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * (STAGE4_GROUP_CALLS + TWIN_GROUP_CALLS) * STAGE4_CEILING)
+            sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * STAGE4_GROUP_CALLS * STAGE4_CEILING)
         draws = []
         for draw in range(STAGE2_DRAWS):
             read = self.stage2(first, draw, protected, roster_keys, sender, replay)
@@ -1072,7 +743,7 @@ class Chain:
     def stage4(self, first: dict, draws: list[dict], sender, reserved: bool = False) -> list[dict]:
         """One request per (draw, company): the category that ranks it higher carries it; a verdict the
         memory holds for the company is reused and nothing is sent. A group whose stage-2 draws were all
-        read back reserves here: each request and twin not answered for good at its ceiling, retried once."""
+        read back reserves here: each request not answered for good at its ceiling, retried once."""
         best: dict[tuple[int, str], tuple] = {}
         for draw, read in enumerate(draws):
             for n, category in enumerate(read["categories"]):
@@ -1098,64 +769,18 @@ class Chain:
                     else:
                         planned.append((one, entry, self.prepare(one, category, first)))
                     requests.append(one)
-        self.choose_twins(first["group_id"], planned)
         if sender is not None and not reserved:
-            keys = [one["key"] for one, _entry, bodies in planned if bodies is not None]
-            keys += [key for one, _entry, bodies in planned if bodies is not None for key in twin_keys(one)]
+            keys = [one["key"] for one, _entry, body in planned if body is not None]
             sender.reserve(sum(2 * STAGE4_CEILING for key in keys if not sender.store.is_final(key)))
-        for one, entry, bodies in planned:
-            if bodies is not None:
-                self.ask(one, bodies[0], first["group_id"], sender)
-                self.ask_twin(one, bodies, first["group_id"], sender)
+        for one, entry, body in planned:
+            if body is not None:
+                self.ask(one, body, first["group_id"], sender)
             if one["arm"] == "category" and (one.get("verdict") in REUSABLE or one["outcome"] == "not_sent"):
                 entry["verdicts"][one["cik"]] = one.get("verdict")
         return requests
 
-    def choose_twins(self, group_id: str, planned: list[tuple]) -> None:
-        """Twin candidates are the pairs whose masked and unmasked bodies differ. A group owes 20% of
-        the candidates so far, rounded up, less the twins chosen before it, taken by the lowest seeded
-        digest; candidates not taken stay spare for the floor until 30 twins are chosen."""
-        found = []
-        for one, _entry, bodies in planned:
-            if bodies is not None:
-                one["unmasked_differs"] = bodies[0] != bodies[1]
-                if one["unmasked_differs"]:
-                    found.append((twin_digest(group_id, one["draw"], one["cik"]), group_id, one, bodies))
-        found.sort(key=lambda item: item[0])
-        self.candidates += len(found)
-        owed = max(0, twin_share(self.candidates) - self.twins)
-        for _digest, _group, one, bodies in found[:owed]:
-            self.mark_twin(one, bodies, "share")
-        self.spare = [] if self.twins >= TWIN_FLOOR else self.spare + found[owed:]
-
-    def mark_twin(self, one: dict, bodies: tuple[bytes, bytes], selected_by: str) -> None:
-        """The unmasked twin and answer 31's repeat: the masked body again, under its own key."""
-        masked, unmasked = bodies
-        worst = stage4_worst(unmasked)
-        one["twin"] = {"key": request_key("stage4", unmasked, 0), "bytes": len(unmasked), "worst_case": worst, "selected_by": selected_by}
-        one["repeat"] = {"key": request_key("stage4", masked, REPEAT_DRAW), "bytes": len(masked), "worst_case": stage4_worst(masked)}
-        if worst > STAGE4_CEILING:
-            one["twin"]["outcome"] = "per_call_ceiling"
-            one["repeat"]["outcome"] = "twin_over_ceiling"
-        self.twins += 1
-
-    def top_up(self, sender) -> None:
-        """After the last group: spare candidates by the lowest seeded digest, until min(30, candidates)
-        twins are chosen; reserved and sent as a group is."""
-        owed = min(TWIN_FLOOR, self.candidates) - self.twins
-        if owed <= 0:
-            return
-        chosen = sorted(self.spare, key=lambda item: item[0])[:owed]
-        for _digest, _group, one, bodies in chosen:
-            self.mark_twin(one, bodies, "floor")
-        if sender is not None:
-            keys = [key for _d, _g, one, _b in chosen for key in twin_keys(one)]
-            sender.reserve(sum(2 * STAGE4_CEILING for key in keys if not sender.store.is_final(key)))
-        for _digest, group_id, one, bodies in chosen:
-            self.ask_twin(one, bodies, group_id, sender)
-
-    def prepare(self, one: dict, category: dict, first: dict) -> tuple[bytes, bytes] | None:
-        """The masked body and its unmasked twin, or None with the outcome that keeps the pair unsent."""
+    def prepare(self, one: dict, category: dict, first: dict) -> bytes | None:
+        """The pair's body, or None with the outcome that keeps the pair unsent."""
         if self.questions is None:
             one["outcome"] = "no_question_document"
             return None
@@ -1163,25 +788,16 @@ class Chain:
         if passage is None:
             one["outcome"] = "no_passage"
             return None
-        masked, unmasked = (stage4_body(self.questions, stage4_state(category["text"], text, first["text"])) for text in passage)
-        worst, key = stage4_worst(masked), request_key("stage4", masked, 0)
-        one.update({"key": key, "bytes": len(masked), "worst_case": worst})
+        body = stage4_body(self.questions, stage4_state(category["text"], passage, first["text"]))
+        worst, key = stage4_worst(body), request_key("stage4", body, 0)
+        one.update({"key": key, "bytes": len(body), "worst_case": worst})
         if worst > STAGE4_CEILING:
             one["outcome"] = "per_call_ceiling"
             return None
-        return masked, unmasked
-
-    def ask_twin(self, one: dict, bodies: tuple[bytes, bytes], group_id: str, sender) -> None:
-        """A chosen pair's two twin sends after its masked one: unmasked, then the masked repeat."""
-        if "twin" in one:
-            self.ask(one["twin"], bodies[1], group_id, sender)
-            self.ask(one["repeat"], bodies[0], group_id, sender)
+        return body
 
     def ask(self, one: dict, body: bytes, group_id: str, sender) -> None:
-        """One stage-4 request, a pair's or its twin's, through the sender's caps; a twin over its
-        ceiling already carries its outcome."""
-        if "outcome" in one:
-            return
+        """One stage-4 request through the sender's caps."""
         if sender is None:
             one["outcome"] = "not_sent"
             return
@@ -1200,14 +816,12 @@ def summary(records: list[dict]) -> dict:
     stage4 = collections.Counter(one.get("outcome", "reused") for r in records for one in r["stage4"])
     worst = sum(read.get("request", {}).get("worst_case", 0) for r in records for read in r["draws"])
     worst += sum(one.get("worst_case", 0) for r in records for one in r["stage4"])
-    worst += sum(one[send]["worst_case"] for r in records for one in r["stage4"] if "twin" in one for send in TWIN_SENDS)
     return {
         "groups": len(records),
         "stage2_outcomes": dict(sorted(stage2.items())),
         "categories": sum(len(read["categories"]) for r in records for read in r["draws"]),
         "stage4_outcomes": dict(sorted(stage4.items())),
         "stage4_reused": sum(1 for r in records for one in r["stage4"] if "reused_from" in one),
-        "twin": twin_reading(records),
         "worst_case_micro_usd": worst,
         "cap_micro_usd": store_mod.CAP_MICROS,
     }
@@ -1255,7 +869,6 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     try:
         for first in firsts:
             records.append(chain.group(first, groups[first["group_id"]], sender, replay, oracle))
-        chain.top_up(sender)
         reason = "completed"
     except store_mod.Stopped as why:
         stop = {"code": why.code, "message": str(why)}
