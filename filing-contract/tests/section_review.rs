@@ -343,12 +343,14 @@ fn anchored(id: &str, heading: &str, words: usize) -> String {
     )
 }
 
-// kills without-page-len1: a two-word entry `Item 2` keeps its item number
+// kills without-page-len1: a two-word entry `Item 2` keeps its item number. An item outside the
+// rule's `next` list stands where the mutant's fallback ends: since version 3 a body Item 1A
+// heading ends the cut whatever the entry reads.
 #[test]
 fn a_contents_entry_of_two_words_names_its_item() -> TestResult {
     let body = [
         anchored("i1", "Item 1. Business", 300),
-        anchored("i1a", "Item 1A. Risk Factors", 200),
+        anchored("i7", "Item 7. Management's Discussion and Analysis", 200),
         anchored("i2", "Item 2. Properties", 800),
     ]
     .concat();
