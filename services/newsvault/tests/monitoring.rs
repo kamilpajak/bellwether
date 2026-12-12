@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -43,6 +43,12 @@ const SECRETS: [&str; 2] = ["-1009876543210", "/run/secrets/bot-token-for-test"]
 const RUN_DATE_ROUTE: &str = "max without(days_ago)";
 /// A rule name that extends a routed one, appended to the copied rules by `Repo::ExtraAlert`.
 const EXTRA_ALERT: &str = "NewsvaultHostHeldLong";
+/// The installed rule file's mtime within its second; a last load in that second is placed before
+/// or after it, as whole seconds cannot tell apart.
+const MTIME_NANOS: u32 = 500_000_000;
+const SAME_SECOND_BEFORE_NANOS: u32 = 100_000_000;
+const SAME_SECOND_AFTER_NANOS: u32 = 900_000_000;
+const OTHER_SECOND_NANOS: u32 = 123_456_789;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -135,11 +141,14 @@ enum Entry {
 /// Prometheus's last config load against the installed rule file's mtime.
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Reload {
+    /// After, in the second of the file's mtime.
     #[default]
     After,
     /// After, written with a `-05:00` offset.
     AfterWest,
     Before,
+    /// Before, in the second of the file's mtime.
+    BeforeSameSecond,
     /// Before, written with a `+05:30` offset.
     BeforeEast,
     Failed,
@@ -346,8 +355,8 @@ fn rules_json(stack: Stack, names: &[String]) -> (String, String) {
     (filtered, unfiltered)
 }
 
-/// RFC 3339 of `secs`, with a fraction, written in the zone `offset_s` east of UTC.
-fn rfc3339(secs: i64, offset_s: i64) -> String {
+/// RFC 3339 of `secs` and `nanos`, written in the zone `offset_s` east of UTC.
+fn rfc3339(secs: i64, nanos: u32, offset_s: i64) -> String {
     let local = secs + offset_s;
     let (days, of_day) = (local.div_euclid(DAY_S), local.rem_euclid(DAY_S));
     let z = days + 719_468;
@@ -369,26 +378,28 @@ fn rfc3339(secs: i64, offset_s: i64) -> String {
         ),
     };
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.123456789{zone}",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{nanos:09}{zone}",
         of_day / HOUR_S,
         of_day % HOUR_S / 60,
         of_day % 60
     )
 }
 
-/// `/api/v1/status/runtimeinfo`, its last config load placed against `changed`.
+/// `/api/v1/status/runtimeinfo`, its last config load placed against `changed`, the whole seconds
+/// of the file's mtime.
 fn runtime_json(stack: Stack, changed: i64) -> String {
-    let (at, offset) = match stack.reload {
-        Reload::After | Reload::Failed => (changed, 0),
-        Reload::AfterWest => (changed + 1, -5 * HOUR_S),
-        Reload::Before => (changed - 1, 0),
-        Reload::BeforeEast => (changed - 1, 5 * HOUR_S + HOUR_S / 2),
+    let (at, nanos, offset) = match stack.reload {
+        Reload::After | Reload::Failed => (changed, SAME_SECOND_AFTER_NANOS, 0),
+        Reload::AfterWest => (changed + 1, OTHER_SECOND_NANOS, -5 * HOUR_S),
+        Reload::Before => (changed - 1, OTHER_SECOND_NANOS, 0),
+        Reload::BeforeSameSecond => (changed, SAME_SECOND_BEFORE_NANOS, 0),
+        Reload::BeforeEast => (changed - 1, OTHER_SECOND_NANOS, 5 * HOUR_S + HOUR_S / 2),
     };
     json!({"status": "success", "data": {
         "startTime": "2026-11-01T00:00:00Z",
         "CWD": "/prometheus",
         "reloadConfigSuccess": stack.reload != Reload::Failed,
-        "lastConfigTime": rfc3339(at, offset),
+        "lastConfigTime": rfc3339(at, nanos, offset),
         "corruptionCount": 0,
         "goroutineCount": 40,
         "storageRetention": "90d"
@@ -586,8 +597,13 @@ fn write_monitoring(stack: Stack, root: &Path, prometheus: &Path) -> Result<i64,
     std::fs::write(&installed, text)?;
     let changed = std::fs::metadata(&installed)?
         .modified()?
-        .duration_since(UNIX_EPOCH)?;
-    Ok(i64::try_from(changed.as_secs())?)
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+    std::fs::File::options()
+        .write(true)
+        .open(&installed)?
+        .set_modified(UNIX_EPOCH + Duration::new(changed, MTIME_NANOS))?;
+    Ok(i64::try_from(changed)?)
 }
 
 fn check(stack: Stack) -> Result<Checked, Box<dyn Error>> {
@@ -724,7 +740,7 @@ fn a_stack_equal_to_the_repository_passes_every_check() -> TestResult {
 /// Each drift is found alone, by its own check, and the run exits 1 after every check ran.
 #[test]
 fn each_drift_exits_1_and_is_named_by_its_own_check() -> TestResult {
-    let cases: [(Stack, &str); 26] = [
+    let cases: [(Stack, &str); 27] = [
         (
             Stack {
                 rules_edited: true,
@@ -798,6 +814,13 @@ fn each_drift_exits_1_and_is_named_by_its_own_check() -> TestResult {
         (
             Stack {
                 reload: Reload::BeforeEast,
+                ..Stack::default()
+            },
+            "drift prometheus_reload",
+        ),
+        (
+            Stack {
+                reload: Reload::BeforeSameSecond,
                 ..Stack::default()
             },
             "drift prometheus_reload",
