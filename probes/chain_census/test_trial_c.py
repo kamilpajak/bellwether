@@ -57,6 +57,8 @@ STORY = "Acme Widgets Inc (Nasdaq: ACME) says a helium plant stopped. Borealis M
 T = base.T
 # Cut v2 (architecture §12.4): Trial C reads cut v3 since the cut v3 amendment.
 CUT_V2 = "d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8"
+# Printed by `filingvault sections extract` on an empty store at cut v3 (feat/cut-v3, 2026-12-12).
+CUT_V3 = "9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e"
 CLOCK = dt.datetime(2026, 6, 9, 12, 10, tzinfo=dt.timezone.utc)
 GROUP_BOUND_FITS = 10_000_000
 
@@ -938,6 +940,12 @@ class Run(unittest.TestCase):
         census(scenario.folder, helium_filings(), version=CUT_V2)
         status, _result, err = scenario.main(scenario.argv())
         self.assertEqual((status, json.loads(err)["error"]["code"]), (2, "extract_version_mismatch"))
+
+    def test_an_export_of_cut_v3_is_read(self):
+        scenario = Scenario(self)
+        census(scenario.folder, helium_filings(), version=CUT_V3)
+        status, result, _err = scenario.main(scenario.argv())
+        self.assertEqual((status, (result or {}).get("mode")), (0, "dry_run"))
 
     def test_a_later_group_of_the_same_category_reuses_the_earlier_verdicts_and_sends_fewer_requests(self):
         scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
