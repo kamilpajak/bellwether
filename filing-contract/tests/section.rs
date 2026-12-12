@@ -681,11 +681,13 @@ fn a_cross_reference_to_another_item_does_not_end_a_contents_cut() {
 }
 
 /// `ltem 1A.`, `Item lA.` and `ITEM IA.` read item 1A. Measured 2026-12-12: 7 stored 10-K cuts
-/// ran through Risk Factors from such a heading.
+/// ran through Risk Factors from such a heading. `1tem` has no stored case: dropping it changed 0
+/// of the 9,075 outcomes (2026-12-12), so this test is its only producer.
 #[test]
 fn item_1a_typed_with_a_letter_for_a_digit_ends_item_1() {
     let ends: Vec<bool> = [
         "ltem 1A. Risk Factors",
+        "1tem 1A. Risk Factors",
         "Item lA. Risk Factors",
         "ITEM IA. RISK FACTORS",
     ]
@@ -699,12 +701,14 @@ fn item_1a_typed_with_a_letter_for_a_digit_ends_item_1() {
         end.is_some() && end == at(&document, spelling)
     })
     .collect();
-    assert_eq!(ends, [true; 3]);
+    assert_eq!(ends, [true; 4]);
 }
 
 /// A `title` of the rules file heads its item with no `Item` before it; any other block starting
 /// with a lettered number does not. Symptom of reading every lettered `next` number, 2026-12-12:
 /// `$1B - $2B`, `1B/2` (a trial phase) and two wrapped cross-references ended 5 stored cuts early.
+/// A trailing page number is dropped before the match; dropping it changed 0 of the 9,075 stored
+/// outcomes (2026-12-12), so `1A. Risk Factors 12` here is its only producer.
 #[test]
 fn only_a_title_of_the_rules_heads_an_item_with_no_item_word() {
     let ends_at = |block: &str, heading: &str| {
@@ -721,11 +725,12 @@ fn only_a_title_of_the_rules_heads_an_item_with_no_item_word() {
     assert_eq!(
         [
             ends_at("1A. Risk Factors", "1A. Risk Factors"),
+            ends_at("1A. Risk Factors 12", "1A. Risk Factors 12"),
             ends_at("1B/2", "Item 1A."),
             ends_at("$1B - $2B", "Item 1A."),
             ends_at("1C. Cybersecurity to", "Item 1A."),
         ],
-        [true; 4]
+        [true; 5]
     );
 }
 
