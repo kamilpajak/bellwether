@@ -91,8 +91,7 @@ VERDICT_READS = {
     "event_concerns_business": ("directly", "through_its_category"),
 }
 NARROW = ("sells_it_today",)
-ANSWERED = ("linked", "not_linked", "bad_passage")
-REUSABLE = ANSWERED
+REUSABLE = ("linked", "not_linked", "bad_passage")
 ARMS = ("category", "near_negative", "random_control")
 # ---- the verdict memory (D5) ------------------------------------------------------------------
 
