@@ -4599,6 +4599,23 @@ Power (`tools/power.py 2000`, 2026-12-12T15:21:48Z: the frozen scorer on simulat
 - Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2`.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-12 (6), owner (answers 69 and 70 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `72d70021fcab23878deb9133062108e7f6948e71901009b8cb2951727fddd630`; `passage_fix/1`'s gold, before any send; no answer of the test existed):
+
+- First gold (2026-12-12): `gold_insufficient`, decision row 2 `to_owner_labels`, 0 USD. The owner's label differed from both agents on 3 of 5 audited items (registered limit: fewer than 2).
+
+| item | passage | both agents | owner, first | owner, after answer 70 |
+|---|---|---|---|---|
+| `pf-053` | ISO certifications, environmental permits, safety rules | business_description, rule yes | other_section_text | business_description |
+| `pf-001` | FCC universal-service contribution rules | business_description, rule yes | other_section_text | business_description |
+| `pf-019` | a patent list | business_description, rule yes | other_section_text | business_description |
+
+- Answer 70 (verbatim): "Nie doczytalem definicji kategori OPIS. Mysle ze modele mialy racje". The owner withdrew the three audit labels as a reading error.
+- The change came after the stop and before any model answer of this test existed, so it cannot follow the test's result. It is a change of gold after a registered refusal, and the result is reported with it.
+- Files: first gold `pf-gold-superseded-1/gold.tsv` sha256 `48353ea973b9a0fed726775d510e162ee952e82754a4b1e7464744a14f5fd097`; owner file as first labelled sha256 `df38a90f608bd093f4ebed57de8040ff54ad22f663799151995451486309bdd8`; corrected owner file sha256 `9bc062e987d8d82dd64a62a96a7c542bd1007af81516602e92a067e6e18ac557`; gold sent with `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5`.
+- New gold: 109 items, 5 disputes, 0 unresolved, 5 audits, 0 audit disagreements; bad-U pairs with gold business 58, other 17 (floors 15).
+- `send.py --dry-run` on the Mac (2026-12-12T22:14Z): exit 0, 605 requests; `check_freeze.py` exit 0, FREEZE sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`.
+- Unchanged: every bar, the decision map, the cap of 0.20 USD and the send inputs (note sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626`).
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
