@@ -1,4 +1,4 @@
-//! Discovery by SEC's daily form index and each filing's manifest (architecture.md section 12.3):
+//! Discovery by SEC's daily index and each filing's manifest (architecture.md section 12.3):
 //! the requests, how each answer reads, how a filing is dated, and which quarters and days a run
 //! asks. Pure: no store and no socket.
 
@@ -16,8 +16,8 @@ use news_provider::{
 use pit::datedness::{archive_observation, Published};
 use pit::{MeasuredLag, ObservationTime, ValidTime};
 use sec_edgar::{
-    acceptance_instant, body_of_200, bytes_of_200, filing_of, index_lines, index_row,
-    listed_writes, Quarter, ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
+    acceptance_instant, body_of_200, bytes_of_200, filing_of, listed_writes, DailyIndex, Quarter,
+    ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
 };
 
 use crate::error::FilingsError;
@@ -26,6 +26,9 @@ use crate::store::{Ask, DocumentToAsk, Filed, IndexAttempt, Kind, Listed, ToAsk}
 
 /// The ledger's source of every filings request; the `Wire`'s per-IP bucket is SEC's shared one.
 pub const SOURCE: &str = "edgar_filings";
+/// The daily index a run lists and reads: `form.` is not in the listing after 2026-12-04 (the
+/// daily-index format probe's outcome (b), architecture.md section 12.3).
+pub const DAILY_INDEX: DailyIndex = DailyIndex::Company;
 /// 64 MiB: the largest primary document seen is 23.71 MiB (architecture.md section 12.3).
 pub const BODY_LIMIT: u64 = 64 * 1_024 * 1_024;
 /// The newest listed days every run asks again, so a day written late is read (section 12.2).
@@ -98,7 +101,7 @@ pub fn index_ask(day: NaiveDate, forms: &[String]) -> Ask {
     ask(
         Kind::Index,
         crate::store::day_text(day),
-        sec_edgar::index_url(day),
+        DAILY_INDEX.url(day),
         Some(forms.to_vec()),
     )
 }
@@ -448,7 +451,7 @@ pub fn listing_read(
     match body_of_200(answer) {
         Err(verdict) => (verdict, Vec::new()),
         Ok(_) if traffic_page(answer) => (Verdict::TransientFailure, Vec::new()),
-        Ok(body) => match listed_writes(body.as_bytes()) {
+        Ok(body) => match listed_writes(body.as_bytes(), DAILY_INDEX) {
             Ok(days) if days.iter().any(|(day, _)| Quarter::of(*day) != quarter) => {
                 (Verdict::PermanentFailure, Vec::new())
             }
@@ -460,8 +463,9 @@ pub fn listing_read(
 }
 
 /// An index's verdict and its rows of a listed form. A body that is no index or holds no line,
-/// and a line of a listed form that is no whole filing (`sec_edgar::filing_of`), are permanent
-/// failures, never a quiet day or a dropped row; a [`traffic_page`] is transient.
+/// a line of a listed form that is no whole filing (`sec_edgar::filing_of`), and a line that does
+/// not read as a row and holds a listed form as a word, are permanent failures, never a quiet day
+/// or a dropped row; a [`traffic_page`] is transient.
 #[must_use]
 pub fn index_read(
     answer: &Result<RawResponse, TransportError>,
@@ -472,22 +476,30 @@ pub fn index_read(
         Ok(body) => body,
         Err(verdict) => return (verdict, Vec::new()),
     };
-    let Some(lines) = index_lines(&body).filter(|lines| !lines.is_empty()) else {
+    let Some(table) = DAILY_INDEX
+        .table(&body)
+        .filter(|table| !table.lines.is_empty())
+    else {
         return (Verdict::PermanentFailure, Vec::new());
     };
+    let listed_form = |form: &str| forms.iter().any(|listed| listed == form);
     let mut listed = Vec::new();
-    for line in lines {
-        let form = line.split_whitespace().next().unwrap_or_default();
-        if !forms.iter().any(|listed_form| listed_form == form) {
-            continue;
-        }
-        let Some(filing) = index_row(line).as_ref().and_then(filing_of) else {
+    for line in &table.lines {
+        let row = match table.row(line) {
+            Some(row) if listed_form(&row.form) => row,
+            Some(_) => continue,
+            None if line.split_whitespace().any(listed_form) => {
+                return (Verdict::PermanentFailure, Vec::new())
+            }
+            None => continue,
+        };
+        let Some(filing) = filing_of(&row) else {
             return (Verdict::PermanentFailure, Vec::new());
         };
         listed.push(Listed {
             cik: filing.cik,
             accession: filing.accession,
-            form: form.to_owned(),
+            form: row.form,
             filed_day: filing.filed,
         });
     }
@@ -808,22 +820,25 @@ mod tests {
         ))
     }
 
-    const HEAD: &str = "Form Type   Company Name   CIK   Date Filed  File Name\n-----------\n";
+    /// A `company.` heading whose `Form Type` starts at byte 14, and a row in its columns.
+    const HEAD: &str = "Company Name  Form Type  CIK\n      Date Filed  File Name\n-----------\n";
     const GOOD: &str =
-        "10-K  ACME CORP  320193  20261110  edgar/data/320193/0000320193-26-000071.txt";
+        "ACME CORP     10-K  320193  20261110  edgar/data/320193/0000320193-26-000071.txt";
 
     /// Each listed row is a filing with every field read, or the day fails: never a made-up CIK,
     /// a dropped row or a quiet day (review of 2026-11-27, findings F2 and EF3). Mutations
     /// 2026-11-27, each red here: a row whose path names no accession dropped; an index of no line
-    /// after its separator read `empty`.
+    /// after its separator read `empty`. Mutations 2026-12-10, each red here: a line that does not
+    /// read skipped whatever it holds; the form read as the word before the CIK (`NT 10-K`).
     #[test]
     fn a_listed_index_row_is_read_whole_or_the_day_fails() {
         let forms = ["10-K".to_owned(), "10-K/A".to_owned()];
+        let row = |name: &str, rest: &str| format!("{HEAD}{name:<14}{rest}\n");
         let cases = [
             (HEAD.to_owned(), "permanent_failure", vec![]),
             (format!("{HEAD}\n  \n"), "permanent_failure", vec![]),
             (
-                format!("{HEAD}{GOOD}\n8-K  X\n"),
+                format!("{HEAD}{GOOD}\nBETA INC      8-K  X\n"),
                 "usable",
                 vec!["320193|0000320193-26-000071"],
             ),
@@ -833,16 +848,43 @@ mod tests {
                 vec!["320193|0000320193-26-000071"],
             ),
             (
-                format!("{HEAD}8-K  ACME  1  20261110  edgar/data/1/0000000001-26-000001.txt\n"),
+                row(
+                    "ACME",
+                    "8-K  1  20261110  edgar/data/1/0000000001-26-000001.txt",
+                ),
                 "empty",
                 vec![],
             ),
             (
-                format!("{HEAD}{GOOD}\n10-K BETA INC 1234\n"),
+                row(
+                    "10-K FUND",
+                    "8-K  1  20261110  edgar/data/1/0000000001-26-000001.txt",
+                ),
+                "empty",
+                vec![],
+            ),
+            (
+                row(
+                    "ACME",
+                    "NT 10-K  1  20261110  edgar/data/1/0000000001-26-000001.txt",
+                ),
+                "empty",
+                vec![],
+            ),
+            (
+                format!("{HEAD}{GOOD}\nBETA INC      10-K 1234\n"),
                 "permanent_failure",
                 vec![],
             ),
-            (format!("{HEAD}10-K x y\n"), "permanent_failure", vec![]),
+            (row("x", "10-K x y"), "permanent_failure", vec![]),
+            (
+                row(
+                    "ACME CORP",
+                    " 10-K  320193  20261110  edgar/data/320193/0000320193-26-000071.txt",
+                ),
+                "permanent_failure",
+                vec![],
+            ),
             (
                 format!("{HEAD}{}", GOOD.replace("20261110", "2026111")),
                 "permanent_failure",
@@ -860,6 +902,11 @@ mod tests {
             ),
             (
                 format!("{HEAD}{}", GOOD.replace("0000320193-26-000071.txt", "")),
+                "permanent_failure",
+                vec![],
+            ),
+            (
+                format!("Form Type     Company Name  CIK\n-----------\n{}", GOOD),
                 "permanent_failure",
                 vec![],
             ),
@@ -881,17 +928,17 @@ mod tests {
     /// A listing is a `directory.item` array; one naming no day is `empty`; one naming no real day,
     /// or a day with no `last-modified` or of another quarter, a failure. Mutations 2026-11-27, each
     /// red here: a body that does not parse read `empty`; an empty listing read `usable`;
-    /// `form.2026111.idx` read as 2026-11-01; a missing `last-modified` read as a default instant.
+    /// `company.2026111.idx` read as 2026-11-01; a missing `last-modified` read as a default instant.
     #[test]
     fn a_listing_that_is_no_listing_fails_and_one_naming_no_day_is_empty() {
         let read = [
             "{}",
             "<html>",
             r#"{"directory": {"item": []}}"#,
-            r#"{"directory": {"item": [{"name": "form.20261110.idx", "last-modified": "11/10/2026 10:01:42 PM"}]}}"#,
-            r#"{"directory": {"item": [{"name": "form.2026111.idx", "last-modified": "11/01/2026 10:01:42 PM"}]}}"#,
-            r#"{"directory": {"item": [{"name": "form.20261110.idx"}]}}"#,
-            r#"{"directory": {"item": [{"name": "form.20270102.idx", "last-modified": "01/02/2027 10:01:42 PM"}]}}"#,
+            r#"{"directory": {"item": [{"name": "company.20261110.idx", "last-modified": "11/10/2026 10:01:42 PM"}]}}"#,
+            r#"{"directory": {"item": [{"name": "company.2026111.idx", "last-modified": "11/01/2026 10:01:42 PM"}]}}"#,
+            r#"{"directory": {"item": [{"name": "company.20261110.idx"}]}}"#,
+            r#"{"directory": {"item": [{"name": "company.20270102.idx", "last-modified": "01/02/2027 10:01:42 PM"}]}}"#,
         ]
         .map(|body| {
             let (verdict, days) = listing_read(&answered(body), Quarter::of(day("2026-11-10")));
