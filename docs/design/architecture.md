@@ -4483,8 +4483,8 @@ Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md
 | 66 | Passage-fix test (passage_fix/1): wording-only fix (F2), 605 calls, about 0.08 USD, cap 0.20 USD; the owner labels at most 10 English passages. Options: "Tak, jak zaprojektowano (Recommended)"; "Tak, ale bez moich ocen". | "Tak, jak zaprojektowano (Recommended)" |
 
 - Plan: `passage-fix/DESIGN.md`, local, outside the repository (CONTRIBUTING rule 3).
-- Frozen files: `passage-fix/FREEZE.json`, sha256 `b3b42da91f629a9685da07172fd23d2cba75c8dd5cd6cdc9e9713feaa066bc84`; 14 probe files and 18 external inputs (the owner rulings file as append-only, through row 66).
-- `check_freeze.py` on 2026-12-12T15:32Z: exit 0, 32 files checked, 0 mismatches; `--probe-only` exit 0, 14 files checked.
+- Frozen files: `passage-fix/FREEZE.json`, sha256 `2164553a1c16a6d94bbbb67197abf1be8ca80c5ec79e25f5bce4c4a7bb844436`; 14 probe files and 18 external inputs (the owner rulings file as append-only, through row 66).
+- `check_freeze.py` on 2026-12-12T15:33Z: exit 0, 32 files checked, 0 mismatches; `--probe-only` exit 0, 14 files checked.
 - Basis: `mask_worth/2`'s 305 `bad_passage` verdicts of 1,200 come from `passage_kind` = `other_section_text` alone; in a blind sample of 40 bad U passages, 14 of 18 disagreements with the question's own definition are rule text (`bad-passage/REPORT.md`, 2026-12-12).
 - A first version of the plan (frozen 2026-12-12, `413f2785…b4ea`) was reviewed before registration and never registered; it is kept unchanged in `passage-fix-superseded/2026-12-12-a/`. Its review changed the gold, the bars and the decision map below.
 - A second version (frozen 2026-12-12T14:48:54Z, `939988cf…7fc0`, named by this amendment before it was merged) was reviewed too; it is kept unchanged in `passage-fix-superseded/2026-12-12-b/`. Its review changed the audit count, the held-out set, the sender's windows and exits, and the tests below (DESIGN §17).
