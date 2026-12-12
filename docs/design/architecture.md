@@ -4472,7 +4472,7 @@ Observation, recorded and not acted on:
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; the files of `mask_worth/1`, `mask_worth/2` and `hybrid_mask/2`.
 - Code: no file in the repository changes here.
 
-Amended 2026-12-12 (4), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
 - Paths below are relative to the probe's local state folder, as in amendment (2).
 - Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local. The two rows, verbatim:
