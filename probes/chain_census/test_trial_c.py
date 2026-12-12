@@ -536,6 +536,85 @@ class Stage4(unittest.TestCase):
         passage = trial_c.best_passage(chain.register, chain.corpus, "6000", ["kit"])
         self.assertEqual((passage, len(passage.encode()) <= trial_a.PASSAGE_BYTES), (trial_a.passages_of(text)[2], True))
 
+    def test_a_rare_category_token_outweighs_more_hits_of_a_common_one_counted_over_admitted_sections(self):
+        common = "helium " * 6 + ("steelwork " * 200).strip()
+        rare = "kit " + ("steelwork " * 205).strip()
+        late = probe.stamp(probe.micros(T) + 1)
+        filings = [base.filing("h", 6000, common + "\n" + rare), base.filing("o", 6001, "helium gas"), base.filing("p", 6002, "steel")]
+        filings += [base.filing(f"late{n}", 6003 + n, "kit", held_at=late) for n in range(3)]
+        chain = Stage3.chain_for(self, filings)
+        chain.corpus.advance(probe.micros(T))
+        self.assertEqual(trial_c.best_passage(chain.register, chain.corpus, "6000", ["helium", "kit"]), rare)
+
+    def test_the_passage_length_is_counted_in_tokens_against_the_filers_mean(self):
+        dense = "kit " * 10 + ("steelwork " * 330).strip()
+        short = "kit " + ("steelwork " * 19).strip()
+        many = "kit " + ("ab " * 1_000).strip()
+        few = "kit " + (("x" * 29 + " ") * 110).strip()
+        chain = Stage3.chain_for(self, [base.filing("d", 6000, short + "\n" + dense), base.filing("w", 6001, many + "\n" + few)])
+        chain.corpus.advance(probe.micros(T))
+        picks = [trial_c.best_passage(chain.register, chain.corpus, cik, ["kit"]) for cik in ("6000", "6001")]
+        self.assertEqual(picks, [dense, few])
+
+    def test_a_filer_with_no_held_filing_or_an_empty_section_has_no_passage(self):
+        chain = Stage3.chain_for(self, [base.filing("h", 6000, "We sell helium."), base.filing("e", 6001, " \n ")])
+        chain.corpus.advance(probe.micros(T))
+        self.assertIn("6001", chain.corpus.best)
+        picks = [trial_c.best_passage(chain.register, chain.corpus, cik, ["helium"]) for cik in ("6001", "7000")]
+        self.assertEqual(picks, [None, None])
+
+    def test_a_pair_with_no_passage_is_named_no_passage_and_gets_no_key(self):
+        chain = Stage3.chain_for(self, helium_filings(3))
+        chain.questions = {"wire": "{}", "orders": QUESTIONS_ORDERS}
+        chain.corpus.advance(probe.micros(T))
+        one = {"cik": "7000"}
+        body = chain.prepare(one, {"text": "Users of liquid helium.", "tokens": ["helium"]}, {"text": STORY})
+        self.assertEqual((body, one), (None, {"cik": "7000", "outcome": "no_passage"}))
+
+    def test_a_dry_run_without_a_question_seal_builds_no_stage_4_body(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        argv = [arg for arg in scenario.argv("--stage2-replay", replay) if arg not in ("--question-seal", scenario.questions)]
+        status, result, _err = scenario.main(argv)
+        stage4 = result["groups"][0]["stage4"]
+        self.assertEqual((status, {one["outcome"] for one in stage4}, any("key" in one for one in stage4)), (0, {"no_question_document"}, False))
+
+    def test_the_three_headings_are_the_bytes_mask_worth_2s_unmasked_arm_sent(self):
+        middle = "\n\nPassage of one company's annual report (its names written as \"[COMPANY]\" and every web or mail address as \"https://example.com\"):\n"
+        self.assertEqual(trial_c.STATE_HEADINGS, ("Category of companies:\n", middle, "\n\nNews story (its first 6,000 bytes):\n"))
+
+    def test_each_stage_4_body_sent_holds_the_category_text_the_keyword_pick_and_the_story(self):
+        users = "Our user base: user, user. " + ("steelwork " * 200).strip()
+        makers = "We make cryogenics and superconducting magnet kits. " + ("steelwork " * 200).strip()
+        scenario = Scenario(self, filings=[*helium_filings(3), base.filing("pick", 6000, users + "\n" + makers)])
+        transport = FakeTransport(scenario.store)
+        status, result, _err = send_run(scenario, transport)
+        sent = {trial_c.request_key("stage4", body, 0): body for endpoint, body in transport.sent if endpoint == store_mod.STAGE4_ENDPOINT}
+        one = next(one for one in result["groups"][0]["stage4"] if one["cik"] == "6000")
+        state = trial_c.stage4_state(CATEGORY["categories"][0]["text"], makers, STORY)
+        self.assertEqual((status, json.loads(sent[one["key"]])["state"], one["bytes"]), (0, state, len(sent[one["key"]])))
+
+    def test_an_answered_request_records_the_verdict_and_its_narrow_reading(self):
+        scenario = Scenario(self)
+        status, result, _err = send_run(scenario, FakeTransport(scenario.store, stage4=jev(company="buys_or_uses_it")))
+        answered = [one for one in result["groups"][0]["stage4"] if one["outcome"] == "ok"]
+        readings = {(one["verdict"], one["verdict_narrow"]) for one in answered}
+        self.assertEqual((status, bool(answered), readings), (0, True, {("linked", "not_linked")}))
+
+    def test_a_stage_4_body_at_its_ceiling_exactly_is_planned_and_one_micro_usd_over_is_not(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        top = max(one["worst_case"] for one in scenario.main(scenario.argv("--stage2-replay", replay))[1]["groups"][0]["stage4"])
+        outcomes = []
+        for ceiling in (top, top - 1):
+            with mock.patch.object(trial_c, "STAGE4_CEILING", ceiling):
+                stage4 = scenario.main(scenario.argv("--stage2-replay", replay))[1]["groups"][0]["stage4"]
+            outcomes.append({one["outcome"] for one in stage4 if one["worst_case"] == top})
+        self.assertEqual(outcomes, [{"not_sent"}, {"per_call_ceiling"}])
+
+    def test_the_stage_4_worst_case_rounds_up_to_a_whole_micro_usd(self):
+        self.assertEqual([trial_c.stage4_worst(b"x" * n) for n in (1, 1_000, 1_001)], [1, 42, 43])
+
     def test_a_company_that_develops_the_product_is_linked_owner_answer_24(self):
         self.assertEqual(trial_c.verdict(jev(company="develops_not_yet_sold"), QUESTIONS_ORDERS), "linked")
 
@@ -868,6 +947,29 @@ class Run(unittest.TestCase):
         asked = {one["key"] for record in (first, second) for one in record["stage4"] if "key" in one}
         self.assertEqual(sent4, len(asked))
         self.assertFalse(any("key" in one for one in reused))
+        self.assertEqual(result["summary"]["stage4_reused"], len(reused))
+
+    def test_a_dry_run_remembers_its_unsent_pairs_so_a_later_group_plans_none_of_them_again(self):
+        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+        replay = scenario.replay({(g, d): CATEGORY for g in ("g1", "g2") for d in range(2)})
+        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        reused = [one for one in result["groups"][1]["stage4"] if "reused_from" in one]
+        self.assertEqual((len(reused), {one["verdict"] for one in reused}), (2 * trial_c.TOP, {None}))
+
+    def test_the_runs_worst_case_is_every_draw_and_every_stage_4_request_at_its_worst_case(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        record = result["groups"][0]
+        draws = sum(read["request"]["worst_case"] for read in record["draws"])
+        pairs = sum(one["worst_case"] for one in record["stage4"])
+        self.assertEqual((result["summary"]["worst_case_micro_usd"], draws > 0, pairs > 0), (draws + pairs, True, True))
+
+    def test_the_result_states_each_ceiling_and_the_group_bound(self):
+        scenario = Scenario(self)
+        _status, result, _err = scenario.main(scenario.argv())
+        ceiling = trial_c.stage2_ceiling(trial_c.load_prompt(scenario.prompt))
+        self.assertEqual(result["ceilings_micro_usd"], {"stage2": ceiling, "stage4": 1_504, "group": trial_c.group_bound(ceiling)})
 
 
 def send_run(scenario: Scenario, transport: FakeTransport, *more: str) -> tuple[int, dict | None, str]:
