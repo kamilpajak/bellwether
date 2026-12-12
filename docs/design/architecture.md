@@ -4096,23 +4096,27 @@ Open, for the owner (not decided here):
 | whether to add pairs ranked 1-45 before sending | removal at no effect is 0.37-0.82 with 113 such pairs; about 200-300 would give 0.87-0.95 at p_r 3 % (review estimate, Newcombe bound only). More pairs need more categories, i.e. paid stage-2 calls |
 | whether to add a placebo arm | it would separate the brand from sensitivity to any byte change. A placebo token ("[FIRM]") changes fewer bytes than a name does; an unrelated name of the same length carries a brand of its own. Expected cost +44,000 µUSD, worst case +168,848 µUSD, inside the 1 USD cap; it changes answer 31's twin reading, so it is the owner's |
 
-Amended 2026-12-12 (2), owner (answers 55-57 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_worth/2`, which supersedes `mask_worth/1` above before any send; no verdict of either existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+Amended 2026-12-12 (2), owner (answers 55-58 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_worth/2`, which supersedes `mask_worth/1` above before any send; no verdict of either existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
-- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `a8a7bed3537826e3d103c85015814b1789d542063d89067bd51e1df55c656a4e`; answers 55-57 are its last rows.
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `cef7b0eeb3d918186b6689487e548133c6fe14344d469ba3a49441a94cbdf2b0`; answers 55-58 are its last rows.
 - Plan: `mask-worth-2/PLAN.md`, local, outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
-- Frozen files: `mask-worth-2/FREEZE.json`, sha256 `5061bef0e07097f53f1334b8daa45d8fef20fe0487eb860089b60c3cc93dfc2f`: 20 probe files and 17 external inputs, among them #161's six imported `probes/chain_census` modules at `d038e01` (`export.py` included), and `mask_worth/1`'s `FREEZE.json` and `PLAN.md`. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches, 2026-12-12.
-- The owner rulings file is append-only: `FREEZE.json` pins its first 25,415 bytes (sha256 `a8a7bed3…6a4e`); rows appended later pass the check, a changed row does not.
+- Frozen files: `mask-worth-2/FREEZE.json`, sha256 `7ae851fdc522ec7aaee711e07201f59f04a95f5f3609f72e004ef1b693faf0e0`: 20 probe files and 17 external inputs, among them #161's six imported `probes/chain_census` modules at `d038e01` (`export.py` included), and `mask_worth/1`'s `FREEZE.json` and `PLAN.md`. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches, 2026-12-12.
+- The owner rulings file is append-only: `FREEZE.json` pins its first 25,982 bytes, through row 58 (sha256 `cef7b0ee…b2b0`); rows appended later pass the check, a changed row does not.
 - `mask_worth/1` is superseded and never sent: its folder `mask-worth-test/` stays unchanged as a draft (`FREEZE.json` `75d59f58…6b5b`). The `mask_worth/1` text above is not edited; where this amendment differs, this amendment holds.
 - Rule: the procedure is registered, not its outputs. Categories, pairs and stage-4 bodies come from a paid stage-2 run and are frozen in a dated note before the first stage-4 send.
 - No request of `mask_worth/2` is sent before this amendment is merged; the merge commit is logged by both senders.
 
-Owner answers 55-57, verbatim:
+Owner answers 55-58, verbatim:
 
 | # | question put to the owner (mask_worth/1, PR #181 open questions) | answer |
 |---|---|---|
 | 55 | Too little material (8 events, 113 band pairs). Options: "Dokładamy kategorie (Recommended)" — paid stage 2 (ripple-category/3) over the 1,138 E1 stories of 2026-12-01..07 (about 0.3 USD), then about 200-300 band pairs, new registration; total expected about 0.5-0.6 USD, cap 1 USD; "Wysyłamy jak jest" (0.145 USD, often inconclusive). | "Dokładamy kategorie (Recommended)" |
 | 56 | Add a control (placebo) arm — the name replaced by a neutral word — to tell a brand effect from the model's sensitivity to any text change (about +0.04 USD)? Options: "Tak, dodaj (Recommended)"; "Nie". | "Tak, dodaj (Recommended)" |
 | 57 | If the test shows masking changes nothing, Trial C runs unmasked. And Trial D? Options: "Też bez maskowania (Recommended)" — masking code removed entirely; "Decyduję wtedy". | "Też bez maskowania (Recommended)" — supersedes answer 33's Trial D rule in that case |
+
+| # | question put to the owner (mask_worth/2, PR #181 open question 1) | answer |
+|---|---|---|
+| 58 | Row 7 ("byte sensitivity"): masking changes the model's verdicts, but the fictional firm "Veltrano Group" changes them about as much (e.g. 6% vs 5%), so the model reacts to the text change, not to knowledge of the real firm. What then? Options: "Usuwamy maskowanie (Recommended)" — as row 9 (answer 57): Trials C and D unmasked, code removed; "Zostawiamy maskowanie"; "Decyduję po wyniku". | "Usuwamy maskowanie (Recommended)" — row 7's action is row 9's |
 
 Stage 2 of `mask_worth/2` (paid, `send2.py`; `PLAN.md` section 3):
 
@@ -4217,7 +4221,7 @@ Decision map of `mask_worth/2` (`score.decide`, the first row that holds; it rep
 | 4 | `to_owner_inconclusive` | test 1 or 2 significant, and none of the significant ones is robust | owner |
 | 5 | `to_owner_placebo_artifact` | test 1 or 2 significant, rows 2-4 not holding, and test 6 or a counted test 7 significant | the placebo moves verdicts away from M more than the real name does, so it is no clean control here; owner |
 | 6 | `keep_masking` | test 1 or 2 significant, rows 2-5 not holding, and at least one of test 3 and a counted test 4 significant and robust | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
-| 7 | `to_owner_byte_sensitivity` | test 1 or 2 significant; test 3 and a counted test 4 not significant; test 5 significant over all read pairs and over the pairs whose M and M2 tables differ; the one-sided 95 % upper bound on the U-over-P excess flip rate ≤ 5 points | no brand effect beyond the placebo detected, bound ≤ 5 points; action: the owner's answer to the open question below, registered before this amendment is merged |
+| 7 | `remove_masking_byte_sensitivity` | test 1 or 2 significant; test 3 and a counted test 4 not significant; test 5 significant over all read pairs and over the pairs whose M and M2 tables differ; the one-sided 95 % upper bound on the U-over-P excess flip rate ≤ 5 points | no brand effect beyond the placebo detected, bound ≤ 5 points; action: row 9's (answer 58). Rejected: the label `remove_masking` (rows 7 and 9 would share it, and the result would not say whether masking changed verdicts) |
 | 8 | `to_owner_inconclusive` | test 1 or 2 significant, anything else | owner |
 | 9 | `remove_masking` | tests 1 and 2 not significant, and the one-sided 95 % upper bound on the excess flip rate ≤ 5 points | Trial C runs unmasked with exactly U's bytes; Trial D also runs unmasked and the masking code is removed entirely (answer 57, which supersedes answer 33's Trial D rule in this case); `hybrid_mask/2` closed unsent. A later amendment makes the change |
 | 10 | `to_owner_inconclusive` | anything else | owner, with the numbers |
@@ -4256,7 +4260,7 @@ How often each row holds (`build/power.py`, 2,000 runs per cell, seed 56, 2026-1
 Tests and rehearsal (2026-12-12):
 
 - `score_test.py`: 73 tests, OK; every decision row 1-10 has a named test. No test opens a socket: the transport is replaced at import.
-- Mutations (`build/mutate.py`, each alone on a copy): 117 of `score.py`, `send2.py`, `send4.py`, `sendlib.py`, `placebo.py`, `check_freeze.py` and `build/pairs.py`, 117 red on a named test (`build/mutate.out`). Among them every rule: rows 4-7 and the seven tests, the shared cap in both senders, the stage-2 reserve and end, the route read before each send, the provider pin, order and fallback, every check of the frozen chain, the append-only rulings entry, the pair caps, band, stop and order, and the placebo's map-back check.
+- Mutations (`build/mutate.py`, each alone on a copy): 120 of `score.py`, `send2.py`, `send4.py`, `sendlib.py`, `placebo.py`, `check_freeze.py` and `build/pairs.py`, 120 red on a named test (`build/mutate.out`). Among them every rule: rows 4-7 and the seven tests, row 7's label and its answer-58 reason, the shared cap in both senders, the stage-2 reserve and end, the route read before each send, the provider pin, order and fallback, every check of the frozen chain, the append-only rulings entry, the pair caps, band, stop and order, and the placebo's map-back check.
 - One mutation (the missing-key error turned into an empty key) let a key-less run reach the sender loop through `main()` in the first mutation pass. It was stopped while still waiting out the 06:00-09:41Z quiet window, before any socket; the tests now replace the transport, and that mutation goes red in 1.6 s.
 - Review of head `bd681dc` (2026-12-12): 18 findings, each run before a verdict; all 18 accepted, 3 of them with part of the remedy rejected. The table is `mask-worth-2/PLAN.md` §12.
 - Rehearsal (`build/rehearse.py`, a fake vendor on 127.0.0.1 only, a fake key): `send2.py` over the real 1,138 bodies, `build/pairs.py`, `send4.py`, `score.py`, all exit 0. Seen in the log: the provider fallback after a 404, the retry after a 503. Only the fake key reached the server and no log holds it. Fake answers gave 8 categories (1 dropped by D5) and 75 pairs from 7 events, `below_floor` at the real floor; the rehearsal lowers the floor to 50 to reach stage 4. At 3.83 B per token the real stage-2 bodies cost 255,813 µUSD.
@@ -4265,12 +4269,12 @@ Tests and rehearsal (2026-12-12):
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap and twin arm; answer 33's 100-pair floor except its Trial D rule in the `remove_masking` case (answer 57); `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; `hybrid_mask/2`'s frozen files.
 - Code: no file in the repository changes here; #161 stays a draft and is imported read-only at `d038e01`.
 
-Open, for the owner (not decided here):
+Questions of this amendment:
 
-| question | example |
+| question | answer |
 |---|---|
-| what row 7 (`to_owner_byte_sensitivity`) leads to; answered and registered before this amendment is merged | masking moves 6 % of verdicts, "Veltrano Group" moves 5 %, and the U-over-P excess is at most 5 points: remove masking as row 9 does, because it hides no firm knowledge measured here; or keep it for consistency |
-| whether the categories and pairs note needs a repository record before stage 4 | the note's sha256 is logged by `send4.py` before its first send; a dated commit would add an external timestamp but costs a merge between stage 2 and stage 4 |
+| what row 7 leads to: masking moves 6 % of verdicts, "Veltrano Group" moves 5 %, and the U-over-P excess is at most 5 points | owner answer 58: row 9's action (Trials C and D unmasked with exactly U's bytes, masking code removed, `hybrid_mask/2` closed unsent); row 7 is `remove_masking_byte_sensitivity` |
+| whether the categories and pairs note needs a repository record before stage 4 | decided by default, not by the owner: no separate commit; `send4.py` logs the note's sha256 in its `started` event before the first stage-4 send. Rejected: a dated commit (an external timestamp, at the cost of a merge between stage 2 and stage 4) |
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
