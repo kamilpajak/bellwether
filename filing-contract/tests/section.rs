@@ -729,8 +729,92 @@ fn only_a_title_of_the_rules_heads_an_item_with_no_item_word() {
             ends_at("1B/2", "Item 1A."),
             ends_at("$1B - $2B", "Item 1A."),
             ends_at("1C. Cybersecurity to", "Item 1A."),
+            ends_at("1A. Risk Factors of", "Item 1A."),
         ],
-        [true; 5]
+        [true; 6]
+    );
+}
+
+/// A linked document: one contents row per `(anchor, entry)`, then `body`.
+fn linked(rows: &[(&str, &str)], body: &str) -> String {
+    let rows: String = rows
+        .iter()
+        .map(|(id, entry)| format!("<tr><td><a href=\"#{id}\">{entry}</a></td></tr>"))
+        .collect();
+    format!("<html><body><table>{rows}</table>{body}</body></html>")
+}
+
+/// The contents cut's end, or `None` when it is refused or placed by another method.
+fn contents_end(document: &str, form: &str) -> Option<usize> {
+    span(document, form)
+        .ok()
+        .flatten()
+        .filter(|placed| placed.0 == Method::ContentsAnchor)
+        .map(|placed| placed.2)
+}
+
+/// The early end holds for a 20-F too: its item 4 ends at the body's `Item 4A` heading before the
+/// next entry, Item 5. Measured 2026-12-12 over 9,075 stored primaries: 27 20-F cuts.
+#[test]
+fn a_20_f_contents_cut_ends_at_the_bodys_item_4a_heading_before_the_next_entry() {
+    let document = linked(
+        &[
+            ("i4", "Item 4. Information on the Company"),
+            ("i5", "Item 5. Operating and Financial Review and Prospects"),
+        ],
+        &format!(
+            "<div id=\"i4\"><p>Item 4. Information on the Company</p></div>{}<p>Item 4A. Unresolved Staff Comments</p>{}<div id=\"i5\"><p>Item 5. Operating and Financial Review and Prospects</p></div>{}",
+            prose("a", SECTION_WORDS),
+            prose("b", 100),
+            prose("c", 400)
+        ),
+    );
+    assert_eq!(
+        contents_end(&document, "20-F"),
+        document.rfind("Item 4A. Unresolved Staff Comments")
+    );
+}
+
+/// The early end is whichever comes first: a next entry's anchor before the body's `Item 1A`
+/// heading still ends the cut. Measured 2026-12-12: reading the heading alone changed 154 of the
+/// 9,075 stored cuts.
+#[test]
+fn a_next_entrys_anchor_before_the_item_1a_heading_ends_a_contents_cut() {
+    let document = linked(
+        &[
+            ("i1", "Item 1. Business"),
+            ("i1a", "Item 1A. Risk Factors"),
+            ("i2", "Item 2. Properties"),
+        ],
+        &format!(
+            "<div id=\"i1\"><p>Item 1. Business</p></div>{}<div id=\"i1a\"><p>Back to Contents</p></div><p>Item 1A. Risk Factors</p>{}<div id=\"i2\"><p>Item 2. Properties</p></div>{}",
+            prose("a", SECTION_WORDS),
+            prose("b", 400),
+            prose("c", 300)
+        ),
+    );
+    assert_eq!(
+        contents_end(&document, "10-K"),
+        document.rfind("Back to Contents")
+    );
+}
+
+/// Any item of the `next` list ends a contents cut early, not only its first. Measured 2026-12-12:
+/// 1 stored cut (`53148f789268`) ends at Item 1B this way.
+#[test]
+fn a_body_heading_of_a_later_next_item_ends_a_contents_cut() {
+    let document = linked(
+        &[("i1", "Item 1. Business"), ("i2", "Item 2. Properties")],
+        &format!(
+            "<div id=\"i1\"><p>Item 1. Business</p></div>{}<p>Item 1B. Unresolved Staff Comments</p>{}<div id=\"i2\"><p>Item 2. Properties</p></div>{}",
+            prose("a", SECTION_WORDS),
+            prose("b", 100),
+            prose("c", 300)
+        ),
+    );
+    assert_eq!(
+        contents_end(&document, "10-K"),
+        document.rfind("Item 1B. Unresolved Staff Comments")
     );
 }
 
