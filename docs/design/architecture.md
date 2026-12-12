@@ -4616,6 +4616,142 @@ Amended 2026-12-12 (6), owner (answers 69 and 70 of `OWNER-RULINGS-2026-12-09.md
 - `send.py --dry-run` on the Mac (2026-12-12T22:14Z): exit 0, 605 requests; `check_freeze.py` exit 0, FREEZE sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`.
 - Unchanged: every bar, the decision map, the cap of 0.20 USD and the send inputs (note sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626`).
 
+Amended 2026-12-12 (7), result of `passage_fix/1` (registered in amendment (5) above, merge `46746aa`; gold in amendment (6), merge `b55f2ca`; scored by the frozen `score.py`, decision row 7; owner answer 71 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `eb73b27f36d56eb1c95e82dfdcc490d4f92ac67cec42f6e945477bc8797c9c53`; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: input `pf-input/`; gold `pf-gold/`; run log and responses `pf-run/`, a copy of the VPS run folder made on 2026-12-12; score `pf-score.json`.
+- This amendment needed no VPS access and no paid call.
+- The result: row 7, `to_owner_partial_effect`. The new wording moved 15 gold-business bad-U pairs to business and 0 the other way (p 3.05e-5), but R_N is 0.276, below the registered 0.50.
+- The owner then wrote the new wording into `ripple-link/5` (answer 71). The test did not reach row 8, `adopt_into_ripple_link_5`; the adoption is the owner's answer, not the test's decision.
+
+How it ran (times UTC, 2026-12-12; read from `pf-run/requests.jsonl`):
+
+| step | when | facts |
+|---|---|---|
+| `started` events | 22:18:59 | 1; names merge `46746aa`, freeze `71710dd6…2bff`, note `c82727fa…0626`, gold `8cb69f39…99d5` and the real vendor |
+| round 1: bad U, new (N) and unchanged (O) wording interleaved | 22:18:59-22:22:01 | 150 attempts, 150 answers |
+| round 2: good U under N | 22:22:02-22:26:35 | 225 attempts, 225 answers; `main_finished` at 22:26:36 |
+| round 3: bad masked bodies (M, M2, P) under N | 22:26:36-22:36:03 | 231 attempts, 230 answers; `finished` at 22:36:04; exit 0 |
+| transport failures | 22:31:46 | 1 `RemoteDisconnected` in round 3, retried once at 22:32:16 and answered; charged at its worst case, 503 µUSD |
+| answers | | 605 of 605 requests; every one HTTP 200 naming `typesafe/jev-1.13-20260917` |
+| sender windows | 22:27:00-22:30:59 | no attempt opened (the :30 firing's window); the last before opened at 22:26:59, the next at 22:31:00 |
+
+Checks made before this amendment (Mac, read-only, 2026-12-12):
+
+| check | result |
+|---|---|
+| `check_freeze.py` | exit 0; 32 files checked; 0 mismatches; `FREEZE.json` sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff` |
+| input | `pf-input/NOTE.json` sha256 `c82727fa…0626`; `send-input.jsonl` `732dc342…e09b`, equal to the note's value |
+| gold | `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5` |
+| run log `pf-run/requests.jsonl` | sha256 `86d580a9646cd4efcf3080ce5b6adc73f38f8586d1667ff1161705d3fb7675a2`; 1,215 lines: 606 `open`, 606 `close`, 1 `started`, 1 `main_finished`, 1 `finished` |
+| responses `pf-run/responses/` | 606 files, each hashing to its name (605 answers and the failed attempt's empty file); `ls \| sort \| xargs shasum -a 256 \| shasum -a 256` there gives `36641463310a9c46772ec39b65fa88c6523d41ed08a9d00e8c0b90e1d2c78c66` |
+| `python3 -B score.py ../pf-input ../pf-run ../pf-gold <merge> <freeze> <note> <gold>`, rerun from `passage-fix/` with the four values above | exit 0, empty stderr; output byte-identical to `pf-score.json`, sha256 `cfe22570a8b2f946f930fe47906a90e5a0a3356e66f79d42e0b69d2450648c7e` |
+
+Result (`pf-score.json`; GB and GO = read bad-U pairs whose gold is business, or other; b = business under N only, c = business under O only; Wilson at z 1.645, each side a one-sided 95 % bound; exact tests one-sided binomial):
+
+| bar | measured | holds when | holds |
+|---|---|---|---|
+| Q1, on GB (58 pairs) | N business 16, O business 1; b 15, c 0; p 3.05e-5 (2⁻¹⁵); R_N 16 / 58 = 0.276 (Wilson 0.191-0.381) | p ≤ 0.05 and R_N ≥ 0.50 | no: p met, R_N not |
+| Q1 robust | without the event holding most b pairs (3 of the 15): b 12, c 0, p 2.44e-4 | p ≤ 0.05 | the test is met; the scorer's `robust` field is false because it is set only when Q1 holds |
+| Q1 held-out (GB pairs among the 19 held-out passages: 16) | b 4, c 0; R_N 4 / 16 = 0.25 | b > c | yes |
+| Q2, on GO (17 pairs) | business under N 0 of 17; Wilson upper 0.137 | upper ≤ 0.30; harmful when lower > 0.30 | yes; not harmful |
+| Q3, on good U (225) | not business under N 6 of 225 (2.67 %); Wilson 0.0139-0.0507; p against the flip floor 0.083 | upper ≤ 0.05, or p > 0.05 against the floor; harmful when lower > 0.05 | yes, by the floor clause only (upper 0.0507 > 0.05); not harmful |
+| Q4 guard, on good U (225) | swaps 7 of 225 (3.11 %); p against the swap floor 0.926 | p > 0.05 | yes |
+| drift guard, on 75 bad-U pairs | O business 1 of 75 (1.33 %) | share ≤ 0.10 | yes |
+| read | 605 of 605: bad U/N 75, bad U/O 75, good U/N 225, bad masked/N 230 | ≥ 90 % of each part | yes |
+| gold | GB 58, GO 17; unresolved 0; audit disagreements 0 of 5 | GB and GO ≥ 15; fewer than 2 disagreements | yes |
+
+- Floors, frozen in the note (amendment (5)): flip 3 / 225 = 1.33 %; swap 11 / 225 = 4.89 %.
+- Q1's Wilson bounds and the 42-of-58 bounds below were computed for this amendment with the frozen `common.wilson`, 2026-12-12; `pf-score.json` does not hold them.
+
+Decision (`score.py`, the first row that holds):
+
+| row | condition, as measured | holds |
+|---|---|---|
+| 1 | `main_finished` logged; 75,845 ≤ 200,000 µUSD; every part read in full; unresolved 0 | no |
+| 2 | GB 58 and GO 17 ≥ 15; audit disagreements 0 | no |
+| 3 | drift 0.0133 ≤ 0.10 | no |
+| 4 | Q2 and Q3 not harmful | no |
+| 5 | Q1's p 3.05e-5 ≤ 0.05 | no |
+| 6 | Q2 and Q3 both hold | no |
+| 7 | Q1's p ≤ 0.05 and R_N 0.276 < 0.50 | yes: `to_owner_partial_effect` |
+
+- Registered meaning of row 7 (amendment (5)): "owner, with the numbers".
+- Row 8 needed Q1 to hold, Q1 robust, the held-out guard and Q4; of these only Q1's R_N ≥ 0.50 failed.
+- Amendment (5)'s power table put the "partial effect" scenario (R_N 0.4) in row 7 in 0.765 of runs.
+
+Reported, no rule reads them (amendment (5); DESIGN §8):
+
+| Q1 split | n | N business | O business | R_N | b | c | p |
+|---|---|---|---|---|---|---|---|
+| passage seen in `bad-passage/1` | 35 | 11 | 1 | 0.314 | 10 | 0 | 0.00098 |
+| only its filing read | 7 | 1 | 0 | 0.143 | 1 | 0 | 0.5 |
+| neither (the held-out set) | 16 | 4 | 0 | 0.25 | 4 | 0 | 0.0625 |
+| distinct passages (lowest-`seq` pair of each) | 53 | 15 | 1 | 0.283 | 14 | 0 | 6.10e-5 |
+
+| masked arm under N (bad bodies) | business | bodies | share | Wilson |
+|---|---|---|---|---|
+| M | 15 | 77 | 19.5 % | 13.1-27.9 % |
+| M2 | 14 | 76 | 18.4 % | 12.2-26.8 % |
+| P | 14 | 77 | 18.2 % | 12.1-26.5 % |
+
+- M and M2 give the same `passage_kind` under N in 72 of 75 pairs.
+
+| 300 U bodies | linked | not_linked | bad_passage |
+|---|---|---|---|
+| before (`mask_worth/2`) | 34 | 191 | 75 |
+| under N | 45 | 190 | 65 |
+
+| gold `rule` tag (yes when mainly about laws, regulators, licences, permits, approvals or certifications; DESIGN §6) | GB: business under N | GO: business under N |
+|---|---|---|
+| yes | 15 of 33 | 0 of 0 |
+| no | 1 of 24 | 0 of 17 |
+| split | 0 of 1 | 0 of 0 |
+
+- 15 of the 16 GB pairs answered business under N carry the `rule` tag yes.
+- The 3 overrun pairs (pick after an Item 1A heading): each answered `other_section_text` under N and O; gold `other_section_text` for all 3.
+
+Cost (µUSD; "charged" counts an attempt with no stated cost at its worst case, as registered):
+
+| part | attempts | charged | stated by the vendor |
+|---|---|---|---|
+| round 1, bad U (N and O) | 150 | 18,488 | 18,488 |
+| round 2, good U | 225 | 28,197 | 28,197 |
+| round 3, bad masked | 231 (230 answered, 1 failed) | 29,160 | 28,657 |
+| total | 606 | 75,845 | 75,342 |
+| registered | | expected 75,656; cap 200,000; 37.9 % of the cap used | |
+
+- `main_finished` logs 46,685 spent, rounds 1-2; 75,845 − 46,685 = 29,160 for round 3.
+
+The owner's answer (`rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local), verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 71 | passage_fix/1 result (score.py, decision row 7 `to_owner_partial_effect`, 2026-12-12T22:36Z, 75,845 µUSD of the 0.20 USD cap): new wording recovers 16 of 58 gold-business bad-U passages (R_N 0.28, b 15 / c 0, p 3.05e-5; bar R_N ≥ 0.50 not met); no harm on 17 gold-other (0); good-U flips to bad 6 of 225 (p vs floor 0.083); swaps 7 of 225; drift 1.3%. Write the new wording into ripple-link/5? Options: "Tak, wpisujemy (Recommended)" — the pick fix separately after Trial B; "Nie, zostaje stare". | "Tak, wpisujemy (Recommended)" — ripple-link/5 takes the candidate passage_kind wording (question_version 78b118d4…); passage-pick fix after Trial B |
+
+Consequences of answer 71 (this amendment records them; it seals nothing):
+
+| consequence | source | state on 2026-12-12 |
+|---|---|---|
+| `ripple-link/5` takes the candidate `passage_kind` wording (DESIGN §3), `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7`; the other `ripple-link/5`, `8bdb8a84…`, is not used | answer 71 | chosen, not sealed; sealing happens with `ripple-link/5` after Trial B; Trial C sends only when Trial B passes R-1 and `ripple-link/5` is sealed (answer 59) |
+| heading of the stage-4 body | amendment (3) ("another heading is a new measurement"); DESIGN §3 | open; this result covers heading (a) only, the "[COMPANY]" heading `mask_worth/2` sent; a seal with another heading is outside it |
+| passage-pick fix (`trial_c.best_passage`; F5 in DESIGN §2) | answer 71 | not done; after Trial B, by its own registration |
+
+Incident (it changed the gold, not an input or output of the run):
+
+| # | when | what happened | effect |
+|---|---|---|---|
+| 1 | 2026-12-12, before any send | the owner's first gold differed from both agents on 3 of 5 audited items and was refused `gold_insufficient`; he withdrew the three labels as a reading error (answer 70) | the gold was corrected before any model answer of this test existed; this result is scored on the corrected gold `8cb69f39…99d5`; details in amendment (6) |
+
+What stays open:
+
+- 42 of 58 GB pairs (72.4 %; Wilson 61.9-80.9 %) still get an answer other than business under the new wording.
+- 65 of 300 U bodies still read `bad_passage` under N, against 75 before: 59 of the 75 bad U and 6 of the 225 good U.
+- That residual is the passage-pick fix's input, which answer 71 puts after Trial B.
+- Not measured (DESIGN §8): whether the links the new wording lets through are correct; that is Trial C's L5c.
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2` and `passage_fix/1`.
+- Code: no file in the repository changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
