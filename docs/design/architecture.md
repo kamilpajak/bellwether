@@ -4278,7 +4278,10 @@ Questions of this amendment:
 
 Amended 2026-12-12 (3), result of `mask_worth/2` (registered in amendment (2) above, merge `b74d519`; scored by the frozen `score.py`, decision row 9; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
 
-- Paths below are relative to the probe's local state folder, as in amendment (2). The run folders are copies of the VPS folders, made on 2026-12-12; this amendment needed no VPS access.
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: pairs `mw2-pairs/` (`PAIRS-NOTE.json`, `pairs.jsonl`, `send-input-4.jsonl`, `categories.jsonl`); stage-2 log `mw2-run2/`; stage-4 log and responses `mw2-run4/`; score `mw2-score.json`.
+- `mw2-run2/` and `mw2-run4/` are copies of the VPS run folders, made on 2026-12-12.
+- This amendment needed no VPS access.
 - The result: `remove_masking`, reading `no_measurable_masking_effect`, worded "not detected at 300 pairs".
 
 How it ran (times UTC, 2026-12-12; read from the two `requests.jsonl` logs):
@@ -4316,7 +4319,7 @@ Checks made before this amendment (Mac, read-only, 2026-12-12):
 | stage-2 log `requests.jsonl` | sha256 `7ae8957b…b7fa`, equal to the note's `stage2_log_sha256` |
 | `pairs.jsonl` / `send-input-4.jsonl` / `categories.jsonl` | `59db3eed…f333` / `739f38e3…527f` / `c203f79d…bebe`, each equal to the note's value |
 | stage-4 log `requests.jsonl` | sha256 `1939113e9eea7b8e6589d7b36a9e7887027db86319df2ec8619cd2428066c953`; the note was written before it, so the note holds no hash of it; its only `started` event names the note |
-| `score.py <pairs> <run2> <run4> <note sha256>`, rerun | exit 0, empty stderr; output byte-identical to `mw2-score.json`, sha256 `3d405c9cecc8b9c1387b8197f9fe301af333edb646aea53c0549dd3c55b82be5` |
+| `python3 -B -I mask-worth-2/score.py mw2-pairs mw2-run2 mw2-run4 <note sha256>`, rerun from the state folder | exit 0, empty stderr; output byte-identical to `mw2-score.json`, sha256 `3d405c9cecc8b9c1387b8197f9fe301af333edb646aea53c0549dd3c55b82be5` |
 
 Result (`mw2-score.json`; per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; intervals are Wilson 95 %):
 
@@ -4349,12 +4352,17 @@ Result (`mw2-score.json`; per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P;
 
 - Robustness was not computed: it applies only to a significant test, and none is.
 - Smallest excess the frozen tests would have detected here (`smallest_detectable`): test 1, 13 u-only against 5 r-only, 2.67 points; test 2, 12 against 3, 3.00 points; test 3, 13 against 5, 2.67 points.
+- Tied top options: 16 of 1,200 stage-4 answers, in 16 pairs, had two options tied for the greatest probability in one question; `score.py`'s `top` gave each to the option listed first, as `trial_c.verdict` does.
+- 14 of the 16 ties lie across the verdict boundary; the first-listed option put all 14 on the counted side (`business_description`, or `linked`'s options).
+- 4 of the 16 pairs are u-only or r-only (2 each); in 3 of them the tied arm is U, M or M2, which decides that flag; in 1 the tie is in arm P alone.
+- Test 1 without the 16 pairs: 7 u-only against 3 r-only over 284 pairs, one-sided p 0.172 (176 of 1,024), not significant; row 9 still holds.
+- Construction: a scratch script calling the frozen `score.py`'s own parse and verdict functions over `mw2-run4/responses/`, 2026-12-12.
 
 Placebo readings (reported; no row past row 2 reads them when tests 1 and 2 are not significant):
 
 - P flips 10 of 300 (3.33 %), between M2's 9 and U's 13.
-- p-only against r-only is 6 against 5 (test 5, p 0.500): the fictional firm moved verdicts no more than a repeat did.
-- u-only against p-only is 8 against 5 (test 3, p 0.291): the real name moved verdicts no more than the fictional firm did, at this size.
+- No excess of P over M2 detected at 300 pairs: p-only against r-only 6 against 5 (test 5, p 0.500).
+- No excess of U over P detected at 300 pairs: u-only against p-only 8 against 5 (test 3, p 0.291).
 
 Identification arm (round 5, reported only; chance = 1 of 4 options = 25 %):
 
@@ -4420,14 +4428,17 @@ Decision (`score.decide`, the first row that holds):
 
 - Result fields: `decision` `remove_masking`, `row` 9, `reading` `no_measurable_masking_effect`, `wording` "not detected at 300 pairs", `why` "not detected and the excess is at most 0.0360".
 
-Consequences registered for row 9 (amendment (2); answers 57 and 58). This amendment records them; it does not make them:
+Consequences of row 9: registered in amendment (2) and answers 57 and 58, except rows whose source says "inferred". This amendment records them; it does not make them:
 
 | consequence | source | state on 2026-12-12 |
 |---|---|---|
 | Trial C runs unmasked with exactly U's bytes: `trial_c.stage4_body(ripple-link/4, …)` with the passage as written, the "[COMPANY]" heading included; another heading is a new measurement | row 9; `mask_worth/1` row 7 | not done; a later amendment makes the change |
 | Trial D runs unmasked | answer 57 | not done |
 | the masking code is removed from #161 entirely | answer 57 | not done; #161 stays a draft at `d038e01` |
-| `ripple-link/5` is sealed without masking | answer 44 (Trial C does not send before `ripple-link/5` is sealed); answer 57 | not sealed. Open for that amendment: row 9 measured the bytes `ripple-link/4` produces, so any text `ripple-link/5` changes is outside what this probe measured |
+| `ripple-link/5` is sealed without masking | inferred from answers 44 and 57; neither row 9 nor answer 57 names `ripple-link/5` | not sealed. Open for that amendment: row 9 measured the bytes `ripple-link/4` produces, so any text `ripple-link/5` changes is outside what this probe measured |
+| Trial C's send gate | answer 44 in full: "Trial C does not send before hybrid_mask/1's result is registered and ripple-link/5 is sealed"; amendment (6) reads it on `hybrid_mask/2`'s result; amendment 2026-12-12 (answer 54) adds "R-1 passes" | open, for the owner or the later amendment; this amendment picks no reading. `hybrid_mask/2` closes without a result, so its "result is registered" condition can never be met as written |
+| Trial C's twin arm (answers 29-31) | inferred: under row 9 there is no masked body to twin; `mask_worth/1`'s open questions already state "with no masking Trial C has no twin to send" | open for the later amendment; not listed as unchanged below |
+| answer 53's Trial C rule (the share-class suffix hidden too, from `ripple-link/5`) | inferred: a masking rule, with no object once masking is removed (answer 57) | open for the later amendment; not superseded by any answer |
 | answer 33's Trial D rule | superseded by answer 57 in the `remove_masking` case | superseded |
 | `hybrid_mask/2` (amendment (6)) is closed unsent | row 9 | closed; details below |
 
@@ -4437,8 +4448,8 @@ Consequences registered for row 9 (amendment (2); answers 57 and 58). This amend
 |---|---|
 | frozen files | `hybrid-mask-2/FREEZE.json` at its registered bytes, sha256 `171ec1c66782f093bacc0815a1ade93cb865de18122441c9cfcd85bb2bc02859` (checked 2026-12-12) |
 | ticker reader | passed with owner answer 53 (1 `WRONG_EDGE` of 86 items, confirmed by the owner) |
-| gold before the owner's items | `hybrid-mask-2-gold/gold-pre-owner.jsonl`, sha256 `924e2812d5640d81884578bc9bfb63fd6dc1788b75b1f2e652dd0ccb5043247c`, 1,015 items: 756 agreed by labellers A and B, 259 disputes adjudicated by a fresh labeller C |
-| A/B agreement on hide vs keep | parts R+S+O 688 of 715, 96.22 %; part N 298 of 300, 99.33 % |
+| gold before the owner's items | `hybrid-mask-2-gold/gold-pre-owner.jsonl`, sha256 `924e2812d5640d81884578bc9bfb63fd6dc1788b75b1f2e652dd0ccb5043247c`, 1,015 items: 756 agreed by labellers A and B, 259 disputes adjudicated by a fresh labeller C. "Agreed" = every dispute field (`label`, `body`, `names_filer`, `host_as_name`) equal and neither labeller unsure (`assemble.py`); all 259 disputes carry an unsure flag (`gold-pre-owner.meta.json`, `dispute_reasons`) |
+| A/B agreement on hide vs keep (one field only, a narrower measure than "agreed") | parts R+S+O 688 of 715, 96.22 %; part N 298 of 300, 99.33 %; all 986 of 1,015 |
 | the owner's 10 items | never done |
 | kept | every file on disk, unchanged; nothing of it is used by Trial C or D |
 
