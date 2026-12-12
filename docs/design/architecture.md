@@ -4516,7 +4516,7 @@ Bars (U bodies; GB and GO = read bad-U pairs whose gold is business, or other/no
 | bar | construction | holds when | harmful when |
 |---|---|---|---|
 | Q1 | on GB: R_N = share the new wording answers business; exact McNemar, new against unchanged | p ≤ 0.05 and R_N ≥ 0.50 | — |
-| Q1 robust | Q1's test without the event holding most discordant pairs | p ≤ 0.05 | — |
+| Q1 robust | Q1's test without the event holding most pairs that answer business under the new wording only (ties: lowest event id) | p ≤ 0.05 | — |
 | Q1 held-out | on GB pairs whose passage was not read while the wording was written (31 of 69 bad-U passages unread) | b > c | — |
 | Q2 | on GO: answers business under the new wording | Wilson upper ≤ 0.30 | Wilson lower > 0.30 |
 | Q3 | on good U: answers not business | Wilson upper ≤ 0.05, or not above the flip floor (exact p > 0.05) | Wilson lower > 0.05 |
