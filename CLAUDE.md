@@ -4,8 +4,9 @@ Rust research instrument, uv-free. The design names five services; `vault`'s arc
 collector exist and the other four do not. Nothing here is validated and nothing earns capital.
 
 Read before changing anything: @CONTRIBUTING.md — four size rules — and
-@docs/design/architecture.md, whose §8 is the only count of what is actually enforced and what is
-only claimed.
+`docs/design/architecture.md` (2.5 MB — never read it whole; `grep -n '^## '` for the
+section index, then read only the section you need), whose §8 is the only count of what
+is actually enforced and what is only claimed.
 
 ## Commands
 
