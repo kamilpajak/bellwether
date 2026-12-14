@@ -4752,6 +4752,46 @@ What stays open:
 - Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2` and `passage_fix/1`.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-14, result of amendment (4)'s deploy (cut v3, registered in amendment (4) above, merge `fb84082`; read-only checks of the VPS, no story text read):
+
+- Decision 2 met 2026-12-13T10:24Z.
+- Trials A and C read cut v3 (decision 1).
+- No case of amendment (4)'s failure table occurred up to the last check, 2026-12-14T09:49Z.
+- The run notes and every check output named below are kept outside the tree.
+
+| decision 7's step | evidence |
+|---|---|
+| PR #185 merged, CI green on its head | merge `7b1cc38`, 2026-12-12T15:52:28Z; head `941affc`, every check success |
+| amendment (4) merged, CI green on its head | merge `fb84082`, 2026-12-12T15:52:56Z; head `531fe57`, every check success |
+| amendment (4)'s version equal to what `filingvault` built from main prints | not recorded as its own step. The image built from `fb84082`, main at the tag, printed it on the VPS (row "image pulled and checked") |
+| tag `v0.20.0` | on `fb84082` |
+| `image.yml` green | the run on the tag, started 2026-12-12T15:57:28Z: success |
+| image pulled and checked on the VPS | 2026-12-13T09:47:16Z: `v0.20.0@sha256:1d53bc2c6d9b340c508ddf254d3266d351f33411520f859636bed93108bf5d66`; `sections extract` on an empty tmpfs store printed `9e03a3d0…` |
+| switch and hand start in one start window | the 2026-12-13 10:18:00-10:43:30Z window (table below) |
+
+| decision 2's clause | evidence, 2026-12-13 | construction |
+|---|---|---|
+| the VPS image is release v0.20.0 | `NEWSVAULT_IMAGE` = `…:v0.20.0@sha256:1d53bc2c…5d66` from 10:18:01Z | the switch script's `diff` of the env file before and after: 2 lines changed, both the image line, 0 other lines |
+| one extract run on it ended with exit 0 and `left` 0 | hand start 10:18:01Z to 10:23:52Z (351 s), `ExecMainStatus` 0; envelope `planned` 9,075, `written` 9,075, `left` 0, `stopped_by` null | `systemctl --user show filingvault-extract.service`; the last JSON line of the unit's journal since 10:17Z |
+| v3 rows = held primary documents | 9,075 = 9,075 at 10:23:59Z; 0 held primaries without a v3 `business` row | `sqlite3 -readonly` on the live filings store |
+| the 9,075 documents of §12.4's measurement equal its output | 9,075 of 9,075 equal at 10:24:05Z; 0 absent, 0 different | the v3 rows dumped read-only, compared per document with the measurement's output in verdict, refusal, method, start, end, text digest, words and document words |
+
+- The envelope's verdict counts equal §12.4's version 3 column, both cut methods counted together: 7,050 = 2,715 + 4,335.
+- Rows of the earlier versions kept, 2026-12-13T10:23:59Z: 9,075 of version 2 (`d6daabfc…`), 9,038 of version 1 (`bb239011…`); same query as the v3 rows.
+
+| first timer run on v0.20.0, 2026-12-14 | time | result | construction |
+|---|---|---|---|
+| `filingvault-collect` | 06:10:00Z to 06:10:06Z | exit 0, 0 new documents | `systemctl --user show`; the length of the envelope's `documents` |
+| `filingvault-extract` | 08:50:00Z to 08:50:02Z | exit 0, `planned` 0, `left` 0 | as on 2026-12-13 |
+| read-only checks | 09:49:15Z | 9,075 held primaries, 0 without a v3 row | as on 2026-12-13 |
+
+- A held primary with no v3 row makes Trial A's export refuse (decision 5), so a missing cut cannot reach Trial A.
+
+Not exercised yet:
+
+- A timer run's v3 cut of a newly collected document: the 2026-12-14 filingvault collect brought none.
+- Decision 6's binary check and `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export comes first.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
@@ -9402,7 +9442,14 @@ Q7, grouped daily `adjusted=false&include_otc=false`:
   - takes the filings lock without waiting (exit 7 while a collect or backup holds it) and then the store's `LOCK` lease, as every writer does; `--network none`, and neither the pace root nor the contact mounted: it sends nothing, so SEC's shared bucket is not touched (`deploy.rs::the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root`);
   - `--deadline-after 780`: no document is cut past 120 s before `TimeoutStartSec`; such a run exits 8, `stopped_by` `deadline`, `left` the rest, which the next day's run cuts (`tests/sections.rs::a_deadline_stops_the_extract_with_exit_8_and_the_next_run_cuts_the_rest`); the option is the command's start plus its seconds (`tests/cli.rs::extract_deadline_after_is_the_commands_start_plus_the_seconds`, since the review of 2026-12-02). Rejected: a fixed `--limit`. Symptom: the time per document is unmeasured, so any limit is chosen before a measurement, and either times out (`FilingvaultExtractFailed`) or leaves documents for no reason;
   - a document collected at 06:10 reads `not_extracted` in `filings show` until the run at 08:50 ends;
-  - its time per document, measured once: 1,798 primaries in about 55 s, 2026-12-02 (§12.8, step 15 as built), about 30.6 ms each. At that rate the 780 s deadline cuts about 25,500, 14 times night 1's 1,798. Unmeasured on a filled store and on documents of the February to April peak.
+  - its time per document, each a hand-started run over every held primary:
+
+    | run | documents | seconds | ms each | documents in 780 s at that rate |
+    |---|---|---|---|---|
+    | first extract, 2026-12-02 (§12.8, step 15 as built) | 1,798 | about 55 | 30.6 | about 25,500 |
+    | version 2, 2026-12-07 (§12.4), journal start to envelope | 9,038 | 322.6 | 35.7 | about 21,900 |
+    | version 3, 2026-12-13 ("Linking trials A-D", "Amended 2026-12-14"), unit start to exit | 9,075 | 351 | 38.7 | about 20,200 |
+  - Unmeasured on documents of the February to April peak.
 - Run accounting is the `runs` table. A start that cannot take the lease writes no row; the unit's result metric and the "missed" alert carry it.
 - A run killed mid-way leaves its `runs` row and at most one attempt open; the next writer's startup closes both as `interrupted`.
 - A run an error ends closes its `runs` row with the error code's exit and `stopped_by` `error`. An answer whose blob write failed closes `failed`, with its status and no blob, so "SEC answered" is kept (review 2026-11-27, PIT-4 and PIT-5).
@@ -9821,7 +9868,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     | R4 | — | the 22:55 news backup exits 0 |
 
     - Kept: `~/.bellwether/filingvault` and the folder's filings files; nothing is deleted.
-- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
+- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). Steps 2 and 3 again with v0.17.0 on 2026-12-07 and v0.20.0 on 2026-12-13 (§12.4). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
 
   | step | what | go on when |
   |---|---|---|
@@ -10404,10 +10451,15 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   |---|---|---|
   | 10-K, runs through Risk Factors | 17: the 13 above and 4 more | 2 headings `1A. Risk Factors` with no "Item" (8,010 and 14,053 words after) and 2 `RISK FACTORS` with no label (3,909 and 17,000); all 4 cut the same by version 1 |
   | 20-F, keeps an Unresolved Staff Comments heading | 48, at most 31 words, median 7; 2 of them newly cut | 48 against the first script's 44: the two constructions differ, the cuts are the same kind |
-- Deploy, not run: an image with version 2 is a later `extract_version`, so §12.2's deploy runbook for step 15 applies, steps 2 and 3 again: one hand start of `filingvault-extract.service` inside a start window writes version 2's row for every held primary. Until it ends, every document reads `not_extracted`. The first extract cut 1,798 documents in about 55 s (§12.8, step 15); the bound is `TimeoutStartSec` 900 s, and exit 8 means start it again.
+- Deployed with v0.17.0 on 2026-12-07, by §12.2's deploy runbook for step 15: step 2's image switch, then step 3. No unit file changed, so none was installed. The deploy record is kept outside the tree.
+  - The switch changed the `NEWSVAULT_IMAGE` line only, at 10:18:00Z.
+  - One hand start of `filingvault-extract.service`, 10:18:01Z to 10:23:23Z: exit 0, `left` 0, 9,038 of 9,038 planned rows written under `d6daabfc…`.
+  - 322.6 s from the journal's start line to the envelope, against the deadline of 780 s.
+  - Rows and verdicts of both versions: Trial A's run of 2026-12-07, row "the two versions".
 - Version 3 against version 2, measured 2026-12-12 (owner answer 64 of 2026-12-12). Bar, written 2026-12-12T13:58:41Z before any version 3 run: version 2's bar, and every changed document listed and read.
   - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-12 (`stat` equal before and after): 9,075 primary documents (7,550 10-K family, 18 10-KT, 1,327 20-F, 180 40-F); each blob's sha256 checked, 0 mismatches. `section()` of main at `e514ad0` (version 2) and of `ca0a9b3` (version 3), one tool linking `filing-contract`, 8 threads, 39 s wall. The tool's version 2 run equals the stored rows, 9,075 of 9,075. The review of 2026-12-12 rebuilt both runs from `git archive` copies: the same output bytes. The tool and its outputs are kept outside the tree.
   - `extract_version` of version 3: `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e`.
+  - Deployed with v0.20.0 on 2026-12-13: "Linking trials A-D", "Amended 2026-12-14".
   - In-sample: the rules were written from a census of these 9,075 documents and judged on the same documents. No held-out set. 37 of the 9,075 were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` → cut of 6,586 words). Over the 9,038 received before 2026-12-08: 0 worse (review of 2026-12-12, sqlite3 over the store copy).
 
   | family (the form less `/A`) | documents | cut, same span | cut, other span | cut → refused | refused → cut | refused, other refusal | refused, same refusal |
@@ -10460,7 +10512,6 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   | D11 | contents cut starting before the heading (`before_heading`) | 31 (2026-12-07) |
 
   - The mask_worth/2 pairs (§3.5): 5 of their 300 sections change, among them the 3 bad passages that lay after an Item 1A heading (`355d0b6c` 33,340 → 11,205 words, `ad7fcd92` 21,411 → 8,910, `46903403` 16,056 → 3,414). Numbers Trial C cites from those pairs were measured on version 2.
-- Deploy of version 3: the same runbook, steps 2 and 3, one hand start in a start window. Order and fallback: §3.5, the cut v3 amendment to Trial A's registration.
 
 **How the cut is trusted.**
 
