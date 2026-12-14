@@ -4506,6 +4506,14 @@ Failure cases and what Trial A reads (decision 3's fallback, written before the 
 - Decided by default, owner may override: the 2 title-alone `RISK FACTORS` run-throughs (D4) and the 20-F `PART I` start (D8) stay for a later version; the 3 overrun pairs stay in `passage_fix/1` and are reported apart; the boundary probe (§12.4) runs at v3 after Trial A's export, not as a deploy condition; the v0.20.0 switch changes the image line only, and v0.20.0's `filingvault-coverage` is installed after Trial A's export.
 - Unchanged: every bar, seed, stratum, count, budget and window of Trials A-D; decision 8's instant rule; Trial C's 1.50 USD cap.
 - Code: PR #185 (`filing-contract` cut v3, `export.py`'s refusal) and #161 (`trial_c.EXTRACT_VERSION` = decision 1's version, `test_an_export_of_cut_v2_is_refused`). This amendment changes no code.
+- Deploy result: decision 2 met 2026-12-13T10:24Z, before its deadline. Trials A and C read cut v3 (decision 1). No case of the failure table occurred; no rollback. The run notes and check outputs are kept outside the tree.
+  - Decision 7's order: PR #185 merged (`7b1cc38`); this amendment merged (`fb84082`); tag `v0.20.0` on `fb84082`; image `v0.20.0@sha256:1d53bc2c6d9b340c508ddf254d3266d351f33411520f859636bed93108bf5d66` pulled on the VPS 2026-12-13 09:47Z, where `sections extract` on an empty store printed decision 1's version.
+  - The switch changed the `NEWSVAULT_IMAGE` line only, in the 2026-12-13 10:18:00-10:43:30Z window. The hand start of `filingvault-extract.service` ran 10:18:01Z to 10:23:52Z (351 s), exit 0.
+  - Its journal envelope: `planned` 9,075, `written` 9,075, `left` 0, `stopped_by` null; its verdict counts equal §12.4's version 3 column.
+  - Read-only checks, 10:23:59Z: 9,075 v3 rows = 9,075 held primary documents; 0 held primaries without a v3 row; the v2 rows (9,075) and v1 rows (9,038) kept.
+  - Row comparison, 10:24:05Z, against §12.4's measurement output: 9,075 of 9,075 equal in verdict, refusal, method, span, word counts and text digest; 0 absent, 0 different.
+  - First timer runs on v0.20.0, 2026-12-14: collect 06:10:00Z to 06:10:06Z, exit 0, 0 new documents; extract 08:50:00Z to 08:50:02Z, exit 0, `planned` 0, `left` 0. Read-only checks at 09:49Z: 9,075 held primaries, 0 without a v3 row.
+  - Unguarded until a collect brings a new document: no timer run has cut a document collected under v0.20.0.
 
 Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
 
@@ -10408,6 +10416,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 - Version 3 against version 2, measured 2026-12-12 (owner answer 64 of 2026-12-12). Bar, written 2026-12-12T13:58:41Z before any version 3 run: version 2's bar, and every changed document listed and read.
   - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-12 (`stat` equal before and after): 9,075 primary documents (7,550 10-K family, 18 10-KT, 1,327 20-F, 180 40-F); each blob's sha256 checked, 0 mismatches. `section()` of main at `e514ad0` (version 2) and of `ca0a9b3` (version 3), one tool linking `filing-contract`, 8 threads, 39 s wall. The tool's version 2 run equals the stored rows, 9,075 of 9,075. The review of 2026-12-12 rebuilt both runs from `git archive` copies: the same output bytes. The tool and its outputs are kept outside the tree.
   - `extract_version` of version 3: `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e`.
+  - Deployed with v0.20.0 on 2026-12-13: the VPS rows of version 3 equal this measurement's output, 9,075 of 9,075 ("Linking trials A-D", "Amended 2026-12-12 (4)", "Deploy result").
   - In-sample: the rules were written from a census of these 9,075 documents and judged on the same documents. No held-out set. 37 of the 9,075 were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` → cut of 6,586 words). Over the 9,038 received before 2026-12-08: 0 worse (review of 2026-12-12, sqlite3 over the store copy).
 
   | family (the form less `/A`) | documents | cut, same span | cut, other span | cut → refused | refused → cut | refused, other refusal | refused, same refusal |
