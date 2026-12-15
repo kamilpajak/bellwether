@@ -2119,6 +2119,20 @@ Dry run on W (code check only, not a Trial A result; 2026-12-09, P in decimal, w
 | A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
 | A-5 | 2,276 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
 
+Trial A result (test window 2026-12-08..14, `to` = 2026-12-15T00:00:00Z; filings cut v3, `extract_version` `9e03a3d0…`, amendment 2026-12-12 (4) decision 1; one export, decision 8: started 2026-12-15T10:00:34Z, A = 2026-12-15T10:00Z, exit 0, `meta.extract_version` `9e03a3d0…`, no repeat; decision 6's empty-store check printed `9e03a3d0…` at 09:43:30Z; `trial_a.py` without labels exit 0, 1,486 s by the operator's clock, then `trial_a.py --a3-labels` exit 0 the same day, A-1, A-2, A-4 and A-5 printed identical; A-3 labelled 2026-12-15 by the series of amendment 2026-12-15 rows 6-7, text sha256 `f0b19a87…b927`, both chunks passing the format check, no chunk rerun):
+
+| check | result | read against the bar |
+|---|---|---|
+| strata | E1 ∩ G2 344, E1 ∖ G2 993, outside `issuer_own` 6,851, outside other 2,144, G2 ∖ E1 0, `not_answered` 0, E1 at 0.25 1,098 | report |
+| A-1 | 1,337 E1 groups; median ratio 1.0; least 0.9984; 1,337 ≥ 0.95 (100%); `visible_empty` 0 | pass |
+| A-2 | 1,200 queries (737 more with no About), 141 no target; of 1,059: recall@10 0.8442 whole section, 0.8593 best passage; rank 1: 773 and 778 | report |
+| A-3 | 7,825 flags on 1,275 groups; 100 drawn, all labelled: 36 `yes`, 63 `no`, 1 `unsure` (chunk 1: 16 / 34 / 0; chunk 2: 20 / 29 / 1); precision 36 ÷ 100 = 0.36 | below 0.90: the flag is reported and never excludes |
+| A-4 | 10,890 stories, 10,332 groups, redundant share 0.0512; first sightings `en` 9,483, `fr` 224, `es` 168 | report |
+| A-5 | 2,674 late plants, 0 returned; 0 late sections; 40 twins, all rank 1 | not void |
+
+- A-3's 63 `no`, by the agents' reasons: 59 a common word, phrase, verb, region, job title, URL or amount that equals the key (for example `target`, `people`, `strategy`, `emerging`, `news` in a URL); 4 another company's listing tag, fund, product or self-description. Counted 2026-12-15: Python `re.search` with `re.I` of `common (word|phrase|noun)|as a verb|only as a verb|adjective|job title|region|URL|generic|dividend amount` over the reason field matched 54; the 9 it missed were read one by one (5 common words, 4 other). A reason naming a common word first and another organisation second (2: "SRK Strategies", the SEC's "Project Crypto") counts as a common word.
+- Consequence of A-3: Trial C never excludes a company on the name flag. `mask_worth/2`'s results, cited for Trial C, were measured with `named_may_exclude` on and stay labelled so.
+
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 
 | item | rule |
@@ -4790,7 +4804,7 @@ Amended 2026-12-14, result of amendment (4)'s deploy (cut v3, registered in amen
 Not exercised yet:
 
 - A timer run's v3 cut of a newly collected document: the 2026-12-14 filingvault collect brought none.
-- Decision 6's binary check and `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export comes first.
+- `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export of 2026-12-15 counted 0 uncut filings under the version, so the refusal did not fire. Decision 6's binary check ran on that export (Trial A result above).
 
 Amended 2026-12-15, owner (answers 72 to 79 of `OWNER-RULINGS-2026-12-09.md`; answers 72 to 78 at file sha256 `adc5c185d40e5394b896b0f432ec11f50aa2ba0c1e8f4c380de1cfb2d5741db3`; Trial B's labelling run on the test block, A-3's agent, and the open points of amendment 2026-12-09 (5) part 2; written after Trial A's run and Trial B's draw of 2026-12-15 and before any label of the test window; the questions were built from counts and file sizes, no story text was read for them):
 
