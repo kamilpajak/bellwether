@@ -4792,6 +4792,26 @@ Not exercised yet:
 - A timer run's v3 cut of a newly collected document: the 2026-12-14 filingvault collect brought none.
 - Decision 6's binary check and `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export comes first.
 
+Amended 2026-12-15, owner (answers 72 to 78 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `adc5c185d40e5394b896b0f432ec11f50aa2ba0c1e8f4c380de1cfb2d5741db3`; Trial B's labelling run on the test block, A-3's agent, and the open points of amendment 2026-12-09 (5) part 2; written after Trial A's run and Trial B's draw of 2026-12-15 and before any label of the test window; the questions were built from counts and file sizes, no story text was read for them):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | each of Trial B's two labellers is a series of fresh agents, each reading one chunk of that labeller's batch: at most 60 groups, cut in the batch's `link-batch/1` order; the test block's 1,300 groups make 21 chunks of 60 and 1 of 40 | the registered "two blind agents, each labels every drawn group", for a batch one agent cannot read: 8,005,983 B a batch (`draw --block test`, 2026-12-15) against W's whole-read batch of 60 groups, 339,861 B (2026-12-09). Answer 72 |
+| 2 | each chunk agent gets rubric `link-pre/6` and the labeller text `instruction-agent-{1,2}-v6b.txt` (sha256 as amendment 2026-12-10 (3) registered) with only the batch path and the group count changed; input and tools as that amendment; no agent sees another chunk, any label or any stratum | answer 72 |
+| 3 | a series counts as one agent in every rule that names an agent: the κ ≥ 0.6 / 70% rule, the agreed negative, the owner queue and R-1's two readings | answer 72 |
+| 4 | the reviewer (agent 3, up to 100 agreed negatives) and the F-5 same-event agent follow rows 1 to 3: chunks of at most 60 in their registered order, their registered texts with only the path and the count changed | answer 72 |
+| 5 | A-3's agent is a series of 2 fresh agents of 50 items each, in `a3-draw.ndjson` order (the registered `link-a3/1` digest order). Text: `instruction-a3-v1.template.txt`, sha256 `b479360f6b6a888ce3aff0ad8f42f8584bd1a38e6dcadd3c11b4c4c9755bfed2`, written 2026-12-15 before any item was read, with `<N>` = 50 and `<BATCH>` = the chunk's path. Per item the agent sees its position, the company `name` and the story `text`; the key from position to `group_id` and `cik` stays outside its file. Answers `yes`, `no`, `unsure`; `unsure` counts as `no`. Precision = `yes` ÷ 100; the bar (≥ 90%) is unchanged | the A-3 row's "an agent reads each", which named no text. Answer 73 |
+| 6 | in a sitting the owner reads the full `text` and, beside it, a Polish summary of that text marked as an aid; the label is by the text. One more fresh agent writes the summaries from the text alone: no agent label, reason or stratum. Its text is written and hashed before the first sitting file exists. The summaries are a second file per sitting; the sitting file stays as registered | part 2's open point "what the owner reads". Answer 74 |
+| 7 | confirmed as written: (a) reads "agenci się nie zgadzają" on the three labels as written, and (a)'s mixed `link-owner-queue/1` order | part 2's "owner to confirm" mark. Answer 75 |
+| 8 | the spot check stays report only: no void and no other threshold | part 2's open point "a rule on the spot-check rate". Answer 76 |
+| 9 | when only the owner's labels count, R-1 is reported `not_readable`, and the in-between rule applies: the owner chooses E1, E1+ or option (c). R-1g, F-1 and F-6, which read the same per-stratum estimator, are not read either (added here: answer 77 names R-1 only; owner to confirm) | part 2's open point "how R-1, R-1g, F-1 and F-6 read when only the owner's labels count". Answer 77 |
+| 10 | a rule answer the owner gives during Trial B changes no label already made: those stay under `link-pre/6`. The answer goes into the next rubric version, used from a later block only | part 2's open point "rule questions during Trial B". Answer 78 |
+
+- Agents: 44 labeller agents (22 a labeller), the reviewer's 2 at most, A-3's 2, F-5's and the summary agent's as their inputs need. 0 USD.
+- The run document for the test block (chunk files, their sha256, the exact prompts) is written before the first agent starts; its sha256 goes into the run notes.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window of Trials A-D; rubric `link-pre/6`; the κ ≥ 0.6 / 70% rule; the sitting size of at most 10; Trial A's results of 2026-12-15.
+- Code: none changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
