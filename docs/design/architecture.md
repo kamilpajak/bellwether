@@ -2119,6 +2119,19 @@ Dry run on W (code check only, not a Trial A result; 2026-12-09, P in decimal, w
 | A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
 | A-5 | 2,276 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
 
+Trial A result (test window 2026-12-08..14, `to` = 2026-12-15T00:00:00Z; export at A = 2026-12-15T10:00Z, decision 8; filings cut v2; `trial_a.py` exit 0, 1,486 s, 2026-12-15; A-3 labelled the same day by the series of amendment 2026-12-15 rows 6-7, text sha256 `f0b19a87…b927`, both outputs passing the format check on the first run):
+
+| check | result | read against the bar |
+|---|---|---|
+| strata | E1 ∩ G2 344, E1 ∖ G2 993, outside `issuer_own` 6,851, outside other 2,144, G2 ∖ E1 0, `not_answered` 0, E1 at 0.25 1,098 | report |
+| A-1 | 1,337 E1 groups; median ratio 1.0; least 0.9984; 1,337 ≥ 0.95 (100%); `visible_empty` 0 | pass |
+| A-2 | 1,200 queries (737 more with no About), 141 no target; of 1,059: recall@10 0.8442 whole section, 0.8593 best passage; rank 1: 773 and 778 | report |
+| A-3 | 7,825 flags on 1,275 groups; 100 drawn, all labelled: 36 `yes`, 63 `no`, 1 `unsure`; precision 36 ÷ 100 = 0.36 | below 0.90: the flag is reported and never excludes |
+| A-4 | 10,890 stories, 10,332 groups, redundant share 0.0512; first sightings `en` 9,483, `fr` 224, `es` 168 | report |
+| A-5 | 2,674 late plants, 0 returned; 0 late sections; 40 twins, all rank 1 | not void |
+
+- A-3's 63 `no`, by the agents' reasons: 59 a common word, phrase, verb, region, job title, URL or amount that equals the key (for example `target`, `people`, `strategy`, `emerging`, `news` in a URL); 4 another company's listing tag, fund, product or self-description. Counted 2026-12-15: a case-insensitive regex over the reason field matched 54, and the 9 it missed were read one by one (5 common words, 4 other).
+
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 
 | item | rule |
