@@ -693,11 +693,13 @@ class Decision(unittest.TestCase):
         got = by_reading({r: (0.6, 0.9) for r in trial_b.READINGS})
         got["flagged"]["f1"] = bounds(0.01, 0.05)
         self.assertEqual(trial_b.decide(got, False)["f1"], "report")
+        got["either"]["f1"] = bounds(0.01, 0.06)
+        self.assertEqual(trial_b.decide(got, False)["f1"], "report")
         got["either"]["f1"] = bounds(0.01, 0.0599)
         self.assertEqual(trial_b.decide(got, False)["f1"], "kill")
 
 
-READ_GROUPS = {"in": {"stratum": "E1 not G2", "roles": ["registered"]}, "out": {"stratum": "outside E1, issuer_own", "roles": ["registered"]}}
+READ_GROUPS = {"in": {"stratum": "E1 not G2", "roles": ["registered"]}, "out": {"stratum": "outside E1, issuer_own", "roles": ["registered"]}, "g2": {"stratum": "outside E1, not issuer_own", "roles": ["g2_not_e1"]}}
 
 
 class Readings(unittest.TestCase):
@@ -710,8 +712,9 @@ class Readings(unittest.TestCase):
         self.assertEqual(self.read(("unsure", "unsure"), None, "out"), {"both": False, "either": False, "flagged": False})
 
     def test_reading_iii_adds_a_reviewer_category_unsure_or_failed_chunk_on_an_outside_group(self):
-        for label, flagged in (("category", True), ("unsure", True), ("failed", True), ("not_category", False)):
-            self.assertEqual(self.read(("not_category", "not_category"), label, "out")["flagged"], flagged, label)
+        for where in ("out", "g2"):
+            for label, flagged in (("category", True), ("unsure", True), ("failed", True), ("not_category", False)):
+                self.assertEqual(self.read(("not_category", "not_category"), label, where)["flagged"], flagged, (where, label))
 
     def test_a_reviewer_flag_inside_e1_is_not_counted(self):
         self.assertEqual(self.read(("not_category", "not_category"), "category", "in"), {"both": False, "either": False, "flagged": False})
@@ -899,9 +902,9 @@ class PanelOwner(unittest.TestCase):
     def test_the_report_reads_the_owners_label_in_place_of_the_panels_on_the_groups_labelled(self):
         done = self.panel({self.pool[0]: "not_category", self.pool[1]: "unsure"})
         replaced = done["owner"]["owner_replaces"]
-        self.assertEqual([done["readings"][r]["cells"]["E1 and G2"][0] for r in ("both", "either")], [3, 4])
-        self.assertEqual([replaced[r]["cells"]["E1 and G2"] for r in ("both", "either")], [(1, 20), (2, 20)])
-        self.assertEqual(sorted(done["owner"]["owner_replaces_decision"]), ["f1", "g2_killed", "next", "r1", "verdict"])
+        self.assertEqual([done["readings"][r]["cells"]["E1 and G2"][0] for r in trial_b.READINGS], [3, 4, 4])
+        self.assertEqual([replaced[r]["cells"]["E1 and G2"] for r in trial_b.READINGS], [(1, 20), (2, 20), (2, 20)])
+        self.assertEqual(sorted(done["owner"]["owner_replaces_decision"]), ["f1", "g2_killed", "r1", "verdict"])
 
     def test_each_series_agreement_and_kappa_against_the_owner_are_reported_with_wilson(self):
         done = self.panel(self.agreeing())

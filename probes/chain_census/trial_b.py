@@ -804,7 +804,7 @@ def owner_report(plan_paths: list[str], owner_paths: list[str], found: dict, rea
         "series": series,
         "rates": owner_rates(plan, owner),
         "owner_replaces": {r: {"cells": one["cells"], "r1": one["r1"]} for r, one in by_reading.items()},
-        "owner_replaces_decision": decide(by_reading, len(found["blocks"]) > 1),
+        "owner_replaces_decision": {k: v for k, v in decide(by_reading, False).items() if k != "next"},
     }
 
 
