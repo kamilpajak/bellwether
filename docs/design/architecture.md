@@ -4848,6 +4848,164 @@ Amended 2026-12-15, owner (answers 72 to 79 of `OWNER-RULINGS-2026-12-09.md`; an
 - Unchanged: every bar, cut, seed prefix, stratum, count, budget and window of Trials A-D; rubric `link-pre/6`; the κ ≥ 0.6 / 70% rule; the sitting size of at most 10; Trial A's results of 2026-12-15.
 - Code: none changes here.
 
+Amended 2026-12-16, owner (answers 80.1 to 80.4 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `854c651c4c76916fe56385eb25b2cf9290f7649c88beafee5f4cea8a409f66e3`; R-1's truth becomes the panel of the two labeller series and the reviewer; written after owner sittings 1 and 2 and before sitting 3; its constructions confirmed, and the census widened, by answer 81 the same day, table "The owner's confirmations before step 6b"):
+
+- Blindness of this amendment: its author opened no file under `labels/`, `audit3/`, `f5/`, `chunks/`, `owner/`, `owner-labels/` or `private/` of the Trial B run, nor the run notes, and computed no κ, owner-vs-agent comparison, stratum × label join or R-1 for it. Its code was tested on synthetic data only.
+- What the session that served the sittings computed and knew is stated in its "Attestation of the session that served the sittings" of 2026-12-16, in the run notes. This author did not read it (the rule above). It is cited by name and date only.
+- What the owner was told, from answer 80's context in the rulings file: "no test-window label, queue size, sitting count or agent count".
+- Proposal: `trial-a-b/PANEL-2026-12-16.md` (judge panel of four advisers, workflow `wf_75e2b43d-109`), local, sha256 `4edf927dcce8c6b1799cc3aa453e2ba7067f12809093225f98f3d2bccee17867`. Its plans read the registration and the code only.
+
+Owner answers 80.1 to 80.4, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 80.1 | "Approve an amendment written before any new owner label: the owner queue closes after sitting 2 (its 20 labels unchanged, reported beside the result, not truth); truth for R-1 = the two labeller series, with the reviewer reading every agreed negative outside E1; R-1 read three ways (both, either, either or a reviewer flag outside E1), pass needs all three, kill unchanged; the owner's role becomes rule questions and an optional blind T1-T4 audit. Options: "Tak, przyjmuję"; "Najpierw przeczytam"." | "Tak, przyjmuję" |
+| 80.2 | "Decided before any result: if R-1 is still "in between" after the extension and the owner chooses E1, does that choice open Trial C's send gate (today only a registered pass does, answers 13 and 59)? Options: "Tak (polecam)" — a chosen E1 opens it, its results labelled "E1 recall not established", the marker records "fallback E1", not "pass"; "Nie" — Trial C waits for a pass or a new amendment." | "Tak (polecam)" |
+| 80.3 | "An optional blind owner audit (T1-T4 yes/no per text, label derived by rule, one hidden repeat, times logged, gates nothing, at most 10 a week after R-1 is recorded)? Options: "Tak, ≤10 tygodniowo (polecam)"; "Nie" — the owner's role is rule questions on examples from outside the test window only." | "Nie" |
+| 80.4 | "In R-1's third, pessimistic reading, does a reviewer `unsure` on an outside-E1 group count as `category` (the registered reviewer "flag": any label but `not_category`)? Options: "Tak (polecam)"; "Nie, tylko category"." | "Tak (polecam)" |
+
+Why, from evidence that predates the test window or concerns process only (no test-window label was read for it):
+
+| evidence | registered in |
+|---|---|
+| the owner's fatigue note, 2026-12-09: "30 newsów do oceny to dla mnie dużo. Pod koniec ze zmęczenia robię się niekonsekwentny." | answer 11's reason, amendment 2026-12-09 (5) |
+| the owner's report, 2026-12-16: tired, inconsistent, forgets the criteria. "The model labels much better than me" is his view, not a measurement: nothing on this window measured it | answer 80's context in the rulings file |
+| the W rehearsal under `link-pre/2`: each agent vs the owner κ −0.161 on 32 groups, `category` on 0 of the owner's 4; the judges sided with the agents on 8 of 10 disputed stories; in 4 the owner's label contradicted a clear rule. The judges read the same rubric, so they are not independent of the labellers | amendment 2026-12-09 (4), "Why" |
+| P(R-1 pass) under the D1 rates, labels taken as truth: 0.165 at the sizes registered 2026-12-08, 0.298 at the sizes of amendment 2026-12-09 (model estimate, construction there) | amendment 2026-12-09 ("Expected effect") |
+| a miss rate of 0.60% among the outside agreed negatives moves recall from 0.631 to 0.50; P(such a miss seen): 0.030 in one plan week of spot groups, 0.087 in three, 0.454 in the reviewer's 100 | amendment 2026-12-09 (5), part 2, "What the spot check and the reviewer can see" |
+| a κ rule measured against owner labels can fail on the owner's noise; then row 11 of amendment 2026-12-15 ends R-1 as `not_readable` | (d) "agents count as truth"; amendment 2026-12-15, row 11 |
+
+The owner's sittings (answer 80.1):
+
+- The owner queue closes after sitting 2. Sitting 3 is not held. The labels of sittings 1 and 2 are unchanged and are not truth.
+- Reported only, each marked "queue-selected, not random": per series, agreement with the owner (binary, `unsure` = not) with a Wilson 95% interval; per series, κ and the share of the owner's `category` groups the series calls `category`; the rates of row "(d) reported".
+- Reported only: R-1 in each of the three readings with the owner's binary label in place of the panel's on the groups the owner labelled.
+- The Polish summary agent (amendment 2026-12-15, row 8) runs no more.
+- Sitting aids, as the operator stated them (no label content): sitting 1 was text only, both summary attempts having failed the sentence check; after its position 7 the owner got a rubric reminder in chat (size, importance and direction do not enter); sitting 2 had the Polish summaries; the sheet legend was built for sitting 3 and never shown in a sitting.
+
+What this replaces:
+
+| registered text | now |
+|---|---|
+| (d) agents count as truth: each agent κ ≥ 0.6 AND ≥ 70% of the owner's `category` groups | report only; gates nothing |
+| (d) truth: the owner's label where labelled, else the agents' agreed label when both pass (d) | the panel, read three ways (below). The owner's label: the report-only reading above |
+| (d) completeness: every queued and spot group owner-labelled before any truth | every census chunk has an output passing the format check of amendment 2026-12-15 (run document step 2) or has failed it twice (row "census chunk failing twice" below). Labeller chunks: run document step 2a, unchanged |
+| (d) reported | kept, report only |
+| amendment 2026-12-15, row 11 (only the owner's labels count → `not_readable`) | no longer reached through κ. Run document step 2a (a labeller chunk failing twice voids the block for R-1, as row 11) is unchanged |
+| (a) queue, (c) spot groups, (e) spot check; the later extension's own reviewer sample and spot groups | closed after sitting 2; none for the extension, whose outside groups with no `category` are all in its census |
+| amendment 2026-12-09 (3), decision 7: top-up and forward groups enter Trial C only when both agents pass the κ ≥ 0.6 / 70% rule | they enter when both series label `category`: the original top-up bullet of amendment 2026-12-09 ("enter Trial C's group pool only when both agents label `category`") (added here: answer 80.1 does not name decision 7; confirmed, answer 81, item 2) |
+| "Estimator": read under "both" and "either"; pass needs both, kill under either | three readings and the rule below |
+| amendment 2026-12-10, part 2: a fallback does not open Trial C's send gate (answer 13) | a chosen E1 opens it (answer 80.2; "Trial C" below). E1+ and option (c) still do not |
+| amendment 2026-12-10, part 2: #161 "is not merged before a registered R-1 pass", and "Only the commit that registers R-1's pass sets it" (`trial_c_store.R1_MARKER_SHA256`); repeated in later amendments as "#161 stays a draft: not merged, and nothing sent, before a registered R-1 pass" | not merged, and nothing sent, before a registered R-1 pass or a registered owner choice of E1 under answer 80.2. The commit that registers either sets the marker, which records "pass" or "fallback E1" (answer 80.2; confirmed, answer 81, item 8) |
+| answer 59 (amendments 2026-12-12 (5) and (7)): Trial C sends only after Trial B passes R-1 and `ripple-link/5` is sealed | after Trial B passes R-1 or the owner chooses E1 under answer 80.2, and `ripple-link/5` is sealed. Answer 80.2's question named answers 13 and 59 as the rules it changes (confirmed, answer 81, item 8) |
+
+The reviewer's census:
+
+| item | rule |
+|---|---|
+| groups | every pool group of an outside stratum (roles `registered` and `g2_not_e1`, later `extension`) that neither series labels `category`, not in the reviewer's first 100 (row "(b) reviewer sample"): the agreed negatives (row "agreed negative": `not_category` twice or `unsure` twice) and the groups whose series differ with no `category` (`unsure` against `not_category`, either way; answer 81, item 7). The first 100 keep their labels. Inside-E1 groups are not read |
+| size | at most 900 groups, 15 chunks: the registered outside draw 300 + 600, and G2 ∖ E1 0 in Trial A's strata (2026-12-15). The count itself is not known to this author |
+| order and chunks | ascending `sha256("link-batch/1:agent-3:" + group_id)`, cut into chunks of at most 60 in that order (amendment 2026-12-15, row 4) |
+| text | `instruction-agent-3-v6b.template.txt`, sha256 `91125cfd…29ba` (amendment 2026-12-10 (4)), with only `<N>` and the input path changed (amendment 2026-12-15, row 4). A fresh agent per chunk; input and tools as the "labellers' tools" row |
+| format check | run document step 2 with the reviewer's first line; a failing chunk runs once more with a fresh agent; never run again for what its labels say |
+| census chunk failing twice | all its groups count as flagged in reading (iii). Pessimistic, and keeps R-1 readable. Step 2a's void does not apply to census chunks (added here: answers 80.1-80.4 do not name it; confirmed, answer 81, item 1) |
+| extension | its census is every outside group of the extension draw that neither series labels `category`; it has no first sample |
+
+Readings (a series counts as one agent, amendment 2026-12-15 row 3; `unsure` is not `category`):
+
+| reading | a pool group is `category` when |
+|---|---|
+| (i) | both series label `category` |
+| (ii) | either series labels `category` |
+| (iii) | (ii), OR the reviewer flags it (`category` or `unsure`, answer 80.4) in an outside stratum, an agreed negative or a group whose series differ with no `category` alike (`g2_not_e1` groups are outside E1), OR it is in a census chunk failing twice. Reviewer flags inside E1 are reported only: more category groups inside E1 would raise recall |
+
+Decision (R-1 recall, bar 0.50, unchanged):
+
+| outcome | rule |
+|---|---|
+| pass | lower bound ≥ 0.50 in (i), (ii) AND (iii) |
+| kill | upper bound < 0.50 in (i) OR (ii) |
+| (iii) | never kills |
+| in between | the registered extension: panel labels plus census; no owner sitting, reviewer sample or spot group (row "(a) queue, (c) spot groups" above). Still in between: the owner chooses E1, E1+ or option (c), as registered |
+| R-1g, F-1 | their registered rules on (i) and (ii): G2 is killed only when killed in both; G2 not killed: R-1 is `cannot_discriminate`; F-1 kills on an upper bound < 0.06 in (i) or (ii). (iii) is reported. A `cannot_discriminate` R-1 is not extended, even when R-1 alone is in between: the R-1g bar row says "whatever E1 scored" (added here; confirmed, answer 81, item 3) |
+
+Trial C (answers 13, 59 and 80.2):
+
+- Trial C's groups ("all Trial B `category` groups (owner or agreed)") are the pool groups of reading (i), the registered "agreed" with the owner's labels removed, and the top-up and forward groups both series label `category` (added here: answer 80.1 names no reading for Trial C; confirmed, answer 81, item 4).
+- Trial C's seeded `not_category` groups, which L2 reads as label-`not_category`: inside pool groups that are agreed negatives (row "agreed negative"). A group one series calls `category` and a group whose two series differ is neither (added here; confirmed, answer 81, item 4).
+- F-5's event set (run document step 8a) reads reading (i) and the top-up groups both series label `category`, with no `agents_count` condition (added here, with Trial C's groups; confirmed, answer 81, item 4). F-5's input (either series `category` on the pool, both on the top-up) already holds them.
+- A pass writes the R-1 marker answer 13's gate checks.
+- A chosen E1 after an in-between extension also opens the send gate (answer 80.2). The marker records "fallback E1", not "pass", and every Trial C result is labelled "E1 recall not established".
+- An E1 chosen at once because R-1 is `not_readable` (run document step 2a; amendment 2026-12-15, row 11) does not open the gate: answer 80.2 names only an E1 chosen after an in-between extension (added here; confirmed, answer 81, item 5).
+- Answer 59's other prerequisite (`ripple-link/5` sealed) is unchanged; whether it is met was not checked here.
+
+The owner's role (answer 80.3, "Nie"):
+
+- No owner audit. The owner answers rule questions on examples from outside the test window; the answers go into `link-pre/7` and change no label (amendment 2026-12-15, row 12).
+
+Naming and what stays unguarded:
+
+- The result is named "R-1 (panel truth: `link-pre/6` applied by two LLM labeller series and an LLM reviewer; no human validation)". It is not recall by the owner's judgment and not recall in the world.
+
+| claim | guarded by | unguarded |
+|---|---|---|
+| the census holds every outside pool group neither series labels `category` that the first 100 left, the groups whose series differ with no `category` included (answer 81, item 7); reading (iii) counts its flags and its twice-failed chunks | named tests of `Census`, `Readings`, `Panel` (mutation table below) | a category every series and the reviewer miss: no reading can see it. Direction: recall too high. Size: unknown. E1 is itself an LLM's probability, so a blind spot E1 shares with the panel is unguarded too |
+| the owner's labels move no reading and no verdict | `test_the_owners_labels_change_no_reading_and_no_verdict` | — |
+| false positives one series makes alone | bracketed by (i) and (ii) | not measured: no human reads them |
+| outside pool groups whose two series differ with no `category` (`unsure` against `not_category`) are read by the reviewer, and a flag on one counts in (iii) | `test_an_outside_group_unsure_against_not_category_either_way_is_in_the_census`, `test_an_outside_group_either_series_calls_category_is_not_in_the_census_whatever_the_other_label`, `test_an_inside_group_unsure_against_not_category_is_not_in_the_census`, `test_reading_iii_counts_a_reviewer_flag_on_an_outside_group_whose_series_differ_with_no_category`, `test_a_census_flag_on_an_outside_group_whose_series_differ_with_no_category_counts_in_reading_iii` | the same groups inside E1: not read, as inside agreed negatives; negative in (i), (ii) and (iii). Direction: R-1 too low. W: 3 of 60 groups differed with no `category` under `link-pre/2`, 2 of 60 under `link-pre/3`, all from G2 (bullet "W, how often the two labels differ with no `category`" of amendment 2026-12-09 (5)) |
+| how the panel applies the rubric against what the owner meant | — | only the W rehearsal looked, with agent judges |
+
+- Unchanged: every bar except F-6, which is not read (row "not implemented" below); the estimator (Jeffreys, 20,000 draws, seed 20261208); `r1_main` and `r1_sensitivity`; every stratum, count, seed, window and budget; rubric `link-pre/6`; amendment 2026-12-15 row 12; Trial A's results of 2026-12-15.
+- No threshold is added.
+- P(R-1 pass) under reading (iii) is not recomputed: (iii) can only lower it, by an amount set by the reviewer's flag rate, which is blinded.
+
+Deviations, reported with the result:
+
+- R-1's truth source changed after the agent labels and owner sittings 1 and 2 existed.
+- The κ ≥ 0.6 / 70% rule is not applied as a gate.
+- The owner queue is unfinished: 2 sittings.
+- Reading (iii) and the census were added.
+- Decision 7 of amendment 2026-12-09 (3) is replaced.
+- A chosen E1 opens Trial C's send gate (answer 80.2).
+- The estimator's generator and percentile rule (implementation below) were added at implementation.
+- F-6 is not read: no registered stratum sizes at P ≥ 0.25 split by G2 exist to weight it.
+- The census also reads the outside pool groups whose two series differ with no `category` (answer 81, item 7).
+- Every "added here" of this amendment; answer 81 confirmed each on 2026-12-16, before step 6b, which runs only after this amendment's merge (run document, "Order and stops (revised)").
+
+The owner's confirmations before step 6b: answer 81 of `OWNER-RULINGS-2026-12-09.md`, 2026-12-16, file sha256 `7d491a4f71699d1b625fe176b1b41716feef6777f3da15f0346ea2fdb7cce6ad`, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 81 | "Confirm the eight constructions of the 2026-12-16 amendment (PR #197 head `827e3cd`): (1) a census chunk failing the format check twice counts all its groups as flagged in reading (iii); (2) top-up and forward groups enter Trial C when both series say `category` (decision 7 of amendment (3) yields to the original top-up bullet); (3) `cannot_discriminate` gets no extension; (4) Trial C and F-5 read reading (i), and Trial C's seeded `not_category` groups are agreed negatives inside E1; (5) E1 chosen at once on `not_readable` (step 2a) does not open Trial C's gate; (6) F-6 is not read; (7) CHANGED as recommended: the reviewer's census also reads the outside-E1 groups where the series disagree and neither says `category`; (8) answer 80.2 also changes #161's merge rule and answer 59. Options: "Tak, potwierdzam" (with the change in 7); "Najpierw omówmy"." | "Potwierdzam" |
+
+| item | rule | where |
+|---|---|---|
+| 1 | confirmed: a census chunk failing twice counts all its groups as flagged in (iii) | "The reviewer's census" |
+| 2 | confirmed: decision 7 of amendment 2026-12-09 (3) gives way to the original top-up bullet | "What this replaces" |
+| 3 | confirmed: a `cannot_discriminate` R-1 is not extended | "Decision", row R-1g, F-1 |
+| 4 | confirmed: Trial C's groups and F-5's event set read reading (i); Trial C's seeded `not_category` groups are inside agreed negatives | "Trial C" |
+| 5 | confirmed: an E1 chosen at once on a `not_readable` R-1 does not open Trial C's send gate | "Trial C" |
+| 6 | confirmed: F-6 is not read | "Implementation", row "not implemented" |
+| 7 | changed: the census also reads every outside pool group whose two series differ with no `category`, not in the reviewer's first 100, in the census's order, chunks and text | "The reviewer's census", row "groups" |
+| 8 | confirmed: answer 80.2 also changes #161's merge rule and answer 59 | "What this replaces", last two rows |
+
+Implementation (written with the code, 2026-12-16):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/trial_b.py`. `census <key> <batch> <labels-1> <labels-2> [--audit3 <audit3-key>] --template <reviewer text> --out <chunks> --prompts-out <prompts> --key-out <folder>` writes `chunk-NN.txt` and `chunk-NN.ids`, `chunk-NN.prompt.txt` and, apart, `census-key.ndjson` (per group its chunk and position). `panel <key> <batch> <labels-1> <labels-2> [--extension KEY BATCH LABELS_1 LABELS_2] --audit3 <audit3-key> <labels-3> --census <census-key> <labels> … [--census-failed BLOCK:N …] [--owner-plan <owner-key>] [--owner <labels> …] --out <folder>` writes `panel.ndjson`: per drawn group its stratum, roles, both series' labels, the reviewer's label and source, and readings (i)-(iii) for pool groups, (i) alone for the top-up and forward groups, which Trial C and F-5 read |
+| removed | the `truth` command and `merge_truth`: the owner-merged truth no longer exists |
+| chunk files | the run document's reviewer rendering: a head line, `=== GROUP <n> of <N>: <group_id> ===` blocks, lines over 1,000 characters broken at their last space before |
+| prompt | refused `template_unregistered` unless the text's sha256 is `91125cfd…29ba`; the one line starting "- Your only input is this one file: " gets the chunk's absolute path, then `<N>` → the chunk's count; `template_unexpected` when that line is not exactly one |
+| census inputs | one draw: the test draw needs its reviewer sample key (`audit3_missing`; `audit3_mismatch` when it is not the sample); an extension draw takes none (`audit3_unexpected`) |
+| panel inputs | the test draw, alone or joined by the extension for the 14-day read; one census key per draw, equal to the census the draws' labels give (`census_mismatch`, `census_missing`); census labels cover the census less the chunks named failing (`labels_mismatch`); a failing chunk unknown to its key: `census_mismatch`. Owner: `owner_plan_missing`, `owner_plan_mismatch` (a plan group outside the pool), `owner_label_unplanned`, `input_unparseable` (a group twice in one file) |
+| rates and sizes | per stratum, the groups of role `registered` or `extension`; G2 ∖ E1 over role `g2_not_e1`, as R-1g's own stratum. Sizes: `r1_main` summed over the draws' keys; `r1_sensitivity` reported. A stratum with groups and no labelled group: `stratum_unlabelled`; no E1 group: `strata_empty` |
+| estimator (generator and rule added at implementation) | Python `random.Random(20261208)`, per draw one `betavariate(k + 0.5, n − k + 0.5)` per stratum in the order E1 ∩ G2, E1 ∖ G2, outside not `issuer_own`, outside `issuer_own`, G2 ∖ E1; a fresh generator per reading. R-1 = inside weight ÷ the four strata's weight; R-1g = (E1 ∩ G2 + G2 ∖ E1) ÷ the same; F-1 = inside weight ÷ inside size. Bounds: nearest ranks ⌈0.025 × 20,000⌉ = 500 and ⌈0.975 × 20,000⌉ = 19,500 of the sorted draws |
+| `next` | pass: `r1_marker`; in between: `extension`, or `owner_chooses` on the joined 14-day read; kill and `cannot_discriminate`: none |
+| not implemented | F-6 (R-1 and F-1 at P ≥ 0.25): no registered stratum sizes at 0.25 split by G2 exist to weight it. No code reads F-6 (added here; confirmed, answer 81, item 6) |
+| tests | `test_trial_b.py`, 117 tests (85 before: the 17 `Truth` tests are replaced by `Census` 14, `Estimator` 3, `Decision` 5, `Readings` 6, `Panel` 11, `PanelOwner` 9, `CommandLine` 1); synthetic data only |
+| mutations (2026-12-16, each against `python3 -B -m unittest test_trial_b`, one at a time, source restored and its sha256 checked after) | 52 mutations of the new rules: the census population, order, chunk size, wrap, prompt and template checks; the first sample's key; each reading; the rate roles and sizes; the prior, seed, draw count and percentiles; R-1g's and F-1's construction; the pass, kill, G2, F-1 and `next` rules; the census-key, failed-chunk and owner refusals; the owner report's binary reading; the panel file's Trial C column. First run: 49 red on a named test, 3 survived (sensitivity sizes read as main; a joined read not counted as extended; an owner `unsure` read as `category` in the owner report). Closed by `test_the_decision_reads_r1_main_sizes_and_reports_the_sensitivity_sizes` (new) and by in-between and `unsure` cases added to two tests; each of the 3 then red. The table, mutation by mutation, is in the message of the commit that adds the `census` and `panel` commands. Review run, same day, each on a fresh copy of `probes/chain_census` with `python3 -I -B -m unittest discover`: 6 further mutations left all 212 tests green. 4 were gaps, each now red on a named test: a reviewer flag on a `g2_not_e1` group dropped from (iii); the owner's label not put in place of the panel's in (iii) of the owner report; a `next` in the owner report's decision, which is report only and now names none; F-1 killed at an upper bound of exactly 0.06. 2 are equivalent: the census built from every drawn group (top-up and forward groups are drawn inside E1 only), and census labels overwriting the first 100's (the census key excludes them). Answer 81's census rule, 2026-12-16, as the review run (a fresh copy, `discover`, 218 tests): 5 mutations, each red on a named test. Census back to agreed negatives only: 3 red, `test_an_outside_group_unsure_against_not_category_either_way_is_in_the_census` among them; groups with a `category` let in: 2 red, `test_an_outside_group_either_series_calls_category_is_not_in_the_census_whatever_the_other_label` among them; inside-E1 groups let in: 5 red, `test_an_inside_group_unsure_against_not_category_is_not_in_the_census` among them; `unsure` twice left out: 2 red, `test_an_outside_group_unsure_twice_is_in_the_census` among them; (iii) counting flags on agreed negatives only: 2 red, `test_reading_iii_counts_a_reviewer_flag_on_an_outside_group_whose_series_differ_with_no_category` and `test_a_census_flag_on_an_outside_group_whose_series_differ_with_no_category_counts_in_reading_iii` |
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.

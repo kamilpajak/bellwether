@@ -1,12 +1,14 @@
 """Trial B of the linking trials: the draw of the groups agents and the owner label, 0 USD, no model.
 
 The rules are docs/design/architecture.md section 3.5, "Linking trials A-D", Trial B, with its
-amendments of 2026-12-09; what they left open is under "Trial B: implementation details". Groups,
-first sightings and strata are Trial A's. `draw` writes one batch per labeller (group id and text
-only) and, into a folder of its own, a private key for the adjudicator. The owner's role is
-amendment (5): `audit3` writes the third agent's batch of agreed negatives, `queue` the owner's
-sittings, `truth` merges the owner's labels with the agents'. Stdlib only, offline; the clock is
-read only to refuse a window.
+amendments; what they left open is under "Trial B: implementation details". Groups, first
+sightings and strata are Trial A's. `draw` writes one batch per labeller (group id and text only)
+and, into a folder of its own, a private key for the adjudicator. `audit3` writes the reviewer's
+first 100 agreed negatives and `queue` the owner's sittings (amendment (5) of 2026-12-09).
+`census` writes the reviewer's chunks of every other outside group no series calls `category`
+(agreed negatives and `unsure` against `not_category`, answer 81) and `panel` reads
+R-1, R-1g and F-1 on the two labeller series and the reviewer (amendment 2026-12-16). Stdlib
+only, offline; the clock is read only to refuse a window.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import json
 import math
 import os
 import pathlib
+import random
 import statistics
 import sys
 
@@ -64,7 +67,23 @@ SITTING_MAX, SITTINGS_PER_WEEK, SPOT_PER_WEEK = 10, 7, 5
 KAPPA_MIN, HIT_MIN = fractions.Fraction(3, 5), fractions.Fraction(7, 10)
 WILSON_Z = statistics.NormalDist().inv_cdf(0.975)
 QUEUE_SETS = ("agent_positive", "agent_disagree", "audit3_flag")
-PLAN_SCHEMA, TRUTH_SCHEMA = "chain_census.trial_b.owner_plan/1", "chain_census.trial_b.truth/1"
+PLAN_SCHEMA = "chain_census.trial_b.owner_plan/1"
+# Amendment 2026-12-16, owner answers 80.1-80.4: R-1's truth is the panel of the two labeller series
+# and the reviewer, who reads every outside agreed negative (the census); answer 81 adds the outside
+# groups whose two series differ with no `category`.
+CENSUS_SCHEMA, PANEL_SCHEMA = "chain_census.trial_b.census/1", "chain_census.trial_b.panel/1"
+PANEL_NAME = "R-1 (panel truth: link-pre/6 applied by two LLM labeller series and an LLM reviewer; no human validation)"
+OWNER_SELECTION = "queue-selected, not random"
+CENSUS_CHUNK, CHUNK_WRAP = 60, 1000
+REVIEWER_TEMPLATE_SHA256 = "91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba"
+REVIEWER_INPUT_LINE = "- Your only input is this one file: "
+# A chunk failing the format check twice counts every one of its groups as flagged in reading (iii).
+REVIEWER_FLAGS = (*AUDIT3_FLAGS, "failed")
+READINGS, KILL_READINGS = ("both", "either", "flagged"), ("both", "either")
+G2_NOT_E1_STRATUM = "G2 not E1"
+R1_STRATA = (*INSIDE, *OUTSIDE, G2_NOT_E1_STRATUM)
+RATE_ROLES = (REGISTERED, EXTENSION)
+R1_SEED, R1_DRAWS, R1_BAR, F1_KILL = 20261208, 20_000, 0.5, 0.06
 
 
 def digest(seed: str, group_id: str) -> str:
@@ -322,7 +341,7 @@ def read_draws(draws: list[tuple[str, str, list[str]]]) -> dict:
     joined = len(read) == 2 and blocks[0] == "test" and "extension" in parts(blocks[1])
     if len(read) > 1 and (not joined or len({meta["calibration"] for meta, *_ in read}) > 1):
         raise probe.Refused("blocks_mismatch", f"the owner reads a test draw and an extension draw of one kind, not {blocks}")
-    found: dict = {"blocks": blocks, "calibration": read[0][0]["calibration"], "groups": {}, "texts": {}, "labels": {}}
+    found: dict = {"blocks": blocks, "metas": [meta for meta, *_ in read], "calibration": read[0][0]["calibration"], "groups": {}, "texts": {}, "labels": {}}
     for _, groups, texts, labels in read:
         if set(groups) & set(found["groups"]):
             raise probe.Refused("groups_overlap", "a group is in both draws")
@@ -395,6 +414,11 @@ def sittings_of(queue: list[str], spot_pool: list[str]) -> tuple[list[dict], int
 
 def read_audit3(key_path: str, labels_path: str, expected: list[str]) -> dict[str, str]:
     """The third agent's labels, only when its key holds exactly the sample the draws give."""
+    check_audit3_key(key_path, expected)
+    return read_labels(labels_path, set(expected))
+
+
+def check_audit3_key(key_path: str, expected: list[str]) -> None:
     if not os.path.exists(key_path):
         raise probe.Refused("input_absent", f"{key_path} does not exist", probe.EXIT_ABSENT)
     with open(key_path, encoding="utf-8") as handle:
@@ -404,7 +428,6 @@ def read_audit3(key_path: str, labels_path: str, expected: list[str]) -> dict[st
     held = [line.get("group_id") for line in lines[1:]]
     if sorted(held) != sorted(expected):
         raise probe.Refused("audit3_mismatch", f"{key_path} holds {len(held)} groups, not the {len(expected)} the draws' sample gives")
-    return read_labels(labels_path, set(expected))
 
 
 def run_queue(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str], out: pathlib.Path, key_out: pathlib.Path) -> dict:
@@ -498,16 +521,26 @@ def read_plan(paths: list[str]) -> dict[str, dict]:
     return groups
 
 
-def merge_truth(plan: dict[str, dict], owner: dict[str, str], agents_count: bool) -> dict[str, dict]:
-    """The owner's final label where the owner labelled; else, only when both agents pass the
-    registered rule, the agents' agreed label. `unsure` is not `category`."""
-    truth = {}
-    for g, line in plan.items():
-        if g in owner:
-            truth[g] = {"truth": POSITIVE if is_positive(owner[g]) else "not_category", "source": "owner"}
-        elif agents_count and len({is_positive(one) for one in line["agents"]}) == 1:
-            truth[g] = {"truth": POSITIVE if is_positive(line["agents"][0]) else "not_category", "source": "agents"}
-    return truth
+def read_owner(plan_paths: list[str], owner_paths: list[str], pool: list[str]) -> tuple[dict[str, dict], dict[str, str], int]:
+    """The owner plans and the owner's label files in the order given: a later label of a group
+    replaces an earlier one. A plan naming a group outside the draws' pool is another draw's."""
+    plan = read_plan(plan_paths)
+    if set(plan) - set(pool):
+        raise probe.Refused("owner_plan_mismatch", f"{len(set(plan) - set(pool))} groups of the owner plan are not in the draws' pool")
+    served = {g for g, line in plan.items() if line["sitting"] is not None}
+    owner: dict[str, str] = {}
+    replaced = 0
+    for path in owner_paths:
+        seen: set[str] = set()
+        for g, label in label_lines(path):
+            if g not in served:
+                raise probe.Refused("owner_label_unplanned", f"{path}: {g} is in no sitting of the plan")
+            if g in seen:
+                raise probe.Refused("input_unparseable", f"{path}: {g} is labelled twice")
+            seen.add(g)
+            replaced += g in owner
+            owner[g] = label
+    return plan, owner, replaced
 
 
 def owner_rates(plan: dict[str, dict], owner: dict[str, str]) -> dict:
@@ -529,38 +562,307 @@ def owner_rates(plan: dict[str, dict], owner: dict[str, str]) -> dict:
     }
 
 
-def run_truth(plan_paths: list[str], owner_paths: list[str], out: pathlib.Path) -> dict:
-    """Owner label files in the order given: a later label of a group replaces an earlier one."""
-    plan = read_plan(plan_paths)
-    served = {g for g, line in plan.items() if line["sitting"] is not None}
-    owner: dict[str, str] = {}
-    replaced = 0
-    for path in owner_paths:
-        seen: set[str] = set()
-        for g, label in label_lines(path):
-            if g not in served:
-                raise probe.Refused("owner_label_unplanned", f"{path}: {g} is in no sitting of the plan")
-            if g in seen:
-                raise probe.Refused("input_unparseable", f"{path}: {g} is labelled twice")
-            seen.add(g)
-            replaced += g in owner
-            owner[g] = label
-    rates = owner_rates(plan, owner)
-    checks = {name: agent_check([(plan[g]["agents"][n], owner[g]) for g in owner]) for n, name in enumerate(LABELLERS)}
-    agents_count = all(check["pass"] for check in checks.values())
-    missing = sorted(served - set(owner))
-    verdict = "incomplete" if missing else "truth"
-    result = {"schema": SCHEMA, "command": "truth", "verdict": verdict, "groups": len(plan), "owner_labelled": len(owner), "owner_replaced": replaced, "unlabelled": len(missing), "agents": checks, "agents_count": agents_count, "rates": rates, "files": {}}
-    if verdict == "truth":
-        truth = merge_truth(plan, owner, agents_count)
-        lines = [{"type": "meta", "schema": TRUTH_SCHEMA, "plans": len(plan_paths), "agents_count": agents_count}] + [{"group_id": g, "stratum": plan[g]["stratum"], "roles": plan[g]["roles"], **truth[g]} for g in sorted(truth)]
-        if (out / "truth.ndjson").exists():
-            raise probe.Refused("output_exists", f"{out} already holds a truth file")
-        out.mkdir(parents=True, exist_ok=True)
-        result["files"]["truth.ndjson"] = write_new(out / "truth.ndjson", lines)
-        result["truth"] = dict(collections.Counter(line["truth"] for line in truth.values()))
-    result["exit"] = probe.EXIT_OK if verdict == "truth" else probe.EXIT_CONTROL
-    return result
+# ---- the reviewer's census, amendment 2026-12-16 ------------------------------------------------
+
+
+def no_category(given: tuple[str, ...]) -> bool:
+    """Neither series `category`: an agreed negative, or `unsure` against `not_category`."""
+    return not any(map(is_positive, given))
+
+
+def census_groups(pool: list[str], groups: dict[str, dict], labels: dict[str, tuple[str, ...]], reviewed: set[str]) -> list[str]:
+    """Every outside group of the pool neither series calls `category` (answer 81, item 7) that the
+    reviewer has not read, in its batch order."""
+    chosen = [g for g in pool if no_category(labels[g]) and groups[g]["stratum"] in OUTSIDE and g not in reviewed]
+    return sorted(chosen, key=lambda g: digest(f"{BATCH_SEED}{AUDITOR}:", g))
+
+
+def wrap_text(text: str) -> str:
+    """The run document's wrap rule: a line over 1,000 characters breaks at its last space before."""
+    out = []
+    for line in text.split("\n"):
+        while len(line) > CHUNK_WRAP:
+            cut = line.rfind(" ", 0, CHUNK_WRAP)
+            if cut <= 0:
+                out.append(line[:CHUNK_WRAP])
+                line = line[CHUNK_WRAP:]
+                continue
+            out.append(line[:cut])
+            line = line[cut + 1 :]
+        out.append(line)
+    return "\n".join(out)
+
+
+def chunk_text(number: int, part: list[str], texts: dict[str, str]) -> str:
+    n = len(part)
+    head = f"BATCH {AUDITOR} chunk {number:02d}: {n} groups. Each group starts with a line '=== GROUP <n> of {n}: <group_id> ===' and ends with '=== END <group_id> ==='.\n"
+    return head + "".join(f"\n=== GROUP {j} of {n}: {g} ===\n{wrap_text(texts[g])}\n=== END {g} ===\n" for j, g in enumerate(part, start=1))
+
+
+def read_template(path: str) -> str:
+    if not os.path.exists(path):
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    raw = pathlib.Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != REVIEWER_TEMPLATE_SHA256:
+        raise probe.Refused("template_unregistered", f"{path} is not the registered reviewer text (sha256 {REVIEWER_TEMPLATE_SHA256})")
+    return raw.decode("utf-8")
+
+
+def reviewer_prompt(template: str, chunk_path: pathlib.Path, n: int) -> str:
+    """The registered reviewer text with only the input path and `<N>` changed (amendment 2026-12-15, row 4)."""
+    lines = template.split("\n")
+    at = [i for i, line in enumerate(lines) if line.startswith(REVIEWER_INPUT_LINE)]
+    if len(at) != 1:
+        raise probe.Refused("template_unexpected", f"the reviewer text holds {len(at)} input-path lines, not 1")
+    lines[at[0]] = f"{REVIEWER_INPUT_LINE}{chunk_path}"
+    return "\n".join(lines).replace("<N>", str(n))
+
+
+def write_text(path: pathlib.Path, text: str) -> str:
+    with open(path, "x", encoding="utf-8") as out:
+        out.write(text)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def first_reviewed(found: dict, audit3_key: str | None) -> list[str]:
+    """The reviewer's first 100: the test draw's sample, read only when the draws hold the test block."""
+    test_pool = [g for g in found["pool"] if EXTENSION not in found["groups"][g]["roles"]]
+    if "test" in found["blocks"]:
+        if audit3_key is None:
+            raise probe.Refused("audit3_missing", "the test draw's reviewer sample key is needed: its groups keep their labels")
+        sample = audit3_sample(test_pool, found["labels"])
+        check_audit3_key(audit3_key, sample)
+        return sample
+    if audit3_key is not None:
+        raise probe.Refused("audit3_unexpected", f"the reviewer sample belongs to the test draw, not to {found['blocks']}")
+    return []
+
+
+def run_census(draw: tuple[str, str, list[str]], audit3_key: str | None, template_path: str, out: pathlib.Path, prompts_out: pathlib.Path, key_out: pathlib.Path) -> dict:
+    """The reviewer's census chunks, their prompts and, apart, the census key."""
+    more = (audit3_key,) if audit3_key else ()
+    for folder in (out, prompts_out):
+        refuse_list_beside_inputs([draw], folder, key_out, more)
+    template = read_template(template_path)
+    found = read_draws([draw])
+    pool, labels, groups = found["pool"], found["labels"], found["groups"]
+    first = first_reviewed(found, audit3_key)
+    census = census_groups(pool, groups, labels, set(first))
+    if any(p.name.startswith("chunk-") for folder in (out, prompts_out) for p in folder.glob("*")) or (key_out / "census-key.ndjson").exists():
+        raise probe.Refused("output_exists", f"{out}, {prompts_out} or {key_out} already holds a census")
+    for folder in (out, prompts_out, key_out):
+        folder.mkdir(parents=True, exist_ok=True)
+    files = {}
+    placed = []
+    for at in range(0, len(census), CENSUS_CHUNK):
+        number, part = at // CENSUS_CHUNK + 1, census[at : at + CENSUS_CHUNK]
+        chunk = out / f"chunk-{number:02d}.txt"
+        files[chunk.name] = write_text(chunk, chunk_text(number, part, found["texts"]))
+        files[f"chunk-{number:02d}.ids"] = write_text(out / f"chunk-{number:02d}.ids", "".join(f"{g}\n" for g in part))
+        files[f"chunk-{number:02d}.prompt.txt"] = write_text(prompts_out / f"chunk-{number:02d}.prompt.txt", reviewer_prompt(template, chunk.resolve(), len(part)))
+        placed += [{"group_id": g, "chunk": number, "position": n} for n, g in enumerate(part, start=1)]
+    outside = [g for g in pool if no_category(labels[g]) and groups[g]["stratum"] in OUTSIDE]
+    differ = sum(1 for g in outside if len(set(labels[g])) > 1)
+    counts = {"outside_agreed_negatives": len(outside) - differ, "outside_differ_no_category": differ, "first_reviewed": len(first), "census": len(census), "chunks": math.ceil(len(census) / CENSUS_CHUNK)}
+    meta = {"type": "meta", "schema": CENSUS_SCHEMA, "block": found["blocks"][0], "calibration": found["calibration"], **counts}
+    files["census-key.ndjson"] = write_new(key_out / "census-key.ndjson", [meta] + placed)
+    return {"schema": SCHEMA, "command": "census", "block": meta["block"], "calibration": meta["calibration"], "pool": len(pool), "agreed_negatives": len(agreed_negatives(pool, labels)), **counts, "files": files, "exit": probe.EXIT_OK}
+
+
+# ---- R-1 on the panel, amendment 2026-12-16 ------------------------------------------------------
+
+
+def read_census(paths: list[tuple[str, str]], failed: list[str], found: dict, first: list[str]) -> dict[str, tuple[str, str]]:
+    """Each draw's census key must be the census its labels give. A chunk named in `failed` failed
+    the format check twice: its groups carry no label and count as flagged."""
+    expected: dict[str, list[str]] = {}
+    for block in found["blocks"]:
+        block_pool = [g for g in found["pool"] if (EXTENSION in found["groups"][g]["roles"]) == (block != "test")]
+        expected[block] = census_groups(block_pool, found["groups"], found["labels"], set(first))
+    keys: dict[str, tuple[dict[str, int], str]] = {}
+    for key_path, labels_path in paths:
+        if not os.path.exists(key_path):
+            raise probe.Refused("input_absent", f"{key_path} does not exist", probe.EXIT_ABSENT)
+        with open(key_path, encoding="utf-8") as handle:
+            lines = [record(line, key_path) for line in handle]
+        if not lines or lines[0].get("schema") != CENSUS_SCHEMA:
+            raise probe.Refused("input_schema_mismatch", f"{key_path} is not a census key")
+        block = lines[0].get("block")
+        chunks = {line.get("group_id"): line.get("chunk") for line in lines[1:]}
+        if block in keys or block not in expected or sorted(chunks) != sorted(expected[block]):
+            raise probe.Refused("census_mismatch", f"{key_path} is not the census of block {block} the draws' labels give")
+        keys[block] = (chunks, labels_path)
+    if set(keys) != set(expected):
+        raise probe.Refused("census_missing", f"no census key for {sorted(set(expected) - set(keys))}")
+    failing: dict[str, set[int]] = collections.defaultdict(set)
+    for one in failed:
+        block, _, number = one.rpartition(":")
+        if block not in keys or not number.isdigit() or int(number) not in set(keys[block][0].values()):
+            raise probe.Refused("census_mismatch", f"--census-failed {one!r} names no chunk of a census key")
+        failing[block].add(int(number))
+    reviewer: dict[str, tuple[str, str]] = {}
+    for block, (chunks, labels_path) in keys.items():
+        lost = {g for g, number in chunks.items() if number in failing[block]}
+        reviewer.update({g: ("failed", "census_failed") for g in lost})
+        reviewer.update({g: (label, "census") for g, label in read_labels(labels_path, set(chunks) - lost).items()})
+    return reviewer
+
+
+def readings_of(pool: list[str], groups: dict[str, dict], labels: dict[str, tuple[str, ...]], reviewer: dict[str, tuple[str, str]]) -> dict[str, dict[str, bool]]:
+    """(i) both series `category`; (ii) either; (iii) (ii) or a reviewer flag, `category`, `unsure`
+    or a twice-failed chunk, on an outside group, agreed negative or not. Inside E1: reported only."""
+    found = {}
+    for g in pool:
+        both, either = all(map(is_positive, labels[g])), any(map(is_positive, labels[g]))
+        flag = reviewer.get(g, (None, None))[0] in REVIEWER_FLAGS and groups[g]["stratum"] in OUTSIDE
+        found[g] = {"both": both, "either": either, "flagged": either or flag}
+    return found
+
+
+def cells_of(pool: list[str], groups: dict[str, dict], positive: dict[str, bool]) -> dict[str, tuple[int, int]]:
+    """Per stratum (k, n) over the seeded draws; G2 not E1 over every such group, as R-1g's own stratum."""
+    cells = {}
+    for stratum in R1_STRATA:
+        if stratum == G2_NOT_E1_STRATUM:
+            members = [g for g in pool if G2_NOT_E1 in groups[g]["roles"]]
+        else:
+            members = [g for g in pool if groups[g]["stratum"] == stratum and set(groups[g]["roles"]) & set(RATE_ROLES)]
+        cells[stratum] = (sum(1 for g in members if positive[g]), len(members))
+    return cells
+
+
+def sizes_of(metas: list[dict], reading: str) -> dict[str, int]:
+    """R-1's stratum sizes summed over the draws (amendment (3) of 2026-12-09, decision 6)."""
+    sizes = collections.Counter()
+    for meta in metas:
+        strata = meta.get("strata")
+        if not isinstance(strata, dict) or not isinstance(strata.get(reading), dict):
+            raise probe.Refused("input_schema_mismatch", "a draw key's meta line holds no R-1 stratum sizes")
+        sizes.update({s: strata[reading].get(s, 0) for s in R1_STRATA})
+    return dict(sizes)
+
+
+def interval(values: list[float]) -> dict:
+    """2.5 and 97.5 percentiles as nearest ranks, and the median."""
+    ordered = sorted(values)
+    rank = lambda q: ordered[math.ceil(q * len(ordered)) - 1]
+    return {"low": rank(fractions.Fraction(1, 40)), "median": statistics.median(ordered), "high": rank(fractions.Fraction(39, 40))}
+
+
+def estimate(cells: dict[str, tuple[int, int]], sizes: dict[str, int], draws: int = R1_DRAWS) -> dict:
+    """Jeffreys Beta(k + 0.5, n − k + 0.5) per stratum × its size; R-1 = E1's share of all category
+    groups, R-1g = G2's, F-1 = E1's weighted inside rate."""
+    for stratum, (_, n) in cells.items():
+        if sizes.get(stratum, 0) and not n:
+            raise probe.Refused("stratum_unlabelled", f"{stratum} holds {sizes[stratum]} groups and no labelled one")
+    inside_size = sum(sizes.get(s, 0) for s in INSIDE)
+    if not inside_size:
+        raise probe.Refused("strata_empty", "no E1 group in the stratum sizes")
+    rng = random.Random(R1_SEED)
+    found: dict[str, list[float]] = {"r1": [], "r1g": [], "f1": []}
+    for _ in range(draws):
+        weight = {s: sizes.get(s, 0) * rng.betavariate(k + 0.5, n - k + 0.5) for s, (k, n) in cells.items()}
+        total = sum(weight[s] for s in (*INSIDE, *OUTSIDE))
+        inside = sum(weight[s] for s in INSIDE)
+        found["r1"].append(inside / total)
+        found["r1g"].append((weight["E1 and G2"] + weight[G2_NOT_E1_STRATUM]) / total)
+        found["f1"].append(inside / inside_size)
+    return {name: interval(values) for name, values in found.items()} | {"draws": draws, "seed": R1_SEED}
+
+
+def decide(by_reading: dict[str, dict], extended: bool) -> dict:
+    """Pass: R-1's lower bound ≥ 0.50 in (i), (ii) and (iii). Kill: its upper bound < 0.50 in (i) or
+    (ii); (iii) never kills. G2 is killed only when its upper bound < 0.50 in (i) and (ii); G2 not
+    killed: R-1 is `cannot_discriminate`. F-1 kills on an upper bound < 0.06 in (i) or (ii)."""
+    r1 = {r: by_reading[r]["r1"] for r in READINGS}
+    if any(r1[r]["high"] < R1_BAR for r in KILL_READINGS):
+        r1_verdict = "kill"
+    elif all(r1[r]["low"] >= R1_BAR for r in READINGS):
+        r1_verdict = "pass"
+    else:
+        r1_verdict = "in_between"
+    g2_killed = all(by_reading[r]["r1g"]["high"] < R1_BAR for r in KILL_READINGS)
+    verdict = r1_verdict if g2_killed else "cannot_discriminate"
+    following = {"pass": "r1_marker", "in_between": "owner_chooses" if extended else "extension"}.get(verdict)
+    f1_killed = any(by_reading[r]["f1"]["high"] < F1_KILL for r in KILL_READINGS)
+    return {"r1": r1_verdict, "g2_killed": g2_killed, "verdict": verdict, "next": following, "f1": "kill" if f1_killed else "report"}
+
+
+def read_panel(found: dict, positive_by_reading: dict[str, dict[str, bool]]) -> dict:
+    by_reading = {}
+    sizes = sizes_of(found["metas"], "r1_main")
+    for reading, positive in positive_by_reading.items():
+        cells = cells_of(found["pool"], found["groups"], positive)
+        by_reading[reading] = {"cells": cells, **estimate(cells, sizes)}
+    return by_reading
+
+
+def owner_report(plan_paths: list[str], owner_paths: list[str], found: dict, readings: dict[str, dict[str, bool]]) -> dict:
+    """Report only: the owner's labels of the closed queue against each series, and R-1 with the
+    owner's binary label in place of the panel's on the groups the owner labelled."""
+    plan, owner, replaced = read_owner(plan_paths, owner_paths, found["pool"])
+    series = {}
+    for n, name in enumerate(LABELLERS):
+        pairs = [(found["labels"][g][n], owner[g]) for g in sorted(owner)]
+        series[name] = {"agreement": wilson(sum(1 for agent, mine in pairs if is_positive(agent) == is_positive(mine)), len(pairs)), **agent_check(pairs)}
+    replacing = {r: {g: is_positive(owner[g]) if g in owner else one[r] for g, one in readings.items()} for r in READINGS}
+    by_reading = read_panel(found, replacing)
+    return {
+        "selection": OWNER_SELECTION,
+        "labelled": len(owner),
+        "replaced": replaced,
+        "series": series,
+        "rates": owner_rates(plan, owner),
+        "owner_replaces": {r: {"cells": one["cells"], "r1": one["r1"]} for r, one in by_reading.items()},
+        "owner_replaces_decision": {k: v for k, v in decide(by_reading, False).items() if k != "next"},
+    }
+
+
+def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] | None, census: list[tuple[str, str]], failed: list[str], owner_plans: list[str], owner_labels: list[str], out: pathlib.Path) -> dict:
+    """R-1, R-1g and F-1 on the panel, read three ways, and the panel file Trial C and F-5 read."""
+    if owner_labels and not owner_plans:
+        raise probe.Refused("owner_plan_missing", "owner labels are read only against their owner plan")
+    found = read_draws(draws)
+    pool, groups, labels = found["pool"], found["groups"], found["labels"]
+    first = first_reviewed(found, audit3[0] if audit3 else None)
+    reviewer = {g: (label, "audit3") for g, label in (read_labels(audit3[1], set(first)) if first else {}).items()}
+    reviewer.update(read_census(census, failed, found, first))
+    readings = readings_of(pool, groups, labels, reviewer)
+    if (out / "panel.ndjson").exists():
+        raise probe.Refused("output_exists", f"{out} already holds a panel file")
+    by_reading = read_panel(found, {r: {g: one[r] for g, one in readings.items()} for r in READINGS})
+    sensitivity_sizes = sizes_of(found["metas"], "r1_sensitivity")
+    sensitivity = {r: estimate(by_reading[r]["cells"], sensitivity_sizes)["r1"] for r in READINGS}
+    decision = decide(by_reading, len(found["blocks"]) > 1)
+    flags = {where: sum(1 for g, (label, _) in reviewer.items() if label in REVIEWER_FLAGS and (groups[g]["stratum"] in OUTSIDE) == (where == "outside")) for where in ("outside", "inside")}
+    unsure = {name: dict(sorted(collections.Counter(groups[g]["stratum"] for g in pool if labels[g][n] == "unsure").items())) for n, name in enumerate(LABELLERS)}
+    owner = owner_report(owner_plans, owner_labels, found, readings) if owner_plans else None
+    meta = {"type": "meta", "schema": PANEL_SCHEMA, "name": PANEL_NAME, "blocks": found["blocks"], "calibration": found["calibration"], "verdict": decision["verdict"]}
+    lines = [meta]
+    for g in sorted(groups):
+        line = {"group_id": g, "stratum": groups[g]["stratum"], "roles": groups[g]["roles"], "agents": list(labels[g]), "pool": g in readings, "reviewer": reviewer.get(g, (None, None))[0], "reviewer_source": reviewer.get(g, (None, None))[1]}
+        line |= readings.get(g) or {"both": all(map(is_positive, labels[g])), "either": None, "flagged": None}
+        lines.append(line)
+    out.mkdir(parents=True, exist_ok=True)
+    files = {"panel.ndjson": write_new(out / "panel.ndjson", lines)}
+    return {
+        "schema": SCHEMA,
+        "command": "panel",
+        "name": PANEL_NAME,
+        "block": "+".join(found["blocks"]),
+        "calibration": found["calibration"],
+        "pool": len(pool),
+        "sizes": {"r1_main": sizes_of(found["metas"], "r1_main"), "r1_sensitivity": sensitivity_sizes},
+        "reviewer": {"first_reviewed": len(first), "census": sum(1 for _, source in reviewer.values() if source != "audit3"), "census_failed": sum(1 for _, source in reviewer.values() if source == "census_failed"), "flags_outside": flags["outside"], "flags_inside_reported_only": flags["inside"]},
+        "unsure": unsure,
+        "readings": {r: {"cells": {s: list(c) for s, c in one["cells"].items()}, **{m: one[m] for m in ("r1", "r1g", "f1")}} for r, one in by_reading.items()},
+        "r1_sensitivity": sensitivity,
+        "estimator": {"draws": by_reading["both"]["draws"], "seed": R1_SEED},
+        "decision": decision,
+        "owner": owner,
+        "files": files,
+        "exit": probe.EXIT_OK,
+    }
 
 
 # ---- the command line ------------------------------------------------------------------------
@@ -581,12 +883,21 @@ def render_human(result: dict) -> str:
     elif result["command"] == "queue":
         rows = [[k, v] for k, v in result["queue"].items()] + [["spot", result["spot"]], ["spot missing", result["spot_missing"]], ["sittings", result["sittings"]], ["weeks", result["weeks"]]]
         out.append(probe.table(f"owner plan over a pool of {result['pool']}", ["item", "groups"], rows))
+    elif result["command"] == "census":
+        out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}, outside {result['outside_agreed_negatives']}; outside, series differ with no category {result['outside_differ_no_category']}; read in the first sample {result['first_reviewed']}; census {result['census']} in {result['chunks']} chunks\n")
     else:
-        out.append(f"verdict: {result['verdict']}; owner labelled {result['owner_labelled']}, unlabelled {result['unlabelled']}, replaced {result['owner_replaced']}; agents count as truth: {result['agents_count']}\n")
-        rows = [[name, one["n"], "-" if one["kappa"] is None else f"{one['kappa']:.3f}", one["owner_category"], "-" if one["hit"] is None else f"{one['hit']:.3f}", one["pass"]] for name, one in result["agents"].items()]
-        out.append(probe.table("each agent against the owner (pass: κ ≥ 0.6 and ≥ 0.70)", ["agent", "groups", "κ", "owner category", "share called category", "pass"], rows))
-        rows = [[name, "-", "-", "-"] if one is None else [name, f"{one['k']} / {one['n']}", f"{one['rate']:.3f}", f"{one['low']:.3f}-{one['high']:.3f}"] for name, one in result["rates"].items()]
-        out.append(probe.table("rates (Wilson 95%)", ["rate", "k / n", "point", "interval"], rows))
+        out.append(f"{result['name']}\n")
+        decision = result["decision"]
+        out.append(f"R-1: {decision['r1']}; G2 killed: {decision['g2_killed']}; verdict: {decision['verdict']}; next: {decision['next']}; F-1: {decision['f1']}\n")
+        rows = [[r, m, f"{one[m]['low']:.3f}", f"{one[m]['median']:.3f}", f"{one[m]['high']:.3f}"] for r, one in result["readings"].items() for m in ("r1", "r1g", "f1")]
+        out.append(probe.table(f"readings (Jeffreys, {result['estimator']['draws']} draws, seed {result['estimator']['seed']}; (iii) never kills)", ["reading", "measure", "2.5%", "median", "97.5%"], rows))
+        rows = [[r, s, f"{k} / {n}"] for r, one in result["readings"].items() for s, (k, n) in one["cells"].items()]
+        out.append(probe.table("cells: category / labelled", ["reading", "stratum", "k / n"], rows))
+        out.append(probe.table("reviewer", ["item", "groups"], [[k, v] for k, v in result["reviewer"].items()]))
+        if result["owner"]:
+            owner = result["owner"]
+            rows = [[name, "-" if one["agreement"] is None else f"{one['agreement']['k']} / {one['agreement']['n']}", "-" if one["kappa"] is None else f"{one['kappa']:.3f}"] for name, one in owner["series"].items()]
+            out.append(probe.table(f"owner, report only ({owner['selection']}): {owner['labelled']} labelled", ["series", "agree", "κ"], rows))
     out.append(probe.table("files", ["file", "sha256"], [[k, v] for k, v in result["files"].items()]))
     return "\n".join(out)
 
@@ -610,19 +921,38 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--out", required=True, help="the folder the reader is given, apart from every input file's folder")
         sub.add_argument("--key-out", required=True, help="a folder for the key, apart from --out and from the batch's folder")
     queueing.add_argument("--audit3", nargs=2, required=True, metavar=("AUDIT3_KEY", "LABELS_3"), help="audit3-key.ndjson and the third agent's labels")
-    truthing = commands.add_parser("truth", help="the truth R-1, F-1 and Trial C read, from owner plans and the owner's labels")
-    truthing.add_argument("plans", nargs="+", help="owner-key.ndjson of each plan")
-    truthing.add_argument("--owner", nargs="*", default=[], help="the owner's label files, TSV of group_id then a label; a later file's label replaces an earlier one")
-    truthing.add_argument("--out", required=True, help="a folder for truth.ndjson")
-    for sub in (drawing, auditing, queueing, truthing):
+    censusing = commands.add_parser("census", help="the reviewer's census chunks and prompts: every outside group neither series calls category, not yet reviewed")
+    censusing.add_argument("key", help="key.ndjson of one draw: the test draw, or the extension (merged week-2) draw")
+    censusing.add_argument("batch", help="a batch file of the same draw, for the texts")
+    censusing.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then category|not_category|unsure")
+    censusing.add_argument("--audit3", metavar="AUDIT3_KEY", help="audit3-key.ndjson of the test draw: those groups keep their labels")
+    censusing.add_argument("--template", required=True, help="the registered reviewer text, instruction-agent-3-v6b.template.txt")
+    censusing.add_argument("--out", required=True, help="the folder for chunk-NN.txt and chunk-NN.ids")
+    censusing.add_argument("--prompts-out", required=True, help="the folder for chunk-NN.prompt.txt")
+    censusing.add_argument("--key-out", required=True, help="a folder for census-key.ndjson, apart from --out, --prompts-out and the batch's folder")
+    paneling = commands.add_parser("panel", help="R-1, R-1g and F-1 on the panel of both series and the reviewer, read three ways")
+    paneling.add_argument("key", help="key.ndjson of the test draw")
+    paneling.add_argument("batch", help="a batch file of the same draw")
+    paneling.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then a label")
+    paneling.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw, joined for the 14-day read")
+    paneling.add_argument("--audit3", nargs=2, metavar=("AUDIT3_KEY", "LABELS_3"), help="the reviewer's first sample and its labels")
+    paneling.add_argument("--census", nargs=2, action="append", default=[], required=True, metavar=("CENSUS_KEY", "LABELS"), help="per draw, census-key.ndjson and the joined labels of its passing chunks")
+    paneling.add_argument("--census-failed", action="append", default=[], metavar="BLOCK:N", help="a census chunk that failed the format check twice")
+    paneling.add_argument("--owner-plan", nargs="*", default=[], help="owner-key.ndjson of the closed queue, report only")
+    paneling.add_argument("--owner", nargs="*", default=[], help="the owner's label files, report only; a later file's label replaces an earlier one")
+    paneling.add_argument("--out", required=True, help="a folder for panel.ndjson")
+    for sub in (drawing, auditing, queueing, censusing, paneling):
         sub.add_argument("--format", choices=("human", "json"), default="human")
         sub.add_argument("--json", action="store_const", const="json", dest="format")
     args = parser.parse_args(argv)
     try:
         if args.command == "draw":
             result = run_draw(args.window, args.block, pathlib.Path(args.out), pathlib.Path(args.key_out), args.calibration, dt.datetime.now(dt.timezone.utc))
-        elif args.command == "truth":
-            result = run_truth(args.plans, args.owner, pathlib.Path(args.out))
+        elif args.command == "census":
+            result = run_census((args.key, args.batch, args.labels), args.audit3, args.template, pathlib.Path(args.out), pathlib.Path(args.prompts_out), pathlib.Path(args.key_out))
+        elif args.command == "panel":
+            draws = [(args.key, args.batch, args.labels)] + ([(args.extension[0], args.extension[1], args.extension[2:])] if args.extension else [])
+            result = run_panel(draws, tuple(args.audit3) if args.audit3 else None, [tuple(one) for one in args.census], args.census_failed, args.owner_plan, args.owner, pathlib.Path(args.out))
         else:
             draws = [(args.key, args.batch, args.labels)]
             if args.extension:
