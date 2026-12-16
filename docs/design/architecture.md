@@ -6007,12 +6007,120 @@ Q7, grouped daily `adjusted=false&include_otc=false`:
 |---|---|---|
 | daily source | `Nasdaq`+`NYSE` 86.53% (needs 95%); Q3 23 of 23 agree (needs 19) | **not accepted**: the coverage part is missed; the agreement part is met |
 | OTC | 44.72% (needs 80%) | OTC is handled separately and has no source today |
-| Q2 | same row count, 0 changed rows | "no change seen within the run"; bars are not shown final |
+| Q2 | same row count, 0 changed rows | "no change seen within the run"; the settle delay, +3 d, is measured by the revision probe's A (below) |
 | Q3 proxies | 1 agree, 1 disagree | reported only |
-| Q4 | 3 of 6 (needs 5) | bars before 2026-11-23 have no CIK join through Massive: a named gap |
+| Q4 | 3 of 6 (needs 5) | not met for today's tickers. Bars before 2026-11-23 join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`): the as-of reference probe's B decision (below; 8 of 8, 2026-12-07) |
 | Q5 | 2026-12-03 bars in 04:00–09:30 and 16:00–20:00; none in 20:00–04:00 | extended hours are recorded as a separate session; no overnight session is recorded |
 | Q6 | both 200, `execution_date` and `ex_dividend_date` present | splits and dividends come from Massive |
 | Q7 | bracket 2024-11-05 to 2025-01-15 | the backfill starts at 2025-01-15; nothing before it is filled from another source |
+
+**The Massive revision and as-of reference probes: when a grouped daily bar stops changing, and whether Massive's reference data joins a past ticker to its CIK (registered 2026-12-07 before any request; owner approval 2026-12-07).**
+
+- Why (A, revision): the Massive probe's Q2 compared two fetches 4 min 35 s apart. That cannot show whether a bar changes hours or days after it is first served.
+- Why (B, as-of reference): Q4 asked ticker details for today's tickers only (3 of 6 with `cik` and `composite_figi`). The backfill (2025-01-15 onward, Q7) has 466 sessions, 2025-01-15 to 2026-11-20, before the first roster copy (2026-11-23). Construction of 466: weekdays in that range minus 18 NYSE holidays, computed 2026-12-07.
+- Licence rules, credential, `User-Agent`: as in the Massive probe above. Raw bodies go to `~/.local/state/bellwether/marketvault/probe-revisions/raw/` (mode 700, outside the repository and outside any backup copied to the VPS). `state.json` beside it holds times, statuses, row counts and sha256 digests, never a price.
+- Pace: one request at a time, at least 13 s apart, enforced across processes by a file lock. At most 74 requests in total (table below).
+- Stop rule: a second 429, 403, 5xx or transport error ends the probe; the script refuses every later request. A 403 on a stage-0 poll is expected (the session is not served yet) and is not counted.
+- Script: `probe.py` in the same directory, Python 3.14.7, stdlib only, sha256 `4c1d2dac2c5bfc93ffadfbc85f1783177f941c76a5253065ad7c97599e485b12` at registration. Subcommands `cik`, `stage0 <session>`, `refetch <session> <stage>`, `report`; `--dry-run`, `plan` and `selftest` send nothing. It runs for 9 days and then not again, so it is not kept under `probes/` (CONTRIBUTING rule 3).
+
+**A: requests.** Every request is `GET /v2/aggs/grouped/locale/us/market/stocks/{session}?adjusted={false|true}&include_otc=true`.
+
+| stage | when | requests per session |
+|---|---|---|
+| 0, first served | from 19:55 New York on the session day: `adjusted=false` every 5 min until it returns at least one row, at most 12 tries; then `adjusted=true` once, at least 13 s later. The stage-0 time is the receive time (UTC) of the first `adjusted=false` answer with rows | 2 to 13 |
+| +3 h | stage-0 time + 3 h | 2 (`false`, `true`) |
+| +1 d | stage-0 time + 24 h | 2 |
+| +3 d | stage-0 time + 72 h | 2 |
+| +7 d | stage-0 time + 168 h | 2 |
+
+- Sessions: 2026-12-07 and 2026-12-08. A: 20 to 42 requests.
+- Each later stage runs at or after its time; the script refuses to run it earlier. The actual delay from the stage-0 time is recorded per fetch.
+- If 12 tries return no rows: stage 0 is recorded as "not served by about 20:50 New York", the first try's time is the anchor of the later stages, and the first later stage with rows is the baseline for every "vs stage 0" count.
+
+Earliest stage times (UTC), if stage 0 is served on its first try; a later first-served time moves every later stage by the same amount:
+
+| session | stage 0 polls | +3 h | +1 d | +3 d | +7 d |
+|---|---|---|---|---|---|
+| 2026-12-07 | 2026-12-08 00:55 to 01:50 | 2026-12-08 03:55 | 2026-12-09 00:55 | 2026-12-11 00:55 | 2026-12-15 00:55 |
+| 2026-12-08 | 2026-12-09 00:55 to 01:50 | 2026-12-09 03:55 | 2026-12-10 00:55 | 2026-12-12 00:55 | 2026-12-16 00:55 |
+
+**A: what is reported, per session and per `adjusted` value, aggregates only.**
+
+- Per fetch: receive time (UTC), hours after the stage-0 time, HTTP status, row count, tickers with two rows (excluded from every comparison).
+- Each fetch against the previous fetch and against stage 0: rows present, added, removed; tickers in both whose `o`, `h`, `l`, `c` or `v` differs, as a count and a share of the tickers in both; for those tickers, the largest absolute relative change over the five fields in three buckets, `<0.1%`, `0.1-1%` (inclusive), `>1%` (a field that was 0 and is not counts as `>1%`); tickers where only `vw`, `n` or `t` changed, as a count. Relative changes are computed on the development Mac; only bucket counts leave it.
+- The same counts for `adjusted=true` against `adjusted=false` at each stage, and the number of tickers whose adjusted bar changed between two stages while their unadjusted bar did not.
+
+**B: requests.** `GET /v3/reference/tickers?…&limit=10`. Candidates: tickers that changed symbol, or whose symbol changed hands, between 2025-01 and 2026-11. CIKs and current tickers from SEC `company_tickers_exchange.json` and EDGAR submissions, both read 2026-12-07; change dates from SEC's former-name dates where given, otherwise from memory, not checked.
+
+| ticker before | SEC CIK | ticker on SEC's list 2026-12-07 | change | historical date |
+|---|---|---|---|---|
+| `SQ` | 1512673 | `XYZ` | 2025-01, from memory | 2025-01-15 |
+| `TPX` | 1206264 | `SGI` | name change 2025-02-14 (SEC) | 2025-01-15 |
+| `FFIE` | 1805521 | `FFAI` | 2025, from memory | 2025-01-15 |
+| `LGF.A` | 929351 | `STRZ` | name change 2025-05-07 (SEC); Lionsgate Studios is a new CIK | 2025-01-15 |
+| `PARA` | 813828 | none: SEC lists no ticker for Paramount Global; `PARA` belongs to CIK 1826011 | 2025-08, from memory | 2025-06-02 |
+| `FI` | 798354 | `FISV` | 2025-11, from memory | 2025-06-02 |
+| `GCI` | 1579684 | `TDAY` | name change 2025-11-14 (SEC) | 2025-06-02 |
+| `KDLY` | 1946573 | `NAKA` | name change 2025-12-18 (SEC) | 2025-06-02 |
+
+- Per candidate, in this order: `ticker=<before>&date=<historical date>`; only if that answers no row, the same with `active=false`; `ticker=<before>&date=2026-11-20`; `cik=<10-digit CIK>`. B: 24 to 32 requests.
+- Reported per candidate: HTTP statuses; whether the fallback was used; present or absent for `cik`, `composite_figi`, `share_class_figi`, `ticker`, `name`, `active` in the first row at each date; the row count of the `cik=` answer. No value.
+- Reported as `k of 8`: the historical answer carries a `cik`; that `cik` equals the SEC CIK above; the historical answer differs from the 2026-11-20 answer (a row on one date and none on the other, or a different `cik`, `composite_figi`, `share_class_figi` or `name`); the `cik=` answer lists the ticker on SEC's list (`k of 7`, `PARA` has none).
+
+**Total: 44 to 74 requests (A 20 to 42, B 24 to 32).**
+
+**Decision rules, fixed now.**
+
+| rule | outcome |
+|---|---|
+| always | `marketvault` records the first-served bar as the observation and every later change as a correction row; nothing is overwritten |
+| settle delay: the smallest stage `s` after which every later `adjusted=false` fetch has 0 tickers changed, added or removed against `s`, in both sessions | readers use the bar as of stage `s` after the session. `s` = 0: the first-served bar is final in this sample |
+| `adjusted=false` changes between +3 d and +7 d in either session | readers use the +7 d value, and the design names "bars still change after 7 days" as a known limit |
+| any stage missing in either session | no settle delay is decided; the record names the missing stage |
+| `adjusted=true` changes | reported only; they decide nothing (a split after the session changes adjusted bars by design) |
+| B: at least 7 of 8 historical answers carry a `cik` equal to the SEC CIK above | backfill bars join to a CIK through Massive's as-of reference data. Fewer: the join is a named gap. A `cik` that differs from SEC's counts as not returned |
+| B: the other counts | reported only |
+
+**Results.**
+
+- A: run 2026-12-08 00:57:03 to 2026-12-16 09:12:23 UTC by `probe.py stage0` and `probe.py refetch` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 2026-12-16 09:12:26 UTC.
+- A requests: 28 (registered 20 to 42): per session 5 stage-0 polls, 1 stage-0 `adjusted=true`, 8 re-fetches. 8 × 403 (stage-0 polls, expected, not counted), 20 × 200; 0 errors counted; stop rule not fired. A and B together: 53 requests (registered 44 to 74).
+- Stage 0: both sessions served on the 5th poll, 2026-12-08 01:17:13 UTC (20:17 New York) and 2026-12-09 01:17:15 UTC; 16,956 and 16,850 rows. 0 tickers with two rows in any fetch.
+- Late stage: 2026-12-08's +7 d ran at 175.9 h, 7.9 h after its earliest time (the scheduled run started late); every other stage ran within 6.2 h of its time (2026-12-08's +3 d, at 78.2 h).
+
+`adjusted=false`, each fetch against the previous fetch (rows present; tickers in both whose `o`, `h`, `l`, `c` or `v` differs, and their largest relative change):
+
+| session | stage | hours after stage 0 | rows | added | removed | changed (share of tickers in both) | `<0.1%` | `0.1-1%` | `>1%` | only `vw`, `n` or `t` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-07 | +3 h | 4.10 | 16,977 | 21 | 0 | 992 (5.85%) | 909 | 43 | 40 | 0 |
+| 2026-12-07 | +1 d | 24.01 | 16,977 | 0 | 0 | 1,634 (9.62%) | 87 | 241 | 1,306 | 0 |
+| 2026-12-07 | +3 d | 73.17 | 16,956 | 0 | 21 | 1,634 (9.64%) | 87 | 244 | 1,303 | 2 |
+| 2026-12-07 | +7 d | 169.18 | 16,956 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2026-12-08 | +3 h | 4.10 | 16,868 | 18 | 0 | 1,098 (6.52%) | 925 | 114 | 59 | 0 |
+| 2026-12-08 | +1 d | 25.17 | 16,868 | 0 | 0 | 1,637 (9.70%) | 96 | 222 | 1,319 | 0 |
+| 2026-12-08 | +3 d | 78.22 | 16,850 | 0 | 18 | 1,637 (9.72%) | 96 | 225 | 1,316 | 5 |
+| 2026-12-08 | +7 d | 175.92 | 16,850 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Against stage 0, `adjusted=false`: +3 h, +3 d and +7 d each carry the same counts, bucket for bucket: 992 changed (909, 43, 40) for 2026-12-07 and 1,098 (925, 114, 59) for 2026-12-08. +1 d against stage 0: 2,626 (15.49%) and 2,735 (16.23%).
+- Not measured: whether the +3 d bars equal the +3 h bars, or whether the tickers added at +3 h are those removed at +3 d. Only counts leave the Mac.
+- `adjusted=true` (reported only, decides nothing): +7 d against +3 d, 25 and 27 tickers changed, all `>1%`; adjusted against unadjusted at +7 d, 61 and 47; adjusted changed while unadjusted did not, per stage +3 h / +1 d / +3 d / +7 d: 15 / 1 / 19 / 25 (2026-12-07) and 11 / 1 / 7 / 27 (2026-12-08).
+- A decision (settle rule): `s` = +3 d, the smallest stage after which every later `adjusted=false` fetch has 0 tickers changed, added or removed, in both sessions. Readers use the bar as of +3 d after the session; every change before it is a correction row (rule "always"). The +3 d to +7 d rule did not fire (0 changes in both sessions).
+- Limit: 2 sessions. +3 d is checked by one later fetch, +7 d; a change after +7 d is not measured.
+- Limit: no stage lies between +1 d (24.0 and 25.2 h) and +3 d (73.2 and 78.2 h), so the bars may settle anywhere in that span: +3 d is the first stage asked after which nothing changed, and the true delay may be shorter.
+- B: run 2026-12-07 15:12:38 to 15:18:02 UTC by `probe.py cik` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 15:18:07 UTC.
+- B requests: 25 (registered 24 to 32), all HTTP 200; 0 errors counted; stop rule not fired. The `active=false` fallback ran once (`KDLY`: no row at 2025-06-02 without it).
+
+| B count | result |
+|---|---|
+| historical answer carries a `cik` | 8 of 8 |
+| that `cik` equals the SEC CIK | 8 of 8 |
+| historical answer differs from the 2026-11-20 answer | 8 of 8 (7 have no row on 2026-11-20; `PARA` has a row on both dates) |
+| `cik=` answer lists the ticker on SEC's list | 7 of 7 (`PARA`'s `cik=` answer has 0 rows) |
+| `cik`, `composite_figi`, `share_class_figi`, `ticker`, `name`, `active` present in the historical row | 8 of 8 |
+
+- B decision (rule: at least 7 of 8): backfill bars join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`). This replaces Q4's "named gap" for bars before 2026-11-23.
+- Limit: 8 hand-picked candidates, change dates partly from memory (table above); the 8 of 8 is not a rate for all 466 sessions.
+- Limit: without `active=false`, 1 of 8 historical tickers returned no row; a join asks with the fallback.
 
 **The vendor's timeouts and body limit, the first an assumption and the second now measured.**
 
