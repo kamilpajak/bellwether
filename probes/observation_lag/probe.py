@@ -1,7 +1,8 @@
 """The observation lag of EDGAR's daily index, which is requirement R11's one missing input.
 
-Measures, per sampled filing: (the instant the vendor states it last wrote form.<day>.idx)
-minus (that filing's <ACCEPTANCE-DATETIME>), in whole seconds, which is what
+Measures, per sampled filing: (the instant the vendor states it last wrote the daily index,
+form.<day>.idx or company.<day>.idx) minus (that filing's <ACCEPTANCE-DATETIME>), in whole
+seconds, which is what
 pit::MeasuredLag.seconds holds. Every band, every tolerance and the request budget were
 registered before the first request: PREREGISTRATION.md beside this file. Four things here are
 NOT in the registered text and are in that file's amendment dated 2026-11-13, written before the
@@ -20,10 +21,12 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,11 +54,50 @@ LISTED_WRITE_FIELD = "last-modified"
 LISTED_WRITE_FORMATS = ("%m/%d/%Y %I:%M:%S %p", "%Y-%m-%d %H:%M:%S")
 
 SAMPLE_PER_DAY = 12
-DEFAULT_BUDGET = 30
-# A fifth of SEC's stated 10 req/s per-IP ceiling (predecessor's vendor-quota table, read
-# 2026-11-13, unmeasured here). The bucket is per IP and this host also runs the Rust
-# collector and the predecessor's production EDGAR path.
-MIN_INTERVAL_S = 0.5
+
+
+@dataclass(frozen=True)
+class IndexFile:
+    """One daily-index file and the run constants its dated section of PREREGISTRATION.md fixes."""
+
+    prefix: str
+    ceiling: int
+    interval_s: float
+    contact_variable: str
+    families: tuple[str, ...]
+    # None: any day. Otherwise the days the registration fixed before any lag was read.
+    days: tuple[str, ...] | None
+    # The entry a run under this file is compared with, by the registration's outcome table.
+    standing_entry_s: int | None
+
+
+DEFAULT_INDEX = "form"
+INDEXES = {
+    # 0.5 s: a fifth of SEC's stated 10 req/s per-IP ceiling (predecessor's vendor-quota table,
+    # read 2026-11-13, unmeasured here). The bucket is per IP and this host also runs the Rust
+    # collector and the predecessor's production EDGAR path.
+    DEFAULT_INDEX: IndexFile("form", 30, 0.5, "SEC_CONTACT", ("8-K", "annual"), None, None),
+    # The section dated 2026-12-10: the contact as the daily-index format probe sent it.
+    "company": IndexFile(
+        "company",
+        24,
+        1.0,
+        "BELLWETHER_FEED_CONTACT",
+        ("annual",),
+        ("2026-12-07", "2026-12-08", "2026-12-09"),
+        86_741,
+    ),
+}
+DEFAULT_BUDGET = INDEXES[DEFAULT_INDEX].ceiling
+COMPANY_HEADING = "Company Name"
+FORM_HEADING = "Form Type"
+# Rust's char::is_whitespace (Unicode White_Space); Python's str.split also splits U+001C-U+001F.
+RUST_WHITESPACE = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680"
+    + "".join(map(chr, range(0x2000, 0x200B)))
+    + "\u2028\u2029\u202f\u205f\u3000"
+)
+RUST_WORDS = re.compile(f"[^{re.escape(RUST_WHITESPACE)}]+")
 # edgar-press's VENDOR_PATIENCE, which is an assumption there and stays one here.
 TIMEOUT_S = 30.0
 # <ACCEPTANCE-DATETIME> sits on the third line of a filing's header.
@@ -89,13 +131,13 @@ class Aborted(Exception):
         self.detail = detail
 
 
-def contact_from_env() -> str:
-    value = os.environ.get("SEC_CONTACT", "").strip()
+def contact_from_env(variable: str = "SEC_CONTACT") -> str:
+    value = os.environ.get(variable, "").strip()
     if not value:
         raise Aborted(
             "contact_absent",
-            "SEC_CONTACT is unset. SEC answers a User-Agent with no contact address with 403.\n"
-            "  SEC_CONTACT='Jane Doe jane@example.com'",
+            f"{variable} is unset. SEC answers a User-Agent with no contact address with 403.\n"
+            f"  {variable}='Jane Doe jane@example.com'",
         )
     # The same check as edgar-press's usable_contact: one token holding local@domain.tld.
     addressed = any(
@@ -103,7 +145,7 @@ def contact_from_env() -> str:
         for token in value.split()
     )
     if not addressed:
-        raise Aborted("contact_unaddressed", "SEC_CONTACT carries no e-mail address")
+        raise Aborted("contact_unaddressed", f"{variable} carries no e-mail address")
     return value
 
 
@@ -121,14 +163,41 @@ def days_from(given: list[str]) -> list[dt.date]:
         raise Aborted("days_unreadable", f"--days wants YYYY-MM-DD: {why}") from why
 
 
+def registered_for(index: IndexFile, family: str, days: list[dt.date]) -> None:
+    """A run on a file whose section fixed its family and days may not choose others."""
+    if family not in index.families:
+        raise Aborted(
+            "family_not_registered",
+            f"--forms {family} is not registered on {index.prefix}.<day>.idx; "
+            f"registered: {', '.join(index.families)}",
+        )
+    if index.days is not None and sorted(day.isoformat() for day in days) != list(index.days):
+        raise Aborted(
+            "days_not_registered",
+            f"{index.prefix}.<day>.idx is registered on {', '.join(index.days)} and no other day",
+        )
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx is the answer, as the daily-index format probe registered. urllib's default handler
+    sent the redirect's target 0 s after the 3xx, uncounted (loopback check, 2026-12-11)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 class Vendor:
     """Every request to the vendor, counted and paced. A request that failed is still counted:
     "nothing came back" and "we did not look" must stay different."""
 
-    def __init__(self, contact: str, budget: int) -> None:
+    def __init__(self, contact: str, budget: int, interval_s: float = 0.5) -> None:
         self._headers = {"User-Agent": contact, "Accept-Encoding": "identity"}
         self.budget = budget
         self.spent = 0
+        self._interval_s = interval_s
         self._next_allowed = 0.0
 
     def get(self, url: str, cap: int, byte_range: str | None = None) -> tuple[int, dict, bytes]:
@@ -146,23 +215,27 @@ class Vendor:
             headers["Range"] = byte_range
         request = urllib.request.Request(url, headers=headers)
         self.spent += 1
-        self._next_allowed = time.monotonic() + MIN_INTERVAL_S
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as answer:
+            with OPENER.open(request, timeout=TIMEOUT_S) as answer:
                 return answer.status, dict(answer.headers), answer.read(cap + 1)
         except urllib.error.HTTPError as answer:
             return answer.status, dict(answer.headers), answer.read(cap + 1)
         except (urllib.error.URLError, TimeoutError) as why:
             return NO_ANSWER, {}, type(why).__name__.encode()
+        finally:
+            # From the answer's end, as the daily-index format probe measured its 1 s gap.
+            self._next_allowed = time.monotonic() + self._interval_s
 
 
-def budget_from(given: int) -> int:
+def budget_from(given: int | None, ceiling: int = DEFAULT_BUDGET) -> int:
     """The registration's ceiling is a ceiling and not a default. Without this, `--budget 500`
     is a registered run by the document's letter."""
-    if given > DEFAULT_BUDGET:
+    if given is None:
+        return ceiling
+    if given > ceiling:
         raise Aborted(
             "budget_above_registration",
-            f"--budget {given} is over the registered ceiling of {DEFAULT_BUDGET}; "
+            f"--budget {given} is over the registered ceiling of {ceiling}; "
             "no run under this registration may exceed it",
         )
     return given
@@ -172,12 +245,13 @@ def probe_id_prefix(family: str) -> str:
     return PROBE_ID_PREFIX if family == DEFAULT_FAMILY else f"{PROBE_ID_PREFIX}_{family}"
 
 
-def run_file(name: str, family: str, stamp: str) -> pathlib.Path:
+def run_file(name: str, family: str, stamp: str, index: str = DEFAULT_INDEX) -> pathlib.Path:
     """The first family's files keep the names its two runs were registered and read under."""
     if family == DEFAULT_FAMILY:
         return OUT.parent / name
     stem, extension = name.rsplit(".", 1)
-    return OUT.parent / f"{stem}.{family}.{stamp}.{extension}"
+    read = "" if index == DEFAULT_INDEX else f".{index}"
+    return OUT.parent / f"{stem}.{family}{read}.{stamp}.{extension}"
 
 
 def unwritten(path: pathlib.Path) -> pathlib.Path:
@@ -194,12 +268,12 @@ def listing_url(day: dt.date) -> str:
     return f"{DAILY_INDEX}/{day.year}/QTR{quarter_of(day)}/index.json"
 
 
-def index_name(day: dt.date) -> str:
-    return f"form.{day:%Y%m%d}.idx"
+def index_name(day: dt.date, index: str = DEFAULT_INDEX) -> str:
+    return f"{index}.{day:%Y%m%d}.idx"
 
 
-def index_url(day: dt.date) -> str:
-    return f"{DAILY_INDEX}/{day.year}/QTR{quarter_of(day)}/{index_name(day)}"
+def index_url(day: dt.date, index: str = DEFAULT_INDEX) -> str:
+    return f"{DAILY_INDEX}/{day.year}/QTR{quarter_of(day)}/{index_name(day, index)}"
 
 
 def require_ok(url: str, status: int, payload: bytes) -> None:
@@ -277,6 +351,76 @@ def index_rows(text: str) -> list[dict]:
     return rows
 
 
+def rust_lines(text: str) -> list[str]:
+    """Rust's str::lines: split on LF, one CR dropped before it, no line after a final LF."""
+    pieces = text.split("\n")
+    if pieces[-1] == "":
+        pieces.pop()
+    return [piece.removesuffix("\r") for piece in pieces]
+
+
+def rust_words(text: str) -> list[str]:
+    return RUST_WORDS.findall(text)
+
+
+def company_row(line: str, form_at: int) -> dict | None:
+    """sec_edgar's company_row: byte offsets, CIK, date and path from the end, the form the words
+    from `form_at` up to the CIK. None unless a space ends the name's column and a word starts at
+    `form_at`."""
+    raw = line.encode()
+    if form_at > len(raw):
+        return None
+    try:
+        name, rest = raw[:form_at].decode(), raw[form_at:].decode()
+    except UnicodeDecodeError:
+        return None
+    if not name.endswith(" ") or (rest and rest[0] in RUST_WHITESPACE):
+        return None
+    fields = rust_words(rest)
+    if len(fields) < 4:
+        return None
+    return {
+        "form": " ".join(fields[:-3]),
+        "cik": fields[-3],
+        "filed": fields[-2],
+        "path": fields[-1],
+    }
+
+
+def company_rows(text: str) -> tuple[list[dict], list[str]]:
+    """sec_edgar::index_rows(DailyIndex::Company, ...): the rows, and the non-blank lines after the
+    separator that do not read as one. The form column is where the first heading line starting
+    `Company Name` and naming `Form Type` has `Form Type`, in bytes."""
+    lines = rust_lines(text)
+    trimmed = [line.strip(RUST_WHITESPACE) for line in lines]
+    separator = next((i for i, line in enumerate(trimmed) if line and set(line) == {"-"}), None)
+    if separator is None:
+        raise Aborted("index_unreadable", "the daily index holds no dash separator line")
+    form_at = next(
+        (
+            line.encode().find(FORM_HEADING.encode())
+            for line in lines[:separator]
+            if line.startswith(COMPANY_HEADING) and FORM_HEADING in line
+        ),
+        None,
+    )
+    if form_at is None:
+        raise Aborted(
+            "index_unreadable",
+            f"no heading line starts {COMPANY_HEADING!r} and names {FORM_HEADING!r}",
+        )
+    rows, unread = [], []
+    for line, kept in zip(lines[separator + 1 :], trimmed[separator + 1 :]):
+        if not kept:
+            continue
+        row = company_row(line, form_at)
+        if row is None:
+            unread.append(line)
+        else:
+            rows.append(row)
+    return rows, unread
+
+
 def last_data_received(text: str) -> str | None:
     for line in text.splitlines():
         if line.strip().startswith(LAST_DATA_RECEIVED):
@@ -325,15 +469,21 @@ def collect_day(
     entries: dict[str, dict],
     tz: ZoneInfo,
     family: str,
+    index: str = DEFAULT_INDEX,
 ) -> dict:
     forms = FAMILIES[family]
-    url = index_url(day)
+    url = index_url(day, index)
     status, headers, payload = vendor.get(url, INDEX_READ_CAP)
     require_ok(url, status, payload)
     if len(payload) > INDEX_READ_CAP:
         raise Aborted("index_truncated", f"{url} is larger than the {INDEX_READ_CAP} B read cap")
     text = payload.decode("utf-8", "replace")
-    rows = index_rows(text)
+    unread: list[str] = []
+    if index == DEFAULT_INDEX:
+        rows = index_rows(text)
+    else:
+        rows, unread = company_rows(text)
+    # A whole match, as filingvault's discover::index_read: `NT 10-K` is not `10-K`.
     of_form = [row for row in rows if row["form"] in forms]
     named = f"{day:%Y%m%d}"
     filings = []
@@ -379,9 +529,9 @@ def collect_day(
         )
         if len(forms) > 1:
             filings[-1]["form"] = row["form"]
-    listed_instant = listed.get(index_name(day))
+    listed_instant = listed.get(index_name(day, index))
     header_instant = header_write_instant(headers)
-    entry = entries.get(index_name(day), {})
+    entry = entries.get(index_name(day, index), {})
     by_form = {form: sum(1 for row in of_form if row["form"] == form) for form in forms}
     return {
         "day": day.isoformat(),
@@ -397,6 +547,18 @@ def collect_day(
         # Which of a family's forms the day held at all: a form with 0 rows is dated by the
         # registered scalar without one probe of its own.
         **({"rows_by_form": by_form} if len(forms) > 1 else {}),
+        # filingvault fails a day on such a line; here it is counted, the registered rule naming
+        # no refusal for it.
+        **(
+            {
+                "lines_unread": len(unread),
+                "lines_unread_naming_form": sum(
+                    1 for line in unread if any(word in forms for word in rust_words(line))
+                ),
+            }
+            if index != DEFAULT_INDEX
+            else {}
+        ),
     }
 
 
@@ -597,10 +759,29 @@ def decide(days: list[dict], tz: ZoneInfo, family: str) -> dict:
     }
 
 
-def report(days: list[dict], verdict: dict, spent: int, budget: int, family: str) -> None:
+def against_entry(verdict: dict, index: IndexFile) -> dict:
+    """The outcome table of the section dated 2026-12-10, read off the registered scalar."""
+    if index.standing_entry_s is None or verdict["registered"] is None:
+        return verdict
+    above = verdict["registered"]["seconds"] > index.standing_entry_s
+    return {
+        **verdict,
+        "standing_entry_seconds": index.standing_entry_s,
+        "against_standing_entry": "replaces_entry_with_owner_yes" if above else "entry_stands",
+    }
+
+
+def report(
+    days: list[dict],
+    verdict: dict,
+    spent: int,
+    budget: int,
+    family: str,
+    index: IndexFile = INDEXES[DEFAULT_INDEX],
+) -> None:
     print(
-        "construction: lag = (the instant the vendor states it last wrote form.<day>.idx) minus"
-        f"\n  ({ACCEPTANCE_FIELD} of the filing, {ZONE} -> UTC), in whole seconds"
+        f"construction: lag = (the instant the vendor states it last wrote {index.prefix}.<day>.idx)"
+        f" minus\n  ({ACCEPTANCE_FIELD} of the filing, {ZONE} -> UTC), in whole seconds"
     )
     for day in days:
         usable = [filing for filing in day["filings"] if "lag_seconds" in filing]
@@ -628,9 +809,15 @@ def report(days: list[dict], verdict: dict, spent: int, budget: int, family: str
             )
         for filing in (filing for filing in day["filings"] if "unusable" in filing):
             print(f"    {filing['accession']}: UNUSABLE, {filing['unusable']}")
+        if "lines_unread" in day:
+            print(
+                f"  {day['lines_unread']} lines after the separator read as no row, "
+                f"{day['lines_unread_naming_form']} of them holding a {family} form as a word"
+            )
     print(
         f"\nrequests spent: {spent} of a budget of {budget}  [1 quarter listing, then 1 daily "
-        f"index and up to {SAMPLE_PER_DAY} documents per day, paced at one per {MIN_INTERVAL_S} s]"
+        f"index and up to {SAMPLE_PER_DAY} documents per day, paced at one per "
+        f"{index.interval_s} s]"
     )
     if verdict["registered"] is None:
         print(
@@ -668,11 +855,21 @@ def report(days: list[dict], verdict: dict, spent: int, budget: int, family: str
             f"start of the named day in {ZONE}), {verdict['floor_seconds']}: set by "
             f"{verdict['scalar_set_by']}"
         )
+    if "against_standing_entry" in verdict:
+        print(
+            f"\n  against the standing entry of {verdict['standing_entry_seconds']} s: "
+            f"{verdict['against_standing_entry']}"
+        )
     print(f"\npit::MeasuredLag to pass to EdgarPress::with_observation_lag:\n  {json.dumps(lag)}")
 
 
 def write_result(
-    collected: list[dict], verdict: dict, vendor: Vendor, family: str, out: pathlib.Path
+    collected: list[dict],
+    verdict: dict,
+    vendor: Vendor,
+    family: str,
+    out: pathlib.Path,
+    index: IndexFile = INDEXES[DEFAULT_INDEX],
 ) -> None:
     """Written whether the run finished or aborted, so a refused run is still a record of what it
     cost: the project's own rule that an attempt row exists whether or not anything came back."""
@@ -685,8 +882,8 @@ def write_result(
                 "construction": {
                     "registration": "probes/observation_lag/PREREGISTRATION.md",
                     "publication": f"{ACCEPTANCE_FIELD} parsed {ACCEPTANCE_FORMAT} in {ZONE}",
-                    "observation": f"the vendor's stated last write of form.<day>.idx, the "
-                    f"{LASTMOD_NOTE} cross-read against the quarter listing",
+                    "observation": f"the vendor's stated last write of {index.prefix}.<day>.idx, "
+                    f"the {LASTMOD_NOTE} cross-read against the quarter listing",
                     "form_types": list(FAMILIES[family]),
                     "sample_rule": f"row floor(i x n / {SAMPLE_PER_DAY}) in index file order",
                     "scalar_definition": "the MAX of the per-filing lags (amendment 2026-11-13)"
@@ -696,9 +893,19 @@ def write_result(
                     "p90_definition": f"index min(floor({P90} x n), n - 1) ascending",
                     "tolerance_seconds": TOLERANCE_S,
                     "rewrite_allowance_seconds": REWRITE_ALLOWANCE_S,
-                    "pace_seconds": MIN_INTERVAL_S,
+                    "pace_seconds": index.interval_s,
                     "requests_spent": vendor.spent,
                     "budget": vendor.budget,
+                    **(
+                        {
+                            "form_rule": f"the words from the byte where the heading's "
+                            f"{FORM_HEADING!r} starts up to the CIK, joined by one space, matched "
+                            "whole (sec_edgar::DailyIndex::Company)",
+                            "contact_variable": index.contact_variable,
+                        }
+                        if index.prefix != DEFAULT_INDEX
+                        else {}
+                    ),
                 },
                 "days": collected,
                 "verdict": verdict,
@@ -713,11 +920,17 @@ def run(args: argparse.Namespace) -> int:
     days = days_from(args.days)
     tz = zone()
     family = args.forms
+    index = INDEXES[args.index]
+    registered_for(index, family, days)
     stamp = f"{dt.datetime.now(dt.timezone.utc):%Y%m%d}"
-    out = run_file(OUT.name, family, stamp)
+    out = run_file(OUT.name, family, stamp, index.prefix)
     if family != DEFAULT_FAMILY:
         unwritten(out)
-    vendor = Vendor(contact_from_env(), budget_from(args.budget))
+    vendor = Vendor(
+        contact_from_env(index.contact_variable),
+        budget_from(args.budget, index.ceiling),
+        index.interval_s,
+    )
     collected: list[dict] = []
     verdict: dict = {
         "registered": None,
@@ -735,14 +948,16 @@ def run(args: argparse.Namespace) -> int:
             # FILE it is handed (architecture.md section 10), and this is the one request in the
             # tree that fetches it, so the bytes are kept rather than re-fetched.
             listing_copy = run_file(
-                f"quarter_index.{quarter[0]}Q{quarter[1]}.json", family, stamp
+                f"quarter_index.{quarter[0]}Q{quarter[1]}.json", family, stamp, index.prefix
             )
             listing_copy.write_bytes(payload)
             entries.update(listed_entries(payload))
         listed = listed_write_instants(entries, tz)
-        collected = [collect_day(vendor, day, listed, entries, tz, family) for day in days]
-        verdict = decide(collected, tz, family)
-        report(collected, verdict, vendor.spent, vendor.budget, family)
+        collected = [
+            collect_day(vendor, day, listed, entries, tz, family, index.prefix) for day in days
+        ]
+        verdict = against_entry(decide(collected, tz, family), index)
+        report(collected, verdict, vendor.spent, vendor.budget, family, index)
         # 1 is "the answer is no": the probe ran and registered nothing. Every abort exits 2.
         return 0 if verdict["registered"] is not None else 1
     except Aborted as why:
@@ -753,7 +968,7 @@ def run(args: argparse.Namespace) -> int:
         }
         raise
     finally:
-        write_result(collected, verdict, vendor, family, out)
+        write_result(collected, verdict, vendor, family, out, index)
 
 
 def main() -> int:
@@ -762,14 +977,21 @@ def main() -> int:
     ap.add_argument(
         "--budget",
         type=int,
-        default=DEFAULT_BUDGET,
-        help=f"request ceiling, lowering only: a value over {DEFAULT_BUDGET} is refused",
+        default=None,
+        help="request ceiling, lowering only: a value over the index file's registered ceiling "
+        f"is refused ({', '.join(f'{name} {i.ceiling}' for name, i in INDEXES.items())})",
     )
     ap.add_argument(
         "--forms",
         choices=sorted(FAMILIES),
         default=DEFAULT_FAMILY,
         help="a registered form family; an unregistered form list cannot be passed",
+    )
+    ap.add_argument(
+        "--index",
+        choices=sorted(INDEXES),
+        default=DEFAULT_INDEX,
+        help="the daily-index file read; each has its own registered days, ceiling and pace",
     )
     try:
         return run(ap.parse_args())

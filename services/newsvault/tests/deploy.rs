@@ -142,14 +142,16 @@ const MODELGATE_SMOKE: (&str, &str) = (
 );
 /// `filingvault ledger check --format prometheus`'s (`filingvault::ledger::GAUGES` and the read's
 /// instant), through `deploy/systemd/filingvault-coverage`; `filingvault`'s own test holds the two.
-const COVERAGE_FAMILIES: [&str; 7] = [
+const COVERAGE_FAMILIES: [&str; 9] = [
     "filingvault_ledger_at_timestamp_seconds",
     "filingvault_forward_days_not_complete",
+    "filingvault_listing_days_without_form_index",
     "filingvault_forward_closed",
     "filingvault_backfill_days_not_complete",
     "filingvault_blob_raw_bytes",
     "filingvault_blob_stored_bytes",
     "filingvault_sections_cut_through_timestamp_seconds",
+    "filingvault_open_filings_failed_again",
 ];
 /// `deploy/systemd/newsvault-backup filingvault`'s.
 const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
@@ -2820,6 +2822,7 @@ fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
         "ShadowStale",
         "ShadowCostCapReached",
         "ShadowSpendNearTotalCap",
+        "ShadowTotalCapRunwayShort",
         "BackupStale",
         "BackupFailed",
     ]
@@ -3544,6 +3547,8 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "CollectFailed",
         "CollectMissed",
         "CoverageOpen",
+        "FilingFailedAgain",
+        "ListingDayUnread",
         "CoverageStale",
         "BackupStale",
         "BackupFailed",
@@ -3694,6 +3699,24 @@ fn the_coverage_script_treats_a_killed_read_as_past_its_bound() -> TestResult {
             OLD_METRICS.to_owned(),
             true
         )
+    );
+    Ok(())
+}
+
+/// The read's `--at` is not before the script started: a whole-second `--at` read the store as of
+/// before the run's last close (2026-12-11, a close at 06:10:41.195539Z left out of a read at 41Z).
+#[test]
+fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
+    let before = Utc::now();
+    let (_, _, _, calls) = coverage(0)?;
+    let at = calls
+        .split_whitespace()
+        .skip_while(|word| *word != "--at")
+        .nth(1)
+        .map(DateTime::parse_from_rfc3339);
+    assert!(
+        matches!(at, Some(Ok(at)) if at >= before),
+        "--at {at:?} is before {before}"
     );
     Ok(())
 }

@@ -225,7 +225,7 @@ fn a_row_listed_by_a_later_attempt_is_counted_listed_later() -> TestResult {
     let temp = TempDir::new()?;
     let failing = listing_of(&FIRST).replacing(&index_url("2026-11-10"), Reply::Transport);
     run(temp.path(), &failing, RUN)??;
-    let added = "10-K             LATE FILER INC                                                \
+    let added = "LATE FILER INC                                                10-K             \
                  7654321     20261111    edgar/data/7654321/0009999999-26-000001.txt\n";
     let relisted = listing_of(&FIRST).replacing(
         &index_url("2026-11-11"),
@@ -541,13 +541,13 @@ fn a_day_written_after_the_listing_was_read_is_unlisted() -> TestResult {
     Ok(())
 }
 
-/// A listing whose items name no form index, held night after night, never covers a weekday
+/// A listing whose items name no `company.` index, held night after night, never covers a weekday
 /// (review EF1). Mutation 2026-11-27, a quarter with an `empty` listing read as covering every
 /// day before its receipt: red here.
 #[test]
 fn a_listing_naming_no_form_index_covers_no_day() -> TestResult {
     let temp = TempDir::new()?;
-    let named = br#"{"directory": {"item": [{"name": "company.20261112.idx"}]}}"#;
+    let named = br#"{"directory": {"item": [{"name": "form.20261112.idx"}]}}"#;
     for at in [
         RUN,
         NEXT_RUN,
@@ -558,8 +558,153 @@ fn a_listing_naming_no_form_index_covers_no_day() -> TestResult {
     }
     let read = checked(temp.path(), "2026-11-20T12:00:00Z")?;
     assert_eq!(
-        (read.exit, read.report["forward_unlisted"].clone()),
-        (1, serde_json::json!(3))
+        (
+            read.exit,
+            read.report["forward_unlisted"].clone(),
+            read.report["listing_days_without_form_index"].clone(),
+        ),
+        (1, serde_json::json!(3), serde_json::json!(1))
+    );
+    Ok(())
+}
+
+/// The incident of 2026-12-07 (section 12.2, `FilingvaultListingDayUnread`): a business day the
+/// listing names only by `index.<day>.json` counts in the gauge, while `forward_unlisted` misses
+/// it, a later day being listed (the gap of section 8 row FV12). Not counted: a Saturday, a
+/// holiday (11-11), a day the reader's index names, a day on or after `--at`, a day no file
+/// names (11-16). Mutations 2026-12-10, each red here: every named day counted; the weekend
+/// check dropped; the holiday check dropped; the `--at` bound dropped.
+#[test]
+fn a_business_day_the_listing_names_without_a_company_index_counts_in_the_gauge() -> TestResult {
+    let temp = TempDir::new()?;
+    let pm = |on: &str| format!("11/{on}/2026 10:00:00 PM");
+    let days = [
+        "05", "06", "09", "10", "11", "12", "13", "14", "17", "18", "19", "20",
+    ];
+    let names: Vec<(String, String)> = days
+        .iter()
+        .map(|on| {
+            let kind = match *on {
+                "11" | "12" | "14" | "20" => "index.202611{on}.json",
+                _ => "company.202611{on}.idx",
+            };
+            (kind.replace("{on}", on), pm(on))
+        })
+        .collect();
+    let items: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(name, written)| (name.as_str(), written.as_str()))
+        .collect();
+    let read_days = [
+        "2026-11-05",
+        "2026-11-06",
+        "2026-11-09",
+        "2026-11-10",
+        "2026-11-13",
+    ];
+    run(
+        temp.path(),
+        &stub_with(FIRST[0], listing_items(&items), &read_days),
+        "2026-11-14T06:10:00Z",
+    )??;
+    let later = [&read_days[..], &["2026-11-17", "2026-11-18", "2026-11-19"]].concat();
+    run(
+        temp.path(),
+        &stub_with(FIRST[0], listing_items(&items), &later),
+        "2026-11-20T06:10:00Z",
+    )??;
+    let read = checked(temp.path(), "2026-11-20T12:00:00Z")?;
+    assert_eq!(
+        (
+            read.report["listing_days_without_form_index"].clone(),
+            read.report["days_without_form_index"].clone(),
+            read.report["forward_unlisted"].clone(),
+        ),
+        (
+            serde_json::json!(1),
+            serde_json::json!(["2026-11-12"]),
+            serde_json::json!(0)
+        )
+    );
+    Ok(())
+}
+
+/// Once a listing names the reader's index of the day, the gauge falls to 0: the alert resolves
+/// at the read after the run that holds such a listing.
+#[test]
+fn a_day_whose_company_index_a_later_listing_names_leaves_the_gauge() -> TestResult {
+    let temp = TempDir::new()?;
+    let first = [
+        ("company.20261110.idx", "11/10/2026 10:00:00 PM"),
+        ("index.20261112.json", "11/12/2026 10:00:00 PM"),
+    ];
+    run(
+        temp.path(),
+        &stub_with(FIRST[0], listing_items(&first), &["2026-11-10"]),
+        "2026-11-13T06:10:00Z",
+    )??;
+    let before = checked(temp.path(), "2026-11-13T12:00:00Z")?;
+    let both = [
+        first[0],
+        first[1],
+        ("company.20261112.idx", "11/12/2026 10:00:00 PM"),
+    ];
+    run(
+        temp.path(),
+        &stub_with(
+            FIRST[0],
+            listing_items(&both),
+            &["2026-11-10", "2026-11-12"],
+        ),
+        "2026-11-14T06:10:00Z",
+    )??;
+    let after = checked(temp.path(), "2026-11-14T12:00:00Z")?;
+    assert_eq!(
+        [before, after].map(|read| read.report["listing_days_without_form_index"].clone()),
+        [serde_json::json!(1), serde_json::json!(0)]
+    );
+    Ok(())
+}
+
+/// A closure by executive order that the listing names only by another file is not counted, as a
+/// holiday is not; under the committed list, which does not hold it, the same day counts.
+/// Mutation 2026-12-10, the gauge's closure check dropped: red here, 0 red of 335 before it.
+#[test]
+fn a_closure_the_listing_names_without_a_company_index_is_not_counted() -> TestResult {
+    let temp = TempDir::new()?;
+    let named = [
+        ("company.20261110.idx", "11/10/2026 10:00:00 PM"),
+        ("index.20261112.json", "11/12/2026 10:00:00 PM"),
+    ];
+    run(
+        temp.path(),
+        &stub_with(FIRST[0], listing_items(&named), &["2026-11-10"]),
+        "2026-11-13T06:10:00Z",
+    )??;
+    let committed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/rules/holidays.json"))?;
+    let mut list: serde_json::Value = serde_json::from_str(&committed)?;
+    if let Some(closures) = list["closures"].as_array_mut() {
+        closures.push(serde_json::json!({"day": "2026-11-12", "source": "a made-up order"}));
+    }
+    let path = temp.path().join("holidays.json");
+    std::fs::write(&path, list.to_string())?;
+    let gauge = |holidays| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let asked = Asked {
+            at: "2026-11-13T12:00:00Z".parse()?,
+            store: temp.path().to_path_buf(),
+            rules: rules(10),
+            holidays,
+            limit: filingvault::cli::DEFAULT_LIMIT,
+        };
+        Ok(check(&asked, NOW.parse()?)?.report["listing_days_without_form_index"].clone())
+    };
+    assert_eq!(
+        [
+            gauge(filingvault::holidays::read(&path)?)?,
+            gauge(holidays()?)?
+        ],
+        [serde_json::json!(0), serde_json::json!(1)]
     );
     Ok(())
 }
@@ -1043,7 +1188,7 @@ fn an_open_filings_lowest_cik_counts_every_day_that_listed_it() -> TestResult {
     let temp = TempDir::new()?;
     let mut index = String::from_utf8_lossy(&index_of("2026-11-10")).into_owned();
     index.push_str(&format!(
-        "10-K/A           FASTLY CO-FILER                                               883107      20261110    edgar/data/883107/{FASTLY}.txt\n"
+        "FASTLY CO-FILER                                               10-K/A           883107      20261110    edgar/data/883107/{FASTLY}.txt\n"
     ));
     let stub = listing_of(&["2026-11-09", "2026-11-10"])
         .documents_failing()
@@ -2065,6 +2210,97 @@ fn the_forward_gauge_counts_a_failed_day_and_a_rewritten_day_with_nothing_open()
             failed_days,
             rewritten_days,
             true,
+        )
+    );
+    Ok(())
+}
+
+const THIRD_RUN: &str = "2026-11-14T06:10:00Z";
+
+fn failed_again(store: &Path, at: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(checked(store, at)?.report["open_filings_failed_again"].clone())
+}
+
+/// `open_filings_failed_again` counts an open filing on which two collect runs each closed a
+/// `transient_failure`, by its document or by its manifest; not after the first run, not as of a
+/// read between the two, and not once a third run closed it.
+#[test]
+fn an_open_filing_two_runs_failed_counts_and_one_run_or_a_close_does_not() -> TestResult {
+    let document = TempDir::new()?;
+    let failing = listing_of(&["2026-11-10"]).replacing(&fastly_document(), Reply::Transport);
+    run(document.path(), &failing, RUN)??;
+    let after_one = failed_again(document.path(), "2026-11-12T12:00:00Z")?;
+    run(document.path(), &failing, NEXT_RUN)??;
+    let between = failed_again(document.path(), "2026-11-12T12:00:00Z")?;
+    let after_two = failed_again(document.path(), "2026-11-13T12:00:00Z")?;
+    run(document.path(), &listing_of(&["2026-11-10"]), THIRD_RUN)??;
+    let closed = failed_again(document.path(), "2026-11-14T12:00:00Z")?;
+    let manifest = TempDir::new()?;
+    let failing =
+        listing_of(&["2026-11-10"]).replacing(&manifest_url("1517413", FASTLY), Reply::Transport);
+    run(manifest.path(), &failing, RUN)??;
+    run(manifest.path(), &failing, NEXT_RUN)??;
+    assert_eq!(
+        (
+            after_one,
+            between,
+            after_two,
+            closed,
+            failed_again(manifest.path(), "2026-11-13T12:00:00Z")?,
+        ),
+        (
+            serde_json::json!(0),
+            serde_json::json!(0),
+            serde_json::json!(1),
+            serde_json::json!(0),
+            serde_json::json!(1),
+        )
+    );
+    Ok(())
+}
+
+/// Two runs each failing a different filing count none (the second first listed by the second
+/// run), and so does one run failing two files of one filing: runs per filing, not failures.
+#[test]
+fn two_filings_failing_once_each_or_two_files_failing_in_one_run_count_none() -> TestResult {
+    let later = "2026-11-11";
+    let fastly_later = document_url("1517413", &FASTLY.replace("-26-", "-11-"));
+    let two = TempDir::new()?;
+    run(
+        two.path(),
+        &listing_of(&["2026-11-10"]).replacing(&fastly_document(), Reply::Transport),
+        RUN,
+    )??;
+    run(
+        two.path(),
+        &listing_of(&["2026-11-10", later])
+            .replacing(&index_url(later), Reply::Status(OK, distinct_index(later)))
+            .replacing(&fastly_later, Reply::Transport),
+        NEXT_RUN,
+    )??;
+    let read = checked(two.path(), "2026-11-13T12:00:00Z")?;
+    let files = TempDir::new()?;
+    let unavailable = || Reply::Status(503, b"Service Unavailable".to_vec());
+    let both = with_bitmine(listing_of(&["2026-11-10"]), str::to_owned)
+        .replacing(&bitmine_url(BITMINE_PRIMARY), unavailable())
+        .replacing(&bitmine_url(BITMINE_EX21), unavailable());
+    run(files.path(), &both, RUN)??;
+    let failures = rows(
+        files.path(),
+        "SELECT count(*) FROM attempts WHERE verdict = 'transient_failure'",
+    )?;
+    assert_eq!(
+        (
+            read.report["open_filings"]["count"].clone(),
+            read.report["open_filings_failed_again"].clone(),
+            failures,
+            failed_again(files.path(), "2026-11-12T12:00:00Z")?,
+        ),
+        (
+            serde_json::json!(1),
+            serde_json::json!(0),
+            vec!["2".to_owned()],
+            serde_json::json!(0),
         )
     );
     Ok(())

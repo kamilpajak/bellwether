@@ -85,12 +85,22 @@ pub fn read(path: &Path) -> Result<Rules, FilingsError> {
         })
         .filter(|forms| !forms.is_empty())
         .ok_or_else(|| refused("forms is not a list of form names".to_owned()))?;
-    // `sec_edgar::index_row` reads a row's form as its first word, so `DEF 14A` never matches.
+    // `discover::index_read` refuses a line it cannot read by a listed form among its words, so a
+    // form is one word; one over `FORM_TYPE_WIDTH` would match no row of the index read.
     if let Some(spaced) = forms
         .iter()
         .find(|form| form.is_empty() || form.contains(char::is_whitespace))
     {
         return Err(refused(format!("the form {spaced:?} is not one word")));
+    }
+    if let Some(long) = forms
+        .iter()
+        .find(|form| form.chars().count() > sec_edgar::FORM_TYPE_WIDTH)
+    {
+        return Err(refused(format!(
+            "the form {long:?} is longer than the {} characters the daily index holds",
+            sec_edgar::FORM_TYPE_WIDTH
+        )));
     }
     let exhibits = exhibits(&read, &forms).map_err(refused)?;
     let fill_days = read["fill_days"]

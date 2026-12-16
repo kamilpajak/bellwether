@@ -8,5 +8,6 @@ target/
 # `snapshot_contract::validate::tests::a_v1_snapshot_written_on_2026_11_22_still_validates`.
 !snapshot-contract/fixtures/snapshot_v1/snapshot.parquet
 .DS_Store
+.idea/
 probes/**/vendor_probe_results.json
 __pycache__/

@@ -19,7 +19,7 @@ const SETTINGS: [(&str, &str); 8] = [
     ("MODELGATE_MODEL", MODEL),
     ("MODELGATE_RUN_CAP_USD", "0.40"),
     ("MODELGATE_DAY_CAP_USD", "1.50"),
-    ("MODELGATE_TOTAL_CAP_USD", "15"),
+    ("MODELGATE_TOTAL_CAP_USD", "30"),
     ("MODELGATE_INPUT_PRICE_PER_MTOK", "0.042"),
     ("MODELGATE_GIVE_UP_AFTER_HOURS", "24"),
     ("MODELGATE_LIMIT", "21"),
@@ -363,7 +363,7 @@ fn a_run_cuts_under_the_store_lock_then_labels_with_the_real_binary_and_writes_i
          --env BELLWETHER_MODEL_KEY_FILE=/run/secrets/model-key newsvault:test -- \
          /usr/local/bin/modelgate shadow run --snapshot /cut/a-snapshot --store /modelgate \
          --questions {QUESTIONS} --model {MODEL} --run-cap-usd 0.40 --day-cap-usd 1.50 \
-         --total-cap-usd 15 --input-price-per-mtok 0.042 --give-up-after-hours 24 \
+         --total-cap-usd 30 --input-price-per-mtok 0.042 --give-up-after-hours 24 \
          --non-interactive --format json --limit 21"
     );
     let cutoffs: Vec<&str> = ran
@@ -417,7 +417,7 @@ fn a_run_cuts_under_the_store_lock_then_labels_with_the_real_binary_and_writes_i
              # TYPE modelgate_shadow_cap_micro_usd gauge\n\
              modelgate_shadow_cap_micro_usd{scope=\"run\"} 400000\n\
              modelgate_shadow_cap_micro_usd{scope=\"day\"} 1500000\n\
-             modelgate_shadow_cap_micro_usd{scope=\"total\"} 15000000\n\
+             modelgate_shadow_cap_micro_usd{scope=\"total\"} 30000000\n\
              # TYPE modelgate_shadow_cost_cap_reached gauge\n\
              modelgate_shadow_cost_cap_reached 0\n\
              # TYPE modelgate_shadow_last_success_timestamp_seconds gauge\n",
@@ -764,12 +764,12 @@ fn template() -> TestResult<Vec<(String, String)>> {
 }
 
 /// Section 8 row MG17: no cap, price, model, age limit or request limit has a default, each
-/// template placeholder is refused by name, a total above the owner's 15 USD is refused, and no
-/// argument can restate a setting; all before any docker call. Mutations 2026-11-23, each alone:
-/// a `${MODELGATE_RUN_CAP_USD:-1}` default; the ceiling test removed; the argument check removed;
-/// the leading-zero refusal removed; the model's, the question path's or the hours' characters
-/// widened; a default image; either directory check or the `XDG_RUNTIME_DIR` check removed: red
-/// each.
+/// template placeholder is refused by name, a total above the owner's 30 USD (2026-12-07) is
+/// refused, and no argument can restate a setting; all before any docker call. Mutations
+/// 2026-11-23, each alone: a `${MODELGATE_RUN_CAP_USD:-1}` default; the ceiling test removed; the
+/// argument check removed; the leading-zero refusal removed; the model's, the question path's or
+/// the hours' characters widened; a default image; either directory check or the
+/// `XDG_RUNTIME_DIR` check removed: red each.
 #[test]
 fn each_setting_is_required_and_the_owners_ceiling_and_the_argument_list_are_held() -> TestResult {
     let template = template()?;
@@ -778,7 +778,7 @@ fn each_setting_is_required_and_the_owners_ceiling_and_the_argument_list_are_hel
         settings.push((key, None));
     }
     settings.extend([
-        ("MODELGATE_TOTAL_CAP_USD", Some("15.01")),
+        ("MODELGATE_TOTAL_CAP_USD", Some("30.01")),
         ("MODELGATE_TOTAL_CAP_USD", Some("1e1")),
         ("MODELGATE_DAY_CAP_USD", Some("1.5.0")),
         ("MODELGATE_MODEL", Some("-x")),

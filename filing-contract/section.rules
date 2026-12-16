@@ -4,6 +4,7 @@
 #   item <number>      the item the section is
 #   heading <words>    a heading naming it: lowercase words, punctuation dropped
 #   next <items>       the items that may follow it, in order
+#   title <words>      a next item's number and title, with no "Item" before them, that heads it
 #   parts lettered     the item has lettered parts ("Item 4.A"): a letter set apart from the
 #                      number names a part, and only a joined one ("Item 4A") another item;
 #                      without it "Item 1.A.", "Item 1 A." and "Item1A." all read item 1a
@@ -13,6 +14,7 @@ heading item 1 business
 heading items 1 and 2 business and properties
 heading item 1 and 2 business and properties
 next 1a 1b 1c 2
+title 1a risk factors
 form 20-F
 item 4
 heading item 4 information on the company

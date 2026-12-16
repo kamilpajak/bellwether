@@ -568,7 +568,7 @@ fn an_amendment_names_its_one_visible_original_and_none_reads_zero_candidates() 
 /// The index row of `accession` on 11-11 as SEC writes it, for `form` and `cik` and `name`
 /// padded to the fixture's columns.
 fn index_row(form: &str, name: &str, cik: &str, accession: &str) -> String {
-    format!("{form:<17}{name:<62}{cik:<12}20261111    edgar/data/{cik}/{accession}.txt\n")
+    format!("{name:<62}{form:<17}{cik:<12}20261111    edgar/data/{cik}/{accession}.txt\n")
 }
 
 /// 11-11's index with `added` rows after the fixture's.
@@ -826,12 +826,7 @@ fn exit_is_0_with_one_annual_report_1_when_every_filer_is_none_in_window_and_8_o
 fn a_store_with_nothing_visible_says_whether_the_window_was_asked() -> TestResult {
     let temp = TempDir::new()?;
     let day = "2026-11-10";
-    let body = String::from_utf8_lossy(&index_of(day)).to_string();
-    let only_others: String = body
-        .lines()
-        .filter(|line| !line.starts_with("10-K"))
-        .map(|line| format!("{line}\n"))
-        .collect();
+    let only_others = without_forms(&String::from_utf8_lossy(&index_of(day)), &ANNUAL);
     let stub =
         listing_of(&[day]).replacing(&index_url(day), Reply::Status(OK, only_others.into_bytes()));
     run(temp.path(), &stub, RUN)??;
@@ -871,7 +866,7 @@ fn listed_later_store(store: &Path, added_manifest: Reply) -> TestResult {
         })
         .collect();
     written[5].1 = "11/18/2026 09:00:00 PM".to_owned();
-    let added = "10-K             LATE ADDED CORP                                               \
+    let added = "LATE ADDED CORP                                               10-K             \
                  1112223     20261112    edgar/data/1112223/0001112223-26-000001.txt\n";
     let rewritten = [index_of("2026-11-12"), added.as_bytes().to_vec()].concat();
     let stub = listing_of(&later)
@@ -1019,7 +1014,7 @@ fn a_row_listed_after_the_bound_does_not_open_its_day() -> TestResult {
     let temp = TempDir::new()?;
     run(temp.path(), &Stub::sec(), RUN)??;
     let bound = high_water(temp.path())?;
-    let added = "10-K             LATE FILER INC                                                \
+    let added = "LATE FILER INC                                                10-K             \
                  7654321     20261111    edgar/data/7654321/0009999999-26-000001.txt\n";
     let relisted = Stub::sec()
         .replacing(

@@ -25,7 +25,7 @@ use crate::discover::{
     index_data_day, index_read, listing_ask, listing_read, lost_after_200, manifest_ask,
     manifest_read, quarters_to_ask, request, rewritten_days, robots_ask, robots_rules,
     robots_verdict, traffic_page, DaysToAsk, ManifestRead, RobotsStop, Written, BODY_LIMIT,
-    DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
+    DAILY_INDEX, DOCUMENT_TRAFFIC_PAGE, QUARTER_SETTLE_DAYS,
 };
 use crate::error::{ErrorCode, FilingsError};
 use crate::rules::Rules;
@@ -548,12 +548,12 @@ impl Window {
             let Some(quarter) = labels.get(&held.quarter) else {
                 continue;
             };
-            let days = listed_writes(&store::read_blob(blobs, &held.blob)?).map_err(|why| {
-                FilingsError::Unparseable {
+            let days = listed_writes(&store::read_blob(blobs, &held.blob)?, DAILY_INDEX).map_err(
+                |why| FilingsError::Unparseable {
                     what: format!("the stored listing of {}", held.quarter),
                     why: why.to_string(),
-                }
-            })?;
+                },
+            )?;
             let settled = quarter.last_day() + Days::new(QUARTER_SETTLE_DAYS);
             if held.usable && instant(&held.received)?.date_naive() > settled {
                 complete.insert(*quarter);

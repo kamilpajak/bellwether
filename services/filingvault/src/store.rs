@@ -1205,6 +1205,29 @@ pub fn open_filings_at(
     Ok(open)
 }
 
+const FAILED_RUNS: &str = "SELECT CASE kind WHEN 'manifest' THEN target
+                   ELSE substr(target, 1, instr(target, '/') - 1) END, count(DISTINCT run_id)
+  FROM attempts
+ WHERE kind IN ('manifest', 'document') AND verdict = 'transient_failure' AND closed_at <= ?1
+ GROUP BY 1";
+
+/// Per accession, the collect runs that closed a `transient_failure` on its manifest or one of
+/// its documents by `until`.
+pub fn transient_failure_runs_at(
+    db: &Connection,
+    until: &str,
+) -> Result<std::collections::BTreeMap<String, u64>, FilingsError> {
+    let mut statement = db.prepare(FAILED_RUNS)?;
+    let rows = statement
+        .query_map([until], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|(accession, runs)| Ok((accession, counted(runs)?)))
+        .collect()
+}
+
 /// The outcome, verdict and close of the last manifest attempt on `accession` closed by `until`, or `None`
 /// when none was: "asked and failed" and "never asked" stay apart.
 pub fn last_manifest_attempt(

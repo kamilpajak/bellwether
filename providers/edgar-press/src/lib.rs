@@ -25,7 +25,7 @@ use pit::datedness::{archive_observation, Published};
 use pit::{MeasuredLag, ObservationTime, PitError, ValidTime};
 use sec_edgar::{
     acceptance_instant, accession_of, archive_url, body_of_200, contact_is_addressed, index_rows,
-    index_url, labelled, listed_days, tagged, Caller, IndexRow, ListingUnparseable,
+    labelled, listed_days, tagged, Caller, DailyIndex, IndexRow, ListingUnparseable,
     CONTACT_CREDENTIAL, DATE_FILED, HEADER_END, INDEX_DATE,
 };
 
@@ -36,6 +36,10 @@ pub const SOURCE: &str = "edgar_press";
 /// zone read out of a file is not static. EDGAR files in Eastern time.
 const KNOWN_ZONES: [&str; 1] = ["America/New_York"];
 const RULES_SCHEMA: &str = "edgar-press.rules/1";
+/// Not moved with `filingvault` to `company.`: no unit runs this adapter (architecture.md
+/// section 12.3, the daily-index format probe's run), and SEC listed no `form.` file after
+/// 2026-12-04.
+const DAILY_INDEX: DailyIndex = DailyIndex::Form;
 /// Full daily indexes read 1,057,192 B and 1,520,327 B (2026-11-10, 2026-11-12; read as received
 /// by `probes/observation_lag/probe.py` on 2026-11-13). Construction: architecture.md §10.
 pub const BODY_LIMIT: u64 = 8 * 1_024 * 1_024;
@@ -153,7 +157,7 @@ impl EdgarPress {
             target_window: TargetWindow::new(day.to_string()),
             phase: RequestPhase::Index,
             provenance,
-            url: index_url(day),
+            url: DAILY_INDEX.url(day),
             headers: Vec::new(),
             params: Vec::new(),
             universe_version: self.roster.version.clone(),
@@ -187,7 +191,8 @@ impl EdgarPress {
     fn index_rows_of(&self, request: &Request, raw: &RawBlob) -> Extracted {
         // An unreadable payload is `classify`'s refusal, not a count of zero: a 200 whose body is
         // not an index closes `PermanentFailure` and nothing calls this.
-        let rows = index_rows(&String::from_utf8_lossy(&raw.bytes)).unwrap_or_default();
+        let rows =
+            index_rows(DAILY_INDEX, &String::from_utf8_lossy(&raw.bytes)).unwrap_or_default();
         let mut follow_ups = Vec::new();
         let mut filtered_out = 0;
         for row in &rows {
@@ -442,7 +447,7 @@ impl Provider for EdgarPress {
             Err(verdict) => return verdict,
         };
         match request.phase {
-            RequestPhase::Index => match index_rows(&body) {
+            RequestPhase::Index => match index_rows(DAILY_INDEX, &body) {
                 None => Verdict::PermanentFailure,
                 Some(rows) if rows.is_empty() => Verdict::Empty,
                 Some(_) => Verdict::Usable,
@@ -536,7 +541,7 @@ impl Provider for EdgarPress {
 
 /// The quarter's listing, read into the seam's [`Listing`].
 pub fn read_listing(bytes: &[u8]) -> Result<Listing, Refusal> {
-    Ok(Listing::of_days(&listed_days(bytes)?))
+    Ok(Listing::of_days(&listed_days(bytes, DAILY_INDEX)?))
 }
 
 impl From<ListingUnparseable> for Refusal {

@@ -15,7 +15,7 @@ esac
 bound=240
 kill_after=20
 shared=/usr/share/bellwether/filingvault
-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+at=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
 tmp="$NEWSVAULT_TEXTFILE_DIR/.filingvault.prom.$$"
 timeout --kill-after "$kill_after" "$bound" \
     /usr/bin/docker run --rm --name filingvault-coverage --pull never \

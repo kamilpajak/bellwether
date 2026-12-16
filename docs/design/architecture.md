@@ -987,7 +987,7 @@ The key:
 - `cx_magnitude_size` is a ratio alone. Rejected 2026-11-23, "or the text calls it material" inside `small` and `large`: "5% of its workforce in a substantial restructuring" fitted both, and `cx_issuer_calls_it_material` already asks for the word.
 - `no_base` is the answer for an amount with nothing to set it against, such as an offering stated in dollars alone. `not_stated` is the only reading of an absent magnitude; `cx_magnitude_stated` is dropped in ripple/3 (C10).
 - The boundary, a tenth of what the event is a part of, was written 2026-11-23 before any answer and is fitted to nothing. It is one boundary for every base: a 9% cut of a full-year outlook reads `small` (D20).
-- `kp_successor_named` stays beside `cx_interim_successor_named`: both true is a contradiction (K7). `kp_linked_to_investigation_or_dispute` and `cx_investigation_open` ask different things, and no combination of the two contradicts.
+- `kp_successor_named` stays beside `cx_interim_successor_named`; K7 no longer counts both true as a contradiction (removed 2026-12-07, owner; evidence and what was not read: the K7 row). `kp_linked_to_investigation_or_dispute` and `cx_investigation_open` ask different things, and no combination of the two contradicts.
 - Examples: `services/modelgate/tests/fixtures/ripple-shadow-3.examples.json`, 20 synthetic stories, each with the options its author expects, and each with one expected `spillover_channel`. Hand-written; no model has read them; comparing a build's answers with them is not built.
   - Carried from `ripple-shadow-1.examples.json` (2026-11-30): `source_role`, `stance_to_category` and `spillover_effect` renamed to the ripple/3 ids, their `neutral` and `cannot_tell` read as `none`; a reading of a ripple/3 question added only where the text leaves one answer.
 
@@ -1163,6 +1163,7 @@ One `none` against v1 merged in code (O; then the 656 K3 stories, each repeat):
 
 - On the two ties the repeats move 0.6–1.1 pp and the versions differ by 2.4–4.0 pp.
 - E6b's pass is inside the noise: the 656 stories give 20.93% and 20.65%, above 20%.
+- E6b in production, W (2026-12-01..07): 1,920 of 9,260 (20.73%; 95% Wald interval 19.91-21.56), pooled two-proportion z 1.17 against O's 1,046 of 5,251 (19.92%); not distinguishable from 20% or from O, so no action (owner 2026-12-07). The ≤ 20% limit is a validation criterion, not a D10 threshold.
 - E6b's −10.5 pp is one option and the partner exclusion together. No run separates them, and the 0.56 USD that could buy one is not spent.
 
 K3, its first measurement: r0 against `--repeat-index 1 --sample-only`, the same request bytes, 656 stories (575 in O):
@@ -1308,24 +1309,35 @@ What the shadow measures. A number is read per `question_version` and never acro
 
 | # | measurement | how | kills or changes the plan |
 |---|---|---|---|
-| K1 | frequency of category events | stories per week: `publisher_role` `issuer_own`, `content_kind` `new_fact`, `scope` `whole_category`, `category_stance` not `none` | owner: not set |
+| K1 | frequency of category events | stories per week: `publisher_role` `issuer_own`, `content_kind` `new_fact`, `scope` `whole_category`, `category_stance` not `none` | proposed, not adopted (owner 2026-12-07): below 50 a week, two weeks running, re-plans the category layer (sources or definition); counted one story per copy group on data nobody has read: 2026-12-08..14, then 2026-12-15..21, because one week cannot meet "two weeks running" (10 whole US sessions, no US holiday). Seen before proposing: W 207 (1.9%; per weekday 65, 48, 52, 18 Tue-Fri, 22 on Mon 12-07 to 17:46Z), VAL O 78 (1.3%), VAL T 91 (1.4%) |
 | K2 | frequency of adverse issuer events | stories per week with an adverse class, `issuer_own`, per class | owner: not set |
 | K3 | repeat noise | `--repeat-index 1` and `2` on the sample: top-option flip rate, mean absolute probability difference. First measured 2026-11-30, repeat 1 only ("ripple/3") | owner: not set |
 | K4 | determinism | share of byte-identical responses to byte-identical requests, with the gap between the sends: a repeat seconds later may be a cache hit | none; decides whether repeats continue |
 | K5 | order sensitivity | a second document with another option order, on the sample | owner: not set |
 | K6 | wording sensitivity | a reworded document on the sample | owner: not set |
-| K7 | self-consistency | `category_stance` against the `st_*` nouls; `event_class` against `ev_*`; `kp_successor_named` and `cx_interim_successor_named` both true; a signed `spillover_channel` against `effect_on_others`, counted apart for the opposite sign, `none` and `mixed` ("The channel to other companies"); `state_action` with `cx_state_body_acts_against` false. Not a check: a signed channel with `scope` `issuer_only` (in the case review the companies reached were mostly absent from the text); `kp_linked_to_investigation_or_dispute` with `cx_investigation_open`, where all four combinations are valid (the link may be a dispute; an investigation may concern no person) | owner: not set |
+| K7 | self-consistency | `category_stance` against the `st_*` nouls; `event_class` against `ev_*`; a signed `spillover_channel` against `effect_on_others`, counted apart for the opposite sign, `none` and `mixed` ("The channel to other companies"); `state_action` with `cx_state_body_acts_against` false. Not a check: a signed channel with `scope` `issuer_only` (in the case review the companies reached were mostly absent from the text); `kp_linked_to_investigation_or_dispute` with `cx_investigation_open`, where all four combinations are valid (the link may be a dispute; an investigation may concern no person); `kp_successor_named` with `cx_interim_successor_named`, removed 2026-12-07 (owner): both yes on 3 of 10,819 W labels, and each of the 3 texts names an interim person in one role and a permanent person in another; each question reads the whole text, so it cannot tell the roles apart. Both yes on 5 of 6,570 VAL T labels (the same 5 in O, a part of T): not read | deferred (owner 2026-12-07) with the direction thresholds; the `event_class` check is not about direction and has no threshold either. Seen on W: stance against `st_*` 62.0% (1,640 of 2,644), `event_class` against `ev_*` 12.8% (177 of 1,383), opposite-sign channel 2.5% (86 of 3,390), `state_action` 31.3% (96 of 307) |
 | K8 | class list fit | share of `publisher_role` `issuer_own` + `content_kind` `new_fact` stories whose `event_class` is `routine_or_promotional`. Not the measure of `ripple-shadow/1`, which read `any_listed_event_fits` below one half: never compared across the two | none; a high share revises the list (a new version) |
 | K9 | noise share | share of `publisher_role` `third_party_solicitation` and `not_a_company_event` | none; sizes the gate |
-| K10 | time | label lag p50, p90 | owner: not set |
-| K11 | cost | vendor cost per story against the estimate | owner: the yearly budget |
-| K12 | instrument health | `failed`, `empty`, `unparseable`, `not_answered`, `truncated`, `answered_by_another_id` | a build that stops answering |
+| K10 | time | label lag p50, p90 | daily p90 ≤ 30 min (owner 2026-12-07); above it, raise the per-run limit or the cadence. Read from the store: the envelope carries each run's p50, p90 and max, and a day's p90 cannot be rebuilt from them. Seen on W (answer time − `observed_at` per label, linear-interpolated 90th percentile per UTC day of `observed_at`, 18:04Z dump): daily p90 15.7-16.1 min, max 35.7 min on 12-01, when two runs stopped at `limit` |
+| K11 | cost | vendor cost per story against the estimate | ≤ 350 µUSD per request in a day and ≤ 4.0 USD a week (owner 2026-12-07); above either, look for a price change or longer texts. The total cap's runway under 14 days alerts the owner (owner 2026-12-07): `ModelgateShadowTotalCapRunwayShort` (§3.5 alert table). The daily and weekly limits have no rule in this tree. Seen: W mean 307.1 µUSD (daily 304.5-308.9), W 3.318 USD; 3.448 USD in the 7 days to 2026-12-07 18:04Z, 9.311 USD of the 15 USD cap then left, about 19 days at that rate |
+| K12 | instrument health | `failed`, `empty`, `unparseable`, `not_answered`, `truncated`, `answered_by_another_id` | any `failed`, `empty`, `unparseable`, `not_answered` or `answered_by_another_id`: alert at once; `truncated` above 8% of a day's stories: stop and look (owner 2026-12-07). Seen on W: 0 of each over 10,804 requests; `truncated` 2.3-6.2% a day, 5.0% over W |
 | K13 | hand check | the owner labels 50 sampled shadow stories blind for `scope`, `issuer_effect`, `category_stance`, `issuer_significance`, `category_significance`, `spillover_channel`, `effect_on_others` | owner: not set |
-| K14 | frequency of asymmetric events | stories per week: `publisher_role` `issuer_own`, `issuer_significance` `none` or `minor`, and `category_significance` `major` or `critical` | owner: not set |
+| K14 | frequency of asymmetric events | stories per week: `publisher_role` `issuer_own`, `issuer_significance` `none` or `minor`, and `category_significance` `major` or `critical` | proposed, not adopted (owner 2026-12-07): below 25 a week, two weeks running, acts as K1; read and counted as K1. Seen before proposing: W 134 (1.2%), VAL O 50 (0.8%), VAL T 56 (0.9%) |
 | K15 | reach of prior coverage | share of `no_tag` and of `several_tags`; per window `none`, `some`, `none_for_a_tag`, `incomplete`. A window count on a large company is mostly law-firm alerts until a split by `publisher_role` exists | none; a high `no_tag` share revises the grammar (a new `coverage_version`) |
-| K16 | frequency of each channel | stories per week per `spillover_channel` option but `none_of_these` and `cannot_tell`, `content_kind` `new_fact`, split by `publisher_role` and by `event_class`: an outlook change of any size reads a demand option | owner: not set |
+| K16 | frequency of each channel | stories per week per `spillover_channel` option but `none_of_these` and `cannot_tell`, `content_kind` `new_fact`, split by `publisher_role` and by `event_class`: an outlook change of any size reads a demand option | deferred (direction out of scope, owner 2026-12-07) |
 
 - K1 to K9, K13, K14 and K16 need the answers read out of the blobs; no command does that yet. The envelope carries K10 to K12 and K15 per run.
+- D10, decided 2026-12-07 by the owner ("zgadzam sei z rekomendacjami"), for `ripple-shadow/3`:
+  - W, the first production week, is calibration only: no threshold is read against W. Every threshold above was written after W was read.
+  - W: labels with `observed_at` on UTC days 2026-12-01..07, 10,819 labels and 10,804 requests; 12-07 to the last run's cutoff, 17:46Z. Read from a read-only dump of the store taken 2026-12-07 18:04Z; requests and cost per UTC day of `finalised.at`.
+  - VAL: `ripple-shadow/3` asked of T in the validation; O is T from seq 6896 ("ripple/3").
+  - Adopted now: K10, K11 and K12, operational only.
+  - K12's `failed`, `empty` and `unparseable` alert through `ModelgateShadowFailed`: a run ends with exit 8, `partial_shadow` for a story whose attempts all failed (`requests.failed_stories`), `unusable_answer` for `empty` or `unparseable`. Tests: `a_failed_story_is_retried_by_a_later_run_until_the_age_limit`, `an_empty_answer_is_reported_once_and_never_asked_again`, `an_unparseable_answer_alone_ends_the_run_with_exit_eight`.
+  - Two exceptions. A failed attempt answered on a retry in the same run exits 0 (`a_retryable_status_is_sent_again_as_its_own_attempt_and_waits_what_it_was_told`). A run whose failures were all transient and which answered nothing exits 7 `vendor_unreachable` (`a_vendor_that_answers_nothing_stops_the_run_and_exits_seven`): `ModelgateShadowFailed` never fires on 7, and only `ModelgateShadowStale` names it, once 5,190 s pass with no exit 0.
+  - Adopted and unread as of 2026-12-07: no alert rule and no recurring step reads K10, the K11 per-request, weekly and runway limits, `not_answered`, `answered_by_another_id` or `truncated`. Runbook step 11 is one read after the first whole UTC day; the envelope carries the counts per run, and a run with `answered_by_another_id` exits 0 (`an_answer_from_another_id_is_kept_and_counted_when_read`). Until a reader is built these thresholds are not enforced.
+  - K1 and K14: proposed, not adopted; read on 2026-12-08..21, data nobody has read (rows K1, K14). A copy group is labels sharing a request, near copies (5-word shingle Jaccard ≥ 0.9 on the sent text) and translations (anchor-set Jaccard ≥ 0.5 across detected languages), joined by union-find; the first sighting is kept, within and across weeks.
+  - K7, K16 and every threshold on direction or sign (stance, effect, channel): deferred (direction out of scope, owner 2026-12-07). K7's `event_class` check is deferred with its row.
+  - K2, K3, K5, K6, K13: not set. K4, K8, K9 and K15 carry no threshold by their rows. The decision adopted the operational thresholds only, so the 2026-12-07 review's proposals for K3, K7, K8 and K13 were not adopted.
 - What ripple/3 drops from the K rows (C9 to C13, "ripple/3"): K7's checks of `event_class` against `any_listed_event_fits` (1,237 of 6,570 contradictions under `ripple-shadow/1`), of `category_significance` against `names_a_category_of_companies`, of `cx_magnitude_stated` against `cx_magnitude_size` (1,628 of 6,570), and of `rival_weakened` against `cause_scope` (3 of 93); and K8's definition.
 - K8 as now defined, 2026-11-30 (T, top option): `ripple-shadow/1` 1,304 of 3,605 (36.2%), `ripple-shadow/3` 1,156 of 3,432 (33.7%); `ripple-shadow/1`'s own K8 on T was 645 (17.9%).
 - "How much has already moved" reads returns and is not a shadow measurement.
@@ -1371,11 +1383,11 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
 | D3 | the pinned build | one dated before 2026-11-19, the first item's day | the operator supplies it in `MODELGATE_MODEL`; expected `typesafe/jev-1.13-20260917` |
 | D4 | a second build in parallel | not before week 2 | open |
 | D5 | a reworded document on the sample | after the first week | open |
-| D6 | the three caps and the price argument | the owner's numbers; the caps are store-wide | total: 15 USD for the whole shadow, hard; the wrapper refuses a higher `MODELGATE_TOTAL_CAP_USD`. Run cap, day cap and price: no number given; each is required in the env file |
+| D6 | the three caps and the price argument | the owner's numbers; the caps are store-wide | total: 30 USD for the whole shadow, hard; the wrapper refuses a higher `MODELGATE_TOTAL_CAP_USD`. 15 USD from 2026-11-23; 30 USD since 2026-12-07 (owner), when the store had spent 5,688,641 micro-USD of 15 USD and 3,447,715 micro-USD in the 7 days before (sum of `finalised` cost in a read-only copy of the production store, 2026-12-07T18:04Z), so 15 USD ran out about 2026-12-25 or 26 at that rate. Run cap, day cap and price: no number given; each is required in the env file |
 | D7 | two HTTP owners (edits row R4) | proposed by this change, so merging it is the yes; reversible by removing the crate and the second allowlist name | merged, PR #72 |
 | D8 | this section's rule change | proposed by this change, so merging it is the yes | merged, PR #72 |
 | D9 | start point | forward only: no `--from-seq` | open; the wrapper passes `--from-seq` only beside `--dry-run` |
-| D10 | the K thresholds, per question version, with a minimum number of sessions | before the first paid call | open: the shadow may start, and no threshold is written. A K number is not read against the plan until its threshold is in the table |
+| D10 | the K thresholds, per question version, with a minimum number of sessions | before the first paid call | decided 2026-12-07 for `ripple-shadow/3` ("What the shadow measures"): W (2026-12-01..07) is calibration only; K10, K11 and K12 adopted; K1 and K14 proposed and read on 2026-12-08..21 (two weeks, 10 whole US sessions); no other minimum number of sessions is set; K7, K16 and direction deferred. A K number is not read against the plan until its threshold is in the table |
 | D11 | cadence | every 30 minutes, between the collect slots | the shadow may start; built at :16 and :46 UTC |
 | D12 | one paid smoke call | yes; it must settle the first five "Not verified" bullets | runbook step 7 |
 | D13 | new sources | none before the shadow ends | open |
@@ -1397,7 +1409,7 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
 
   | step | what | lock and network |
   |---|---|---|
-  | 1 | refuse, exit 2: `NEWSVAULT_IMAGE` or `XDG_RUNTIME_DIR` unset; a setting unset, still its template placeholder or malformed (an amount with a leading zero before a digit, a `MODELGATE_LIMIT` of 0 among them); `MODELGATE_TOTAL_CAP_USD` above 15, compared by `awk` as data from its environment; any argument but `--dry-run`, `--limit N`, `--ack-cost-model RUN_ID` and, beside `--dry-run`, `--from-seq N`. Exit 4: no vault, no gate directory, or for a live run no key file | before any docker call |
+  | 1 | refuse, exit 2: `NEWSVAULT_IMAGE` or `XDG_RUNTIME_DIR` unset; a setting unset, still its template placeholder or malformed (an amount with a leading zero before a digit, a `MODELGATE_LIMIT` of 0 among them); `MODELGATE_TOTAL_CAP_USD` above 30 (D6), compared by `awk` as data from its environment; any argument but `--dry-run`, `--limit N`, `--ack-cost-model RUN_ID` and, beside `--dry-run`, `--from-seq N`. Exit 4: no vault, no gate directory, or for a live run no key file | before any docker call |
   | 2 | `flock --nonblock` on `$XDG_RUNTIME_DIR/bellwether-shadow.lock`, exit 7 when held; then remove every `~/.cache/bellwether/shadow.*`, which under that lock is a killed run's; then `mktemp -d` this run's `shadow.XXXXXX` | the shadow's own lock, to the end of the run |
   | 3 | container `modelgate-shadow-cut`: `newsvault cut --at <now> --out /cut`, `<now>` from `date -u`, the vault `readonly`, under `timeout --kill-after 30 180`; then exit 2 unless the cut left exactly one directory | the store lock, `--nonblock --conflict-exit-code 7`; `--network none` |
   | 4 | container `modelgate-shadow`: `modelgate shadow run --snapshot /cut/<snapshot_id> --store /modelgate` with the model, the three caps, the price, the age limit and the question path from the env file, and `--limit <MODELGATE_LIMIT>` on a live run given no `--limit` by hand (a dry run plans the whole cut); the cut `readonly`; the key file `readonly` on `/run/secrets/model-key` | no store lock; `--network bridge`. A dry run: `--network none`, no key mount, the gate store `readonly` |
@@ -1449,7 +1461,7 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
   | name | value |
   |---|---|
   | `MODELGATE_MODEL` | a dated build id (D3) |
-  | `MODELGATE_RUN_CAP_USD`, `MODELGATE_DAY_CAP_USD`, `MODELGATE_TOTAL_CAP_USD` | USD, digits and at most one dot, no leading zero before a digit; the total at most 15 (D6). `017` is refused because the binary reads it as 17 (dry run 2026-11-23: `"total_cap":17000000`) and gawk reads it as octal 15 inside program text (its manual; not run, no gawk here) |
+  | `MODELGATE_RUN_CAP_USD`, `MODELGATE_DAY_CAP_USD`, `MODELGATE_TOTAL_CAP_USD` | USD, digits and at most one dot, no leading zero before a digit; the total at most 30 (D6). `017` is refused because the binary reads it as 17 (dry run 2026-11-23: `"total_cap":17000000`) and gawk reads it as octal 15 inside program text (its manual; not run, no gawk here) |
   | `MODELGATE_INPUT_PRICE_PER_MTOK` | USD per million input tokens, for the worst case |
   | `MODELGATE_GIVE_UP_AFTER_HOURS` | whole hours (D16) |
   | `MODELGATE_LIMIT` | the most requests one timer run sends, a whole number above 0; the table under `modelgate-shadow.service` above |
@@ -1468,7 +1480,7 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
   - The image moved but not pulled: the cut's `docker run` exits 125, the wrapper passes it on (`exit "$status"`), and `ModelgateShadowFailed` fires; every collect on `NEWSVAULT_IMAGE` exits 125 too.
   - The floor: one per (`question_version`, build). The first live run of `ripple-shadow/3` fixes it at its cut's `seq_high_water`, because the wrapper passes `--from-seq` only beside `--dry-run`. `ripple-shadow/1`'s floor (seq 6236) and its answers stay in the store under `c5b01e01…`; the two versions are never pooled (§3.5, `question_version`).
   - The gap the floor leaves: stories at or below `ripple-shadow/3`'s floor that `ripple-shadow/1` had not labelled are labelled by neither. That is `ripple-shadow/1`'s last `stories.left` plus what the collects committed between its last cut and `ripple-shadow/3`'s first. Not measured until the switch.
-  - Spend: the three caps are store-wide (D6), so `ripple-shadow/3` spends against the same 15 USD total. Production had spent 2,258,988 micro-USD of it at 2026-11-30T18:22:38Z (read-only check during the validation). A `ripple-shadow/3` request cost 1.92 micro-USD more than `ripple-shadow/1` on the same 701 stories (mean of the vendor's `usage.cost`, validation stage 1, 2026-11-30); each is 174 bytes longer.
+  - Spend: the three caps are store-wide (D6), so `ripple-shadow/3` spends against the same total (15 USD then, 30 since 2026-12-07). Production had spent 2,258,988 micro-USD of it at 2026-11-30T18:22:38Z (read-only check during the validation). A `ripple-shadow/3` request cost 1.92 micro-USD more than `ripple-shadow/1` on the same 701 stories (mean of the vendor's `usage.cost`, validation stage 1, 2026-11-30); each is 174 bytes longer.
   - `SAMPLE_SALT` stays `ripple-shadow-sample-1`, so `--sample-only` selects the same stories under either document; the validation's K3 repeats used it.
   - Back to `ripple-shadow/1`: the previous tag's image and its old line. Its floor is fixed, so its first run selects every story above seq 6236 it has not labelled, the switch's whole span, `MODELGATE_LIMIT` a run; a never-attempted story is selected whatever its age (§3.5, "The shadow run").
 - Metrics, `modelgate-shadow.prom` in `NEWSVAULT_TEXTFILE_DIR`, rewritten only by a live run's envelope that states its cost:
@@ -1488,11 +1500,12 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
   | `ModelgateShadowFailed` | the shadow unit's last `SERVICE_RESULT` not `success` | critical | exits 8, 2, 4, 125, 130 and a timeout; never exit 7 |
   | `ModelgateShadowStale` | `(time() - max(modelgate_shadow_last_success_timestamp_seconds)) > 5190`, or the series absent | critical | 2 × the 1,800 s interval + `TimeoutStartSec` 1,500 s + the 90 s stop timeout: the stamp is written when a run ends; `the_shadow_staleness_threshold_is_two_intervals_plus_one_runs_bound`. Also fires while a cap refuses every run |
   | `ModelgateShadowCostCapReached` | `max(modelgate_shadow_cost_cap_reached) > 0` | critical | a cap of any scope refused a call in the last run that wrote an envelope |
-  | `ModelgateShadowSpendNearTotalCap` | total spent `>=` 0.8 × the total cap, both ÷ 10⁶ | warning | 80%, chosen 2026-11-23 before any spend: at 15 USD it fires at 12 and leaves 3 |
+  | `ModelgateShadowSpendNearTotalCap` | total spent `>=` 0.8 × the total cap, both ÷ 10⁶ | warning | 80%, chosen 2026-11-23 before any spend: at the 30 USD cap of 2026-12-07 it fires at 24 and leaves 6 (at 15 USD: 12 and 3) |
+  | `ModelgateShadowTotalCapRunwayShort` | (total cap − total spent) ÷ (`increase(spent[7d])` ÷ 7) `< 14`, `and` that increase `> 0` | warning | days of cap left at the last 7 days' mean daily spend; 14 days chosen 2026-12-07 with the 30 USD cap. At that day's numbers (24.31 USD left, 3.45 USD over 7 days) it reads about 49 days. The `and` drops a zero spend: a spend above a lowered cap over zero is −Inf, below 14. With under 7 days of samples the mean is low and the runway reads long |
 
-  - One group and one file, because `newsvault-monitoring-check` reads one of each: its rule, health and route checks cover the four names with no change to the script or to `deploy/monitoring/` (§8 row A1).
-  - None of the four matches the run_date route, so each goes to the top route's receiver; the check holds that for each name.
-  - `promtool test rules`: each of the four on both sides of its threshold, and a stack with no shadow series (`ModelgateShadowStale` fires, `ModelgateShadowFailed` does not).
+  - One group and one file, because `newsvault-monitoring-check` reads one of each: its rule, health and route checks cover the five names with no change to the script or to `deploy/monitoring/` (§8 row A1).
+  - None of the five matches the run_date route, so each goes to the top route's receiver; the check holds that for each name.
+  - `promtool test rules`: each of the five on both sides of its threshold, and a stack with no shadow series (`ModelgateShadowStale` fires, `ModelgateShadowFailed` does not). The runway's 14 is held within (13.92, 14.04] days, and its 7-day window by a 6 USD day after 7 at zero, which a 3-day or 1-day window reads under 14 (mutations, 2026-12-07). `increase` made `delta` is not caught: on a spend that only grows the two agree.
 - Unguarded:
   - No test starts the unit or runs docker, `flock` or `timeout`: the script runs against stubs of the three under `/bin/dash`.
   - `shellcheck`, `systemd-analyze verify`, `promtool` and the image's dry run execute only in CI.
@@ -1503,7 +1516,7 @@ Owner decisions; the last column is the owner's of 2026-11-23, `open` where none
   - `MODELGATE_LIMIT` × the seconds a request takes is held under 1,290 s by nothing: the script takes any limit above 0, and a request's seconds are not measured.
   - A 137 from the cut at 180 s or later is read as the bound whatever killed the container.
   - `set -u` and `LC_ALL=C` removed from the script: no test red (2026-11-23). Nor is the `XDG_RUNTIME_DIR` line's removal, because `set -u` refuses the same unset name at its first use.
-  - The alerts' expressions are evaluated by `promtool` in CI only. A local test holds that each of the four keeps a quiet and a firing case, not what the cases say.
+  - The alerts' expressions are evaluated by `promtool` in CI only. A local test, `newsvault`'s `tests/deploy.rs::each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case`, holds that each of the five and the two backup alerts keeps a quiet and a firing case, not what the cases say.
   - An exit 7 with `vendor_unreachable` has opened attempts whose worst case counts as spent; the metrics show it at the next envelope.
   - Run and day caps have no ceiling in the script.
 
@@ -1513,7 +1526,7 @@ Runbook. No step has been executed. Steps 2 to 11 are the operator's, as the VPS
 |---|---|---|
 | 1 | Owner: a version tag on a commit of main that holds this change; `image.yml` prints the image and its digest | the publish job is green |
 | 2 | `docker pull "<image>@<digest>"`; `docker tag "<image>@<digest>" "<image>:<version>"`; `NEWSVAULT_IMAGE` in `~/.config/bellwether/newsvault.env` set to that tag and digest | `docker run --rm --network none --entrypoint /usr/local/bin/modelgate "<image>:<version>" schema --format json` names `modelgate.schema/1` |
-| 3 | `install -d -m 0700 ~/.bellwether/modelgate`; `install -m 0755 deploy/systemd/modelgate-shadow ~/.local/lib/bellwether/`; `install -m 0644 deploy/systemd/modelgate-shadow.service deploy/systemd/modelgate-shadow.timer ~/.config/systemd/user/`; `systemctl --user daemon-reload`; the eight `MODELGATE_*` lines of `deploy/systemd/newsvault.env` appended to `~/.config/bellwether/newsvault.env` and the seven placeholders replaced (`MODELGATE_TOTAL_CAP_USD=15`; D3's build; `MODELGATE_LIMIT=21`, the one-attempt row of the limit table, until step 11's seconds per request are read) | `grep -c '^MODELGATE_' ~/.config/bellwether/newsvault.env` prints 8 and `grep -c '^MODELGATE_.*<' …` prints 0 |
+| 3 | `install -d -m 0700 ~/.bellwether/modelgate`; `install -m 0755 deploy/systemd/modelgate-shadow ~/.local/lib/bellwether/`; `install -m 0644 deploy/systemd/modelgate-shadow.service deploy/systemd/modelgate-shadow.timer ~/.config/systemd/user/`; `systemctl --user daemon-reload`; the eight `MODELGATE_*` lines of `deploy/systemd/newsvault.env` appended to `~/.config/bellwether/newsvault.env` and the seven placeholders replaced (`MODELGATE_TOTAL_CAP_USD=30`, 15 before 2026-12-07; D3's build; `MODELGATE_LIMIT=21`, the one-attempt row of the limit table, until step 11's seconds per request are read) | `grep -c '^MODELGATE_' ~/.config/bellwether/newsvault.env` prints 8 and `grep -c '^MODELGATE_.*<' …` prints 0 |
 | 4 | The key: `install -m 0600 /dev/null ~/.config/bellwether/model-key`, then the value written into it in an editor. Never as a command argument and never printed; no bellwether command reads the file it comes from | `stat -c '%a %s' ~/.config/bellwether/model-key` prints `600` and a size above 0 |
 | 5 | Dry run, no key and no network: `env $(grep -v '^#' ~/.config/bellwether/newsvault.env) ~/.local/lib/bellwether/modelgate-shadow --dry-run --from-seq 0`, under `time` | exit 0. Read `requests.planned`, `requests.planned_bytes`, `stories.truncated`, `stories.no_body`, `cost_micro_usd.planned_worst_case` (the whole archive at the price given, an upper bound: step 6 labels none of it), the cut's `newsvault.cut/1` line on stderr and the wall time against the 180 s bound |
 | 6 | First live run, sends nothing: the same command with `--limit 1` in place of the two dry-run arguments. It fixes the floor at the cut's `seq_high_water` | exit 0, `floor.set_by_this_run` true, `requests.sent` 0, `cost_micro_usd.total` 0 |
@@ -1521,7 +1534,7 @@ Runbook. No step has been executed. Steps 2 to 11 are the operator's, as the VPS
 | 8 | The rules: §11.5 step 7, "Alerting", install steps 1, 3 and 5. After step 7, so `ModelgateShadowStale` meets a stamp | `newsvault-monitoring-check` exits 0 with as many rules as `deploy/prometheus/newsvault.rules.yml` holds: 24 since §12.8 step 9b (2026-11-26), 23 before it, 21 before "The store's daily copy" |
 | 9 | `systemctl --user enable --now modelgate-shadow.timer` | `systemctl --user list-timers` shows the next :16 or :46 UTC; after it `newsvault-shadow-result.prom` is in the textfile directory |
 | 10 | To stop: `systemctl --user disable --now modelgate-shadow.timer`; a run in progress: `systemctl --user stop modelgate-shadow.service`, which pays again for a request in flight. The store, its labels and the key file stay. `ModelgateShadowStale` fires 5,190 s later: silence it, or end the shadow with a change that removes the four rules | `systemctl --user list-timers` lists no shadow timer |
-| 11 | After the first whole UTC day: `journalctl --user -t modelgate-shadow -o cat --since <day> --until <day + 1>`, one envelope per run that reached the gate. Not `-u modelgate-shadow.service`: it showed the envelope of 5 of 48 firings over the 24 h before 2026-11-30 22:46Z (v0.10.0 deploy log; read there as journald missing the unit of a short-lived process's lines); `-t` matches the identifier systemd gives the script's stdout, its name | Read: `cost_micro_usd.day` and `.total` against the caps (K11; 15 USD over 20 sessions is 0.75 USD a session); `requests.sent`, `ok`, `failed`, `empty`, `unparseable`, `costless`, `refused_by_cap`; `stories.truncated` against `selected` (D17), `no_body`, `build_postdates_story`, `gave_up`; `label_lag_seconds` (K10); `answering_models`, `answered_by_another_id`, `questions.not_answered` and `missing` (K12); `store.runs_left_open`; the number of exit 7 runs and each cut's seconds from the journal's timestamps; seconds per request, each run's length from the journal ÷ its `requests.sent`, against the limit table; `stories.left` and `stopped_by` `limit`, the backlog the limit leaves; the runs ended by `TimeoutStartSec`, which the journal names as the result `timeout` (systemd's wording, not run here): none is expected, and one means a lower `MODELGATE_LIMIT` |
+| 11 | After the first whole UTC day: `journalctl --user -t modelgate-shadow -o cat --since <day> --until <day + 1>`, one envelope per run that reached the gate. Not `-u modelgate-shadow.service`: it showed the envelope of 5 of 48 firings over the 24 h before 2026-11-30 22:46Z (v0.10.0 deploy log; read there as journald missing the unit of a short-lived process's lines); `-t` matches the identifier systemd gives the script's stdout, its name | Read: `cost_micro_usd.day` and `.total` against the caps (K11; 30 USD over 20 sessions is 1.50 USD a session, 0.75 at 15 USD before 2026-12-07); `requests.sent`, `ok`, `failed`, `empty`, `unparseable`, `costless`, `refused_by_cap`; `stories.truncated` against `selected` (D17), `no_body`, `build_postdates_story`, `gave_up`; `label_lag_seconds` (K10); `answering_models`, `answered_by_another_id`, `questions.not_answered` and `missing` (K12); `store.runs_left_open`; the number of exit 7 runs and each cut's seconds from the journal's timestamps; seconds per request, each run's length from the journal ÷ its `requests.sent`, against the limit table; `stories.left` and `stopped_by` `limit`, the backlog the limit leaves; the runs ended by `TimeoutStartSec`, which the journal names as the result `timeout` (systemd's wording, not run here): none is expected, and one means a lower `MODELGATE_LIMIT` |
 
 #### The store's daily copy (`modelgate snapshot`, `modelgate verify`, `deploy/systemd/newsvault-backup modelgate`, built 2026-11-24; not installed, not run)
 
@@ -1562,8 +1575,8 @@ Runbook. No step has been executed. Steps 2 to 11 are the operator's, as the VPS
     | fact | value |
     |---|---|
     | archives on the VPS | none: the unit is not installed (2026-11-24) |
-    | what bounds the store | input tokens paid for; the script refuses a total cap above 15 USD (`deploy/systemd/newsvault.env`) |
-    | arithmetic, not measured | 15 USD at 0.042 USD per million input tokens (the 2026-11-23 dry run's price; the VPS's value is not read) is 357 million tokens; at 4 bytes a token, an assumption, 1.4 GB of request bodies before gzip when the whole cap is spent |
+    | what bounds the store | input tokens paid for; the script refuses a total cap above 30 USD (D6; `deploy/systemd/newsvault.env`) |
+    | arithmetic, not measured | 30 USD at 0.042 USD per million input tokens (the 2026-11-23 dry run's price; the VPS's value is not read) is 714 million tokens; at 4 bytes a token, an assumption, 2.9 GB of request bodies before gzip when the whole cap is spent |
     | one request | at most 35,800 bytes (`REQUEST_CEILING_BYTES`); 22,478 bytes for the one fixture story |
 
     - Rejected for this change: a second pack writer in `modelgate`. Symptom: the gate's blobs are flat files under another crate's store with no compression, so the vault's `blobs pack` reads none of it, and no archive exists yet to size the gain.
@@ -1619,7 +1632,7 @@ Runbook, install. No step has been executed. Steps 2 to 6 are the operator's, as
 | 2 | `docker pull "<image>@<digest>"`; `docker tag "<image>@<digest>" "<image>:<version>"`; `NEWSVAULT_IMAGE` in `~/.config/bellwether/newsvault.env` set to that tag and digest | `docker run --rm --network none --entrypoint /usr/local/bin/modelgate "<image>:<version>" schema snapshot --format json` names `modelgate.snapshot/1` |
 | 3 | `install -m 0755 deploy/systemd/newsvault-backup ~/.local/lib/bellwether/`; `install -m 0644 deploy/systemd/modelgate-backup.service deploy/systemd/modelgate-backup.timer ~/.config/systemd/user/`; `systemctl --user daemon-reload` | `systemctl --user cat modelgate-backup.service` prints the unit |
 | 4 | One run by hand, started between :17 and :30 or between :47 and :00 UTC with `systemctl --user is-active modelgate-shadow.service` printing `inactive`: `systemctl --user start modelgate-backup.service`, then `journalctl --user -u modelgate-backup.service -o cat` | exit 0; the `modelgate.snapshot/1` and `modelgate.store_verify/1` lines carry the same `rows` and `blobs.named`; `Backups/bellwether` holds one `bellwether-modelgate-*.tar.gz`; `modelgate-backup.prom` and `newsvault-gatebackup-result.prom` are in the textfile directory. Read the run's seconds against the 150 s bound and the copy's bytes |
-| 5 | The rules: §11.5 step 7, "Alerting", install steps 1, 3 and 5. After step 4, so `ModelgateBackupStale` meets a stamp | `newsvault-monitoring-check` exits 0 with 24 rules (23 before §12.8 step 9b, 2026-11-26) |
+| 5 | The rules: §11.5 step 7, "Alerting", install steps 1, 3 and 5. After step 4, so `ModelgateBackupStale` meets a stamp | `newsvault-monitoring-check` exits 0 with as many rules as `grep -c '^\s*- alert:' deploy/prometheus/newsvault.rules.yml` counts at the installed tag (37 on 2026-12-07; 24 on 2026-11-26) |
 | 6 | `systemctl --user enable --now modelgate-backup.timer` | `systemctl --user list-timers` shows 23:30 UTC |
 
 Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelgate-<UTC stamp>.tar.gz`.
@@ -1642,7 +1655,7 @@ Runbook, restore. No step has been executed. `<copy>` is one `bellwether-modelga
 - Status: a measurement. It decides nothing. No count below is compared with a bar, and none is a threshold for a later trial.
 - The chain it describes (a gate over the shadow's answers, an issuer lookup, a search of business sections, a confirmation) is a proposal the owner has not approved. Nothing here builds it.
 - Cost: 0 USD. No model call, no request to SEC or a news host. Every label read was paid for before 2026-12-05.
-- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again when the filings fill ends, and on any change of the gate text, the tag rule or the cut's `extract_version`.
+- Code: `probes/chain_census/` (`export.py`, `probe.py`, `test_census.py`), kept under CONTRIBUTING rule 3. It runs again on any change of the gate text, the tag rule or the cut's `extract_version`.
 - Order: this registration is pushed before `probe.py` has produced any count. The first run's numbers go into "Results" below.
 
 | read before this registration | what |
@@ -1662,7 +1675,7 @@ Inputs, all read-only:
 | story text | the `state` of the story's stored request: the body cut to 13,000 bytes, the text the model read. `state_truncated` is carried |
 | answers | read from the stored response bytes. The top option is the greatest probability; a tie goes to the option the question document lists first. A label missing `category_significance` or `publisher_role` is `not_answered` and passes no gate |
 | roster | every usable copy in the news store with its valid time (`Last-Modified`, else `Date`) and observation time (`received_at`), as `roster show` reads them. A story reads the newest copy whose two times are both at or before T |
-| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of the one `extract_version` present (two versions: a named abort), and the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
+| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of one named `extract_version`: the one the `filingvault` built from the checked-out `filing-contract` names (`sections extract --dry-run`), also passed to `filings show --extract-version`. Rows of any other version are ignored; no row of the named version: a named abort, `extract_version_absent`. Owner decision 2026-12-07; registered before it: the one version present, two a named abort (`two_extract_versions`), which ended the run of 2026-12-07. Held primary documents with no row of the named version are counted (`uncut_under_version`) and are no candidate. Since 2026-12-12 any such document refuses the export by name, `uncut_under_version`, exit 7 (Linking trials A-D, the cut v3 amendment). Then the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
 | A | the fixed instant of a run, given on the command line and never in the future. First run: 2026-12-05T14:30:00Z |
 | day, week | the UTC day of `observed_at`; the ISO week (Monday first) of that day. First and last days of a set are partial and are marked |
 
@@ -1911,6 +1924,2946 @@ Count 5:
 - Of the top-10 slots of every searched story, under 1% are a company the story tags; the rest are companies the story does not tag. What a later model stage must beat is this list, and nothing here says whether any of those companies is a fit.
 
 Unknown after this run: every count after the fill ends; the gate rate over a whole production week; the share of large companies; whether a story with no tag has an issuer some other source could establish.
+
+Run again 2026-12-07, after cut version 2's deploy and the fill: **the first export aborted under the registered version rule; under the owner's rule of 2026-12-07, run at the same A with every count and control.**
+
+| run fact | value |
+|---|---|
+| A | 2026-12-07T18:00:00Z |
+| first export | `export.py` of main at `d577be9`, started 18:05:38Z: exit 2, `two_extract_versions`, after the filings store was copied. The registration's filings row then: "two versions: a named abort" |
+| second export | `export.py` and `probe.py` of main at `5214495` (the rule of 2026-12-07), export started 20:51:02Z: exit 0 and exit 0. `extract_version` named by the dry run: `d6daabfc…`, `uncut_under_version` 0 |
+| inputs of the second export | the filings copy of the first export (taken 18:05Z), not fetched again; the modelgate and news databases read again 2026-12-07 20:49:53Z to 20:50:13Z by `sqlite3 -readonly .dump` over ssh, and the 11,420 modelgate and 6 news blobs the export reads by `tar -cf -` to stdout. Both reads are bounded by A (labels: `observed_at` before A, `finalised` at or before A; rosters: `received_at` at or before A), so a read after A names the same set. The export ran over these local copies: `export()` unchanged, with every store read locally and `copy_filings` returning the kept copy |
+| the two versions | `bb239011…`: 9,038 `sections` rows (6,815 cut, 2,223 refused). `d6daabfc…`: 9,038 rows (7,022 cut, 2,016 refused), written by the deploy of version 2 on 2026-12-07 from 10:18Z. The deploy keeps the earlier version's rows |
+| the fill | 9,039 filings, every primary document `usable`; 14 listed filings without a filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings open, index days 2025-09-17 and 2025-09-18 |
+| filings | 9,039 filings at `through_seq` 24,375; 6,835 candidate filings, 6,382 with printed text |
+| reader agreement | `filings show --at A` and `probe.py` name the same description for 7,885 of 7,885 filers; every printed text has its recorded digest |
+| control | 1,652 late plants (one per G1 story and rung, empty corpus included): 0 admitted, 0 returned. 0 real sections admitted late. 80 twin searches: rank 1 in 80, but in 24 of them (the 20 of `week1` `held` and 4 of `production` `held`) the corpus is empty and the twin is the only document, so those 24 show nothing. Not void |
+
+- The version rule is changed by the owner's decision of 2026-12-07: the Inputs table's filings row. Named tests: `the_named_extract_version_is_read_and_another_versions_rows_are_ignored` and `a_named_extract_version_with_no_row_aborts_by_name`; with the earlier rule restored, both go red (2026-12-07).
+- Counts 1 and 2 below were first computed 2026-12-07 outside the registered run, with the probe's own functions and no filings step. The second export gives the same value in every cell of counts 1 and 2 for both label sets: a check of the second reads. 15 roster copies received by A, none refused; the newest received 2026-12-07T01:20:04Z.
+- `week1` equals the first run in every cell of counts 1 and 2.
+
+| count 1, `production`: day (UTC) | labelled | `not_answered` | G1 | G2 |
+|---|---|---|---|---|
+| 2026-11-30 (partial) | 68 | 0 | 2 | 2 |
+| 2026-12-01 | 2,846 | 0 | 121 | 92 |
+| 2026-12-02 | 2,360 | 0 | 109 | 76 |
+| 2026-12-03 | 2,493 | 0 | 145 | 94 |
+| 2026-12-04 | 1,267 | 0 | 77 | 36 |
+| 2026-12-05 | 152 | 0 | 14 | 9 |
+| 2026-12-06 | 88 | 0 | 5 | 3 |
+| 2026-12-07 (partial) | 1,613 | 0 | 77 | 34 |
+| ISO week 2026-W49 | 9,274 | 0 | 473 (5.1%) | 312 (3.4%) |
+| all, observed 2026-11-30T23:30:12Z to 2026-12-07T17:35:13Z | 10,887 | 0 | 550 (5.1%) | 346 (3.2%) |
+
+- 2026-W49 is the first whole ISO week of `production` labels but for the hours of 2026-11-30 no `ripple-shadow/3` label covers ("not covered", above).
+- Every day before the first run's A is unchanged; 2026-12-05 grew from 84 to 152 after that A. Still unknown: why 2026-12-04 has 1,267.
+
+| count 2, `production` | G1, first run | G1, 2026-12-07 | G2, first run | G2, 2026-12-07 |
+|---|---|---|---|---|
+| gate-passing stories | 457 | 550 | 301 | 346 |
+| `one_company` | 46 (10.1%) | 52 (9.5%) | 42 (14.0%) | 44 (12.7%) |
+| `several_companies` | 8 | 13 | 2 | 3 |
+| `name_mismatch` | 3 | 4 | 3 | 4 |
+| `ticker_absent` | 1 | 1 | 1 | 1 |
+| `other_exchange` | 8 | 8 | 8 | 8 |
+| `no_tag` | 391 (85.6%) | 472 (85.8%) | 245 (81.4%) | 286 (82.7%) |
+| `ambiguous_rows`, `exchange_differs`, `no_roster_copy` | 0 | 0 | 0 | 0 |
+| distinct CIKs among `one_company` | 36 | 39 | 33 | 34 |
+| `no_tag` stories with a truncated state | 36 | 42 | 5 | 5 |
+| contrast: a ticker-only match would tie | 58 | 70 | 48 | 52 |
+
+- The added stories are the 1,769 labels observed after the first run's A: they add 6 G1 and 2 G2 established companies.
+
+| count 3: stories / distinct CIKs | `week1` G1 | `week1` G2 | `production` G1 | `production` G2 |
+|---|---|---|---|---|
+| `one_company` | 24 / 17 | 13 / 13 | 52 / 39 | 44 / 34 |
+| with a section, `in_store`, `valid_only` and `visible` (equal) | 23 / 16 | 13 / 13 | 47 / 34 | 40 / 30 |
+| with a section, `held` | 0 / 0 | 0 / 0 | 17 / 14 | 11 / 11 |
+| `held` as a share of all gate-passing stories | 0 of 276 (0.0%) | 0 of 138 (0.0%) | 17 of 550 (3.1%) | 11 of 346 (3.2%) |
+| `visible` as a share of all gate-passing stories | 23 of 276 (8.3%) | 13 of 138 (9.4%) | 47 of 550 (8.5%) | 40 of 346 (11.6%) |
+
+- First run, same columns: `visible` 18, 8, 25 and 23 stories; `held` 0, 0, 11 and 9. `week1` still has no `held` section: every document was fetched on or after 2026-12-02.
+- The index lag again costs nothing: `in_store`, `valid_only` and `visible` are equal in every column.
+
+| count 4, roster side at A: `exchange` | rows | distinct CIKs | filers of a stored filing | description, 10-K | description, 10-KT | description, 20-F | any description | stored, no description |
+|---|---|---|---|---|---|---|---|---|
+| `CBOE` | 44 | 22 | 21 | 19 | 0 | 0 | 19 of 22 (86.4%) | 2 |
+| `NYSE` | 3,249 | 2,576 | 2,138 | 1,664 | 2 | 264 | 1,930 of 2,576 (74.9%) | 208 |
+| `Nasdaq` | 4,336 | 3,442 | 3,205 | 2,451 | 3 | 641 | 3,095 of 3,442 (89.9%) | 110 |
+| `OTC` | 2,545 | 2,009 | 986 | 665 | 6 | 161 | 832 of 2,009 (41.4%) | 154 |
+| `TXSE` | 14 | 10 | 10 | 10 | 0 | 0 | 10 of 10 (100.0%) | 0 |
+| `all` | 10,341 | 7,952 | 6,129 | 4,735 | 11 | 973 | 5,719 of 7,952 (71.9%) | 410 |
+| `none` | 153 | 151 | 17 | 14 | 0 | 3 | 17 of 151 (11.3%) | 0 |
+
+- The roster copy read at A: valid 2026-12-04T21:03:27Z, received 2026-12-07T01:20:04Z.
+
+| stored and no description, all roster rows: form of the newest filing | CIKs |
+|---|---|
+| 10-K | 159 |
+| 10-K/A | 17 |
+| 10-KT | 1 |
+| 20-F | 79 |
+| 20-F/A | 4 |
+| 40-F | 137 |
+| 40-F/A | 13 |
+
+| count 4, filings side: form of the description | filers (lowest CIK) | in the roster copy | on NYSE or Nasdaq | not in the copy |
+|---|---|---|---|---|
+| 10-K | 5,365 | 4,717 | 4,098 | 648 |
+| 10-KT | 13 | 11 | 5 | 2 |
+| 20-F | 1,000 | 973 | 905 | 27 |
+
+| "large" proxy | value |
+|---|---|
+| early 10-K: roster CIKs whose description is a 10-K filed at most 60 days after its period | 2,213; on NYSE or Nasdaq 2,166 |
+| first 100 rows of the roster copy: CIKs with a description | 80 of 100 |
+| first 500 rows of the roster copy: CIKs with a description | 387 of 500 |
+
+| count 5: set, gate, rung | searched | empty corpus | corpus, least / median / greatest | own section in the corpus | rank 1 | top 10 | top 100 | median rank | top-10 slots that are the company, of all slots (slots expected by chance) | top-10 slots that are named, of all slots (slots expected by chance) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `week1` G1 `visible` | 276 | 0 | 6,323 / 6,331 / 6,362 | 23 | 8 | 15 | 21 | 4 | 15 of 2,760 (0.036) | 15 of 2,760 (0.044) |
+| `week1` G1 `held` | 0 | 276 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `week1` G2 `visible` | 138 | 0 | 6,323 / 6,330 / 6,362 | 13 | 4 | 8 | 12 | 5 | 8 of 1,380 (0.021) | 8 of 1,380 (0.022) |
+| `week1` G2 `held` | 0 | 138 | - | 0 | 0 | 0 | 0 | - | 0 of 0 (0.0) | 0 of 0 (0.0) |
+| `production` G1 `visible` | 550 | 0 | 6,362 / 6,370 / 6,378 | 47 | 24 | 36 | 42 | 1 | 36 of 5,500 (0.074) | 46 of 5,500 (0.138) |
+| `production` G1 `held` | 419 | 131 | 650 / 2,477 / 6,378 | 16 | 7 | 10 | 13 | 3.5 | 10 of 4,190 (0.054) | 19 of 4,190 (0.117) |
+| `production` G2 `visible` | 346 | 0 | 6,362 / 6,370 / 6,378 | 40 | 23 | 32 | 36 | 1 | 32 of 3,460 (0.063) | 33 of 3,460 (0.071) |
+| `production` G2 `held` | 249 | 97 | 1,202 / 2,477 / 6,378 | 10 | 4 | 6 | 7 | 5.5 | 6 of 2,490 (0.037) | 7 of 2,490 (0.043) |
+
+- 453 of 6,835 candidate filings have no printed text (first run: 24 of 5,080): the reader prints one description per filer at A, and a filer with several cut filings has one printed. Such a filing is absent from count 5's corpus, so a story can have a `held` section in count 3 and its own section absent in count 5 (`production` G1 `held`: 17 stories in count 3, 16 in the corpus).
+- Of the top-10 slots of every searched story, under 1% are a company the story tags (greatest: 46 of 5,500, 0.84%), as in the first run.
+- Unknown after this run: the share of large companies; whether a story with no tag has an issuer some other source could establish; whether a cut section existed at T (the `held` rung reads the fetch time, as in the first run).
+
+#### Linking trials A-D: entry filter E1, labelled sets and bars (registered 2026-12-08, before any story observed from 2026-12-08T00:00:00Z was read; owner decisions D1-D6 of 2026-12-08)
+
+- Status: a registration. The bars below are fixed now and are not changed after a result is seen. Nothing here builds stages 2-4; their code stays unwritten until R-1 passes or the owner picks a fallback.
+- Scope (owner, 2026-12-07): linking companies to news only. No filter, field, bar or source here predicts up or down. A price move is never a label, a truth or a way to pick a candidate.
+- Source: the owner-reviewed proposal of 2026-12-08 (local, sha256 `2419acb9…a2a5`), with D1-D6 applied. A threshold not in that proposal is not added here; the constructions it left open are marked "added at registration".
+- Calibration only: the 260 groups labelled in W (60 under `link-pre/1` from G2, 200 under `link-recall/1` from outside G2) chose E1 and the bars. None of them is a test result, and no bar below is read on them.
+- W = `ripple-shadow/3` stories observed 2026-12-01..07: 10,317 copy groups. Test window: stories observed 2026-12-08T00:00:00Z to 2026-12-14T23:59:59Z; one extension 2026-12-15..21.
+
+Owner decisions, 2026-12-08:
+
+| # | decision |
+|---|---|
+| D1 | a research report, survey, forecast or market measurement about a group of firms is NOT a category event, UNLESS it announces a concrete new event (e.g. a plant fire, an export ban); then that event counts and is judged like any other. Written into rubric `link-pre/2` with two worked examples each way |
+| D2 | entry filter G2 is replaced by E1; the cut 0.25 is read beside it at no cost |
+| D3 | Trial B as designed: agents label 200 E1 groups and 600 outside; the owner about 80-90 groups |
+| D4 | no new external source now; first the 0-USD A-6b yield census |
+| D5 | cross-story deduplication by a stage-4 verdict cache, not an event key |
+| D6 | budgets: Trial C 1.50 USD; Trial D 0.75 USD a day, 3.0 a week, 8.0 total, apart from the shadow's 30 USD |
+
+Calibration numbers the choice rests on (post-stratified on W's three stratum sizes; bootstrap 5,000 draws within strata, 2.5-97.5 percentile; seed 20261208; computed 2026-12-08). The D1 column is the one that now applies:
+
+| filter | groups a day | recall, as read | precision, as read | recall, D1 | precision, D1 | events caught of 13 |
+|---|---|---|---|---|---|---|
+| G2 | 48.0 | 0.18 (0.08-0.53) | 0.167 | 0.27 (0.11-1.00) | 0.167 | 8 |
+| E1 at 0.20 | 162.4 | 0.80 (0.48-1.00) | 0.183 | 0.72 (0.33-1.00) | 0.116 (0.034-0.222) | 11 |
+| E1 at 0.25 | 133.7 | 0.81 (0.47-1.00) | 0.231 | 0.73 (0.35-1.00) | 0.145 | 11 |
+
+- "As read" = both blind labellers say `category`. The evidence is thin: E1's gain over G2 rests on 4 outside-G2 stories, 2 of them research releases that D1 now reads as `not_category`.
+
+Definitions:
+
+| term | rule |
+|---|---|
+| story | a `ripple-shadow/3` label (question version `d71ed865…`), repeat 0, outcome `ok`, `observed_at` in the window |
+| copy group | union-find over the window's stories of (a) stories sharing one request and (b) near copies: 5-word shingles of the sent `state`, MinHash LSH 16×4, Jaccard ≥ 0.9 between different requests. The construction that built W's 10,317 groups. Translations are not joined |
+| first sighting | the group's story with the lowest vault `seq` |
+| P | sum of the stored probabilities of options `major` and `critical` of `category_significance` in the first sighting's response |
+| E1 | P ≥ 0.20, any publisher |
+| E1 at 0.25 | P ≥ 0.25; read from the same labels (F-6) |
+| G2 | any story of the group has top option `major` or `critical` of `category_significance` AND top option `issuer_own` of `publisher_role` (W's construction: 336 groups); a tie goes to the option listed first |
+| fields read | the filter code (`probes/chain_census/trial_a.py`, `E1_READS`) reads `category_significance` and `publisher_role` only. `test_e1_and_g2_read_significance_and_role_and_no_other_answer` fails if it reads `category_stance`, `effect_on_others`, `issuer_effect` or `spillover_channel` (red on revert 2026-12-08: a read of `category_stance` added to `passes_e1`). `window.py` writes only those two answers into its file, and `trial_a.py` refuses a file holding another (`input_schema_mismatch`) |
+
+Guards for every trial: own store; production stores read-only; no send within 2 minutes of :00 or :30; stop on `cost_cap_reached`, a changed route slug or price, or 3 `failed` in a row; a second reader recomputes every verdict with its own code; no label, draw or bar reads a price.
+
+##### Trial A: offline checks (0 USD)
+
+| check | population | bar, written now |
+|---|---|---|
+| A-1 `held` vs `visible` | E1 groups of the test window, first sighting, T = its `observed_at` | ratio = `held` corpus size ÷ `visible` corpus size (Trial 0 rungs). Pass: median ≥ 0.95 AND ≥ 90% of groups ≥ 0.95. Missed: the fetch lags; fixed before Trial C |
+| A-2 known item | query: the About paragraph of tagged `issuer_own` stories, names masked; target: the issuer's own section on the `visible` rung | report recall@10, whole-section BM25 vs best-passage BM25 (passages ≤ 3,500 B, cut at block ends, filer names masked). Report only. Not point-in-time clean; chooses nothing |
+| A-3 named flag | 100 `named_in_story` flags (a roster name key, N-legal, ≥ 4 characters, as a token run in the text) on test-window E1 groups, drawn by lowest `sha256("link-a3/1:" + group_id + ":" + cik)` (added at registration) | an agent reads each: is the company really named? Precision ≥ 90%: the flag may exclude; else it is reported and never excludes |
+| A-4 grouping | test-window stories | report redundant share = (stories in groups − groups) ÷ stories, and first-sighting language |
+| A-5 controls | as Trial 0: late plant at T + 1 s, twin at T for the first 20 groups by sha256 of `group_id`, real sections admitted late | plants returned 0; twins rank 1 in every non-empty corpus; late real sections 0. Otherwise the run is void |
+
+Trial A, implementation details (written with the code, 2026-12-08; no bar, seed or population above changed):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/window.py` writes the window's stories from a modelgate store (`WINDOW_MODELGATE`, `WINDOW_SSH` when remote); `trial_a.py <window> <export>` reads it and a Trial 0 `export.py` file for rosters and filings; `test_trial_a.py`, 57 tests. 38 mutations of the registered constants and rules, each red on at least one named test (2026-12-09) |
+| window | stories with `observed_at` in [from, to). The test window's registered end 2026-12-14T23:59:59Z is read as `to` = 2026-12-15T00:00:00Z, so it also holds the fraction of the last second. `window.py` refuses `window_open` when `to` is after now. `window.py` and `export.py` refuse `window_blind` when the read reaches stories observed from 2026-12-08T00:00:00Z while now is before 2026-12-15T00:00:00Z; the extension 2026-12-15..21 has no such guard, and `trial_a.py` has no clock. The export's A must be at or after the window's last story, else `census_before_window` |
+| `group_id` | the `story_id` of the group's first sighting. Equal `seq` is broken by `story_id` |
+| copy group | MinHash coefficients = W's draw (numpy `default_rng(20261130)`), kept as constants; a band bucket of more than 400 stories gives no candidate pair (W's code). Checked on W: the same 10,317 groups, member for member, and the same first sightings |
+| P | summed in decimal from the stored values, as written. A float sum read 0.18 + 0.02 as below 0.20 and dropped one W group (vault `seq` 20663, `issuer_own`, a group of 1): W holds 1,138 E1 groups under the written rule; the calibration above (162.4 a day × 7 = 1,137) used the float sum (2026-12-09). E1 at 0.25 is 936 either way. Accepted by the owner 2026-12-09 (amendment (3), decision 1). A first sighting with no `category_significance` answer has no P and is not E1 (`not_answered`) |
+| A-1 corpus size | Trial 0's search corpus on the rung: one document per lowest CIK, with printed text. A group whose `visible` corpus is empty enters as ratio 0 and is counted (`visible_empty`). The export lists only filings the store has fetched by A, so a filing never fetched is in neither rung, and the ratio depends on A; the rule for choosing A is decision 8 of amendment (3) of 2026-12-09. On the export at A = 2026-12-07T18:00Z all 9,039 filing lines had a fetch time; 2,657 (2,016 `refused` cuts, 641 `cut` with no text) are in neither rung |
+| A-2 population | first sightings of every window group (not E1 only) whose top `publisher_role` is `issuer_own` and whose Trial 0 class is `one_company` |
+| A-2 About paragraph | the first non-empty line after a line `About …` of ≤ 120 characters whose runs hold the company's Trial 0 name key; else the only such line; else `no_about` |
+| A-2 masks | runs of ≥ 2 characters of every roster row of the CIK (legal words kept) and of its tickers, removed before tokenising. Query: roster copy at T. Sections and passages: each filer CIK, roster copy at the export's A |
+| A-2 passages | a block is a line of the section text. Consecutive blocks joined by `\n` while ≤ 3,500 B; a block over 3,500 B is cut at its last space before the limit |
+| A-2 scoring | both arms on the masked text, `visible` rung at T. Best-passage: BM25 with N, df and mean length over the admitted passages; a filer's score is its best passage's. recall@10 over queries whose issuer has a section on the rung (`no_target` apart); a section scoring 0 is a miss |
+| A-3 flag | (E1 group, CIK): the roster name of a row at T with its legal words (Trial 0's list) dropped, as lower-case `a-z 0-9` runs of ≥ 4 characters together, stands in the first sighting's text as consecutive runs; no stemming. Rejected: Trial 0's one-run name key, which on W's 1,137 E1 groups flagged 182,754 pairs, 161 a group (dry run 2026-12-08). In the seed the CIK has no leading zeros. 220 of the 10,341 rows of the roster copy observed 2026-12-07T01:20Z have no key (under 4 characters left after legal words) and are never flagged; no CIK in that copy has 2 names. The key is narrower than the registration's "a roster name key", and A-3's bar reads precision only; accepted by the owner 2026-12-09 (amendment (3), decision 2). Precision = `named` ÷ labelled; labels must cover exactly the drawn flags (`a3_labels_mismatch`) |
+| A-4 language | W's rule: stop-word share over 11 languages, then script and diacritic rules |
+| A-5 | Trial 0's count-5 story-text search over every E1 first sighting, both rungs. Void when a late plant is returned, a late real section is admitted, or any twin ranks other than 1 (Trial 0 voided only above 10). Exit 8 when void |
+
+Dry run on W (code check only, not a Trial A result; 2026-12-09, P in decimal, window 2026-12-01..07 from the local modelgate copy of 2026-12-07T18:04Z, export at A = 2026-12-07T18:00Z, 21 min on one core):
+
+| check | W |
+|---|---|
+| strata | E1 ∩ G2 336, E1 ∖ G2 802, outside `issuer_own` 6,997, outside other 2,182, G2 ∖ E1 0, E1 at 0.25 936. W's numbers above, but for the one group the float sum dropped |
+| A-1 | median ratio 0.389; 192 of 1,138 groups ≥ 0.95 (16.9%); the filings fill of 2026-12-05..07 was still being fetched |
+| A-2 | 7,661 `issuer_own` first sightings, 1,981 `one_company`, 765 no About, 140 no target; of 1,076: recall@10 0.8625 whole section, 0.8755 best passage; rank 1: 808 and 811 |
+| A-3 | 6,571 flags on 1,093 groups; 100 drawn, not labelled |
+| A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
+| A-5 | 2,276 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
+
+Trial A result (test window 2026-12-08..14, `to` = 2026-12-15T00:00:00Z; filings cut v3, `extract_version` `9e03a3d0…`, amendment 2026-12-12 (4) decision 1; one export, decision 8: started 2026-12-15T10:00:34Z, A = 2026-12-15T10:00Z, exit 0, `meta.extract_version` `9e03a3d0…`, no repeat; decision 6's empty-store check printed `9e03a3d0…` at 09:43:30Z; `trial_a.py` without labels exit 0, 1,486 s by the operator's clock, then `trial_a.py --a3-labels` exit 0 the same day, A-1, A-2, A-4 and A-5 printed identical; A-3 labelled 2026-12-15 by the series of amendment 2026-12-15 rows 6-7, text sha256 `f0b19a87…b927`, both chunks passing the format check, no chunk rerun):
+
+| check | result | read against the bar |
+|---|---|---|
+| strata | E1 ∩ G2 344, E1 ∖ G2 993, outside `issuer_own` 6,851, outside other 2,144, G2 ∖ E1 0, `not_answered` 0, E1 at 0.25 1,098 | report |
+| A-1 | 1,337 E1 groups; median ratio 1.0; least 0.9984; 1,337 ≥ 0.95 (100%); `visible_empty` 0 | pass |
+| A-2 | 1,200 queries (737 more with no About), 141 no target; of 1,059: recall@10 0.8442 whole section, 0.8593 best passage; rank 1: 773 and 778 | report |
+| A-3 | 7,825 flags on 1,275 groups; 100 drawn, all labelled: 36 `yes`, 63 `no`, 1 `unsure` (chunk 1: 16 / 34 / 0; chunk 2: 20 / 29 / 1); precision 36 ÷ 100 = 0.36 | below 0.90: the flag is reported and never excludes |
+| A-4 | 10,890 stories, 10,332 groups, redundant share 0.0512; first sightings `en` 9,483, `fr` 224, `es` 168 | report |
+| A-5 | 2,674 late plants, 0 returned; 0 late sections; 40 twins, all rank 1 | not void |
+
+- A-3's 63 `no`, by the agents' reasons: 59 a common word, phrase, verb, region, job title, URL or amount that equals the key (for example `target`, `people`, `strategy`, `emerging`, `news` in a URL); 4 another company's listing tag, fund, product or self-description. Counted 2026-12-15: Python `re.search` with `re.I` of `common (word|phrase|noun)|as a verb|only as a verb|adjective|job title|region|URL|generic|dividend amount` over the reason field matched 54; the 9 it missed were read one by one (5 common words, 4 other). A reason naming a common word first and another organisation second (2: "SRK Strategies", the SEC's "Project Crypto") counts as a common word.
+- Consequence of A-3: Trial C never excludes a company on the name flag. `mask_worth/2`'s results, cited for Trial C, were measured with `named_may_exclude` on and stay labelled so.
+
+A-6b, yield census of agency documents (0 USD, read-only; D4):
+
+| item | rule |
+|---|---|
+| documents | every Federal Register document of every type (rules, proposed rules, notices, presidential documents) with publication date 2026-12-08..14, from its public API, with its publication date and public-inspection date or time |
+| endpoint record | per endpoint: HTTP status, format, key needed or not, timestamp granularity (date vs time). Federal Register, Congress.gov, regulations.gov, SEC EDGAR 8-K Atom, Sejm API. Record only for the four besides the Federal Register; no source decision is read from them here |
+| when (added at registration) | documents pulled from 2026-12-15T00:00Z; the citing check from 2026-12-22T00:00Z, after the 7 days of stories it needs |
+| sample | if the window holds more than 200 documents, the 200 with the lowest `sha256("link-a6b/1:" + document_number)` (seed added at registration); otherwise all |
+| label | two blind agent labellers, rubric `link-pre/2` (the proposal named `link-pre/1`; D1 came after it), input = title, type, action, agencies and abstract as returned. `category` = both agents (added at registration). These agents never label Trial B, and nothing they read is shown to a Trial B labeller (added at registration) |
+| cited (added at registration) | a stream story cites a document when it reports the same act. Per category document: exact pass on its document number, docket ID or RIN in the stories' text; then BM25 over stories observed from its publication date to 7 days after, query = title + agency names, top 20 read by an agent not labelling Trial B |
+| lead (added at registration) | first citing story's `observed_at` minus the document's public-inspection instant when the API gives a time. When only a date is given, the lead is counted in New York calendar days, and "≥ 24 h" means ≥ 2 days: a date is never folded into a midnight instant |
+| business days | 5 (2026-12-08, 09, 10, 11, 14) |
+
+| measure | bar, written now |
+|---|---|
+| (i) category documents a business day | report |
+| (ii) category documents no stream story cites within 7 days, a business day | estimated as (Wilson 95% bounds of k ÷ n in the sample) × window documents ÷ 5 (construction added at registration) |
+| (iii) median lead, document to first citing story, over cited category documents | report |
+| decision | add the Federal Register only if the Wilson lower bound of (ii) ≥ 1 a business day OR median (iii) ≥ 24 h. Otherwise no source; E1 alone. No cited category document: (iii) is not met |
+
+Callers of A-6b (pacing and contact added at registration, consistent with the repo's existing callers):
+
+| host | rule |
+|---|---|
+| SEC | one request at a time, at least 110 ms apart (§8 row R19's SEC rows); User-Agent = the SEC contact (`BELLWETHER_SEC_CONTACT` or the file its `_FILE` twin names), value never printed or logged; at most 5 requests |
+| every other host | one request at a time, at least 7 s apart per host (open-web-feed's floor, §8 row R19); `robots.txt` read first, a disallowed path not asked; the same contact in the User-Agent; Federal Register at most 50 requests, each other endpoint at most 5 |
+| key | no key is requested or created. An answer asking for one is recorded as "key needed" and the endpoint is not asked again |
+| stop | a second 429, 403 or 5xx from one host ends that host |
+| output | aggregate counts, statuses and field names only; document texts stay outside the repository. The script's sha256 goes into the result |
+
+##### Trial B: the entry filter on fresh stories (0 USD, agent labels; D3)
+
+| stratum (first sighting) | W size | labelled |
+|---|---|---|
+| E1 ∩ G2 | 336 | 80 |
+| E1 ∖ G2 | 801 | 120 |
+| outside E1, top `publisher_role` ≠ `issuer_own` | 2,182 | 300 |
+| outside E1, top `publisher_role` = `issuer_own` | 6,998 | 300 |
+| G2 ∖ E1 (added at registration; expected ≤ 1% of G2, F-3) | — | all |
+
+Amended 2026-12-09, owner (sample sizes only; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+| item | registered 2026-12-08 | amended 2026-12-09 |
+|---|---|---|
+| outside E1, `issuer_own`, labelled from 2026-12-08..14 | 300 | 600: the registered 300, then the extension's 300, next in `link-entry/2` digest order |
+| outside E1, not `issuer_own` | 300 | 300 |
+| E1 ∩ G2 / E1 ∖ G2, labelled in the same pass | 80 / 120 | 160 / 240: the registered 80 / 120, then Trial C's top-up of 200, next in digest order. The top-up was registered with no split; this amendment splits it 80 / 120, as R-1's inside draw |
+| agent-labelled groups in the window, G2 ∖ E1 apart | 800 | 1,300 |
+| extension 2026-12-15..21 | 300 more outside `issuer_own` | as registered: the one further look; the 300 outside `issuer_own` groups first sighted 2026-12-15..21 with the lowest `link-entry/2` digests. The 14-day read takes the `issuer_own` outside rate from all 900 labels (600 week 1, 300 week 2), not from the 600 the Extension bullet below names |
+
+- The 200 top-up E1 groups enter Trial C's group pool only when both agents label `category`. They are not in R-1's estimator, the owner's `inside` set (drawn from the registered 200) or the owner's `flagged` set, so owner time does not grow by them.
+- Readers of the top-up: the same-event agent (F-5) also reads the top-up groups both agents label `category`, so Trial C's ≥ 20-event minimum counts them; F-5 reports events with and without them. F-1 and R-1 read only the registered draw.
+- Trial C's conditional top-up (200 inside groups from 2026-12-15..21, when fewer than 20 events) is this top-up, moved forward: it is labelled whatever the event count, and no second top-up exists. What follows when events stay below 20 after it is stated neither by the registration nor by this amendment.
+- Extension weighting: the pooled 900 labels weight week 1 by 2/3, while the stratum size is counted over both weeks. The registered rule (one pooled rate per stratum) is kept; a rate that differs between the weeks pulls the estimate toward week 1's.
+- Unchanged: every bar, cut, seed prefix, stratum, rubric `link-pre/2` (sha256 `b4e557d8…`), the window end 2026-12-15T00:00:00Z, and `BLIND_FROM`/`BLIND_UNTIL` in `export.py`.
+- Expected effect (model estimate, not measured): P(R-1 pass) under the D1 truth 0.165 → 0.298. Construction: lens S's `power.py` model; rates E1 ∩ G2 0.167, E1 ∖ G2 0.095, outside not `issuer_own` 0.029, outside `issuer_own` 0.002; W stratum sizes; Jeffreys, 3,000 draws; 600 trials; seed 20261209; R-1 labels 80 / 120 / 300 / 600; run 2026-12-09.
+- Owner time (estimate, not measured): about 6 more `flagged` groups (Wilson 95% 2-17), about 12 min at the review's 2 min a group (20 min ÷ 10). Construction: 300 more outside `issuer_own` groups × the calibration's either-labeller `category` rate on `issuer_own` groups outside G2, 3 of 152 (recall sample, 2026-12). The review's "about 10 groups, about 20 min" assumed 300 more of each outside stratum, a split not approved.
+- Code: the counts are constants in `trial_a.py` (`TRIAL_B_SEED`, `TRIAL_B_DRAW`, `TRIAL_B_TOP_UP`, `TRIAL_B_EXTENSION`), keyed by the names `strata` counts. No Trial B draw code exists yet, so nothing reads them. `test_trial_a.py` `TrialBDraw` is red on revert (2026-12-09): `issuer_own` 600 → 300 fails 2 tests; an empty top-up fails 2.
+- Disclosure (first written in the Trial A run notes, outside this repository): on 2026-12-08 about 17:10Z the main session, not a labeller, read the first ~700 characters of 6 test-window stories observed 16:34-17:02Z to answer an owner question. No label was written. The 6 stories stay in the draw.
+
+- Draw: within each stratum, the groups with the lowest `sha256("link-entry/2:" + group_id)`. Stratum sizes are counted over the whole test window before any text is read.
+- G2 ∖ E1 groups are labelled in full and enter R-1g as their own stratum, so G2's recall is not estimated with the outside rate (added at registration).
+- Rubric: `link-pre/2`, sha256 `b4e557d85fa13cbe61f7cc02b1ba9a3eb8bec729cf9ad33f96146a179be15d44`, sealed 2026-12-08T16:41:01Z. It is `link-pre/1` (sha256 `431caec3…eea9e`) plus option A (the event the text reports OR an outside event it cites) and the D1 ruling, with worked examples.
+- Labellers: two blind agents, each labels every drawn group. Input: the first sighting's `state` (≤ 13,000 B) only. No v3 answer, no stratum, no price, no web or fetch tool, no later story, no other labeller's labels.
+- `unsure` counts as not `category` in every reading, and its count per stratum is reported (added at registration).
+- Same-event marks (F-5; construction added at registration): after both labellers finish, one further agent reads the `category` groups and marks pairs that report the same event; events = connected components.
+
+Amended 2026-12-09 (2), owner (Trial C's event minimum; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+- When: Trial C still has fewer than 20 distinct events after the pulled-forward top-up (amendment above).
+- Then Trial C waits for the next forward block: groups first sighted 2026-12-15..21.
+- From that block, 200 more inside groups are drawn: 80 E1 ∩ G2 and 120 E1 ∖ G2 (the 80 / 120 split above), next in `link-entry/2` digest order. Same labelling rules: two blind agents, rubric `link-pre/2`, the first sighting's `state` only.
+- Then the events are counted again.
+- No other change: every bar, cut, seed prefix, stratum, rubric, budget and the extension stay as registered and amended above.
+- This settles the open point of the amendment above ("what follows when events stay below 20 after it"). Not stated: what follows when the count is still below 20 after this block.
+- Code: `TRIAL_C_FORWARD` in `trial_b.py`, `draw --block trial-c-forward` ("Trial B, implementation details" below).
+
+Amended 2026-12-09 (3), owner (the review of 2026-12-09 and the stage-2 prompt; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | P = the stored `major` and `critical` probabilities summed in decimal, as written. W holds 1,138 E1 groups under it; the calibration's 1,137 used a float sum | the open acceptance in Trial A's `P` row |
+| 2 | A-3's flag key is the narrower key of Trial A's "A-3 flag" row: the roster name less its legal words, as runs of ≥ 4 characters, consecutive in the text | "a roster name key" in A-3's population |
+| 3 | Trials A and C read filings `extract_version` `d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8` (cut v2). Cut v3 is not deployed before Trial C ends; designing it on development data is allowed | no version was named. `export.py` reads the version the checked-out `filing-contract` compiles, so merging cut v3 first would change Trial A's input. No code refuses another version: the adjudicator reads `census.extract_version` in Trial A's result. A result naming another version is void (added at registration, not in the review; owner to confirm) |
+| 4 | the owner's list is ordered by `sha256("link-owner-list/1:" + group_id)`; `link-owner/2` only selects `inside`; each agent's batch is ordered by `sha256("link-batch/1:" + agent + ":" + group_id)`; every key is out of the labellers' reach (procedure table below) | "one list in digest order" in the owner-check line below |
+| 5 | a dress rehearsal of the labelling on W before 2026-12-15: two agents under `link-pre/2`, the owner's list, κ per agent; the owner also labels the 17 recall stories only an agent judged and about 15 negatives. W only (stories observed 2026-12-01..07). Calibration only: no bar is read on it, and nothing from it is shown to a labeller of the test window | — |
+| 6 | the week-2 blocks are drawn from the two-week grouping. R-1's week-2 stratum sizes come from week 2's stories grouped alone, the rule `test` follows (main reading). The two-week grouping's sizes are a sensitivity reading only. Both are named before any week-2 story is read | "stratum sizes counted over both weeks" in the Extension bullet below: week 1's sizes from `test`, plus week 2 grouped alone. Rejected: a look-back for week 1, which changes the registered test population 6 days before 2026-12-15 |
+| 7 | the top-up and the Trial C forward groups have no owner set. They enter Trial C only when both agents pass the owner check's rule below in full, each agent: κ ≥ 0.6 against the owner AND `category` on ≥ 70% of owner-`category` groups. The owner's decision named κ ≥ 0.6; the 70% half is the same rule's second condition, kept at registration so these groups never take agents as truth under a weaker rule than R-1 does (owner to confirm). Otherwise they do not enter: only the owner's labels count then, and these groups have none. The event count, L2, L4 and L7 are reported apart for owner-checked groups and for agent-only groups | which of the top-up bullet ("both agents label `category`") and the owner-check rule wins |
+| 8 | A, the export's census instant (added at registration: the review's step 5 named this item and not its content; owner to confirm before 2026-12-15). Trial A reads the first export started at or after 2026-12-15T00:00:00Z that `export.py` completes without a refusal. Trial C reads one export started after its last group is labelled and before its first send. An export is repeated only after a named refusal, never after a result of it is read; every export run is reported with its exit | "the A chosen, which the registration does not fix" in Trial A's A-1 row |
+
+- Decision 6 measured on W (2026-12-09; `trial_b.r1_strata` over W's window file, the later part split at 2026-12-04T12:00Z; 68 s, 0.97 GB): the later part grouped alone holds 2,794 groups, grouped with the earlier part 2,635; outside E1, not `issuer_own`, 788 vs 636. The review's estimate of the effect on R-1 under the two-week sizes: about +2 pp toward a pass (rough, from W's halves and the D1 rates; not recomputed here).
+
+Procedure (the review's step 4; code in "Trial B, implementation details" below):
+
+| item | rule |
+|---|---|
+| key folder | `draw --key-out` and `owner --key-out`: each key goes to a folder of its own. Refused `key_beside_batches` when that folder is the batch or list folder, lies inside it, or holds it; for `owner --key-out`, also the folder of an input batch. `owner --out`: refused `list_beside_inputs` when the list folder is, lies inside or holds the folder of any input key, batch or agent label file (added at the registration's review, 2026-12-09: both ran with exit 0 before, on W's merged dry run) |
+| labellers' tools | every agent labeller or reader of Trials A-D (Trial B's two, the same-event agent, Trial C's L3 blind reader, A-3's and A-6b's) gets no file tool beyond reading its own batch and the rubric it labels under and writing its own label file; no web or fetch tool, as registered. Out of reach therefore: keys, other batches, owner lists, the calibration labels and the stage-2 files below. No code enforces this; the session that starts a labeller does |
+| later extension list | an owner list over the extension draw alone adds an audit of 30: the extension's outside non-positives with the lowest `sha256("link-owner-out/2:" + group_id)`. A list joining the test and extension draws keeps the test draw's audit only. The review offered this audit or a joined list only; the audit was chosen at implementation and adds about 30 groups of owner time (owner to confirm) |
+| week-2 batches | `draw --block extension+trial-c-forward` draws both week-2 blocks as one: one batch per agent mixing outside `issuer_own` and inside groups, so a batch does not show its block. The draw is the union of the two blocks' draws. Used only when amendment (2)'s trigger holds (Trial C has fewer than 20 distinct events after the top-up); otherwise `draw --block extension` alone, whose batch holds outside `issuer_own` groups only, and no forward group is labelled. No code checks the trigger: `trial_b.py` does not know the event count, the session that runs the draw does (added at registration) |
+
+Stage-2 prompt `ripple-category/2`, registered before any send (no stage-2 code exists, and nothing is sent by this):
+
+| item | value |
+|---|---|
+| files | local, outside the repository: the stage-2 design's `stage2-final/` folder. Write permission removed from the four files (`chmod a-w`) 2026-12-09; the folder stays writable, so a file can still be deleted or replaced (checked on a copy, 2026-12-09). The sha256 values below are the seal |
+| `system.txt`, 6,542 B | sha256 `39536320bd224bf230781288c1cf16b9e18789ef90d1dc274bf2dc5d85f42464` |
+| `user.txt`, 97 B (90 B fixed, 7 B the `{state}` placeholder) | sha256 `b605d3adbf75411a31c4a2c942b8213ee27826c33e9b8b4f0762951e041b9fc8` |
+| `answers.json`, 4,478 B: hand-written reference answers, held out of the prompt | sha256 `1fd8dc3bb3af3ec07f5ae3f9b372aa71edc93e54ae52ba8541681da7371a0e7e` |
+| the pair: `system.txt` then `user.txt`, concatenated | sha256 `e3d1fb2175fd5fd1ae134738f194b4f64ed6792ea3bf54c3e98e4559c2b1cb5b` |
+| seal | `SEAL-ripple-category-2.txt` beside them, read-only: `sealed_at_utc 2026-12-09T14:41:41Z`, the four hashes above; sha256 `3533f2f491ab40bdc2e7917363fb412857fb0116f392daf8b0924d53ea83678c` |
+| owner decision F2, 2026-12-09 | variant A: a launch is a category event only when it is made for a kind of company defined by what it makes and changes how they make it; a launch offered to customers in general is `no_category`. The rule-3 wording in `system.txt` is final |
+
+Calibration labels (calibration only: the 260 groups of the "Calibration only" bullet at the head of this section; never a test result, no bar is read on them, never shown to a labeller):
+
+| file | labeller | groups | sha256 |
+|---|---|---|---|
+| `prebase/labels-1.tsv` | agent 1, `link-pre/1` | 60 | `69e6b17dca87cca35d37ac3e6c749e87af858b0f7f7badf172308d44f13c0fbc` |
+| `prebase/labels-2.tsv` | agent 2, `link-pre/1` | 60 | `aecc9da5ee2c7604435f012ab4bae3c2e6efb85dd64734ad0b1275d1683f907b` |
+| `prebase/owner-labels.txt` | the owner | 15 of the 60 above | `24c99c3a7b5d6c6225e3bd501b72a6670eb281b6062eb1e23adc4411b41c4cb5` |
+| `recall/labels-1-b1.tsv` | agent 1, `link-recall/1` | 50 | `1c60fc3c8febbcab8992188fdea00274af0f8760c16ac1162c491812c7dfbcec` |
+| `recall/labels-1-b2.tsv` | agent 1, `link-recall/1` | 50 | `703d8ffd397b31b6d7b9a05c5655cfea90c81db9310c9ff8dd769a362489a04d` |
+| `recall/labels-1-b3.tsv` | agent 1, `link-recall/1` | 50 | `89db48a6f016cbf617511d3e594974b5e67590ed23dd779f39ff94f2be6d2da8` |
+| `recall/labels-1-b4.tsv` | agent 1, `link-recall/1` | 50 | `99f6235b5cabd2f7e018543cf6a73098721783fa22da5c03fdb285661aa1a18e` |
+| `recall/labels-2-b1.tsv` | agent 2, `link-recall/1` | 50 | `d1f722e5ed2f9e2188dc41394b50dae33420ace3a9b9fe38c3cb7fc467f277ec` |
+| `recall/labels-2-b2.tsv` | agent 2, `link-recall/1` | 50 | `49d47fb521769b4040fb2e0fb8ae64b005b7f869286090ce9b76c431f8b235e3` |
+| `recall/labels-2-b3.tsv` | agent 2, `link-recall/1` | 50 | `2a07efef3688ce9d689907f69178e4785b595403258b4d90043332461ff9da8b` |
+| `recall/labels-2-b4.tsv` | agent 2, `link-recall/1` | 50 | `d3451387afeb5072a4f20faae2c7e22f005af66a4c532b356f10597cc1f4de63` |
+| the 11 files concatenated in this table's order | — | 260 distinct (60 + 200) | `4df6eac28d5a256160a874f076cfa321bbd56d73c9462c77c27ae7458197d522` |
+
+Amended 2026-12-09 (4), owner (the labelling rubric `link-pre/4`; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+- Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/4`, sha256 `a2662db397c8734a5926df99a9d36dd250c78d83588e78d110cb75836207d11d`, sealed 2026-12-09T19:04:06Z.
+- It replaces `link-pre/2` in every place that names it for those labels: A-6b's `label` row, Trial B's `Rubric` bullet, the `Unchanged` bullet of the first 2026-12-09 amendment and the labelling bullet of amendment (2).
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the owner-check rule; the labellers' input and tools. No threshold is added.
+- `link-pre/2` stays sealed and unedited. It is the rubric of the W dress rehearsal (amendment (3), decision 5) and of the calibration measured there.
+- `link-pre/3` is superseded for a provenance error (below). No registered trial used it; its only labels are the W rehearsal rerun's.
+- `link-pre/4` = `link-pre/2` plus a provenance header and a section "Rulings V1-V9", each rule with one made-up worked example. V9 is F2 variant A, verbatim (row "owner decision F2, 2026-12-09" above).
+- A labeller reads `RUBRIC-v4.md` only. `OWNER-RULINGS-2026-12-09.md`, which its header cites, holds the answers for W stories and is out of reach under the "labellers' tools" row.
+- `RUBRIC-v4.md` names no W story: each clause of a chosen option that applies it to one W story is cut and marked `[...]`. A search for the 10 disputed stories' ids and names found 0 hits (2026-12-09).
+- Code: no code names a rubric (search for `link-pre` over the tree, 2026-12-09: hits in this file only). Nothing to change.
+
+| file (local, outside the repository) | sha256 |
+|---|---|
+| `stage24-design/v2/RUBRIC-v4.md`: `link-pre/4`, read-only | `a2662db397c8734a5926df99a9d36dd250c78d83588e78d110cb75836207d11d` |
+| `stage24-design/v2/SEAL-v4.txt`, read-only: `sealed_at_utc 2026-12-09T19:04:06Z`, the rubric's and the rulings file's sha256, and `link-pre/1`, `/2`, `/3` listed as unchanged | `3f12876404ea5fa38ce71ecd57ead5c353e4e5eab52355233b39b30b1af64802` |
+| `rehearsal-w/OWNER-RULINGS-2026-12-09.md`: the owner's answers, verbatim, with the full text of each chosen option. Writable; the sha256 is the seal | `eabc1024f68b943b6fdb6c9c14d05b9b11cee9d4f40685ddc9de018da99a93c0` |
+| `stage24-design/v2/RUBRIC-v3.md`: `link-pre/3`, superseded, read-only, not edited | `dd80e7cb223f91c2ca6db931d44ab641bfa92d14a05e62534e5a3296d88faf7f` |
+
+Why: the W dress rehearsal under `link-pre/2` (amendment (3), decision 5; W only, calibration only, no bar is read on it; Cohen's κ, binary, `unsure` = not; computed 2026-12-09):
+
+| reading under `link-pre/2` | groups | result |
+|---|---|---|
+| agent 1 vs agent 2 | 60 | κ 0.741; 57 / 60 agree |
+| agent 1 vs the owner | 32 | κ −0.161; 23 / 32 agree; `category` on 0 of the owner's 4 `category` groups |
+| agent 2 vs the owner | 32 | κ −0.161; 23 / 32 agree; 0 of 4 |
+
+- Both agents would fail both halves of the owner-check rule below (each agent: κ ≥ 0.6 against the owner AND `category` on ≥ 70% of the owner's `category` groups): κ −0.161 and 0 of 4. 23 / 32 is plain agreement, not the 70% half.
+- The owner labelled from Polish summaries an agent wrote, with no rubric in front of him.
+- Judges: one agent per disputed story (10). Each read the full text and `link-pre/2` and gave its verdict before seeing any label.
+- The judges are agents reading the same rubric text, so they are not independent of the labellers.
+
+| judges' finding, 10 disputed stories | count |
+|---|---|
+| verdict on the agents' side | 8 |
+| binary match with the judge: owner / agent 1 / agent 2 | 2 / 9 / 9 |
+| main cause: the owner's label contradicts a clear rule (3 research reports or surveys, D1; 1 signed law cited in the text, option A) | 4 |
+| main cause: an ambiguous rule (a regulator's non-binding step; how fresh a cited event must be; an event inside a quote; a decision on one product; a government programme; suppliers of public bodies; an advocacy demand) | 6 |
+| main cause: the Polish summary | 0 |
+
+- The owner then answered 8 multiple-choice questions on 2026-12-09. Question 8 was asked and answered after `link-pre/3` was sealed.
+
+Owner rulings, from `OWNER-RULINGS-2026-12-09.md`, verbatim except that the name of a company, a private organisation or a product in a question is replaced by a bracketed description; public bodies, laws and government programmes keep their names:
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule in `link-pre/4` |
+|---|---|---|---|---|
+| 1 | [firma badawcza]: średnia cena przełączników sieciowych +18% w III kw. Czy to kategoria? | Nie, to stan rynku | "Raport, ankieta, prognoza nie są zdarzeniem (reguła D1 zostaje). Kategorią byłby dopiero konkretny nowy fakt, np. pożar fabryki dostawcy. Mniej newsów do przetwarzania." | V8 (D1 kept) |
+| 2 | [firma] przytacza: NSA wezwała operatorów systemów bezpieczeństwa narodowego do przyspieszenia przejścia na szyfrowanie postkwantowe. Czy takie wezwanie (albo zapowiedź, spotkanie, otwarty przegląd) regulatora skierowane do grupy firm tworzy kategorię? | Tak, wezwanie się liczy | "Formalne wezwanie, wytyczne, otwarty przegląd lub przesłuchanie regulatora skierowane do określonej grupy firm tworzy kategorię (np. dostawcy szyfrowania dla tych systemów)." | V1 |
+| 3 | Ankieta z 7.12 przytacza ustawę Sejmu z 18.11 jako tło. Jak świeże musi być przytoczone zdarzenie? | Tylko podane jako nowość | "Liczy się, gdy tekst podaje je jako świeżą wiadomość; zdarzenie przypomniane jako tło nie tworzy kategorii (tu: nie)." | V2 |
+| 4 | Szczyt [organizacji medycznej]; w cytacie: ustawa AB 1798 właśnie podpisana w Kalifornii (ubezpieczyciele). Czy zdarzenie w cytacie tworzy kategorię? | Tak, cytat się liczy | "Zdarzenie liczy się gdziekolwiek w tekście, także w cytacie, jeśli spełnia pozostałe reguły (tu: ubezpieczyciele w Kalifornii to kategoria)." | V3 |
+| 5 | KE pozwoliła sprzedawać bez recepty jeden lek ([nazwa leku]). Czy decyzja o JEDNYM produkcie tworzy kategorię? | Nie, dotyczy tylko produktu | "Decyzja o jednym nazwanym produkcie (zatwierdzenie, zmiana statusu) nie tworzy kategorii. Kategoria powstaje dopiero, gdy regulator zmienia przepis lub ścieżkę obowiązującą innych." | V4 |
+| 6 | [firma] w I fazie brytyjskiego programu ProQure (przyszłe, warunkowe zakupy). Czy wybór firmy w programie rządowym tworzy kategorię? | Nie, tylko nazwane firmy | "Umowa lub wybór w programie rządowym dotyczy tylko nazwanych stron, chyba że tekst podaje nowy przepis albo konkretną decyzję zakupową wiążącą innych." | V5 |
+| 7 | Wezwanie NSA dotyczy głównie instytucji publicznych. Czy kategorią mogą być ich prywatni dostawcy? | Tak, jeśli tekst mówi co | "Kategorią mogą być dostawcy, ale tylko gdy tekst mówi, co instytucje muszą zmienić lub kupić (tu: szyfrowanie postkwantowe, więc tak)." | V6 |
+| 8 | Stowarzyszenia chorych na Parkinsona żądają zakazu parakwatu i przyjmują z zadowoleniem zapowiedź EPA o harmonogramie. Jak oceniać? (asked separately, after the first seal) | Oceniać zapowiedź EPA | "Samo żądanie, petycja czy stanowisko organizacji nie jest zdarzeniem. Liczy się tylko przytoczony akt regulatora, oceniany jak każde zdarzenie zewnętrzne (tu: zapowiedź EPA, więc kategoria: producenci parakwatu)." | V7 |
+| — | none: F2, the launch rule | A | variant A, owner 2026-12-09 (row "owner decision F2, 2026-12-09" above) | V9 |
+
+Why `link-pre/3` (sealed 2026-12-09T17:52:09Z) is superseded, found by a check before its registration, 2026-12-09:
+
+- Its header and seal name `rehearsal-w/DISAGREEMENTS.md` as the source of the rulings. That file holds the open questions and proposed wordings, not the owner's answers.
+- It calls V7 an owner ruling, but question 8 (V7) was asked and answered after it was sealed.
+- Its wording of V1-V8 said more or less than the option the owner chose (table below).
+
+Wording changes from `link-pre/3` to `link-pre/4` (every other line of the rubric body is the same: diff, 2026-12-09):
+
+| rule | `link-pre/3` | `link-pre/4` | source in the owner's answer | could it change a label? |
+|---|---|---|---|---|
+| V1 | "formal call, guidance, opened review, hearing or announced timeline addressed to a definable group of firms" | "formal call, guidance, opened review, hearing, announcement or meeting of the regulator addressed to a specific group of firms" | question 2's chosen option lists call, guidance, review and hearing; question 2's own text adds "zapowiedź, spotkanie" and the owner answered "Tak"; question 8's option counts a regulator's "zapowiedź" as the act. "określonej" = specific, not definable | yes, both ways: a regulator's announcement or meeting that is not a timeline now counts; "specific" may admit fewer groups than "definable" |
+| V2 | "reports it as news. An older act the text recalls as background is a general condition" | "reports it as fresh news. An event the text recalls as background does not create a category" | question 3: "świeżą wiadomość"; "zdarzenie przypomniane jako tło" (any event, not only an older one) | yes, toward not: a recent event recalled as background now fails |
+| V3 | "if it meets V1 and V2" | "if it meets every other rule of this rubric" | question 4: "jeśli spełnia pozostałe reguły" | yes, toward not: a quoted event must now also pass V4-V8 |
+| V4 | "act on ONE named product (an approval, a status switch, a label change) does not concern makers of substitutes or sellers of that product. It concerns other companies only when it creates or changes a rule, standard, certification or pathway they are subject to" | "decision on ONE named product (an approval, a status change) does not create a category. A category arises only when the regulator changes a rule or pathway binding other companies" | question 5's option, which gives two examples and names only "przepis lub ścieżkę obowiązującą innych" | yes, toward not: a one-product decision creates no category for anyone, not only for makers of substitutes and sellers; a new standard or certification alone no longer qualifies |
+| V5 | "unless the text reports a new rule or a concrete purchase decision that binds suppliers it does not name" | "unless the text reports a new rule, or a concrete purchase decision binding other companies" | question 6: "wiążącą innych" (any others, not only suppliers), which qualifies only the purchase decision | yes, toward `category`: a purchase decision binding companies that are not suppliers, and a new rule binding no supplier, now count |
+| V6 | "binds mainly public bodies, the category may be the private firms that supply what the act requires those bodies to change or buy, only if the text says what that is" | "concerns mainly public bodies, the category may be their private suppliers, but only when the text says what those bodies must change or buy" | question 7 asks about a non-binding call ("dotyczy głównie"); its option: "tylko gdy tekst mówi, co instytucje muszą zmienić lub kupić" | yes, toward `category`: a non-binding act concerning public bodies now admits their suppliers |
+| V7 | "A demand, petition or position is not itself an event (follows from V1). A regulator's act it cites is judged under option A with V1-V3." | "A demand, petition or position of an organisation is not by itself an event. Only a regulator's act it cites counts, judged like any other cited event." | question 8: "Liczy się tylko przytoczony akt regulatora, oceniany jak każde zdarzenie zewnętrzne"; V7 is its own ruling, so "follows from V1" was wrong | yes, toward not: in a release whose news is a demand, a cited event that is not a regulator's act no longer counts, and the cited act must pass every rule, not only V1-V3 |
+| V8 | "a report, survey or forecast about a market is not a category event" | "a report, survey or forecast is not a category event" | question 1: "Raport, ankieta, prognoza nie są zdarzeniem". D1 itself is unchanged | yes, toward not: a report, survey or forecast not about a market is now also excluded by V8's wording |
+| "why" cells of the V1, V2, V3, V4 and V6 examples | — | follow the rule wording above | — | no: every worked example keeps its label |
+
+The W rehearsal under `link-pre/3` (calibration only; the same 60 W groups; Cohen's κ, binary, `unsure` = not; computed 2026-12-09):
+
+| reading under `link-pre/3` | groups | result |
+|---|---|---|
+| agent 1 vs agent 2 | 60 | κ 0.900; 59 / 60 agree; 6 positives. One more disagreement gives 0.783-0.815; one fewer gives 1.000 |
+| agent 1 vs the owner's labels (made under `link-pre/2`) | 32 | κ −0.143; 24 / 32 agree; `category` on 0 of the owner's 4 |
+| agent 2 vs the owner's labels (made under `link-pre/2`) | 32 | κ −0.161; 23 / 32 agree; 0 of 4 |
+
+- Label files `rehearsal-w/v3/labels-agent-1.tsv` (sha256 `b43d1f1b156ab94955f716f36df9f9b081b13ca8ad5ea66cc021a183a63d9236`) and `labels-agent-2.tsv` (sha256 `f5aee30ef1f538eda70e7969694840e91a0da71614184508eb0845519078e245`).
+- These labels were made under `link-pre/3`. Its rules equal `link-pre/4`'s except the wording changes in the table above.
+- Each of the eight rule changes could change a label (last column). Which of W's 60 labels would change is not measured.
+- So κ 0.900 measures `link-pre/3` only. No κ under `link-pre/4` exists: its rerun (`rehearsal-w/INSTRUCTION-v4.md`, sha256 `b40d395219679fafa5ee1659899901ecde8ae016db2ffcd5c4b9c62c46c7408e`, 0 USD) has not been run.
+- No owner label under `link-pre/3` or `link-pre/4` exists. A reference an agent derived by applying V1-V9 to the judges' quotes (κ 1.000 and 0.871) is not counted: it is circular, and it is not the owner's labelling.
+
+Stage-2 prompt:
+
+- `ripple-category/2` (sealed 2026-12-09T14:41:41Z, table above) predates V1-V7: it was sealed before the owner answered the questions behind them. Its text has not been checked against them.
+- A decision on `ripple-category/3` is due before Trial C's first send: write and seal it, or keep `ripple-category/2`. Trial C's L2 compares stage-2 output with group labels made under `link-pre/4`.
+
+Open, for the owner (not decided here):
+
+- V1's "meeting" rests only on question 2's own text ("spotkanie"), which the owner's "Tak" answered; the chosen option lists call, guidance, review and hearing. "Announcement" rests on question 2's text and on question 8's option. A narrower reading drops both.
+- V7 read literally: in a release whose news is a demand, a cited event that is not a regulator's act does not count.
+- `link-pre/1` examples C2 (a first approval of a new delivery route, licensed as a platform) and C5 (a product passes a new mandatory certification; the maker publishes the test method) are kept unchanged. They may be in tension with V4, under which a decision on one product creates a category only through a regulator's change to a rule or pathway.
+- Which labels use `link-pre/4`: none of the 8 questions asked it, and `OWNER-RULINGS-2026-12-09.md` names no trial. This amendment moves Trial B, Trial C and A-6b; A-6b moves as it moved from `link-pre/1` to `link-pre/2` for D1 (its `label` row).
+- `RUBRIC-v4.md`'s V5 example keeps `link-pre/3`'s "why" wording ("no new rule or binding purchase decision for unnamed suppliers"); the V5 rule says "binding other companies". The example's label is `not_category` under both wordings.
+
+Amended 2026-12-09 (5), owner (answers 9, 10 and 11 of `OWNER-RULINGS-2026-12-09.md`; written before any further read of stories observed from 2026-12-08T00:00:00Z):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `d9d2bff80fab61a5cc21ae20b5d4bfe1cfbc4da6f16fb536435a29d42e7a3e9d`.
+- Its first 15 lines are byte for byte the version amendment (4) sealed (sha256 `eabc1024…3c0`; checked 2026-12-09). The lines after them add the section "Later answers, 2026-12-09 evening".
+- That section records three recommendations put to the owner in Polish, "verbatim in meaning". The owner answered "tak" to each.
+
+| # | recommendation the owner answered "tak" | used here for |
+|---|---|---|
+| 9 | "Pomiar źródeł A-6b też przechodzi na zasady v4" | A-6b's rubric (part 1) |
+| 10 | "Formalnie zwołane spotkanie regulatora z grupą firm liczy się jak wezwanie; zwykła konferencja branżowa nie" | V1 in rubric `link-pre/5` (part 1) |
+| 11 | "Rola właściciela w Trial B: najwyżej 10 newsów na posiedzenie, kolejne porcje w kolejnych dniach; najpierw przypadki, w których agenci się nie zgadzają lub któryś widzi kategorię; pytania o reguły z przykładami zamiast masowego oceniania; ślepą kontrolę zgodnych „nie” przejmuje trzeci, inaczej poinstruowany agent (np. 100 zgodnych „nie”), właściciel dostaje tylko te, które on zakwestionuje, plus 5 losowych zgodnych „nie” w tygodniu w ramach porcji 10; losowa kolejność i zapis pozycji w porcji. Słabość podana właścicielowi: trzeci agent czyta te same zasady." | the owner's role in Trial B (part 2) |
+
+- The owner's reason for 11, verbatim: "30 newsów do oceny to dla mnie dużo. Pod koniec ze zmęczenia robię się niekonsekwentny."
+
+Part 1, the rubric `link-pre/5`:
+
+- Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/5`, sha256 `7185a1431a8e6d070b8dcc5dd0e49cac97de137b124b0b49abe42e9be3eda4bc`, sealed 2026-12-09T19:46:52Z. It replaces `link-pre/4` in every place amendment (4) put it.
+- A-6b: answer 9 settles amendment (4)'s open point "which labels use `link-pre/4`" for A-6b. Answer 9 names v4; A-6b moves on to `link-pre/5` with Trial B and Trial C, as amendment (4) moved it with them (owner to confirm).
+- No owner answer names `link-pre/5` itself. It is `link-pre/4` plus answer 10 and one reworded "why" cell.
+- `link-pre/4` stays sealed and unedited. No label under it exists in `rehearsal-w/` (checked 2026-12-09): its W rerun was never run, and `INSTRUCTION-v5.md` replaces it.
+- A labeller reads `RUBRIC-v5.md` only, under the "labellers' tools" row, as for `link-pre/4`.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No threshold is added.
+
+| change from `link-pre/4` (diff, 2026-12-09) | could it change a label? |
+|---|---|
+| V1 gains: "A meeting counts like a formal call only when the regulator formally convenes it with a group of firms; an ordinary industry conference does not count (answer 10)." | yes, toward `not_category`: a regulator's meeting that is not formally convened, and an industry conference a regulator attends, no longer count |
+| two V1 examples: a payments regulator formally convenes card-acquiring banks (`category`); an industry conference with a talk by an energy-regulator official (`not_category`) | no: examples only |
+| the V5 example's "why": "no new rule or binding purchase decision for unnamed suppliers is reported" becomes "the text reports no new rule and no concrete purchase decision binding other companies" | no: the label stays `not_category`; this settles amendment (4)'s open point on that cell |
+| the header and the provenance section ("Where each ruling comes from": a row and a bullet for answer 10) | no |
+
+| file (local, outside the repository) | sha256 |
+|---|---|
+| `stage24-design/v2/RUBRIC-v5.md`: `link-pre/5`, read-only | `7185a1431a8e6d070b8dcc5dd0e49cac97de137b124b0b49abe42e9be3eda4bc` |
+| `stage24-design/v2/SEAL-v5.txt`, read-only: `sealed_at_utc 2026-12-09T19:46:52Z`, the rubric's and the rulings file's sha256, `link-pre/1` to `/4` listed as unchanged | `3bc84bf78cd0b35cb527fa7a7897e60efa798ef955fe40f49e269cb61d3726ee` |
+| `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, writable; the sha256 is the seal | `d9d2bff80fab61a5cc21ae20b5d4bfe1cfbc4da6f16fb536435a29d42e7a3e9d` |
+| `rehearsal-w/INSTRUCTION-v5.md`: the W rerun under `link-pre/5` and part 2, with the exact labeller and reviewer texts; not run | `1058f4c061cef6fa74a1a42c19c58c4e5beeca8b9d31724df8772afda09e6144` |
+| `rehearsal-w/instruction-agent-3-v5.template.txt`: the reviewer's text; `<N>` is replaced by the batch's group count | `85fed275bc6e0dc0491a9758700adef3a0dd3909ffee7cc0a9abb1b27dd6a451` |
+
+Amendment (4)'s open points after this amendment:
+
+| open point of amendment (4) | now |
+|---|---|
+| V1's "meeting" and "announcement" | "meeting" settled by answer 10 for a meeting the regulator formally convenes with a group of firms and for an ordinary industry conference. A regulator's meeting that is neither, such as an informal one, is not decided: open. "Announcement" stays open |
+| V7 read literally | open |
+| `link-pre/1` examples C2 and C5 against V4 | open |
+| which labels use the new rubric | A-6b settled by answer 9; Trial B and Trial C as amendment (4) registered them |
+| the V5 example's "why" | settled: worded as the V5 rule |
+
+Part 2, the owner's role in Trial B (answer 11). It replaces the registered owner check's three sets and its list order. The registered rule on when the agents count as truth is kept: answer 11 does not name it. Defined here before any label of the test window exists:
+
+| item | rule |
+|---|---|
+| pool | the groups R-1 and F-1 read, as the owner pool before: roles `registered`, `g2_not_e1` and `extension`. Never the top-up or Trial C's forward groups |
+| agreed negative | a pool group both agents give the same label, and not `category`: `not_category` twice or `unsure` twice (added at registration: `unsure` twice is read as an agreed "nie", the registered binary reading) |
+| (a) owner queue | every pool group either agent labels `category`; every pool group whose two labels differ as written, so `unsure` against `not_category` too; every group the reviewer flags (b). Added at registration: answer 11's "agenci się nie zgadzają" is read on the three labels as written, because in the binary reading every disagreement already has an agent at `category` and the words would add no group |
+| (a) order | ascending `sha256("link-owner-queue/1:" + group_id)` (seed added at registration). Agent positives, agent disagreements, reviewer flags and spot groups (c) are mixed in this one order, so a position does not show why a group is there (added at registration: answer 11's "najpierw" is read as which groups reach the owner, not as an order between them; owner to confirm) |
+| (a) sittings | at most 10 groups; one sitting a day, as answer 11 says, but no code enforces it. A sitting file holds `position` (1 to 10), `group_id` and the full `text` only. The plan key records every group's week, sitting and position. No bar reads position |
+| (a) plan week (added at registration; answer 11 names a week, not a number of sittings) | 7 sittings: the next 65 queued groups and the next 5 spot groups, cut into sittings of 10. At least one week, so a plan with an empty queue still holds 5 spot groups. If the owner skips days, a plan week lasts longer than 7 days and fewer spot groups fall in a calendar week |
+| (b) reviewer sample | the 100 agreed negatives of the pool with the lowest `sha256("link-audit3/1:" + group_id)` (seed added at registration), or all of them when fewer. 100 is answer 11's example ("np. 100") |
+| (b) reviewer | a third agent, never one of Trial B's two labellers. Same rubric verbatim, same input and tools as a labeller, told nothing about how the groups were chosen. Worded differently (added at registration: answer 11 says only "inaczej poinstruowany"): it is a reviewer, first writes the strongest candidate category the text offers, then tests it against every rule. Batch order `sha256("link-batch/1:agent-3:" + group_id)` (seed added at registration). Exact text: `instruction-agent-3-v5.template.txt` (table above) |
+| (b) flag | the reviewer labels a sampled group `category` or `unsure`: the group joins the owner queue. `not_category`: it does not (added at registration: answer 11's "zakwestionuje" read as any label but `not_category`) |
+| (c) spot groups | agreed negatives NOT in the queue, ascending `sha256("link-owner-spot/1:" + group_id)` (seed added at registration); plan week k takes ranks 5k − 4 to 5k. Not in the queue: these are the groups whose truth is the agents' label with no owner look, which is what the spot check measures (added at registration) |
+| (d) agents count as truth | the registered rule, unchanged: for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 (binary, `unsure` = not) AND the agent labels `category` on ≥ 70% of the owner's `category` groups. The owner-labelled groups are now the queue and the spot groups. An undefined κ (no owner label, or expected agreement 1) or no owner `category` group is not a pass (added at registration) |
+| (d) truth | per pool group: the owner's final label where the owner labelled it (owner label files are read in order; a later label replaces an earlier one). Else, only when both agents pass the row above, the agents' label where both agree in the binary reading. Else none: "Otherwise only the owner's labels count", as registered. R-1, R-1g, F-1, F-6 and Trial C read this truth |
+| (d) completeness | every queued group and every spot group needs an owner label before any truth is written (`incomplete`) |
+| (d) reported, each with a Wilson 95% interval; none gates anything | the owner's overturn rate: owner-labelled groups whose agents agree in the binary reading, the owner's binary label differing, also split into agent positives, agent disagreements, reviewer flags and spot groups. The reviewer's flag rate: flags ÷ its sample. The spot-check rate: spot groups the owner labels `category` ÷ spot groups. The owner's `category` share on groups the agents split on. Per agent: κ, the owner's `category` count and the agent's share of it |
+| (e) spot check | reported only. No void bound and no other threshold is set on it: answer 11 names none, and the owner-reviewed proposal has none ("A threshold not in that proposal is not added here") |
+| rule questions | answer 11's "pytania o reguły z przykładami zamiast masowego oceniania": the owner answers rule questions with examples instead of labelling in bulk. How such an answer, given during Trial B, acts on labels already made is not stated by answer 11 and is not registered here: open |
+
+- W, how often the two labels differ with no `category` (label columns only, computed 2026-12-09): `link-pre/3` 2 of 60 groups (3 disagreements in all); `link-pre/2` 3 of 60 (6 in all). The 60 are W rehearsal groups from G2; the rate outside E1 is not measured.
+
+What part 2 replaces in the registered text, and what it keeps:
+
+| registered text | now |
+|---|---|
+| "Owner check": the sets `inside` (15 E1 groups by `link-owner/2`, at least 5 positives), `flagged` (every agent positive) and `audit` (30 outside non-positives by `link-owner-out/2`) | replaced by (a), (b) and (c). `flagged` lives on as the queue's agent positives |
+| "Agents count as truth only if, for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 … AND the agent labels `category` on ≥ 70% of owner-`category` groups. Otherwise only the owner's labels count." | kept, unchanged, as (d). It now reads the queue and the spot groups |
+| "Where the owner labelled a group, the owner's label replaces the agents' in both readings" | kept, as (d) |
+| amendment (3), decision 4: the owner list in `link-owner-list/1` order, `link-owner/2` selecting `inside` | replaced by the `link-owner-queue/1` order. The agents' batch order `link-batch/1` is kept |
+| amendment (3), decision 7: top-up and forward groups enter Trial C only when both agents pass the κ ≥ 0.6 / 70% rule | kept, unchanged: the rule it names is (d). They stay outside the owner queue, as before |
+| procedure row "later extension list": an audit of 30 by `link-owner-out/2` | replaced: an owner plan over the extension alone has its own reviewer sample of up to 100 and its own spot groups (added at registration) |
+| D3's "the owner about 80-90 groups" | an estimate only; the owner's load is now the queue plus 5 spot groups a plan week |
+| "Trial B, implementation details": the `owner` command in the `code` row, and the rows "owner pool", "extension in the owner check", "owner sets", "owner list" | describe code this change removes; the implementation rows below replace them |
+
+- Unchanged: every bar and cut; R-1's estimator, its two readings and its conservative rule; the κ ≥ 0.6 / 70% rule; every stratum, count, budget and window; the seeds `link-entry/2` and `link-batch/1`; Trial D's owner check. No threshold is added or removed.
+- A consequence, not a change: once every queued group is owner-labelled, R-1's "both agents" and "either agent" readings read the same truth, since every group with an agent at `category` is in the queue.
+- Weakness, told to the owner with answer 11: the reviewer reads the same rules as the labellers, so it may miss what they miss.
+- When only the owner's labels count, R-1, R-1g, F-1 and F-6 read the owner-labelled groups alone. These are the queue and the spot groups, not a seeded sample of each stratum. How R-1's per-stratum estimator reads them was not registered before this amendment and is not now: open.
+
+What the spot check and the reviewer can see (computed 2026-12-09; W stratum sizes 336 / 801 / 2,182 / 6,998; the D1 rates 0.167 / 0.095 / 0.029 / 0.002 of the model estimate above):
+
+- Category groups: 132.2 inside E1 and 77.3 outside, so recall 0.631.
+- 54.9 more category groups hidden among the 9,103 outside agreed negatives, a miss rate of 0.60%, bring recall to 0.50, R-1's bar.
+- Each checked group is taken as an outside agreed negative; binomial.
+
+| check | groups | P(at least one such miss seen) |
+|---|---|---|
+| spot groups, 1 plan week | 5 | 0.030 |
+| spot groups, 2 plan weeks | 10 | 0.059 |
+| spot groups, 3 plan weeks | 15 | 0.087 |
+| the replaced `audit` of 30 outside non-positives | 30 | 0.166 |
+| the reviewer's sample, if it flags every miss it reads | 100 | 0.454 |
+
+- Read plainly: a miss rate large enough to move R-1 across 0.50 shows up in one plan week's spot check about 1 time in 33. The κ rule's 70% half sees misses only among groups the owner labels, so it sees no more.
+
+Open points of part 2, for the owner (not decided here):
+
+| point | why open |
+|---|---|
+| a rule on the spot-check rate (a void, or a gate on the agents' truth) | answer 11 names none and the proposal has none, so (e) sets none |
+| how R-1, R-1g, F-1 and F-6 read when only the owner's labels count | the owner-labelled groups are not a seeded sample of each stratum; the registration never said |
+| what the owner reads: the sitting file's full text, or a summary an agent writes from it | answer 11 does not say. A summary is one more agent between the text and the owner. Amendment (4) records that the W owner labels were made from agents' Polish summaries. Decided and recorded here before the first sitting |
+| "agenci się nie zgadzają" read on the three labels as written (a), and the mixed order (a) | added at registration; owner to confirm |
+| rule questions during Trial B | the row above |
+
+Part 2, implementation (written with the code, 2026-12-09):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/trial_b.py`. `audit3 <key> <batch> <labels-1> <labels-2> [--extension KEY BATCH LABELS_1 LABELS_2] --out <folder> --key-out <folder>` writes `batch-agent-3.ndjson` (`group_id`, `text`) and, apart, `audit3-key.ndjson`. `queue <same inputs> --audit3 <audit3-key> <labels-3> --out --key-out` writes `sitting-NNN.ndjson` and, apart, `owner-key.ndjson`: every pool group with its stratum, roles, both agents' labels, the reviewer's, its sets (`agent_positive`, `agent_disagree`, `audit3_flag`, `spot`), week, sitting and position. `truth <owner-key>… --owner <label files>… --out` writes `truth.ndjson` once every served group is labelled; its meta line holds `agents_count`, whether both agents passed (d) |
+| inputs | the test draw, an extension or merged week-2 draw, or the test draw joined by one (`blocks_mismatch` otherwise, `groups_overlap` for a group in both, `block_not_owned` for Trial C's forward block alone), as the removed `owner` command read them |
+| refusals | `audit3_mismatch`: the audit key is not the sample the draws give. `labels_mismatch`: the reviewer's labels do not cover the sample exactly. `owner_label_unplanned`: an owner label for a group in no sitting. `input_unparseable`: one owner label file naming a group twice. `list_beside_inputs` and `key_beside_batches` as before, now also for the audit key and the reviewer's labels. `groups_overlap`: a group in two plans read by `truth`. `output_exists` |
+| exits | `queue`: 8 when a plan week finds fewer than 5 spot groups (`spot_missing`). `truth`: 0 with a truth file, whether or not the agents count; 8 for `incomplete` |
+| κ and the 70% share | exact fractions (Python `fractions`): a κ of exactly 0.6 and a share of exactly 0.70 pass |
+| Wilson | z = the standard normal's 0.975 quantile (Python `statistics.NormalDist`); reported rates only |
+| removed | the `owner` command, `owner_sets` and the constants of the three sets and the owner list's order |
+| tests | `test_trial_b.py`, 85 tests (60 before this amendment: the owner-list tests are replaced by `Audit3`, `Queue`, `Truth`, `AgentCheck` and `OwnerInputs`; the key-folder and merged-week-2 owner tests now run `audit3` and `queue`) |
+| mutations (2026-12-09, each against `python3 -B -m unittest test_trial_b`, one at a time, source restored) | 16 on the κ rule, its population and the queue: 15 red on a named test. The survivor, "no owner `category` group is a pass", is equivalent: with no owner `category` group κ is 0 or undefined, so the κ half already fails. The 3 survivors of a review's 44 (an owner `unsure` counted as an overturn or as `category`, and the duplicate-label refusal removed) are each red on a named test |
+
+Dry run on W (code check only, not a Trial B result; 2026-12-09; the code read W's texts into scratch folders, no person or agent read them; nothing shown to anyone):
+
+| run | result |
+|---|---|
+| the W rehearsal's 60 groups (`work/owner-run/key`), agents 1 and 2's `link-pre/3` labels (real, `v3/labels-agent-{1,2}.tsv`), the reviewer all `not_category` (fake), the owner = `category` where either agent says so (fake) | pool 60; agreed negatives 52, all sampled; queue 8 (6 agent positives, 2 disagreements with no `category`, 0 flags); 5 spot groups; 2 sittings (10 and 3); 1 week; κ against the fake owner 0.843 and 1.000, both pass; `truth` exit 0 |
+| the W draw `--calibration` (`work/draw-W`, 1,300 groups, pool 1,100); fake, independent labels: each agent `category` 3%, else `unsure` 2% (Python `random.Random(1)` and `Random(3)`), the reviewer `unsure` 5% (`Random(2)`), the owner = `category` where either agent says so, plus 2 spot groups | agreed negatives 989; sample 100; queue 114 (66 agent positives, 45 disagreements with no `category`, 3 flags); 10 spot groups; 13 sittings (12 of 10, 1 of 4); 2 weeks; κ 0.519 and 0.445, both fail, so the truth file holds the 124 owner-labelled groups only; spot 2 / 10; `truth` exit 0; `audit3` 0.08 s and 53 MB. The fake agents are independent, so these counts say nothing about real ones |
+
+Owner check (seeds added at registration; the owner sees one list in digest order, blind to agent labels and stratum):
+
+| set | rule |
+|---|---|
+| inside | 15 of the 200 E1 groups, lowest `sha256("link-owner/2:" + group_id)`; if fewer than 5 are agent positives (either agent `category`), the last non-positives are replaced by the next positives in digest order until 5 |
+| flagged | every group either agent labels `category`, in any stratum |
+| audit | 30 outside groups neither agent flagged, lowest `sha256("link-owner-out/2:" + group_id)` |
+
+- Agents count as truth only if, for EACH agent against the owner on all owner-labelled groups, Cohen's κ ≥ 0.6 (binary: `category` vs not) AND the agent labels `category` on ≥ 70% of owner-`category` groups. Otherwise only the owner's labels count. The κ population and per-agent reading are added at registration.
+- Where the owner labelled a group, the owner's label replaces the agents' in both readings (added at registration).
+
+Estimator:
+
+- Per stratum, rate of `category` with Jeffreys Beta(k + 0.5, n − k + 0.5); 20,000 Monte Carlo draws (seed 20261208, added at registration) × the test-window stratum sizes; interval = 2.5-97.5 percentile.
+- Read under "both agents `category`" AND under "either agent `category`". The conservative result counts (rule added at registration): a pass needs a pass under both; a kill under either kills; G2 counts as killed (R-1g) only when killed under both.
+
+| bar | measure | pass (written now) | kill | in between |
+|---|---|---|---|---|
+| R-1 recall | E1's share of all category groups | lower bound ≥ 0.50 | upper bound < 0.50 | extend once (below); still between: the owner chooses E1, E1+ or option (c) |
+| R-1g validity | the same estimator for G2's share | upper bound < 0.50: G2 is killed | — | G2 not killed: R-1 is reported `cannot_discriminate`, whatever E1 scored |
+| F-1 precision | E1's weighted inside rate | report point and interval | upper bound < 0.06 | — |
+| F-3 G2 kept | test-window G2 groups inside E1 | ≥ 99% | < 95%: E1 becomes E1 OR G2 | — |
+| F-4 stream | E1 groups a day (test-window groups ÷ 7) | ≤ 300 | > 300: the cost table is redone before Trial C | — |
+| F-5 events | distinct events among category groups | report | — | — |
+| F-6 cut 0.25 | R-1 and F-1 at P ≥ 0.25 on the same labels | report only; never changes the cut in this trial | — | — |
+
+- Extension: 300 more outside `issuer_own` groups from stories observed 2026-12-15..21, same seed prefix. R-1 is then read over the 14-day population: stratum sizes counted over both weeks, the `issuer_own` outside rate from its 600 labels, the other rates from the first week's labels (construction added at registration).
+- Fallbacks: E1+ = E1 OR publisher in {research, association, regulator, public body}; option (c) = one dedicated question on the whole stream about an event the text cites, about 0.10 USD a day, untested below 6,146 input tokens.
+- Operating characteristics (simulated 2026-12-08, 300 trials each, W stratum sizes, scenario truths from calibration):
+
+| scenario | true E1 recall | true G2 recall | P(R-1 pass) | P(R-1 kill) | P(G2 killed) |
+|---|---|---|---|---|---|
+| calibration, as read | 0.73 | 0.20 | 0.76 | 0.00 | 1.00 |
+| surveys ruled `not` (D1) | 0.63 | 0.27 | 0.16 | 0.00 | 0.92 |
+| outside twice as rich | 0.57 | 0.15 | 0.12 | 0.00 | 1.00 |
+| outside like the G2 failure | 0.47 | 0.13 | 0.00 | 0.07 | 1.00 |
+| weak E1 inside | 0.51 | 0.30 | 0.01 | 0.03 | 0.77 |
+
+- Read plainly: under D1 the calibration truth passes R-1 in 16% of trials and ends `inconclusive` in the rest. R-1 almost never passes a bad E1 and rarely kills one.
+- Rejected: 150 + 150 outside (passes 0.32 at calibration truth); the old bar "pass ≤ 2 of 200, kill ≥ 7" (kills 0.24 of the time at the measured outside rate 2.5%; a pass allows recall near 0.39, exact binomial).
+
+Trial B, implementation details (written with the code, 2026-12-09; no bar, seed, count or stratum above changed):
+
+| item | rule |
+|---|---|
+| code | `probes/chain_census/trial_b.py`. `draw <window> --block test\|extension\|trial-c-forward\|extension+trial-c-forward --out <folder> --key-out <folder>` writes the agents' batches and, apart, the key; `owner <key> <batch> <labels-1> <labels-2> --out <folder> --key-out <folder>` writes the owner's list and, apart, its key. `--extension <key> <batch> <labels-1> <labels-2>` joins the extension's draw into the same list. The amendment's "Code:" bullet predates this file; `trial_b.py` reads those constants |
+| tests | `test_trial_b.py`. 37 mutations of the counts, seeds, order, label rules, owner pool and refusals: 36 red on at least one named test; the survivor, G2 ∖ E1 taken from the whole window instead of the block, is equivalent, since `test` reads its whole window (2026-12-09, before amendment (3)). 16 mutations of amendment (3)'s rules (key folder and its refusals, R-1's two size readings, the later list's audit, the merged week-2 draw and its join, the owner's block check): 15 red on at least one named test of `KeyFolder`, `R1Sizes`, `MergedWeek2`, `LaterList` or the earlier classes; the survivor, the merged block's window read from its second block instead of its first, is equivalent, since `test_the_two_week_2_blocks_share_one_window_and_one_first_sighting_range` holds both equal (2026-12-09). The 37 earlier mutations were not run again on this code. The registration's review (2026-12-09): 30 mutations, 2 real survivors (`.resolve()` dropped from the key-folder check; R-1's main sizes dropping a story at exactly 2026-12-15T00:00Z), closed by 4 tests; 7 mutations of the fix (each folder the owner check compares, `.resolve()`, that boundary): 7 red on a named test of `KeyFolder` or `R1Sizes`. 60 tests |
+| input | the `window.py` file only. Groups, first sightings and strata are Trial A's (`trial_a.prepare`, `trial_a.stratum_of`, the rule `strata` counts). No Trial 0 export is read: no stratum reads a filing |
+| window per block | `test`: [2026-12-08T00:00Z, 2026-12-15T00:00Z), every group. `extension` and `trial-c-forward`: the window [2026-12-08T00:00Z, 2026-12-22T00:00Z), groups whose first sighting is in [2026-12-15T00:00Z, 2026-12-22T00:00Z) |
+| two-week grouping (added at implementation; accepted 2026-12-09, amendment (3), decision 6) | the draw of the week-2 blocks groups over both weeks. A week-2 copy of a week-1 story joins its week-1 group, is first sighted in week 1 and is not drawn again. Rejected for the draw: a week-2-only window, which would make that copy a new group and could label one story twice |
+| R-1 stratum sizes (amendment (3), decision 6) | the result and the key's meta line carry `strata.r1_main`, the block's stories grouped alone (`trial_b.r1_strata`; for `test` and `--calibration` the window is the block, so it equals the draw's grouping), and `strata.r1_sensitivity`, the draw's grouping counted over the block's first sightings |
+| copy grouping over a longer span | an LSH bucket over 400 stories yields no candidate pair (`BUCKET_MAX`, `trial_a.py`), so a longer span could split a copy pair a shorter one joins. Measured on W (2026-12-09, `trial_a.copy_groups` over 2026-12-01..07, 10,819 stories): no bucket over 200 in any of 16 bands; each half split at 2026-12-04T12:00Z (7,957 and 2,862 stories) grouped alone has 0 groups split by grouping the whole week. Not measured on two weeks |
+| refusals | read from the window file's meta line before any story line: `window_open` when its end is after now; `window_blind` by `export.refuse_blind` (a window reaching 2026-12-08..14 before 2026-12-15T00:00Z); `window_not_registered` when the window is not the block's, unless `--calibration`, which takes any closed window and draws from all of it. A line of a window, key or batch file that is not one JSON object: `input_unparseable`, exit 2 |
+| order | per stratum, ascending `sha256("link-entry/2:" + group_id)` in hex. `test` takes `TRIAL_B_DRAW` (role `registered`), then the next `TRIAL_B_TOP_UP` (role `top_up`). `extension` takes `TRIAL_B_EXTENSION`; `trial-c-forward` takes `TRIAL_C_FORWARD`; each from the lowest digest of its block |
+| G2 ∖ E1 | every such group of the test window, role `g2_not_e1`, besides its outside stratum's draw. A group in both is labelled once and carries both roles in the key |
+| shortfall | a stratum smaller than its count is drawn whole; the missing number is listed under `shortfall` and the exit is 8 |
+| batches | `batch-agent-1.ndjson`, `batch-agent-2.ndjson`: one line per group, `group_id` and `text` (the first sighting's stored `state`) and nothing else. Order: `sha256("link-batch/1:" + agent + ":" + group_id)` (seed added at implementation). Rejected: `link-entry/2` order, where position shows the stratum (the top-up sits above every registered digest of its stratum) |
+| labeller instruction | names no block: the `extension` batch is outside `issuer_own` only and the `trial-c-forward` batch inside only, so a named block tells the stratum (added at implementation). `--block extension+trial-c-forward` (amendment (3)) writes one batch per agent over both, so the batch itself does not tell it either; drawn alone when amendment (2)'s trigger does not hold, the `extension` batch is still one kind of group. Refused `block_unknown`: any other joined name |
+| key | `key.ndjson` in the `--key-out` folder, for the adjudicator only: per group the stratum, roles, G2, P as written, P ≥ 0.25, the `link-entry/2` digest, `seq`, `observed_at`, group size. Never shown to a labeller. `key_beside_batches` (exit 2) when the key folder is the batch folder, lies inside it or holds it; `output_exists` when either folder already holds its file |
+| labels | per agent a TSV of `group_id`, then `category`, `not_category` or `unsure`; it must cover exactly the key's groups (`labels_mismatch`). A positive = either agent `category` |
+| owner pool | groups with role `registered`, `g2_not_e1` or `extension`. `top_up` groups are in no owner set (amendment 2026-12-09). `trial_c_forward` groups are in none either (added at implementation, by analogy with the top-up; accepted 2026-12-09, amendment (3), decision 7); `owner` refuses a key holding that block only (`block_not_owned`), and reads a merged week-2 key for its `extension` groups |
+| extension in the owner check (added at implementation; when the owner check runs is not registered, so the owner chooses) | one list: `owner` with `--extension` reads the `test` draw and an `extension` or merged week-2 draw (`blocks_mismatch` for any other pair, `groups_overlap` for a group in both); `inside` and `audit` come from the `test` draw only. Or a later list (amendment (3)): `owner` on the extension's key alone gives `flagged` and an audit of 30 of the extension's own non-positives, and no `inside` |
+| owner sets | inside: the `registered` inside-stratum groups by `sha256("link-owner/2:" + group_id)`, the first 15. With fewer than 5 positives among them, the highest-digest non-positives give way to the next positives in that order, until 5 or none is left. Flagged: every positive of the pool. Audit: the outside-stratum non-positives with role `registered` or `g2_not_e1` (a list holding no `test` draw: role `extension`), the 30 lowest `sha256("link-owner-out/2:" + group_id)` |
+| owner list | `owner-batch.ndjson`: the union of the three sets, one line per group (`group_id`, `text`), ascending `sha256("link-owner-list/1:" + group_id)` (seed added at implementation). `owner-key.ndjson`, in the `--key-out` folder under the key folder's rules, names each group's sets. Rejected: `link-owner/2` order, the seed that picks `inside`; on W's dry run (fake labels below) its 15 `inside` groups sat at 14 of the list's first 17 positions, and under `link-owner-list/1` at positions 6 to 111 of 120 |
+
+Dry run on W (code check only, not a Trial B result; 2026-12-09, `--calibration`, W's window file of 2026-12-08T22:41Z, 10,819 stories, about 52 s and 0.97 GB on one core per block):
+
+| block | drawn |
+|---|---|
+| strata | E1 ∩ G2 336, E1 ∖ G2 802, outside `issuer_own` 6,997, outside other 2,182, G2 ∖ E1 0: Trial A's W dry run |
+| `test` | `registered` 80 / 120 / 300 other / 600 `issuer_own`; `top_up` 80 / 120; `g2_not_e1` 0; 1,300 groups, no shortfall; each batch 1,300 lines with `group_id` and `text` only, longest text 12,984 B |
+| `extension` | 300 outside `issuer_own`: the first 300 of `test`'s 600, as the shared digest order requires |
+| `trial-c-forward` | 80 / 120: the same groups as `test`'s registered inside draw |
+| `owner` | on random labels (3% `category` an agent, Python `random.Random(1)`; no real label): inside 15 with 5 positives, flagged 80, audit 30; 120 groups in the list |
+
+Dry run on W after amendment (3) (code check only; 2026-12-09, `--calibration`, W's window file exported 2026-12-09T14:41:07Z, 10,819 stories, the same strata as above):
+
+| run | result |
+|---|---|
+| `test` | as above: 1,300 groups, no shortfall; the batch folder holds the two batches only, the key folder `key.ndjson` only; `r1_main` = `r1_sensitivity`, since the window is the block |
+| `extension+trial-c-forward` | 500 groups: `extension` 300 outside `issuer_own`, `trial_c_forward` 80 / 120; one batch per agent. Counted from 1: `batch-agent-1`'s first inside group at position 3 and its last at 500, 34 inside groups in the first 100; `batch-agent-2`'s at 2 and 500, 43 in the first 100 |
+| `owner`, later list on that key | random labels as above: flagged 21, audit 30, inside 0; 51 groups |
+| key folder inside the batch folder | exit 2, `key_beside_batches`, nothing written |
+| R-1 sizes, W's later part alone | decision 6's measurement in amendment (3): 2,794 groups grouped alone, 2,635 in W's grouping |
+
+Amended 2026-12-10, owner (answers 12 and 13 of `OWNER-RULINGS-2026-12-09.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e4de84b9b723eadc3f3d62e11ea1321fcc77db3c7c5edb43391017ab3e843f75`.
+- Its first 25 lines are byte for byte the version amendment (5) registered (sha256 `d9d2bff80fab61a5cc21ae20b5d4bfe1cfbc4da6f16fb536435a29d42e7a3e9d`; checked 2026-12-10). The lines after them add the section "2026-12-10": two recommendations, each answered "tak".
+
+| # | recommendation the owner answered "tak", as the file records it | used here for |
+|---|---|---|
+| 12 | "Write a new stage-2 prompt version ripple-category/3 aligned with rubric link-pre/5 (decisions 1-8), sealed before any use" | Trial C's stage-2 prompt (part 1) |
+| 13 | "Write the stage 2-4 code on a separate branch BEFORE the R-1 result (the registration says code comes after R-1); about 2 days saved for Trial C; the work is lost if R-1 fails. Not merged and not run against paid endpoints before R-1 passes" | the code of stages 2-4 (part 2) |
+
+Part 1, answer 12, the stage-2 prompt:
+
+- Settles amendment (4)'s stage-2 point ("write and seal it, or keep `ripple-category/2`"): Trial C's stage-2 prompt is `ripple-category/3`.
+- `ripple-category/2` is superseded. The four files of amendment (3)'s table, the seal file among them, stay read-only and unedited (sha256 each as registered; checked 2026-12-10). It was never sent: the stage-2 design sent nothing, and the only stage-2 send code (part 2) refuses every send.
+- `ripple-category/3` is not sealed (2026-12-10). Its draft is the stage-2 design's `stage2-v3/` folder: `system.txt` 8,052 B; `user.txt` byte-equal to `/2`'s (sha256 `b605d3ad…1b9fc8`); `answers.json`; `schema.json`. All four are writable and no seal file exists.
+- The prompt review of 2026-12-10 (0 USD, no model call) held the seal back for one finding: the draft rewrites rule 3 ("A launch passes this rule only when …"), amendment (3)'s row "owner decision F2" calls rule 3's wording final, and answer 12 covers the rubric's decisions 1-8, not V9 (F2).
+- Before Trial C's first send: `/3` is sealed; a dated amendment registers each file's sha256, the pair's and the seal file's, as amendment (3) did for `/2`; the stage-2 code's `REGISTERED_PROMPTS` (part 2) holds `/3`'s seal in place of `/2`'s. Until then nothing sends `/3`.
+- Trial C's L2 compares `/3`'s output with group labels made under `link-pre/5` (amendment (5)).
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| rule 3: `/2`'s exact text, or the draft's "only when" wording | under `/2` a launch between the rule's two ends is not decided; under the draft it is ordinary (`no_category`) |
+| is the first listing of a futures contract or market a launch under V9? | `/2`'s EVENT list ("a new market") and its made-up example 5 (the first futures contract on recycled PET: a category) are kept in the draft. `link-pre/5`'s option A list has no "new market"; the prompt review reads a labeller under V9 as likely to say `not_category`, and L2 would then compare the prompt's reading with labels made under the other |
+
+Part 2, answer 13, the code of stages 2-4:
+
+- The head bullet of this section ("Nothing here builds stages 2-4; their code stays unwritten until R-1 passes or the owner picks a fallback") stays as registered. Answer 13 overrides it for writing the code only.
+- The code is on draft PR #161, branch `feat/trial-c-chain`, head `ebd23b9` on 2026-12-10: `probes/chain_census/trial_c.py`, `trial_c_store.py`, `test_trial_c.py`. It is not merged, and it is not merged before a registered R-1 pass.
+- It sends nothing before a registered R-1 pass: a send needs `--send` and `--r1-marker`, and the marker's sha256 must equal `trial_c_store.R1_MARKER_SHA256`. That constant is `None` on the branch, so every send is refused (`r1_marker_unregistered`). Only the commit that registers R-1's pass sets it.
+- A fallback (E1+, option (c)), which the head bullet also names, does not open that gate: the marker must record R-1's pass. Answer 13 names R-1's pass only.
+- Its `REGISTERED_PROMPTS` holds `ripple-category/2` (`3533f2f4…`) alone. Part 1 requires `/3` there before a send.
+- Its implementation details are the branch's own block in this section. They enter this document only with the merge.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; rubric `link-pre/5`; the labellers' input and tools. No threshold is added or removed.
+
+Amended 2026-12-10 (2), owner (answers 14 and 15 of `OWNER-RULINGS-2026-12-09.md`; rubric `link-pre/6` and stage-2 prompt `ripple-category/3`, both sealed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0`.
+- Its first 32 lines are byte for byte the version the amendment of 2026-12-10 registered (sha256 `e4de84b9b723eadc3f3d62e11ea1321fcc77db3c7c5edb43391017ab3e843f75`); its first 25 lines, the version amendment (5) registered (sha256 `d9d2bff8…d9e`). Both checked 2026-12-10.
+- The lines after them add the section "2026-12-10 afternoon": two multiple-choice questions, each with the full text of the chosen option.
+
+Owner rulings 14 and 15, verbatim except that the name of a company or a product in a question is replaced by a bracketed description, as in amendment (4):
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule column of the rulings file | rule in `link-pre/6` |
+|---|---|---|---|---|---|
+| 14 | Premiera dla rodzaju firm, która NIE zmienia tego, jak one produkują: oprogramowanie księgowe wyłącznie dla gabinetów stomatologicznych (dla porównania: [produkt] zmienia, jak producenci procesorów kwantowych je budują → kategoria). Czy taka premiera tworzy kategorię? | Nie, musi zmieniać produkcję | "Premiera tworzy kategorię TYLKO gdy jest dla rodzaju firm I zmienia, jak one wytwarzają to, co sprzedają. Oprogramowanie księgowe dla dentystów → nie." | F2/V9 wording ("only when") | V10 |
+| 15 | [dostawca danych]: jego indeksy cen wynajmu GPU stały się podstawą pierwszych na regulowanej giełdzie w UE kontraktów terminowych na moc obliczeniową; laboratoria AI i dostawcy chmury mogą się nimi zabezpieczać. Czy otwarcie takiego nowego rynku dla rodzaju firm tworzy kategorię? | Tak, kategoria | "Pierwsze notowanie nowego instrumentu lub rynku przeznaczonego dla rodzaju firm (tu: najemcy i wynajmujący moc GPU) tworzy kategorię, choć nie zmienia, jak one produkują." | new market rule (not a launch under F2) | V11 |
+
+Part 1, the rubric `link-pre/6`:
+
+- Change: Trial B's group labels, Trial C's group labels and A-6b's document labels use rubric `link-pre/6`, sha256 `505aee5336184b68c8279d01687a2956e02d76f71d91ae450324f811303d4435`, sealed 2026-12-10T12:31:39Z. It replaces `link-pre/5` in every place amendment (5) put it.
+- `link-pre/5` is superseded before use: no label under it exists. `INSTRUCTION-v5.md` was never run (no `rehearsal-w/v5/` folder, checked 2026-12-10), and `INSTRUCTION-v6.md` replaces it. `RUBRIC-v5.md` and `SEAL-v5.txt` stay read-only and unedited (sha256 each as registered; checked 2026-12-10).
+- No owner answer names `link-pre/6` itself. It is `link-pre/5` plus answers 14 and 15, each with two made-up examples (owner to confirm).
+- A labeller reads `RUBRIC-v6.md` only, under the "labellers' tools" row, as for `link-pre/5`.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No threshold is added or removed.
+
+| change from `link-pre/5` (diff, 2026-12-10) | could it change a label? |
+|---|---|
+| V10: "V9's "only when", in the words of answer 14: a launch is a category event only when it is made for a kind of company AND changes how those companies make what they sell. A launch made for a kind of company that does not change how they make what they sell is `not_category`." | toward `not_category` at most: V9, unchanged, already reads "only when it is made for a kind of company defined by what it makes and changes how they make it". V10 names the case that fails the second half |
+| V11: "The first listing of a new instrument or market made for a kind of company is a category event, although it does not change how those companies make what they sell (answer 15). It is not a launch: V9 and V10 do not apply to it. It is still judged by T1-T4." | yes, toward `category`: `link-pre/5` has no rule for a listing, and the prompt review of 2026-12-10 read a labeller under V9 as likely to say `not_category` (open table of the amendment of 2026-12-10) |
+| four examples: V10, a print head made for ceramic-tile makers that replaces their screen-printing step (`category`) and answer 14's accounting software made only for dental clinics (`not_category`); V11, the first futures contract on a used-container price index, made for container-leasing firms and shipping lines (`category`), and the first futures contract on a stock index of 50 companies, open to investors in general (`not_category`) | no: examples only |
+| the header and the provenance section: two rows and two bullets for answers 14 and 15; the rulings heading V1-V9 becomes V1-V11 | no |
+
+| file (local, outside the repository) | sha256 |
+|---|---|
+| `stage24-design/v2/RUBRIC-v6.md`: `link-pre/6`, read-only | `505aee5336184b68c8279d01687a2956e02d76f71d91ae450324f811303d4435` |
+| `stage24-design/v2/SEAL-v6.txt`, read-only: `sealed_at_utc 2026-12-10T12:31:39Z`, the rubric's and the rulings file's sha256, `link-pre/1` to `/5` listed as unchanged | `f1de8c703f4704400b4d1e86c4b3c44655731adc46defb5b6adc072176db4b55` |
+| `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, writable; the sha256 is the seal | `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0` |
+| `rehearsal-w/INSTRUCTION-v6.md`: the W rerun under `link-pre/6`, with the exact labeller and reviewer texts; not run (no `rehearsal-w/v6/` folder, 2026-12-10) | `ceab01bfac145c4ba4aca495b2ca81a66425b3884658d68865d9370e86bbf39b` |
+| `rehearsal-w/instruction-agent-1-v6.txt` / `instruction-agent-2-v6.txt`: the labellers' texts; they differ only in the batch path | `48f80a2caaf447f43c33ce7014fdedf5f2cb58b1bed2e0c33d3afef38ab3b75c` / `0c20dc0aa4f5870c84e685a26e9b555386ceac260f7075c300ef477611da4832` |
+| `rehearsal-w/instruction-agent-3-v6.template.txt`: the reviewer's text; `<N>` is replaced by the batch's group count | `cfba71780cb909d94897084e4c36ad96c58825a989f4bdf5fd10d43b9cafb60e` |
+
+Part 2, the stage-2 prompt `ripple-category/3`:
+
+- Trial C's stage-2 prompt is `ripple-category/3`, sealed 2026-12-10T12:31:48Z. This registers it as part 1 of the amendment of 2026-12-10 requires.
+- Answers 14 and 15 settle both rows of that amendment's open table: rule 3 takes the "only when" wording (answer 14), and the first listing of a new instrument or market made for a kind of company is not a launch and is a category (answer 15).
+- `ripple-category/2` stays superseded, read-only and unedited (its seal's sha256 `3533f2f4…` as registered; checked 2026-12-10). It was never sent.
+
+| item | value |
+|---|---|
+| files | local, outside the repository: the stage-2 design's `stage2-v3/` folder. Write permission removed from the four files and the seal (`chmod a-w`) 2026-12-10; the folder stays writable, as for `/2`. The sha256 values below are the seal |
+| `system.txt`, 8,572 B, ASCII only | sha256 `642795f7cf53602545d74cefc2e67b7e6c83b548a65eee35379365a11bdc0e4e` |
+| `user.txt`, 97 B, byte-equal to `/2`'s | sha256 `b605d3adbf75411a31c4a2c942b8213ee27826c33e9b8b4f0762951e041b9fc8` |
+| `answers.json`, 3,742 B: hand-written reference answers, held out of the prompt | sha256 `b3d9d87b6e3d3b6676ec40ac3c7e8f2d03572de34414fd571fa96786ce6f2eb7` |
+| `schema.json`, 955 B: the response format; as parsed JSON, equal to `trial_c.response_format("ripple-category/3")` on PR #161 (checked 2026-12-10) | sha256 `63414614be402fc87fea2970712f70b37b66b7fe530d7ad16d2f473a1f1e4927` |
+| the pair: `system.txt` then `user.txt`, concatenated | sha256 `e54abe42c72687e90203704bb15bca031e6aca0f6f4acc3e278eca52f81c23b1` |
+| seal | `SEAL-ripple-category-3.txt` beside them, read-only: `sealed_at_utc 2026-12-10T12:31:48Z`, the five hashes above, `link-pre/6`'s and the rulings file's; sha256 `537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73` |
+
+| part of `system.txt` (diff of `/2` and `/3`, 2026-12-10) | `/3` | rubric rule |
+|---|---|---|
+| EVENT list | "a new market" becomes "the first listing of a new instrument or market made for a kind of company" | V11 |
+| EVENT, a new paragraph | a cited event counts only as fresh news, also inside a quote; a regulator's binding act, or its formal call, guidance, opened review, hearing, announcement or meeting addressed to a specific group of firms; a meeting only when formally convened; a demand or position is not by itself an event | V1, V2, V3, V7 |
+| CATEGORY | a cited act concerning mainly public bodies may make their private suppliers the category, only when the story says what those bodies must change or buy | V6 |
+| rule 3 | a launch passes only when it is made for a kind of company defined by what it makes and changes how those companies make what they sell; accounting software made only for dental clinics is ordinary; the first listing of a new instrument or market made for a kind of company is not a launch and passes | V9, V10, V11 |
+| rule 5 | a report, survey or forecast fails whether it is the story's own news or a cited one, and whoever publishes it | V8 (D1) |
+| rules 7 and 8, new | a decision on ONE named product that changes no rule or pathway binding other companies; a contract or selection under a government programme with no new rule and no concrete purchase decision binding other companies | V4, V5 |
+| example 5 | the first futures contract on recycled PET flake is now "made for plastics recyclers and packaging makers to hedge the price of the flake they sell and buy" | V11 |
+
+- Trial C's L2 compares `/3`'s output with group labels made under `link-pre/6`.
+- Draft PR #161, branch `feat/trial-c-chain`, head `9969ad0` on 2026-12-10: `REGISTERED_PROMPTS` holds `ripple-category/3` (`537333ee…`) alone. With it, the real `/3` seal loads and the real `/2` seal is refused `prompt_unregistered` (checked 2026-12-10). The PR stays a draft: not merged, and nothing sent, before a registered R-1 pass (the amendment of 2026-12-10, part 2).
+- Its stage-2 ceiling per call, `trial_c.stage2_ceiling` over the sealed files (2026-12-10): 1,632 µUSD for `/3`, 1,529 for `/2`. A group's bound: 199,040 µUSD, 198,628 under `/2`. The cap of 1,500,000 µUSD is unchanged.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No threshold is added or removed.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| does this registration need the owner's own yes? No owner answer names `link-pre/6`; answer 12 names `/3` and no hash | Trial B's test window closes 2026-12-15T00:00:00Z, and its labels are made under `link-pre/6` from this amendment |
+| a labeller's third field for `not_category` names `T1`-`T4` or `D1` only (`instruction-agent-1-v6.txt`, "What you return"); a launch that fails V9 or V10 fails none of them. The reviewer's field may name `V1` to `V11` | the label stays right, but the field cannot be filled honestly for such a case. Not new: the same field is in `instruction-agent-1-v3.txt` to `-v6.txt` |
+| amendment (4)'s points left open by amendment (5) | unchanged |
+
+Amended 2026-12-10 (3), owner (answers 16 and 17 of `OWNER-RULINGS-2026-12-09.md`; labeller instruction `INSTRUCTION-v6b.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e901b6dcf1c5b8414b389a42deac30442681b043c4ce4000ffd4e8aa0c7af114`.
+- Its first 39 lines are byte for byte the version amendment (2) registered (sha256 `34b04a68b397919d20d41fe89e454ee5701de14050b670d2572fcbd3947439c0`); its first 32 and 25 lines, the earlier registered versions (`e4de84b9…3f75`, `d9d2bff8…3e9d`). All three checked 2026-12-10.
+- Amendment (2) shortens the 25-line hash to `d9d2bff8…d9e`; the full value, in amendment (5), ends `…a7e3e9d`.
+- The lines after them add the section "2026-12-10 (owner replied "tak" / "tak dopisz")": two questions, each with its answer.
+
+Owner answers 16 and 17, verbatim:
+
+| # | question put to the owner | answer | settles |
+|---|---|---|---|
+| 16 | "Czy potwierdzasz, że zasady v6 (link-pre/6 = Twoje odpowiedzi 1-15 w jednym pliku) to Twoje zasady?" | "tak" | amendment (2)'s first open row and its part-1 "(owner to confirm)" |
+| 17 | "Dopisać do listy „reguła, która zdecydowała” dla oceny „nie” dwie nowe reguły (premiery V9, nowy rynek V10) przed 15.12 — zmiana instrukcji dla oceniających, nie reguł" | "tak, dopisz" | amendment (2)'s second open row |
+
+Part 1, answer 16:
+
+- `link-pre/6` (sha256 `505aee53…4435`) is the owner's rubric. Amendment (2)'s registration of it stands as written.
+- Answer 16 names the rubric only. `ripple-category/3` rests on answer 12, as amendment (2) part 2 registers it.
+
+Part 2, answer 17, the labellers' field 3:
+
+- Change: Trial B's two labellers and A-6b's labellers use `INSTRUCTION-v6b.md` in place of `INSTRUCTION-v6.md`. For `not_category` or `unsure`, field 3 may name `T1`-`T4`, `D1`, or `V1` to `V11` (several separated by commas), and the text says this list replaces the shorter one in the rubric's section "Output per unit".
+- Numbering: answer 17 names launches "V9" and the new market "V10". In `link-pre/6` the launch rules are V9 and V10, and the first listing of a new instrument or market is V11. `V1` to `V11` covers both readings.
+- The other rulings were missing from the field too. Each of V1, V2, V4, V5, V7, V8, V9, V10 and V11 is named as deciding a `not_category` case in `link-pre/6`'s examples. V6 has a `category` example only, but its "only when" can decide a `not_category`. V3 only widens what counts. The field takes the same set as the reviewer's, `V1` to `V11`.
+- Added at registration, beyond answer 17's words (owner to confirm): the rulings other than the two it names, and `unsure`. Answer 17 names two rules for a `not_category` ("nie") label; v6's field 3 is one clause for `not_category` and `unsure`.
+- A-6b's labeller text is not written (2026-12-10). Its field 3 takes the same list.
+- Code: `probes/chain_census/trial_b.py` does not read field 3. `label_lines` refuses a line that is not exactly `group_id`, TAB, label (a 5-field line: `input_unparseable`, run 2026-12-10), and `INSTRUCTION-v6b.md`'s run table cuts each label line to those two fields with `awk` first. No code checks field 3's values, so no code changes here.
+- `INSTRUCTION-v6.md`, `instruction-agent-1-v6.txt` and `instruction-agent-2-v6.txt` are superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10) and unedited (sha256 each as amendment (2) registered; checked 2026-12-10).
+- Unchanged: rubric `link-pre/6`; `ripple-category/3`; the reviewer text (`instruction-agent-3-v6.template.txt`, `cfba7178…b60e`); every bar, cut, seed prefix, stratum, count, budget and window; the labellers' input and tools. No rule or threshold is added or removed.
+
+| file (local, outside the repository; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `rehearsal-w/INSTRUCTION-v6b.md`: `INSTRUCTION-v6.md` with a new head bullet, the two prompt files' names and sha256, and field 3 as above; output folder `v6/` unchanged | `96a0afccce27cbad4e17bfacc1ca07ad9684f0d2dd58059d881e1b1e45004ab2` |
+| `rehearsal-w/instruction-agent-1-v6b.txt` / `instruction-agent-2-v6b.txt`: the labellers' texts, each its `-v6.txt` file with field 3 changed; they differ only in the batch path | `131b6390c1c9ac0d754faac130f78dcb5407681da69f8b9f7be32e4e8cbfe065` / `952cf3d3ca5e8abc880d4adb4f4463536f165ebac68b145dfeee9f7c527e3990` |
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| the reviewer text reproduces the same rubric section "Output per unit" (field 3: `T1`-`T4` or `D1`) and has no sentence that its own list `V1` to `V11` replaces it | a reviewer may read the two lists as in conflict; its labels do not change. Answer 17 names the labellers' list only |
+| field 3 takes `V1` to `V11` and `unsure` as well, where answer 17 names two rules for `not_category` (added at registration) | the field's allowed values only; no label changes. A narrower list leaves a `not_category` decided by another ruling without an honest field 3, as amendment (2)'s second open row found for V9 and V10 |
+
+Amended 2026-12-10 (4), owner (answers 18 and 19 of `OWNER-RULINGS-2026-12-09.md`; reviewer text `instruction-agent-3-v6b.template.txt`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `891dfd5db4beec5eb06b9c4c78d1d6b18dfbce5efac982157d1663c232c68e8c`.
+- Its first 46 lines are byte for byte the version amendment (3) registered (sha256 `e901b6dcf1c5b8414b389a42deac30442681b043c4ce4000ffd4e8aa0c7af114`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 evening (owner replied "tak, tak")": two questions, each with its answer.
+
+Owner answers 18 and 19, verbatim:
+
+| # | question put to the owner | answer | settles |
+|---|---|---|---|
+| 18 | "The labellers' deciding-rule field (INSTRUCTION-v6b) accepts any rule V1-V11, also for "niepewne", not only the two new rules for "nie" — confirm?" | "tak" | amendment (3)'s "Added at registration, beyond answer 17's words (owner to confirm)" bullet and its second open row |
+| 19 | "Give the third (audit) agent the same full rule list in its instruction before 2026-12-15 (instruction change only, not rules)" | "tak" | amendment (3)'s first open row |
+
+Part 1, answer 18:
+
+- The labellers' field 3 under `INSTRUCTION-v6b.md`, as amendment (3) registers it, is the owner's: `T1`-`T4`, `D1` or `V1` to `V11`, for `not_category` and for `unsure`.
+- No file changes. `INSTRUCTION-v6b.md` and the two labeller texts keep the sha256 amendment (3) registered (checked 2026-12-10).
+
+Part 2, answer 19, the reviewer text:
+
+- Change: the third agent (the reviewer, row "(b) reviewer" of amendment (5)) uses `instruction-agent-3-v6b.template.txt` in place of `instruction-agent-3-v6.template.txt`. `<N>` is replaced by the batch's group count, and nothing else, as before.
+- The old text already named `V1` to `V11` in its field 5 and in "How to review each group". It lacked the labellers' wording and the sentence that its list replaces the rubric's section "Output per unit", which still says `T1`-`T4` or `D1`.
+- `INSTRUCTION-v6b.md` is read-only and not edited. Its run-table row "agent 3, the reviewer" and its section "Reviewer text" name or reproduce the old text; for the run, the new file and its sha256 below replace them.
+- `instruction-agent-3-v6.template.txt` is superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10) and unedited (sha256 `cfba7178…b60e` as amendment (2) registered; checked 2026-12-10). It stays writable, as it was.
+- Code: no file in the repository names either reviewer text or its sha256 outside this document (`grep`, 2026-12-10). `probes/chain_census/trial_b.py` reads the reviewer's labels only as `group_id`, TAB, label, as amendment (3) states for the labellers. No code changes here.
+- Unchanged: rubric `link-pre/6`; `ripple-category/3`; the labeller texts; the reviewer's sample, batch, order, input and tools; every bar, cut, seed prefix, stratum, count, budget and window. No rule or threshold is added or removed.
+
+| change from `instruction-agent-3-v6.template.txt` (diff, 2026-12-10; the only changed line) | old | new |
+|---|---|---|
+| "What you return", field 5 | "the first rule that failed or could not be decided (`T1`, `T2`, `T3`, `T4`, `D1`, or `V1` to `V11`)" | "the first test or rule that failed or could not be decided (`T1`, `T2`, `T3`, `T4`, `D1` when the D1 rule decided it, or `V1` to `V11` when one of the rulings V1-V11 decided it)" |
+| the same field, a sentence after it | none | "This list replaces the shorter one in the rubric's section "Output per unit"." |
+
+- The reviewer still names the first failed rule only, then one sentence; the labellers' field may name several. That difference is in the old text too and is kept.
+
+| file (local, outside the repository; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `rehearsal-w/instruction-agent-3-v6b.template.txt`: the reviewer's text, 27,875 B; `<N>` is replaced by the batch's group count | `91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba` |
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| the run document `INSTRUCTION-v6b.md` still names the old reviewer text and its sha256; a run that follows it verbatim sends the superseded text | the reviewer's prompt for Trial B. A new run document naming the new file would close it; none is written (2026-12-10) |
+
+Amended 2026-12-10 (5), owner (follow-through of answer 19 of `OWNER-RULINGS-2026-12-09.md`; run document `INSTRUCTION-v6c.md`; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Change: `INSTRUCTION-v6c.md` replaces `INSTRUCTION-v6b.md` as Trial B's run document. Its title is unchanged from `INSTRUCTION-v6b.md`.
+- Each of the 7 "amendment (5)" in `INSTRUCTION-v6c.md` (`grep`, 2026-12-10: title, two head bullets, two run-table rows, the rubric's "Used by" bullet in both copies) means the amendment of 2026-12-09 (5), as in `INSTRUCTION-v6b.md`, never this block.
+- Why: answer 19 (amendment (4) part 2) gives the reviewer `instruction-agent-3-v6b.template.txt`. `INSTRUCTION-v6b.md` still names and reproduces the old text, so a run that follows it verbatim sends the superseded text. This closes amendment (4)'s open row.
+- No new owner answer. Source unchanged: `OWNER-RULINGS-2026-12-09.md`, sha256 `891dfd5d…8e8c` as amendment (4) registered (checked 2026-12-10).
+
+| change from `INSTRUCTION-v6b.md` (`diff`, 2026-12-10; nothing else differs) | old | new |
+|---|---|---|
+| head | none | one bullet with four sub-bullets: what changed (the two places below) and why (answer 19), and what is unchanged; the old head bullets follow as written |
+| run-table row "agent 3, the reviewer" | `instruction-agent-3-v6.template.txt`, sha256 `cfba7178…b60e` | `instruction-agent-3-v6b.template.txt`, sha256 `91125cfd…29ba` |
+| section "Reviewer text" | the text of `instruction-agent-3-v6.template.txt` | the text of `instruction-agent-3-v6b.template.txt`, byte for byte (207 lines; `diff` empty, 2026-12-10). Field 5 is its only changed line, as amendment (4) tabulates it |
+
+- `INSTRUCTION-v6b.md` is superseded before use: never run (no `rehearsal-w/v6/` folder, 2026-12-10), read-only and unedited (sha256 `96a0afcc…4ab2` as amendment (3) registered; checked 2026-12-10).
+- Code: no file in the repository names either run document outside this document (`grep`, 2026-12-10). No code changes here.
+- Unchanged: rubric `link-pre/6`; `ripple-category/3`; the labeller texts `instruction-agent-1-v6b.txt` and `instruction-agent-2-v6b.txt` (sha256 as amendment (3) registered; checked 2026-12-10); the reviewer text as amendment (4) registered; the batches, the commands and the output folder `v6/`; every bar, cut, seed prefix, stratum, count, budget and window. No rule or threshold is added or removed.
+
+| file (local, outside the repository; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `rehearsal-w/INSTRUCTION-v6c.md`: `INSTRUCTION-v6b.md` with a new head bullet, the reviewer row and the section "Reviewer text" as above; 63,626 B | `b4f9bae92cd3cfb3d1c4dbbb23ae22dd5f540bb31654e6b473a40035858a1a4c` |
+
+Amended 2026-12-10 (6), owner (answers 20 to 22 of `OWNER-RULINGS-2026-12-09.md`; stage-4 question document `ripple-link/2` and the pair-label examples, both sealed; Trial C's name masking; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `1f1ff629bcb2e382ca6b873ce26163563d0abcf35ed7ac6e7a227a4e004ce360`.
+- Its first 53 lines are byte for byte the version amendment (4) registered (sha256 `891dfd5d…8e8c`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 evening (multiple-choice dialog)": answers 20 to 22, each with the full text of the chosen option.
+- The same section records that answers 21 and 22 were asked twice: on the first asking the owner asked for help deciding (21) and for a better example (22).
+
+Owner answers 20 to 22, verbatim except that the name of a company in a question or an option is replaced by a bracketed description, as in amendment (2):
+
+| # | question example shown to the owner | chosen option: label | chosen option: full text | rule column of the rulings file |
+|---|---|---|---|---|
+| 20 | Etap 4 pyta, czy zdarzenie „zmienia” coś, co spółka robi lub sprzedaje. Przykład: EPA zapowiada harmonogram w sprawie parakwatu (nic jeszcze nie zakazano) albo rusza pierwszy rynek kontraktów na moc GPU. Czy przy sprawdzaniu konkretnej spółki mają się liczyć jako „zmiana”? | Tak, liczą się jako zmiana | "Formalne wezwanie, zapowiedź, przegląd lub zwołane spotkanie regulatora oraz pierwsze notowanie nowego rynku liczą się jako zmiana. Spółka z kategorii może dostać „powiązana”. Spójne z Twoimi wcześniejszymi decyzjami." | stage 4 U1 |
+| 21 | Producent sprzętu do odladzania przy zdarzeniu „nowy przepis o odladzaniu samolotów”: kategoria „przewoźnicy lotniczy” czy tylko własna „producenci sprzętu do odladzania”? | Tylko do swojej | "Do kategorii należy spółka, która sama jest tym rodzajem firmy. Dostawca trafia do powiązań przez własną kategorię (Twoja decyzja 7), więc nic nie ginie, a ta sama spółka nie liczy się dwa razy." | stage 4 U3 |
+| 22 | Maskowanie nazwy: opis [budowniczego domów, którego nazwa kończy się słowem „Homes”] „We build homes in 13 states” → obecna reguła daje „We build the company in 13 states”. Poprawić? | Tak, tylko pełna nazwa | "Zamieniamy tylko pełną nazwę („[pełna nazwa tej spółki]”) i znak giełdowy. Zostaje „We build homes in 13 states”, a model nadal nie widzi nazwy marki." | stage 3/4 masking rule |
+
+- "Twoja decyzja 7" in answer 21 is answer 7 of the same file (rule V6: a category may be the private suppliers of the bodies a regulator's act concerns, when the story says what those bodies must change or buy).
+- U2, the sentence "A change in what the company's customers buy from others does not change its customer group", was not asked of the owner. It is not an owner rule (open table below).
+
+Part 1, answers 20 and 21, the stage-4 question document `ripple-link/2`:
+
+- Trial C's stage-4 question document is `ripple-link/2`, sealed 2026-12-10T17:50:21Z. Not sent: Trial C sends nothing before a registered R-1 pass (the amendment of 2026-12-10, part 2).
+- 3 questions: `passage_kind`, `company_in_category`, `event_concerns_business`. 2,972 B on the wire (`trial_c.encode_questions`, modelgate's encoding). `question_version` `02d68aa6aa882b85f4f680ce530f0455bc1ca21130cf0a1640dd473ab39810a1`; the helper that computed it reproduces `canon/vectors/question_version.json` (`321548…a802`), 2026-12-10.
+- No sign or direction word: no question or option asks whether the event helps or hurts. Scope is linking only.
+
+| change from the draft before answers 20-22 (sha256 `6d26648c…`; `diff`, 2026-12-10; nothing else differs) | text in `ripple-link/2` | answer |
+|---|---|---|
+| `event_concerns_business`, instructions, one sentence added | "A regulator's formal call, announcement, review or convened meeting, and the first listing of a new market, count as a change." | 20 |
+| `company_in_category`, instructions, one sentence added | "The company belongs to the category only if it is itself that kind of company, not because it supplies companies of that kind." | 21 |
+| `company_in_category`, option `not_in_category` | "The passage shows no tie to it." becomes "The passage shows no tie to it, or the company is not itself that kind of company, for example it only supplies companies of the category." | 21 |
+
+- Rejected for `not_in_category`: "… is not itself that kind of company and only supplies companies of the category" (a draft of 2026-12-10, sha256 `4e4f0bda…`). Symptom: a company outside the category that is not a supplier, such as a customer of its members, fit no option text but `buys_or_uses_it` (at a stretch `mentions_only`), and the verdict counts `buys_or_uses_it` as `linked`. Answer 21 names no supplier condition.
+- Also rejected: a proposal for answers 20 and 21 (`question_version` `070b7541…`). It wrote answer 20 as "A regulator's formal call, guidance, opened review, hearing or convened meeting on it, and the first listing of an instrument or market for trading or hedging it, count as changing it.", and answer 21 only as the option text "or the company only sells other things to companies of the category". Symptom: neither is in the owner's words.
+
+Part 2, the pair-label examples:
+
+- `PAIR-LABELS.md` holds the pair-label rule and 9 made-up examples, three per answer (`yes` Y1-Y3, `no` N1-N3, `unsure` U1-U3). None names a company, product, filing or person. Sealed by the same seal file as `ripple-link/2`.
+- Its title line still reads "draft for `ripple-link/2`, not sealed". The seal file, not the title, is what seals it.
+- It is not committed to the repository here. Its last table lists two items open "before the examples are committed": O3 and U2 (open table below). The registered bullet "Its three worked examples per answer are committed before Trial C" is unchanged.
+
+| change from the draft before answers 20-22 (sha256 `a8fbb36a…`; `diff`, 2026-12-10; nothing else differs) | answer |
+|---|---|
+| the input note: the filer's full name and ticker are written "the company"; single words of the name are kept | 22 |
+| a new bullet: what counts as a change, in answer 20's words; "A company of the category can then be `yes`" | 20 |
+| a new bullet: who is in the category; a supplier of category members is `no` here and is linked through its own category | 21 |
+| N3 (a maker of glass-forming machines for the category "makers of glass bottles and jars"): its reason is now answer 21 | 21 |
+| the "customer group" bullet and its open row: "not asked of the owner, open" | U2 |
+
+Part 3, answer 22, Trial C's name masking:
+
+- Change: in a Trial C stage-4 passage, and in the stage-3 passage pick that chooses it, only the filer's full name and its ticker become "the company". A single word of the name stays.
+- Full name: the roster name's words, less trailing legal-form words and a leading "the", matched in any case. Ticker: matched only in capitals. Under 2 characters: not masked.
+- Built on draft PR #161, branch `feat/trial-c-chain`: commit `04cfd5a`. Its block of implementation details states the rule and the tests that bite; it enters this document only with the merge.
+- It replaces A-2's masks (`trial_a.name_runs`: every word of ≥ 2 characters of the name) for Trial C only. Trial A is unchanged: `trial_a.py` and `test_trial_a.py` on #161 equal `origin/main` (`git diff` empty, 2026-12-10).
+- Symptom that killed A-2's masks for Trial C, desk check of `ripple-link/2` (23 W pairs, export at A = 2026-12-07T18:00Z, 2026-12-10): ordinary words of a filer's name were hidden. In one passage "airlines" was hidden twice, so two sentences said the filer itself must build deicing facilities and offset emissions. In another, "homes" was hidden; once it counts, the pick moves to a passage that names the rule.
+- Rebuilt under answer 22: 9 of the 23 desk passages changed (pairs 4, 7, 9, 11, 12, 15, 16, 17, 19; sha256 of `desk/` against `desk-before-a22/`, 2026-12-10).
+
+Part 4, the stage-4 code on draft PR #161:
+
+- `trial_c.load_questions` reads a stage-4 document only through a seal file whose sha256 is in `REGISTERED_QUESTIONS`.
+- The seal of record (`SEAL-ripple-link-2.txt`) is not in the form `trial_c.read_seal` reads: no name line ending " seal", no `sealed_at_utc` line. It is refused `questions_unsealed` (run 2026-12-10).
+- A loader seal, `SEAL-ripple-link-2-loader.txt`, restates the document's sha256 in that form. It lies outside the sealed folder and adds no file to it.
+- Head `ec5304d` on 2026-12-10: `REGISTERED_QUESTIONS` holds `ripple-link/2` with the loader seal alone. With it the real document loads (3 questions, 2,972 B).
+- Reverting the registration alone turns `test_the_registry_holds_ripple_link_2s_loader_seal_alone_as_the_registration_records_it` red (2026-12-10). 291 probe tests pass on that head.
+- The PR stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+| file (local, outside the repository; under `stage24-design/v2/`) | sha256 |
+|---|---|
+| `stage4/ripple-link-2.json`: `ripple-link/2`, 3,697 B | `09782eebd8460826a4e2d65fccf69a752d6a394d99514194eb36176c92a7a0d3` |
+| `stage4/PAIR-LABELS.md`: the pair-label rule and examples | `8e901e880d92bad02f104003cc1649475fe4d39679ea5e333248fad40593a436` |
+| `stage4/SEAL-ripple-link-2.txt`: the seal of record, `sealed_utc 2026-12-10T17:50:21Z`; the sha256 of every file in `stage4/`, among them `desk/` (the 23 desk passages, `pairs.json`, `desk-check.tsv`) and `desk-before-a22/` | `f94026de6dc36e08f1e896c91c1d051ba60411dce9b33d10fe21f466252921c1` |
+| `SEAL-ripple-link-2-loader.txt`: the loader seal; it names `stage4/ripple-link-2.json`, the seal of record and `PAIR-LABELS.md` by the sha256 above | `480d1f7e4bb34016458d42d5a52cf7f6b0c93ebf81bf409293dbeeaf953df609` |
+
+- `stage4/` and every file and folder in it have their write permission removed (`chmod -R a-w`); a write test there fails "Permission denied" (2026-12-10). The loader seal is `chmod a-w`.
+- The desk check's readings (`desk/desk-check.tsv`) were made on the draft `4e4f0bda…`. The seal file records that 7 pairs were re-read on the sealed text with no change of reading or label.
+- Under answer 21 three desk labels changed: two from `yes` to `no` (an airline; a maker of deicing fluid) and one from `unsure` to `no` (a maker of decontamination systems sold to the category's users). The verdict agrees with the label in all 23 pairs, before and after (`desk-check.tsv`, column `verdict_is_yes_label`).
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks; the labellers' input and tools. No threshold is added or removed.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| U2: keep, remove or rule the sentence "A change in what the company's customers buy from others does not change its customer group" in `event_concerns_business`. Not asked; not an owner rule | since answer 21, no desk pair turns on it (`PAIR-LABELS.md`'s open row; the review of 2026-12-10). Committing `PAIR-LABELS.md` waits on it |
+| O3: `develops_not_yet_sold` counted as `linked` (v1 §4.3; recommended, never ruled) | the verdict; the registered `yes` names "product sold". Committing `PAIR-LABELS.md` waits on it |
+| F2, a code defect on #161, to fix before any run: a name that loses a trailing "trust", "group", "holding(s)", "co" or "company" (all in `probe.LEGAL`) can shrink to one ordinary word, which is then hidden in any case | measured on the roster copy at A (10,341 rows, 2026-12-10): 269 full-name masks are one lower-case word of `/usr/share/dict/words`; for 109 of them a trailing word of that list was dropped. A made-up row "[commodity] Holding Co Inc" hides the commodity word in "roasts and sells [commodity]", the case answer 22 rules out. The review of 2026-12-10 found no such hit in the 23 desk passages (not re-checked here) |
+| F3: answer 22's option says "the model still does not see the brand name". A short form of a full name stays visible: a made-up row "[Name] Homes USA Inc" leaves "[Name] Homes builds homes" unmasked (run 2026-12-10). The example's own company is not in the roster copy at A, so its roster form was not checked | which forms count as "the full name". #161's block already records that 2 of the 23 desk passages show the name's first word alone, 7 and 13 times |
+
+Amended 2026-12-10 (7), owner (answers 23, 26, 27 and 28 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_rules_vs_model`, registered before any paid call; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `3f3d80bcb35254071774814169f8b4a7f8b5e9dc6fa915716e154b2c4585b761`.
+- Its first 65 lines are byte for byte the version amendment (6) registered (sha256 `1f1ff629…e360`); checked 2026-12-10.
+- The lines after them add the section "2026-12-10 late evening": answers 23 to 28.
+- Answers 24 and 25 (stage 4) are not registered here.
+
+Owner answers 23, 26, 27 and 28, verbatim except that a company's name or ticker is replaced by a bracketed description, as in amendment (2):
+
+| # | question example shown to the owner | answer | rule column of the rulings file |
+|---|---|---|---|
+| 23 | Rejestr SEC zapisuje spółkę jako „[pełna nazwa budowniczego domów z „USA Inc”]”, a w opisie pisze ona o sobie „[ta nazwa bez „USA Inc”]”. Czy maskować też taką krótszą formę nazwy? | Tak, krótką formę też: "Ukrywamy pełną nazwę, jej krótszą formę bez dopisków typu „USA Inc” oraz ticker, ale nigdy pojedynczego zwykłego słowa (np. samo „homes” zostaje). Model nie widzi marki, a słowa kategorii zostają." | masking F3 (and F2: never a single common word) |
+| 26 | Ticker „[ticker, który jest też zwykłym skrótem]” (też zwykły skrót, 120 razy w opisie). Kiedy ukrywać ticker? | Tylko w zapisie giełdowym: "Ticker ukrywamy tylko tam, gdzie występuje jako oznaczenie giełdowe, np. „NYSE: [ten ticker]” albo „(Nasdaq: [inny ticker])”. Zwykłe „[ten ticker]” w zdaniu o gazie zostaje." | masking D1 |
+| 27 | Pierwsze słowo nazwy użyte osobno („[pierwsze słowo nazwy spółki]”) vs miejsca („Texas”) | owner (free text): "a może niezależny, tani model powinien maskować? Nie wiem co będzie bardziej reliable" — open, discussed next | masking F3 (open) |
+| 28 | One-off test: rules (with a place-name exception list and answer 26) vs a cheap model, masking the same ~200 calibration passages; an independent checker counts visible brands and lost ordinary words; pick the better one, rules unless the model is clearly better. Paid; proposed cap 0.10 USD. | owner: "śmiało. limit $1" (yes; cap 1 USD) | masking test |
+
+- Answer 23 is built on draft PR #161 (commit `8b7144f`; its block of implementation details states the rule); it enters this document with the merge.
+- Answer 26 is not built: #161 masks a ticker that is no common word wherever it is written in capitals.
+- Answer 27 is open. The probe below decides it for Trial C.
+
+Probe `mask_rules_vs_model` (answer 28; registered here before any paid call; one-off, so its code stays outside the repository, CONTRIBUTING rule 3):
+
+| item | registered value |
+|---|---|
+| question | which masking leaves fewer passages with a visible brand, a lost ordinary word or other changed text: arm R (rules) or arm M (one cheap model) |
+| input | the held census export at A = 2026-12-07T18:00Z (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`): its roster copy at A and its held sections (`candidate`, with text). No story line is read |
+| unit | one held section, under its lowest CIK; its filers are every CIK of the section, and their names and tickers are every roster row of those CIKs at A |
+| passage | the section's passages by `trial_a.passages_of` (≤ 3,500 B); the one with the most whole-word, any-case hits of the filers' first name words (`trial_c.name_words(name)[0]`, ≥ 2 characters) and ticker words; ties: the earliest |
+| frame | sections whose chosen passage has ≥ 1 hit |
+| order | ascending hex of `sha256("mask-probe/1:" + cik)`, `cik` = the section's lowest CIK in decimal without leading zeros |
+| stratum P | a filer's roster name contains a place of the place list as whole words (any case), OR the passage writes a filer's first name word with a capital first letter outside every full-name and short-form match |
+| stratum K | a filer's one-word ticker (≥ 2 characters) is a single common word (answer 23's definition on #161, `trial_c.common_words`, `COMMON_FILERS` = 2), OR is written as a whole word in capitals, not after an exchange name or "symbol", in the held sections of ≥ 2 filers none of which carries that ticker |
+| sample, 200 | S1: the first 60 of the order in P. S2: the first 30 of the order in K and not in S1. S3: the first 110 of the order in neither S1 nor S2. Fewer than 60 in P or 30 in K: stop before any send and report |
+| arm R | answers 22 and 23 as built on #161 at `c7c6e14` (`name_forms`, `name_mask`, `mask_text`: full name and short form, any case; never a single common word alone), plus two rules below. Every replacement is "the company" |
+| arm R, first word | each filer's first name word alone, whole word, first letter a capital, becomes "the company", unless it is a common word (answer 23's definition), or the name starts with a place of the list (`Texas …`, `Hong Kong …`), or it is under 2 characters |
+| arm R, ticker (answer 26) | a ticker word, as written in capitals, only right after an exchange name (`NYSE`, `NYSE American`, `NYSE Arca`, `NYSE MKT`, `Nasdaq` or `NASDAQ` with an optional market name, `AMEX`, `Cboe`, `TSX`, `TSXV`, `OTC`, `OTCQX`, `OTCQB`), then optional spaces, `:` and optional spaces; or after the word "symbol" and an optional quote mark. The ticker alone is replaced; the exchange name and the colon stay. Anywhere else a ticker stays |
+| place list | `mask-probe/places-v1.txt`, local, fixed 2026-12-10 before any passage was read: 639 lines, 629 distinct names, `kind<TAB>name`. Written by hand from memory; no source was fetched; completeness is not claimed. Kinds: next table |
+| arm M, model | route `deepseek/deepseek-v4.1-flash`, build `deepseek/deepseek-v4.1-flash-20260910`, through OpenRouter, as the stage-2 design pins it: the route list read before the first send must show that `canonical_slug` and the pinned provider at ≤ 0.0505 / 0.48 USD per Mtok, else stop with no send |
+| arm M, provider | one, pinned: of the route list's providers at ≤ those prices, the lowest input price, ties by output price, then name; `provider.order` = [it], `allow_fallbacks` false, `require_parameters` true, `max_price` 0.0505 / 0.48. Recorded before the first send. If the first send is refused as unsupported, the next provider in that order, before any answer is read; at most 3 |
+| arm M, body | system `mask-probe/arm-m-system.txt`; user `mask-probe/arm-m-user.template.txt` with `{names}` = the filers' roster names at A, one per line, `{ticker}` = their tickers joined ", " or `none`, `{passage}` = the original passage; temperature 0; `reasoning` `{"enabled": false}`; `max_tokens` 4,000; no `response_format`, tool or plugin; `usage.include` |
+| arm M, sends | one per passage, in sample order; one retry after a transport failure, a 429 or a 5xx. The answer's text with leading and trailing whitespace stripped is the masked passage; nothing else is cleaned |
+| arm M, failure | no answer after the retry, a refusal, an empty text, or `finish_reason` `length`: the passage counts `brand_visible`, `word_lost` and `altered` together, and the checker does not read it |
+| cap | 1.00 USD for the probe, every send and retry. Before each send: spent + this send's worst case ≤ 1.00 USD, else stop. Spent: each answered send at its stated `usage.cost`, else its worst case. Worst case: body bytes × 0.0505 + 4,000 × 0.48 µUSD |
+| cost, expected | about 0.10 USD for 200 sends: per send (system 746 B + template 97 B + about 60 B of names + 3,500 B) ÷ 3.83 B a token × 0.0505 + 3,500 ÷ 3.83 × 0.48 µUSD ≈ 497 µUSD. 3.83 B a token is FINAL's W median on story text, not measured on DeepSeek or on filings. Worst case at 1 token a byte and every output at 4,000 tokens: about 0.43 USD, 0.86 with every retry |
+| key | `OPENROUTER_API_KEY`, read from the environment where it is set; never printed |
+| checker | agents blind to the arm, instruction `mask-probe/checker-instruction.txt`, 0 USD. Each item: the filers' names and tickers, the original passage, one masked passage and a word-level diff (`difflib.SequenceMatcher` over `\s+`, `\w+` and single-character tokens). Items: id = first 12 hex of `sha256("mask-probe/1:item:" + arm + ":" + cik)`; order: ascending `sha256("mask-probe/1:check:" + id)`; batches of 20, each to a new agent instance; no arm name in any file the checker reads |
+| per passage | `brand_visible`: any reference to the company left (full name, short form, a name word used alone for the company, the ticker as its stock symbol, an address containing its name). `word_lost`: a word or place that is no such reference replaced or removed. `altered`: any other change, or a reference replaced by text other than "the company" |
+| measure | per arm, S = (passages `brand_visible`) + (passages `word_lost`) + (passages `altered`), a passage counted once in each field it hits; denominator 200 |
+| decision, written now | adopt M only if (S_R − S_M) ÷ 200 ≥ 10 percentage points AND M's `altered` passages ÷ 200 ≤ 2%; else adopt R. A stop at the cap or before any send, or a run that ends before all 200 passages are sent under M: R |
+| reported, choosing nothing | per arm and per stratum S1-S3: each field, the passages hitting any field, and the quoted spans; the provider; the spend; sha256 of the sample, of both arms' outputs and of the checker's lines |
+| what is decided | only how Trial C masks a filer's names (answer 27). What adopting M changes in Trial C's pick, in its order of sends and in its 1.50 USD cap goes into a later amendment, before Trial C. No bar, cut, seed prefix, stratum, count, budget or window of Trials A-D changes here |
+
+| kind in `places-v1.txt` | lines |
+|---|---|
+| `us_state`: the 50 states, the District of Columbia and 5 territories | 56 |
+| `country`: UN members and common short forms (`USA`, `America`, `Britain`, `Holland`), plus `Taiwan`, `Hong Kong`, `Macau`, `Kosovo`, `Palestine`, `Bermuda`, `Cayman Islands`, `Greenland` | 222 |
+| `continent_region`: continents and `Latin America`, `Middle East`, `Caribbean`, `Scandinavia` | 13 |
+| `us_city`: the 50 largest by population as remembered, the 50 state capitals, others; also `Manhattan`, `Brooklyn`, `Hollywood`, `Silicon Valley`, `Wall Street`, which are not cities | 109 |
+| `capital`: national capitals | 201 |
+| `world_city`: other large cities | 38 |
+
+| file (local, outside the repository, under `mask-probe/`; write permission removed with `chmod a-w`, 2026-12-10) | sha256 |
+|---|---|
+| `places-v1.txt`: the place list, 11,322 B | `f39dad2ccd6a49f301057700ca193a1344c83d5be5bbecafed2c5a5fb90fa3be` |
+| `arm-m-system.txt`: arm M's system text, 746 B, ASCII | `26b180d8a42d7f0ec9a85ef71d8e52198f3e0678548dc9255464c56bcb89b552` |
+| `arm-m-user.template.txt`: arm M's user text, 97 B, ASCII | `06ea4cde188d0b0a3cf616d8a36a977a98271363332850c2916f5ff8a3199c60` |
+| `checker-instruction.txt`: the checker's instruction, 2,531 B, ASCII | `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a` |
+
+- Known weaknesses: the checker reads both arms' versions of a passage in one shuffled list, and arm R's text never differs outside a replacement, so blindness is partial. The checker and arm M read the same definition of a reference. The place list is written from memory.
+- Arm R's code and the sample are built and their sha256 recorded before the first paid send; arm R is never changed after any M output or checker line is read.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-10 (8), result of the probe `mask_rules_vs_model` (registered in (7) above; unblinded after all 400 checker lines existed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Decision, by the registered rule: **R**. Trial C masks a filer's names by rule (answer 27 settled for Trial C).
+- S_R = 145, S_M = 150: (S_R − S_M) ÷ 200 = −2.5 pp, under the 10 pp bar.
+- M `altered` = 46 of 200 = 23.0 %, over the 2 % bar. Either condition alone gives R.
+- Spend: 0.0325394 USD of the 1.00 USD cap (sum of `usage.cost`, 200 sends, 0 retries, 0 failed answers).
+- Arm M's provider: one pinned provider at 0.0498 / 0.1992 USD per Mtok answered all 200. Every answer's `model` field names the route, not the dated build the body asked for.
+
+Per arm, 200 passages each; each cell: passages (rate; Wilson 95 % interval):
+
+| arm | `brand_visible` | `word_lost` | `altered` | any field | S |
+|---|---|---|---|---|---|
+| R (rules) | 48 (24.0 %; 18.6–30.4) | 14 (7.0 %; 4.2–11.4) | 83 (41.5 %; 34.9–48.4) | 120 (60.0 %; 53.1–66.5) | 145 |
+| M (model) | 61 (30.5 %; 24.5–37.2) | 43 (21.5 %; 16.4–27.7) | 46 (23.0 %; 17.7–29.3) | 112 (56.0 %; 49.1–62.7) | 150 |
+
+Per stratum, S (`brand_visible` / `word_lost` / `altered`):
+
+| stratum | n | R | M |
+|---|---|---|---|
+| S1 (place in name or first word alone) | 60 | 42 (17 / 3 / 22) | 50 (21 / 16 / 13) |
+| S2 (ticker common or in capitals elsewhere) | 30 | 20 (9 / 2 / 9) | 22 (7 / 7 / 8) |
+| S3 (rest) | 110 | 83 (22 / 9 / 52) | 78 (33 / 20 / 25) |
+
+Readings that choose nothing (the checker's own conventions, item 4 below, relaxed one at a time):
+
+| reading | S_R | S_M | (S_R − S_M) ÷ 200 | M `altered` | rule gives |
+|---|---|---|---|---|---|
+| checker lines as written (the registered measure) | 145 | 150 | −2.5 pp | 23.0 % | R |
+| R's 56 passages whose only change is a legal form's period left after "the company" counted clean | 89 | 150 | −30.5 pp | 23.0 % | R |
+| M's 29 passages whose only lost word is part of a whole subsidiary name it replaced counted clean | 145 | 121 | +12.0 pp | 23.0 % | R, by the `altered` bar |
+
+- What R missed, counted 2026-12-10 by searching the checker's notes of R's passages:
+  - `brand_visible` 48: a web or mail address holding the name in 19; a ticker after "ticker" or "symbol to", or used as the company's name, in 12, which answer 26 leaves; 30 have either.
+  - `altered` 83: a legal form's period left in 65 (56 with no other change); the own name partly replaced in 14, e.g. the first-word rule hitting the first of a two-word short form the roster does not hold ("[word] [word]" → "the company [word]").
+  - `word_lost` 14: mostly the first-word rule on a capitalised commodity or industry word that is a filer's first name word.
+- What M missed: subsidiary and sponsor names and web addresses left; whole subsidiary names replaced, which loses their place and category words; "the Company" rewritten and articles merged.
+
+Departures from (7), all recorded before unblinding:
+
+1. The route list's endpoint call carries no `canonical_slug`. The first attempt stopped with no send and 0 spent; the rerun read the slug from the model list and required each eligible endpoint's name to end with the build. #161's `route_verdict` also accepts a missing `canonical_slug`.
+2. The quiet-window check also refused a send whose 90 s timeout would reach into a window. No send fell in one.
+3. The checker was ONE agent for all 400 items, not a new agent per batch of 20. It used scripts to diff and to search name words, and wrote one tab-separated line per item with a free-text note, not JSON lines with quote lists. It read only the blind files, never the key.
+4. The checker fixed three conventions before judging that the instruction does not state: a period left after "the company" is `altered`; a whole subsidiary name replaced is `word_lost` (29 items); "the the company" is not `altered`.
+
+| file (local, under `mask-probe/`) | sha256 |
+|---|---|
+| `sample/sample.jsonl` | `4323ebdb0e856f85427288bae9af35b77b1a857a2887bc768882750daeff9da2` |
+| `arm-r/output.jsonl` | `993385d84f1b60bb8be3ca9da19d99ca763b677111a948a0a1f89749b6692747` |
+| `model/m-output.jsonl` | `4209df414da6ec6016c1689c6ef81485905bd3de31cf2dd324fa33bd49810fc5` |
+| `model/requests.jsonl` | `aa31c5baef90e34052fd1a385971a56ce7dc3e6ad24abbe714c12af47290bdb6` |
+| `PRE-SEND-MANIFEST.json`: arm R, the sample and the 4 registered files, written before the first send | `244534645c01ea069bca8cf0f0c774be2bb64a2b818320ce54a014cec4b814f3` |
+| `blind/manifest.json` | `25afd5199c1aed5a88543cdbaa0c514f351f7bf65ace66962257738f4868a38a` |
+| `judge.tsv`: the checker's 400 lines | `944cc19adb1974a0f3783eeeb11d43f75a9a20c7e8c9501401dd31fc31e7e439` |
+| `key.json`: item to arm | `c5336121a05e29fd8c877312c806a67d9c07ad7803e9c2d5c4bddc275197c906` |
+
+- The per-item table with the checker's quoted spans is `mask-probe/RESULT.md`, local: it names companies.
+- Code: none here. Draft PR #161 builds the rules (first word with the place list, answer 26's exchange-notation ticker) and records them in its implementation details.
+
+Amended 2026-12-10 (9), owner (reply "Tak", 2026-12-10, to: fix arm R's five error classes of amendment (8), measure the fixed rules blind on a new sample of 200, then seal `ripple-link/3`; the probe `mask_rules_vs_model/2`, registered here before its sample is drawn; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- The five classes, from amendment (8): a legal form's period left after "the company"; part of a web address replaced; a web address or a ticker after "ticker" or "symbol to" left; the first-word rule replacing the first word of the filer's own two-word name; the first-word rule replacing a capitalised ordinary word.
+- Their fixes are built on draft PR #161 at `53da0ad7c0731df5bd99b6572711cbdf4f984e31` (CI green on that commit, 2026-12-10). Its implementation rows "name masking" and "name masking: the mask-probe/1 fixes" state the rules; they enter this document with the merge.
+- The fixes were checked by pattern on mask-probe/1's 200 passages, which the checker had already read. That check measures nothing blind; this probe does.
+
+Probe `mask_rules_vs_model/2` (one-off, so its code stays outside the repository, CONTRIBUTING rule 3; local files under `mask-probe-2/`):
+
+| item | registered value |
+|---|---|
+| question | do the fixed rules meet the acceptance bars below on 200 passages the checker has never read |
+| input | as (7): the held census export at A = 2026-12-07T18:00Z (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`), its roster copy at A and its held sections; no story line is read |
+| unit, passage, frame | as (7): one held section under its lowest CIK; the passage with the most whole-word, any-case hits of the filers' first name words and ticker words; sections with ≥ 1 hit |
+| excluded | every section holding a CIK of any of mask-probe/1's 200 sections (their `ciks` lists, 209 CIKs; `mask-probe/sample/sample.jsonl`, sha256 `4323ebdb0e856f85427288bae9af35b77b1a857a2887bc768882750daeff9da2`) |
+| order | ascending hex of `sha256("mask-probe/2:" + cik)`, `cik` = the section's lowest CIK in decimal without leading zeros |
+| strata | P and K exactly as (7), computed with the code mask-probe/1 used (#161 at `c7c6e14`: its common words, 736, and its name matches), so the fixes do not move a section between strata |
+| sample, 200 | S1: the first 60 of the order in P. S2: the first 30 of the order in K and not in S1. S3: the first 110 of the order in neither S1 nor S2. Fewer than 60 in P or 30 in K: stop before any masking and report |
+| arm, one | the fixed rules alone, no model: #161 at `53da0ad`, `trial_c.read_register` over the input (its common words and `places-v1.txt`, sha256 `f39dad2c…a3be`), then `trial_c.mask_text(passage, mask)` with `mask` = the union of the register's masks of every CIK of the section, as `best_passage` builds it |
+| freeze | the sample, the masked output and the blind files are written and their sha256 recorded before the first checker reads anything; no rule or code changes after that |
+| checker | as (7): agents, instruction `mask-probe/checker-instruction.txt`, the same text (sha256 `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a`); each item: the filers' names and tickers, the original passage, the masked passage and the word-level diff of (7). Item id = first 12 hex of `sha256("mask-probe/2:item:" + cik)`; order: ascending `sha256("mask-probe/2:check:" + id)`; batches of 20, each to a new agent instance that reads only its batch file and the instruction |
+| checker output | one JSON line per item as the instruction asks. An item with no line or an unreadable line is sent once more in a batch of its own to a new agent; still none: it counts `brand_visible`, `word_lost` and `altered` together |
+| cost | 0 USD: no model or API call; the checker agents cost nothing, as in (8) |
+| per passage | `brand_visible`, `word_lost`, `altered`: as (7) |
+| reported | per field and per stratum S1-S3: passages hit, rate of 200 (or of the stratum's n), Wilson 95 % interval (z = 1.96); passages hitting any field; the checker's quoted spans; sha256 of the sample, the output, the blind manifest and the checker lines |
+| acceptance, written now | all three on the 200 passages, as point rates: `brand_visible` ≤ 20 (10 %), `word_lost` ≤ 6 (3 %), `altered` ≤ 10 (5 %) |
+| met | Trial C masks names with #161's rules at `53da0ad`; `ripple-link/3` is sealed next |
+| not met | the remaining error classes, from the checker's quotes, go to the owner with their counts. No rule is changed and measured again on this sample |
+| what is decided | only whether these rules mask names in Trial C. No bar, cut, seed prefix, stratum, count, budget or window of Trials A-D changes here |
+
+- Known weaknesses:
+  - The fixes were shaped on mask-probe/1's passages; this sample excludes their CIKs, not filers alike to them.
+  - The checker reads one arm only, so it is blind to the method, not to a comparison.
+  - The instruction does not settle the conventions (8)'s checker fixed for itself (a period left after "the company"; a whole subsidiary name replaced; "the the company"). A new agent may apply other ones; its notes are reported.
+  - `places-v1.txt`, the short-suffix list and the address endings are written from memory.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-10 (10), result of the probe `mask_rules_vs_model/2` (registered in (9) above; scored after all 200 checker lines existed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Acceptance, by the registered rule: **not met**. All three bars are missed.
+- `ripple-link/3` is not sealed. Draft PR #161 is unchanged at `53da0ad`; Trial C's name masking is not settled.
+- By (9)'s "not met" row: the remaining error classes go to the owner with their counts (tables below). No rule is changed and measured again on this sample.
+
+Each cell: passages (rate; Wilson 95 % interval, z = 1.96):
+
+| set | n | `brand_visible` | `word_lost` | `altered` | any field |
+|---|---|---|---|---|---|
+| bar, written in (9) | 200 | ≤ 20 (10 %) | ≤ 6 (3 %) | ≤ 10 (5 %) | not barred |
+| all | 200 | 66 (33.0 %; 26.9–39.8) | 8 (4.0 %; 2.0–7.7) | 11 (5.5 %; 3.1–9.6) | 77 (38.5 %; 32.0–45.4) |
+| S1 (place in name or first word alone) | 60 | 28 (46.7 %; 34.6–59.1) | 4 (6.7 %; 2.6–15.9) | 6 (10.0 %; 4.7–20.1) | 32 (53.3 %; 40.9–65.4) |
+| S2 (ticker common or in capitals elsewhere) | 30 | 10 (33.3 %; 19.2–51.2) | 1 (3.3 %; 0.6–16.7) | 0 (0.0 %; 0.0–11.4) | 11 (36.7 %; 21.9–54.5) |
+| S3 (rest) | 110 | 28 (25.5 %; 18.2–34.3) | 3 (2.7 %; 0.9–7.7) | 5 (4.5 %; 2.0–10.2) | 34 (30.9 %; 23.0–40.1) |
+
+- The checker marked 17 `brand_visible`, 1 `word_lost` and 2 `altered` yes answers "unsure"; the instruction counts them as yes.
+- 16 passages had nothing replaced; the checker marked 13 of them `brand_visible`.
+
+Readings that choose nothing (classes: next table):
+
+| reading | `brand_visible` | `word_lost` | `altered` | bars met |
+|---|---|---|---|---|
+| checker lines as written (the registered measure) | 66 | 8 | 11 | none |
+| every "unsure" yes counted no | 49 | 7 | 9 | `altered` only |
+| class SUB counted clean | 49 | 8 | 11 | none |
+| SUB and TNAME counted clean | 34 | 8 | 11 | none |
+| SUB, TNAME and OTHER counted clean | 31 | 8 | 11 | none |
+| SUB, TNAME, OTHER and WORD counted clean | 18 | 8 | 11 | `brand_visible` only |
+
+Remaining error classes, from the checker's notes (classified 2026-12-10 by reading all 77 notes; a passage can hold several classes):
+
+| field | class | passages | with this class alone | what is left or lost | what turns on it |
+|---|---|---|---|---|---|
+| `brand_visible` | SUB | 20 | 17 | a subsidiary, affiliate, sister vehicle, segment or product name holding a word of the filer's name; 14 marked unsure | (8)'s checker counted a whole subsidiary name replaced as `word_lost`; this checker counts one left as `brand_visible`. No rule meets both. Owner question |
+| `brand_visible` | TNAME | 19 | 15 | the ticker or an abbreviation of the name used as the company's own name, outside exchange notation (a defined short name `("[ticker]")`, "[ticker]'s business") | answer 26 leaves a ticker outside exchange notation by design. Owner question |
+| `brand_visible` | WORD | 17 | 13 | one word of the name or a short form used alone for the company ("[word] believes") | 12 of the 17 words are in the 1,624-word common list at `53da0ad`, which answer 23 never masks alone; 6 of those 12 are not in `c7c6e14`'s 736-word list. Owner question |
+| `brand_visible` | ADDR | 9 | 1 | a web or mail address holding an abbreviation, a common first word or another form of the name | the address rule of (9)'s fixes masks only an address holding a mask entry |
+| `brand_visible` | TEXCH | 7 | 6 | a ticker after "symbols" (plural), "symbol of", "ticker symbol was changed to", and unit, warrant or right tickers that are not the roster ticker | the exchange-notation rule's wording; whether "ticker X" or "symbol X" is exchange notation is still the owner's open question |
+| `brand_visible` | OTHER | 5 | 2 | a name not in the roster at A: a legal name in Chinese characters (2), a former legal name, a popular name, an English trade name | no roster source holds them |
+| `brand_visible` | APOS | 1 | 1 | the full name written with a typographic apostrophe (`’`), not matched | a code defect: the gap allowed between name words holds the straight apostrophe only |
+| `brand_visible`, `altered` | PART | 1 | 1 | the name only partly replaced ("the company a [word]") | not traced |
+| `word_lost` | other body | 4 | 4 | a university, a former parent company, an era and a street that share the name's first words, replaced (the street marked unsure) | prefix runs and short forms match any body that shares them |
+| `word_lost` | name word | 2 | 2 | a capitalised word equal to the name's first word, used for something else: a chemical formula, a chairman's surname | the first-word rule (both names start with that word) |
+| `word_lost` | lower case | 1 | 1 | the full name, two ordinary words, matched in lower case as an ordinary phrase | answer 22's "any case" |
+| `word_lost` | legal word | 1 | 1 | "Limited" inside another entity's name taken with the match ("[name] Limited Partnership III" → "the company Partnership III") | the legal-form take-in after a match |
+| `altered` | end period | 6 | 6 | a legal form's period left at the end of a heading, page header or footer, or table cell ("the company.") | the period is kept wherever a line ends, read as the sentence's end |
+| `altered` | suffix left | 4 | 4 | a legal suffix left after "the company": "plc", "(Cayman) Limited", ", Inc.", "Limited" after a line break; 2 marked unsure | read from the roster names: a legal form in lower case is not taken in; a bracketed word of the roster name stops the full-name match, so only a prefix run is replaced; a name written like a web address (`[word].ai`) is replaced as an address, leaving its ", Inc."; a line break stops the take-in |
+
+Departures from (9), from the checker's own report:
+
+1. One agent judged all 10 batches, not a new agent per batch of 20. It used its own read-only script to scan for periods, suffixes, tickers and addresses; the instruction allows reading the batch file only.
+2. It wrote one tab-separated line per item (0 or 1 per field and a free-text note quoting the deciding text), not one JSON line with quote lists. All 200 lines are readable, so no item was sent again and none counts all three fields by default.
+3. It fixed conventions the instruction does not state: a name word left inside a subsidiary, affiliate or predecessor name is `brand_visible`; a ticker or abbreviation used as the name is `brand_visible`; a former name not in the roster is no reference; a legal suffix left after "the company" is `altered` (unsure).
+4. It wrote work copies into a scratch folder that held an earlier run's files, and reports reading none of them.
+
+| file (local, under `mask-probe-2/`) | sha256 |
+|---|---|
+| `sample/sample.jsonl` | `cad1a7b950218ce091b19b61d1cfc876f91de6cc3d5ba5657997eaa17c22032b` |
+| `arm/output.jsonl`: #161's rules at `53da0ad` | `b28915b973eb7092831845d06530b7c3c046664bc7e2683ac7a32f0f6232d893` |
+| `blind/manifest.json` | `8ae5978bf371cd028a79fade1e8c8b2f816fffb04416b73ecb1f680b021000bf` |
+| `blind/checker-instruction.txt`: the registered text | `8d16ff306e4a058fe8e9d45ee33b4c0765ab889564f681a79becee4d25b3ea6a` |
+| `key.json`: item to CIK and stratum | `b379037afb684fc70eaf28a3548120be9d0c9d332f1cf92d7f71bf7a8b85895d` |
+| `FREEZE.json`: the sha256 of 18 files, written before the checker read anything | `1fa15c9f89237c71c7c92a1b26a0cbcfed5dc0296f4bc512d5ea7a462262084b` |
+| `judge.tsv`: the checker's 200 lines; write permission removed after scoring | `902ab04e3a2ef703bde873a4ef9f6b5394ca0d5e66d3f40ed78cd95c15e947b7` |
+
+- All 18 files of `FREEZE.json` were hashed again after the checker ran, 2026-12-10: no mismatch.
+- The per-item table with the checker's quotes is `mask-probe-2/RESULT.md`, local: it names companies.
+- Code: none here.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| SUB: is a subsidiary, affiliate or product name holding a word of the filer's name a reference to hide, or a name to keep? | 20 passages here; (8)'s 29 `word_lost` passages of arm M went the other way |
+| TNAME: is the ticker or a name abbreviation used as the company's own name hidden, beyond answer 26's exchange notation? | 19 passages |
+| WORD: does a common word used alone as the company's name ("[word] believes") stay visible, as answer 23 rules? | 17 passages, 12 of them common words |
+| next step: fix the code defects (TEXCH wording, end period, suffix left, APOS, PART, ADDR) and measure on another new sample, registered first | (9) forbids changing a rule and measuring again on this sample only |
+
+Amended 2026-12-11, owner (answers 23 to 29 of `OWNER-RULINGS-2026-12-09.md`; Trial C's name masking under answer 29, the twin arm, and the stage-4 question document `ripple-link/3` with its pair-label examples, sealed; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `07e4c0221809405af9e7d7e034929c7c24dc22af04e0c1570f186e230b5b8f4c`.
+- Its first 79 lines are byte for byte the version amendment (7) registered (sha256 `3f3d80bc…b761`); checked 2026-12-11.
+- The lines after them add the section "2026-12-11": answer 29.
+
+Owner answers 23 to 29, verbatim except that a company's name or ticker is replaced by a bracketed description, as in amendment (2). Rows 23, 26, 27 and 28 are as amendment (7) registered them:
+
+| # | question example shown to the owner | answer (for 23-25: chosen option label, then its full text) | rule column of the rulings file |
+|---|---|---|---|
+| 23 | Rejestr SEC zapisuje spółkę jako „[pełna nazwa budowniczego domów z „USA Inc”]”, a w opisie pisze ona o sobie „[ta nazwa bez „USA Inc”]”. Czy maskować też taką krótszą formę nazwy? | Tak, krótką formę też: "Ukrywamy pełną nazwę, jej krótszą formę bez dopisków typu „USA Inc” oraz ticker, ale nigdy pojedynczego zwykłego słowa (np. samo „homes” zostaje). Model nie widzi marki, a słowa kategorii zostają." | masking F3 (and F2: never a single common word) |
+| 24 | [Producent procesorów graficznych] udostępnia modele do budowy procesorów kwantowych; spółka rozwija własny procesor kwantowy, ale jeszcze go nie sprzedaje. Powiązać? | Tak, rozwój się liczy: "Spółka, która rozwija produkt z kategorii, należy do niej, nawet jeśli jeszcze nie sprzedaje (tu: powiązana)." | stage 4 O3 |
+| 25 | Przepis każe szpitalom kupić nowe urządzenia do sterylizacji od producentów; spółka sprząta szpitale. Powiązać firmę sprzątającą? | Nie: "Zmiana tego, co klienci kupują od innych firm, nie dotyczy spółki. Powiązani są producenci urządzeń, nie firma sprzątająca." | stage 4 U2 |
+| 26 | Ticker „[ticker, który jest też zwykłym skrótem]” (też zwykły skrót, 120 razy w opisie). Kiedy ukrywać ticker? | Tylko w zapisie giełdowym: "Ticker ukrywamy tylko tam, gdzie występuje jako oznaczenie giełdowe, np. „NYSE: [ten ticker]” albo „(Nasdaq: [inny ticker])”. Zwykłe „[ten ticker]” w zdaniu o gazie zostaje." | masking D1 |
+| 27 | Pierwsze słowo nazwy użyte osobno („[pierwsze słowo nazwy spółki]”) vs miejsca („Texas”) | owner (free text): "a może niezależny, tani model powinien maskować? Nie wiem co będzie bardziej reliable" — open, discussed next | masking F3 (open) |
+| 28 | One-off test: rules (with a place-name exception list and answer 26) vs a cheap model, masking the same ~200 calibration passages; an independent checker counts visible brands and lost ordinary words; pick the better one, rules unless the model is clearly better. Paid; proposed cap 0.10 USD. | owner: "śmiało. limit $1" (yes; cap 1 USD) | masking test |
+| 29 | Masking failed its registered bars twice (mask-probe/1 and /2). Option A: stage 4 gets the passage with only the full name and the exchange-notation ticker hidden; in Trial C a seeded share of pairs is asked twice, masked and unmasked, and verdict differences are measured; if none, brand does not influence the verdict and the topic is closed. Cost: a few cents inside Trial C's cap; no further tuning. (B: keep tuning rules on new samples; C: no masking.) | "a" (option A) — supersedes the short-form and first-word parts of answers 23 and 27 for Trial C | (no rule column; the file's 2026-12-11 table has two columns) |
+
+What each answer now governs in Trial C:
+
+| answer | in Trial C |
+|---|---|
+| 23 | short-form part superseded by 29. Kept: "never a single common word": a one-word full name that is a common word is not hidden alone |
+| 24, 25 | in force: `ripple-link/3`'s text and the pair-label rule (Part 2) |
+| 26 | in force: a ticker is hidden only in exchange notation |
+| 27 | superseded by 29: no first word of a name is hidden alone. Amendment (8)'s choice of rules over a model stands; the first-word rules it led to are removed |
+| 28 | done: amendment (8) |
+| 29 | in force: masking (Part 1) and the twin arm (Part 3); no further rule tuning |
+
+Part 1, answer 29, Trial C's name masking:
+
+- In a Trial C stage-4 passage, and in the stage-3 passage pick that chooses it, only two things become "the company": the filer's full name and its ticker in exchange notation. Nothing else is hidden.
+- Full name: answer 22's, as amendment (6) Part 3 defines it (the roster name less trailing legal-form words and a leading "the", matched in any case); the legal suffix and its period written after a match go with it. A one-word full name that is a common word (answer 23's definition) is replaced by the roster name's first two words, or not hidden when the name has one word. Under 2 characters: not hidden.
+- Ticker: in capitals, only right after an exchange name (`NYSE`, `Nasdaq` and the others amendment (7) lists for arm R), then optional spaces, `:` and optional spaces; also after `symbol` or `ticker` (optional `to`, optional quote mark), as amendment (7)'s arm R and (9)'s fixes read it. Only the ticker is replaced.
+- Visible by rule: a short form, a first word or run of first words used alone, a ticker outside exchange notation, a subsidiary, product or former name, a web or mail address holding the name. These are mask-probe/2's classes SUB, TNAME, WORD, ADDR, TEXCH and OTHER (amendment (10)). The twin arm measures what they change in verdicts.
+- Removed for Trial C, from #161 at `53da0ad`: the short form (answer 23), the first word alone and runs of first words with the place list (answer 27), and an address holding a name replaced whole. Measured on the roster copy at A (10,341 rows, 7,952 CIKs), 2026-12-11: 8,163 name entries before, 7,949 after; 5,559 first-word and 3,451 run entries before, none after.
+- Not measured blind. Answer 29 ends the tuning, so no third masking probe is registered.
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `f2310784f2ba608452a8992878110e375b871c0e` (CI green on that commit, 2026-12-11). Its implementation rows "name masking" to "name masking: unguarded" state the rule; they enter this document with the merge.
+
+Part 2, the stage-4 question document `ripple-link/3`, superseding `ripple-link/2`:
+
+- Trial C's stage-4 question document is `ripple-link/3`, sealed 2026-12-11T08:48:37Z. `ripple-link/2` (amendment (6) Part 1) is superseded: #161's `REGISTERED_QUESTIONS` holds `ripple-link/3` alone and refuses `ripple-link/2`'s loader seal `questions_unregistered`.
+- 3 questions, the same ids and options as `/2`: `passage_kind`, `company_in_category`, `event_concerns_business`. 3,080 B on the wire (`trial_c.encode_questions`, modelgate's encoding; `trial_c.load_questions` over the real seal, 2026-12-11).
+- `question_version` `80de7d457f6332f642e4f772257d36b5d407dff9a8f88febc10e660c1df7465c`. The helper that computed it reproduces `canon/vectors/question_version.json` (`321548…a802`) and `ripple-link/2`'s registered `02d68aa6…10a1`, 2026-12-11.
+- No sign or direction word, as `/2`. Scope is linking only.
+
+| change from `ripple-link/2` (`diff` of the two documents, 2026-12-11; nothing else differs) | text in `ripple-link/3` | answer |
+|---|---|---|
+| `name` | `ripple-link/3` | — |
+| `company_in_category`, instructions, one sentence added | "A company that develops a product of the category belongs to it even if it does not sell it yet." | 24 |
+| `company_in_category`, option `develops_not_yet_sold` | "It develops it, and the passage says it is not yet sold: in trials, awaiting approval or before launch." becomes "It develops it but does not sell it yet: in development, in trials, awaiting approval or before launch." | 24 |
+| `event_concerns_business`, instructions | "a product or service the company sells" becomes "… sells or develops". Without it, answer 24's own example (develops, does not sell yet) cannot reach `linked`, since the verdict needs this question too | 24 |
+| `event_concerns_business`, instructions, last sentence | "A change in what the company's customers buy from others does not change its customer group." becomes "A change in what the company's customers buy from other firms does not concern the company." | 25 |
+
+- Verdict (v1 §4.3, unchanged): `bad_passage` when `passage_kind` is not `business_description`; `linked` when `company_in_category` is `sells_it_today`, `develops_not_yet_sold` or `buys_or_uses_it` AND `event_concerns_business` is `directly` or `through_its_category`; else `not_linked`. `develops_not_yet_sold` counts as `linked` by answer 24. A narrow verdict (`sells_it_today` only) is recorded beside it; no bar reads it.
+
+| file (local, outside the repository; under `stage24-design/v2/stage4-v3/`) | sha256 |
+|---|---|
+| `ripple-link-3.json`: `ripple-link/3`, 3,805 B | `b5f182db3d3d1e9292b68ee12e21ff649173f51e4a54f4f6c32f9e50dfeec288` |
+| `PAIR-LABELS-v3.md`: the pair-label rule and examples (Part 4) | `eb4821bf5ccdd88d40341c6a9d113188edf7fea9a9473c757c0f200b1fe63225` |
+| `SEAL-ripple-link-3.txt`: the seal, in `trial_c.read_seal`'s form; names the rulings file by its sha256 (answers 20, 21, 24, 25, 29) and the sha256 of each of the 86 other files in `stage4-v3/`: the two above, the desk checks (`desk/`, `desk-a29/`) and the drafts they replaced | `25dba4208978057ac475e114099cb61b44896f21d3a8df3df4d23b13499e6674` |
+
+- All 86 file hashes in the seal match the files (`shasum -c`, 2026-12-11). `stage4-v3/` and every file and folder in it have their write permission removed; a write test there fails "Permission denied" (2026-12-11).
+- `PAIR-LABELS-v3.md`'s title line still reads "draft …, not sealed", as `/2`'s did. The seal file, not the title, is what seals it.
+- #161's registration (`REGISTERED_QUESTIONS`, the seal's sha256) is reverted in three ways, each turning a named test red: `test_the_registry_holds_ripple_link_3s_seal_of_2026_12_11_alone`, and for two of them also `test_another_seal_named_ripple_link_3_is_refused_and_ripple_link_2_is_unregistered` (#161's review, 2026-12-11).
+- Desk check under answer 29 (local, `stage4-v3/desk-a29/desk-check.tsv`; the 23 W pairs and 2 made-up pairs of amendment (6)'s desk check; 0 USD): the hand verdict agrees with the pair label in 25 of 25. 8 of the 23 W pairs are twin candidates (pairs 5, 8, 9, 10, 11, 18, 20, 23); their 20 hidden spans are all full names. Each candidate's twin, read as written, gets the same hand verdict. A second reader re-read 8 pairs (8, 10, 11, 17, 19, 20, 24, 25): 8 of 8 agree with the label.
+
+Part 3, answer 29, the twin arm (seed, share, measure and reading rule written here before any send; built on #161, row "twin arm"):
+
+| item | registered value |
+|---|---|
+| candidates | the stage-4 pairs with a body (not reused from the verdict memory, not over the per-call ceiling) whose masked and unmasked bodies differ. A pair whose passage holds nothing hidden has one body and cannot show a brand effect, so the share is of candidates, not of all pairs |
+| twin | the same pick and state with the passage as written, sent once more through the same sender: the cap, the quiet window, attempt rows, one retry, the stop rules and L9 count it as a stage-4 request |
+| seed | lowest `sha256("link-twin/1:" + group_id + ":" + draw + ":" + cik)` first |
+| share | each group, after stage 3 names its pairs, owes `ceil(20 × candidates so far ÷ 100)` less the twins chosen before it; at most 13 a group (20 % of 64 stage-4 calls, rounded up) |
+| floor | after the last group, if fewer than min(30, candidates) twins are chosen, spare candidates by the same digest until min(30, candidates). A run stopped earlier chooses no floor twin |
+| which verdict counts | the masked verdict is the pair's verdict for every bar and for the verdict memory. The twin's verdict is recorded beside it and read only by the twin measure |
+| measure | of the twins both of whose verdicts are `linked`, `not_linked` or `bad_passage`: how many have two different verdicts. Reported with its Wilson 95 % interval (z = 1.96) |
+| reading (answer 29 as worded) | 0 differences: `no_brand_effect`; brand does not influence the verdict and the topic is closed. 1 or more: `verdicts_differ`; no rule follows (open table below). No twin read: `not_read` |
+| rejected at #161's review, 2026-12-11 | a 10 % line on the interval's lower bound, and a difference counted only to or from `linked`. Symptom: neither is in answer 29, and the line read 15 differences in 100 twins as "no measurable brand effect" |
+| cost | inside Trial C's 1.50 USD cap, which is unchanged. Per-call ceiling as stage 4: 1,504 µUSD. A group's reservation at ceiling, retried once: 238,144 µUSD, 199,040 without twins. The floor reserves at most 30 × 2 × 1,504 = 90,240 µUSD before its first send |
+| cost, expected (not a bound) | the share adds about 7 twins per 100 pairs (8 candidates in 23 desk pairs × 20 %), about 7 % of stage 4's spend at the desk check's 79-129 µUSD a call (mean 111). At 60 groups × 64 stage-4 calls, every call made: 3,840 calls, about 270 twins, about 0.03 USD. The floor's ≤ 30 twins at L9's 200 µUSD: ≤ 0.006 USD |
+
+- Tests: #161's `test_trial_c.py`, 167 tests. Mutations of the seed prefix, the share (25 %), the floor (20) and the reading rule (1 difference read as none) each turn named tests red, among them `test_the_seed_is_link_twin_1_over_group_draw_and_cik`, `test_each_group_owes_the_share_of_all_candidates_so_far_by_the_lowest_digest`, `test_the_share_is_20_percent_rounded_up_and_the_floor_30` and `test_a_single_verdict_difference_leaves_the_topic_open_whatever_its_interval_owner_answer_29` (run on a copy of `probes/chain_census`, 2026-12-11). #161's row "tests" lists its 33 + 24 mutations.
+
+Part 4, the pair-label examples, committed here as the Trial C registration requires ("Its three worked examples per answer are committed before Trial C"):
+
+- From `PAIR-LABELS-v3.md` (sha256 above), verbatim. Every example is made up; none names a company, product, filing or person.
+- Input of one pair: the category text, the passage (≤ 3,500 B, masked as Part 1) and the news story (its first 6,000 B); the texts `ripple-link/3` reads. The labeller is blind to the arm and the rank.
+
+| answer | when |
+|---|---|
+| `yes` | registered: the event changes something the passage names: a product sold, an input bought, a customer group, or a rule or certification depended on. A product the company develops and does not sell yet counts as its own (owner answer 24) |
+| `no` | registered: "same broad industry" alone is `no`. Also `no`: the passage names nothing the event changes; the only tie is a shared topic word, regulator, country or general condition; or the event changes only what the company's customers buy from other firms (owner answer 25) |
+| `unsure` | the passage cannot settle it: cut or vague about what the company sells or buys, the event is limited to a place the passage does not show, or the fitting line is only being explored |
+
+- `unsure` counts as not `yes` in every precision and as not found in every recall; its count is reported (v1 §1.2).
+- What counts as a change (answer 20): a regulator's formal call, announcement, review or convened meeting, and the first listing of a new market. A company of the category can then be `yes`.
+- Who is in the category (answer 21): only a company that is itself that kind of company. A supplier of category members is `no` here; it is linked through its own category (answer 7), so it is not counted twice (N3).
+- Customers (answer 25): a change in what the company's customers buy from other firms does not concern the company (N4). "Customer group" stays in `yes`, as the registered label names it.
+- In development (answer 24): a company that develops a product of the category belongs to it even if it does not sell it yet (Y4). A plan the passage says is only being explored is not a product in development (U2).
+- Judged on the passage alone: a fact elsewhere in the annual report does not count.
+
+| # | category (stage-2 text) | event in the story | passage (made up) | why |
+|---|---|---|---|---|
+| Y1 | Makers and sellers of energy drinks | a national law signed this week bans selling energy drinks to anyone under 18 | "We make caffeinated energy drinks sold in convenience stores; our marketing targets students aged 16 to 24." | product sold and customer group are both named, and the law changes who may buy |
+| Y2 | Makers of glass bottles and jars | a fire on Monday shut the region's only soda-ash plant for at least three months | "We make glass bottles and jars at four furnaces in the region. Our main raw materials are silica sand, soda ash and recycled glass." | input bought is named |
+| Y3 | Operators of drone delivery services licensed by the national aviation authority | the authority published a rule this week requiring remote identification on every delivery drone flown beyond line of sight | "We fly delivery drones beyond visual line of sight under a waiver from the national aviation authority's rules for unmanned aircraft." | the rule depended on (the authority's drone rules, beyond line of sight) is named |
+| Y4 | Makers of solid-state battery cells for electric cars | the national transport safety regulator published a rule adding a crush and overheating test every solid-state cell must pass before sale from next July | "We are developing a solid-state battery cell for electric cars. Our first cells are in trials with two carmakers; we have no product revenue." | the product it develops is the one the rule changes (owner answer 24) |
+| N1 | Makers of glass bottles and jars | as Y2 | "We make aluminium beverage cans and ends for brewers and soft-drink bottlers." | same broad industry (packaging); neither glass nor soda ash is named |
+| N2 | Operators of drone delivery services licensed by the national aviation authority | as Y3 | "We publish a news website about aviation, drones and space; revenue comes from advertising and subscriptions." | the topic word appears, but nothing it sells, buys or depends on changes: the keyword-match trap |
+| N3 | Makers of glass bottles and jars | as Y2 | "We make glass-forming machines and moulds and sell them to glass container makers worldwide." | it is not itself a maker of glass bottles; it supplies them (owner answer 21) |
+| N4 | Providers of cleaning services to hospitals | a national rule signed this week makes every hospital replace its steam sterilisers with low-temperature ones bought from approved equipment makers by 2028 | "We clean patient rooms, operating theatres and common areas for 140 hospitals under multi-year contracts. We do not make, sell or operate medical equipment." | only what its customers buy from other firms changes (owner answer 25) |
+| U1 | Makers and sellers of single-use plastic cups in Portugal | a law signed this week in Portugal bans the sale of single-use plastic cups | "We make thermoformed plastic cups and lids for food-service distributors in Europe." | the product fits; whether it sells in Portugal is not stated |
+| U2 | Operators of drone delivery services licensed by the national aviation authority | as Y3 | "We run a same-day courier network with vans. We are exploring drone delivery and have not applied for any approval." | the fitting line is only being explored, not developed (contrast Y4) |
+| U3 | Makers of glass bottles and jars | as Y2 | "We operate in three segments: Packaging, Specialty Materials and" (the passage is cut) | the segments' products are not stated |
+
+Closed by these answers (open rows of amendments (6) and (10)):
+
+| item | closed by | how |
+|---|---|---|
+| O3: `develops_not_yet_sold` counted as `linked` | answer 24 | it counts as `linked`; `ripple-link/3`'s text says so (Part 2) |
+| U2: the "customer group" sentence | answer 25 | replaced by answer 25's words in `event_concerns_business` (Part 2) and in the pair-label rule (Part 4) |
+| F2: a name shrunk to one ordinary word, hidden in any case | answer 23's "never a single common word", which answer 29 keeps | of F2's 109 one-word masks (roster copy at A, 2026-12-10): 68 are common words and are no longer hidden alone; 41 are not written in lower case by ≥ 2 filers, so they are no common word by answer 23's definition and are still hidden alone |
+| F3: a short form of the name stays visible | answer 29 | it stays visible by rule in Trial C; the twin arm measures its effect |
+| (10)'s SUB, TNAME, WORD and "next step" | answer 29 | no further tuning: each stays visible by rule, and no third masking probe is run |
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No threshold is added or removed. The twin arm adds one reported measure with the reading above.
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| `verdicts_differ`: what follows when one or more twins differ. Answer 29 says only what follows when none differ | read after Trial C; #161 states "the owner decides before Trial D". A stage-4 model that samples its answers can make a difference with no brand effect |
+| a ticker after `symbol` or `ticker` (not after an exchange name) is hidden by #161 as exchange notation | carried from amendment (7)'s arm R and (9)'s fixes; answer 26's examples name only an exchange. Answer 29 does not settle it; the twin arm measures its effect either way |
+
+Amended 2026-12-11 (2), owner (answers 30 and 31 of `OWNER-RULINGS-2026-12-09.md`; Trial C's ticker masking and the twin arm's reading rule, written before any send; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `32a149ca5cb8e7edbb5b81cad02b499472b2437cf417fa1591429ecf56075297`.
+- Its first 85 lines are byte for byte the version amendment 2026-12-11 registered (sha256 `07e4c022…8f4c`); checked 2026-12-11.
+- The lines after them add a second table under "2026-12-11": answers 30 and 31.
+
+Owner answers 30 and 31, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 30 | Do NOT hide "ticker X" / "symbol X" without an exchange name (owner's own reasoning: models identify the company anyway, and a rigid rule may remove a content word that happens to equal the ticker); keep answer 26 (ticker hidden only with an exchange name, e.g. "NYSE: X"). | tak |
+| 31 | Twin-arm reading rule (Trial C), per the literature (Perplexity research 2026-12-11): in the same 20% of pairs also repeat the masked version unchanged as a noise floor; brand effect is concluded only if verdict flips after unmasking are clearly more frequent than flips on the unchanged repeat, or the flips lean one way (McNemar test on the masked/unmasked pairs); cost ~0.03 -> ~0.05 USD within Trial C's cap. Replaces both the ">10% lower bound" wording and the registered "any flip" rule. | tak |
+
+- Literature behind answer 31 (a Perplexity search of 2026-12-11; its summaries only, no paper was read in full here): Glasserman & Lin (2023), "Assessing Look-Ahead Bias in Stock Return Predictions Generated by GPT Sentiment Analysis", masks company names and calls the pull of company knowledge a "distraction effect"; the search's design for paired yes/no decisions is McNemar's test plus repeated identical prompts as a noise floor.
+
+What each answer replaces:
+
+| answer | replaces | now |
+|---|---|---|
+| 30 | amendment 2026-12-11 Part 1, ticker bullet: "also after `symbol` or `ticker` (optional `to`, optional quote mark), as amendment (7)'s arm R and (9)'s fixes read it" | a ticker is hidden only right after an exchange name (answer 26, unchanged). After `symbol` or `ticker` with no exchange name it stays as written, and joins Part 1's "visible by rule" list |
+| 31 | amendment 2026-12-11 Part 3, rows "measure" and "reading (answer 29 as worded)": any difference → `verdicts_differ`, none → `no_brand_effect` | the noise-floor design below |
+| 31 | the 10 % line on the Wilson lower bound ("the >10% lower bound wording") | stays rejected, as Part 3's row "rejected at #161's review" states |
+
+The twin arm under answer 31 (rows of amendment 2026-12-11 Part 3 not named here are unchanged: candidates, twin, seed, share, floor):
+
+| item | registered value |
+|---|---|
+| seed | unchanged: lowest `sha256("link-twin/1:" + group_id + ":" + draw + ":" + cik)` first |
+| share | unchanged: 20 % of the candidates so far, rounded up, at most 13 a group. Answer 31 adds the repeat to the same pairs; it chooses no other pair |
+| floor | unchanged: min(30, candidates) twins, counted in pairs. Two pairs that share all three request keys read as one (row "read"), so a run of 30 floor twins can read fewer than 30 |
+| repeat (answer 31's noise floor) | each twin pair's masked body sent a second time, byte for byte unchanged, after its twin, under its own key (`request_key("stage4", masked body, 1)`; the pair's own send uses draw 0). Not sent when the twin is over the per-call ceiling (`twin_over_ceiling`): that pair cannot be read. The cap, quiet window, attempt rows, one retry, the stop rules and L9 count it as a stage-4 request |
+| which verdict counts | the first masked verdict, for every bar and for the verdict memory. The twin's and the repeat's verdicts are recorded beside it and read only by this arm |
+| read | the twin pairs whose masked, unmasked and repeat verdicts are all `linked`, `not_linked` or `bad_passage`; each distinct key triple (masked, twin, repeat) once, since two pairs with one triple hold one vendor answer read back twice |
+| reported, no rule | the unmasking flip rate (masked ≠ unmasked) and the repeat flip rate (masked ≠ repeat), each with its Wilson 95 % interval (z = 1.96) |
+| test 1, "clearly more frequent" | per read pair u = masked ≠ unmasked, r = masked ≠ repeat; b = pairs with u and not r, c = pairs with r and not u. One-sided exact test on these paired flip indicators: p = P(X ≥ b), X ~ Binomial(b + c, ½). Pairs that flip on both sends are concordant and left out |
+| test 2, "lean one way" | exact two-sided McNemar on `linked`, masked against unmasked: p = min(1, 2 × P(X ≥ max(to, from))), X ~ Binomial(to + from, ½), to = not `linked` masked and `linked` unmasked, from = the reverse. A flip between `not_linked` and `bad_passage` counts in test 1 only |
+| alpha | 0.05 for each test, significant at p ≤ 0.05. "Clearly" as test 1, and both tests' alpha, are set here, before any send: answer 31 names McNemar for test 2, no test for "clearly", and no alpha. An exact p is k ÷ 2^n, so p = 0.05 cannot occur |
+| reading | either test significant: `brand_effect`. Neither: `no_measurable_brand_effect`. No pair read: `not_read` |
+| smallest counts read as `brand_effect` | test 1: b = 5, c = 0 (p = 1/32); b = 4 gives 1/16. Test 2: 6 flips one way, none back (p = 1/32); 5 give 1/16 (`fractions` over `math.comb`, 2026-12-11) |
+| cost, bound | inside Trial C's 1.50 USD cap, unchanged; every send is checked against it before its attempt. Per-call ceiling 35,800 B × 0.042 = 1,504 µUSD. A group's reservation at ceiling, retried once: 2 × (2 × 1,632 + (64 + 26) × 1,504) = 277,248 µUSD (238,144 before the repeat). The floor reserves at most 30 × 2 sends × 2 × 1,504 = 180,480 µUSD before its first send (90,240 before the repeat) |
+| cost, expected (not a bound) | the desk check's 111 µUSD a stage-4 call (mean; 79-129). At 60 groups × 64 stage-4 calls, every call made: 3,840 pairs, about 268 twins (3,840 × 8 ÷ 23 × 20 %, rounded up per group), 536 twin and repeat calls, about 59,500 µUSD (0.06 USD; 0.03 before the repeat). Answer 31 named about 0.05. Stage 4 with both twin sends: 4,376 calls, about 0.49 USD, stage 2 not counted. 30 floor twins at L9's 200 µUSD: 12,000 µUSD |
+
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `714732711ae8690214cc8110b4b1346d674666d7` (CI green on that commit, 2026-12-11): answer 30 at `9845ce6`, answer 31 at `9845ce6` and `af4bf07` (each key triple read once). Its rows "name masking" and "twin arm" state the rule; they enter this document with the merge.
+- Tests on #161's head: `test_trial_c.py`, 179 tests, among them `test_a_ticker_after_symbol_or_ticker_without_an_exchange_name_stays_owner_answer_30`, `test_the_repeat_is_the_masked_body_again_under_its_own_key_owner_answer_31`, `test_five_unmasking_flips_with_a_steady_repeat_are_a_brand_effect_and_four_are_not`, `test_flips_that_lean_one_way_are_a_brand_effect_even_when_the_repeat_flips_as_often` and `test_pairs_with_one_key_triple_are_read_once_since_their_verdicts_are_one_answer`; `probes/chain_census` 364 tests, OK (2026-12-11). #161's row "tests" lists the 21 + 24 mutations run on them.
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; the twin arm's seed, share and floor; `ripple-link/3`; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. The only new thresholds are answer 31's two tests at alpha 0.05, read by the twin arm alone.
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+Closed by these answers (open rows of amendment 2026-12-11):
+
+| item | closed by | how |
+|---|---|---|
+| a ticker after `symbol` or `ticker` hidden by #161 as exchange notation | answer 30 | not hidden; #161 at `9845ce6` |
+| `verdicts_differ` | answer 31 | removed: the reading is `brand_effect`, `no_measurable_brand_effect` or `not_read` |
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| what follows `brand_effect` | read after Trial C; #161 states "the owner decides before Trial D". Answer 31 says when an effect is concluded, not what follows it |
+| whether `no_measurable_brand_effect` closes the topic, as answer 29's "if none" did | answer 29 closed it on 0 differences; answer 31 replaced that rule and does not repeat the closing |
+| test 2 on `linked` against the rest | set at #161's build, since every bar reads `linked`; answer 31 says "McNemar test on the masked/unmasked pairs" without naming the outcome |
+| a vendor that answers byte-equal requests from a cache | the repeat would show no flip and the noise floor would read too low; not checked at 0 USD |
+
+Amended 2026-12-11 (3), owner (answers 32 and 33 of `OWNER-RULINGS-2026-12-09.md`; what the twin arm's reading means and what follows it for Trial D, written before any send; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `613481ed19bc2452d974e7aaa7a71b9ac35de023fb1ec24697306fa06dcb8ecb`, 95 lines.
+- Its first 90 lines are byte for byte the version amendment 2026-12-11 (2) registered (sha256 `32a149ca…5297`); checked 2026-12-11.
+- Lines 91-95 add a third table under "2026-12-11": answers 32 and 33.
+- The file grew later the same day: its first 95 lines still hash to the sha256 above, and the lines after them add answer 34, which this amendment does not record.
+- How they were answered: the owner answered "[No preference]" and the recommended options were adopted by default.
+
+Owner answers 32 and 33, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 32 | How to word "no measurable brand effect": "not detected at N twin pairs" (report N and the smallest detectable excess) vs "brand has no influence, topic closed" | owner: "[No preference]" → the recommended option is adopted by default ("not detected at N pairs"); owner may override before Trial C |
+| 33 | What each reading means for Trial D: rule with a 100-pair floor (no effect at >= 100 pairs → Trial D unmasked and masking code removed; brand effect or < 100 pairs → owner decides) vs always owner vs always masked | owner: "[No preference]" → the recommended option (100-pair rule) is adopted by default; owner may override before Trial D |
+
+What each answer replaces:
+
+| answer | replaces | now |
+|---|---|---|
+| 32 | answer 29's "if none, brand does not influence the verdict and the topic is closed", which amendment (2) left open for `no_measurable_brand_effect` | `no_measurable_brand_effect` means "no effect detected at N twin pairs". It does not mean the brand has no influence |
+| 33 | #161's "the owner decides before Trial D", written for a brand effect only (amendment (2)'s row "what follows `brand_effect`"); nothing for the other readings | the Trial D rule below, one row per reading |
+
+Answer 32, what the report prints:
+
+- N: the twin pairs read, each distinct key triple once (`read`; amendment (2)'s row "read").
+- The smallest detectable excess: per registered test, the smallest count that test reads as significant at alpha 0.05, given the opposite count observed in the run and N.
+
+| test | opposite count, observed | smallest count read as `brand_effect` | smallest detectable excess |
+|---|---|---|---|
+| 1, "clearly more frequent" | c, the repeat-only pairs | smallest b with P(X ≥ b) ≤ 0.05, X ~ Binomial(b + c, ½), b + c ≤ N | (b − c) ÷ N |
+| 2, "lean one way" | m, the smaller of `to` and `from` | smallest k with 2 × P(X ≥ k) ≤ 0.05, X ~ Binomial(k + m, ½), k + m ≤ N | (k − m) ÷ N |
+
+- None when no count fits in N pairs: with no opposite flip, test 1 needs N ≥ 5 and test 2 needs N ≥ 6.
+- Thresholds (`trial_c.smallest_excess` over `fractions` and `math.comb`, 2026-12-11; test 1's row matches the b/c table of the local `masking-worth/REVIEW.md` §1b):
+
+| opposite count | 0 | 1 | 2 | 3 | 5 | 8 | 12 |
+|---|---|---|---|---|---|---|---|
+| test 1: b needed | 5 | 7 | 9 | 10 | 13 | 18 | 23 |
+| test 2: k needed | 6 | 8 | 10 | 12 | 15 | 20 | 25 |
+
+- Example: at the registered estimate of 268 twins with c = 8 (3 % of 268): b ≥ 18, an excess of 10 ÷ 268 = 3.7 points.
+- This is a threshold on observed counts, not a power figure. The chance of reading a real excess as `brand_effect` is lower; REVIEW §1b simulated it (20,000 runs per cell, flips independent, flip rates assumed, not measured, 2026-12-11):
+
+| twins read | 3 % vs 3 % (false alarm) | 10 % vs 3 %, flips 50/50 | 10 % vs 3 %, 80 % toward `linked` |
+|---|---|---|---|
+| 30 | 0.00 | 0.08 | 0.09 |
+| 100 | 0.01 | 0.55 | 0.66 |
+| 268 | 0.05 | 0.95 | 0.98 |
+
+Answer 33, what Trial C's twin reading means for Trial D:
+
+| twin reading | N, twin pairs read | Trial D |
+|---|---|---|
+| `no_measurable_brand_effect` | ≥ 100 | stage 4 reads the passage unmasked, and the masking code is removed |
+| `no_measurable_brand_effect` | < 100 | the owner decides before Trial D |
+| `brand_effect` | any | the owner decides before Trial D |
+| `not_read` | 0, so < 100 | the owner decides before Trial D |
+
+- The 100-pair floor is answer 33's, set before any send. Its basis is the table above: at 100 twins a real unmasking flip rate of 10 % against a 3 % repeat flip rate, an excess of 7 points, is read about 0.55-0.66 of the time, at 30 about 0.08-0.09.
+- What the owner decides in the other rows, and Trial D's own design, are not decided here.
+
+Closed by these answers (open rows of amendment 2026-12-11 (2)):
+
+| item | closed by | how |
+|---|---|---|
+| what follows `brand_effect` | 33 | the owner decides before Trial D, at any N |
+| whether `no_measurable_brand_effect` closes the topic, as answer 29's "if none" did | 32, 33 | it does not say the brand has no influence (32). At N ≥ 100 it ends masking for Trial D; below 100 the owner decides (33) |
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; the twin arm's candidates, twin, seed, share, floor, repeat, read rule, both tests and alpha 0.05; `ripple-link/3`; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No Trial C threshold is added, removed or changed. The 100-pair floor is read once, after Trial C, for Trial D.
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `ecc019d2d5a475021b2514d6620c12e45cde6e6a` (CI green on that commit, 2026-12-11): `twin_reading` reports `smallest_detectable`, per test `against` (the opposite count), `needed` and `excess_share`, beside `read`. Tests `test_no_measurable_brand_effect_prints_the_pairs_read_and_the_smallest_excess_each_test_reads_owner_answer_32`, `test_the_smallest_excess_is_the_registered_tests_threshold_and_none_when_the_pairs_read_cannot_hold_it` and `test_the_smallest_excess_is_a_share_of_the_key_triples_read_not_of_the_pairs_answered`; 11 mutations, each alone, on a copy of `probes/chain_census`: 9 red on a named test, 2 equivalent survivors (#161's row "tests"). `probes/chain_census` 367 tests, OK (2026-12-11).
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass. Trial D's code does not exist; answer 33's rule has no code reader yet.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| test 2 on `linked` against the rest | as amendment (2) states; answers 32 and 33 do not settle it |
+| a vendor that answers byte-equal requests from a cache | still open, not checked at 0 USD. The repeat would show no flip, so c, test 1's threshold and the printed smallest excess would all read too low, and test 1 would over-detect. Reasoned, not measured: this pushes the reading toward `brand_effect` (owner decides), not toward an unmasked Trial D |
+
+Amended 2026-12-11 (4), owner (answer 34 of `OWNER-RULINGS-2026-12-09.md`; Trial C's masking placeholders and address rule, and the stage-4 question document `ripple-link/4` with its pair-label input, sealed; written before any send; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `e528f919c46e1ef770de66107c50643e90658ab2f9bc1db72962357f1fb6f0ad`, 99 lines.
+- Its first 95 lines are byte for byte the version amendment 2026-12-11 (3) registered (sha256 `613481ed…8ecb`); checked 2026-12-11.
+- Lines 96-99 add a fourth table under "2026-12-11": answer 34.
+- How it was answered: the owner proposed the change after seeing masked passages; the main session chose the concrete form and told the owner, who may change it before Trial C.
+
+Owner answer 34, verbatim:
+
+| # | question / proposal | answer |
+|---|---|---|
+| 34 | Owner's own proposal (2026-12-11, after seeing masked passages): "To maskowanie moim zdaniem zaśmiecało odbiór. Nie lepiej zamiast company pisać <example_compeny> lub inny tego rodzaju placeholder, a dla url pisać https://example.com lub coś podobnego?" Main session proposed the concrete form: masked full name and exchange ticker → "[COMPANY]"; every web and mail address → "https://example.com" (mail too, as the same placeholder). | owner's proposal; concrete form chosen by the main session and told to the owner, who may change it before Trial C |
+
+What answer 34 replaces:
+
+| replaces | now |
+|---|---|
+| amendment 2026-12-11 Part 1: the full name and the exchange-notation ticker "become 'the company'" | they become "[COMPANY]". What is hidden is unchanged (answers 22, 23's "never a single common word", 26, 29, 30) |
+| amendment 2026-12-11 Part 1, "visible by rule": "a web or mail address holding the name" | every web or mail address the address rule below finds, the filer's or any other, becomes "https://example.com". Mask-probe/2's class ADDR is hidden where the rule finds the address. SUB, TNAME, WORD, TEXCH and OTHER stay visible by rule |
+| amendment 2026-12-11 Part 2: stage-4 question document `ripple-link/3` | `ripple-link/4` (below). `ripple-link/3` is superseded |
+| amendment 2026-12-11 Part 4: the input bullet of `PAIR-LABELS-v3.md` | the input bullet of `PAIR-LABELS-v4.md` (below). Every rule line and worked example of Part 4 is unchanged |
+
+The masking under answer 34, Trial C stages 3 and 4:
+
+| item | registered value |
+|---|---|
+| name placeholder | "[COMPANY]" for the filer's full name, with its legal suffix and period, and for its ticker in exchange notation. A possessive ending stays after it (`[COMPANY]'s`) |
+| address placeholder | "https://example.com" for every web and mail address, the filer's or any other; a mail address too |
+| address rule | any `http://` or `https://` address, any `www.` address, any mail address, and a bare host ending in one of 29 endings (`com`, `net`, `org`, `gov`, `edu`, `info`, `biz`, `io`, `ai`, `co`, `us`, `ca`, `uk`, `de`, `fr`, `nl`, `ch`, `il`, `in`, `cn`, `hk`, `tw`, `jp`, `kr`, `sg`, `au`, `mx`, `br`, `tr`), with any path. Trailing punctuation stays outside the address. A firm name written as a host (a firm called X.com) is an address to the rule. A host with another ending stays as written |
+| order | names and tickers are matched outside addresses only; then both placeholders are written; then the passage is cut to 3,500 B |
+| stage 3, the passage pick | unchanged: passages are scored with names blanked and addresses as written, so answer 34 picks no other passage (23 of 23 desk pairs, below) |
+| stage 4, the masked body | the passage as above. The passage heading names both placeholders: `its names written as "[COMPANY]" and every web or mail address as "https://example.com"` |
+| twin arm | the twin's passage stays as written, addresses included. Since answer 34 an address alone makes the masked and unmasked bodies differ, so such a pair is a twin candidate and its twin reads the name and the addresses together. Seed, share, floor, repeat, read rule, both tests and alpha 0.05 are unchanged |
+
+- Measured 2026-12-11 with `trial_c.address_spans` on the 6,382 filing texts of export A1800 (no news story read): 19,660 addresses found (`www.` 9,380; `http(s)://` 4,859; mail 274; bare host 5,147).
+- A looser host pattern (any `.` plus 2-24 lower-case letters) finds 279 more real addresses with an ending outside the 29 (`.xyz`, `.tech`, `.bank`, `.eu` among them): 1.4 % of the found count. They stay as written.
+- Of the 5,147 bare hosts, 870 start with the words of a roster full name: 603 the filer's own (178 filers), 267 another filer's (149 filers). Answer 29 did not hide another firm's name; written as a host, answer 34's rule now hides it.
+- An address written against the next sentence takes that sentence's first word (`…gov.The`): 5 of the 19,660.
+
+The stage-4 question document `ripple-link/4`, superseding `ripple-link/3`:
+
+- `ripple-link/4` is `ripple-link/3` with only its `name` changed (`diff` of the two documents, 2026-12-11). No text of the document is the mask, so no other word changes.
+- `question_version` `45bdebc8dc31aa338291bd493bee7485e11a98b13d4ac8509e74dfa69e4880af` (`ripple-link/3`: `80de7d45…465c`). Recomputed 2026-12-11 by the Python copy of `canon::digest::question_version`, which reproduces `canon/vectors/question_version.json` (`321548…a802`).
+- 3,080 B on the wire, as `/3`. No sign or direction word, as `/3`.
+- Sealed 2026-12-11T12:39:28Z. #161's `REGISTERED_QUESTIONS` holds `ripple-link/4` alone and refuses `ripple-link/3`'s seal as `questions_unregistered`.
+
+| file (local, outside the repository; under `stage24-design/v2/stage4-v4/`) | sha256 |
+|---|---|
+| `ripple-link-4.json`: `ripple-link/4`, 3,805 B | `74c37318b792713ea3c3d77c5129fd3b9d4e63b2371cabc809f7a1b68aa26469` |
+| `PAIR-LABELS-v4.md`: the pair-label rule and examples | `3014ef22fe8ed0f5dedf78d04b6d62e58dbbeca9ba8d59d3a5e4b1b49f5f1239` |
+| `SEAL-ripple-link-4.txt`: the seal, in `trial_c.read_seal`'s form; names the rulings file by its sha256 (answers 20, 21, 24, 25, 29, 34) and the sha256 of each of the 161 other files in `stage4-v4/`: the two above, the draft's notes, both answer-34 desk checks (`desk-a34/`, `desk-a34-review/`) and the helper that computed `question_version` | `a1addc0bf831bb5cde2951906835c6262ce5f808c05cde0dab334993410d266f` |
+
+- All 161 file hashes in the seal match the files (`shasum -c`, 2026-12-11). `stage4-v4/` and every file and folder in it have their write permission removed; a write test there fails "Permission denied" (2026-12-11).
+- `PAIR-LABELS-v4.md`'s title line still reads "draft …, not sealed", as `/3`'s did. The seal file, not the title, is what seals it.
+- `PAIR-LABELS-v4.md` is `PAIR-LABELS-v3.md` with its title, a provenance bullet, the input bullet and the verdict heading changed (`diff`, 2026-12-11). Its input bullet, verbatim:
+
+> - Input of one pair: the category text (stage 2's `text`, companies only), the passage (≤ 3,500 B; the filer's full name, with a legal suffix and its period, and its ticker in exchange notation such as "(NYSE: [ticker])", written "[COMPANY]"; a name that is one common word is not hidden alone: owner answer 29 of 2026-12-11 with answers 22, 26 and 23's "never a single common word". Every web or mail address, the filer's or any other, is written "https://example.com" (owner answer 34): any `http://`, `https://`, `www.` or mail address, and a bare host ending in one of 29 common endings such as `.com`, a firm name written as a host (a firm called X.com) included; a host with a rarer ending stays as written. No short form or first word is hidden. "[COMPANY]" stands for the hidden name and "https://example.com" for a hidden address; the words "the company" in a passage are the filing's own text) and the news story (its first 6,000 B). The same three texts `ripple-link/4` reads.
+
+Desk check under answer 34 (local, `stage4-v4/desk-a34/` and `desk-a34-review/`; the 23 W pairs and 2 made-up pairs of amendment 2026-12-11's desk check; 0 USD, no model call):
+
+| reading | value |
+|---|---|
+| passage pick | the same in 23 of 23 W pairs |
+| hidden spans | 20 names in 8 pairs (5, 8, 9, 10, 11, 18, 20, 23), as under answer 29; 1 address in 1 pair (pair 10, a market-research citation URL of 104 B; the pair also holds 8 names; its masked passage is 101 B shorter: 85 for the address, 2 for each name) |
+| pairs with an address and no hidden name | 0 of 23 |
+| twin passage | byte-equal to its answer-29 twin in 23 of 23; only the heading differs |
+| hand verdict | unchanged in 25 of 25. At review, the masked text was read against its twin in the 8 pairs with a hidden span, and the verdict read again from the texts in 6 of them (5, 8, 10, 18, 20, 23): unchanged |
+| worst case a body | 324-545 µUSD, twins the same; the heading adds 2-3 µUSD, pair 10's shorter address saves 2. The per-call ceiling of 1,504 µUSD is unchanged |
+
+- Built on draft PR #161, branch `feat/trial-c-chain`, head `d038e01b75fea99a53a3ce6ec4423d772ea7f086` (CI green on that commit, 2026-12-11): placeholders at `dff9543`, heading and address-rule tests at `25f7fd0`, `ripple-link/4`'s seal registered at `fe6cb73`, pair 10's address size corrected from 120 B to 104 B at `d038e01`. Its rows "stage-4 questions", "stage-4 request", "name masking", "name masking: the mask-probe/1 fixes still in force", "name masking: unguarded", "twin arm" and "tests" state the rule; they enter this document with the merge.
+- Tests on #161's head: `test_trial_c.py`, 188 tests, among them `test_the_registry_holds_ripple_link_4s_seal_of_2026_12_11_alone_owner_answer_34` and `test_another_seal_named_ripple_link_4_is_refused_and_ripple_link_3_is_unregistered`; `probes/chain_census` 373 tests, OK (2026-12-11). 19 mutations, each alone, on a copy of `probes/chain_census`: 19 red on a named test, 4 of them only after the review's 3 new tests (#161's row "tests").
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; the twin arm's seed, share, floor, repeat, read rule, both tests and alpha 0.05; answer 33's 100-pair floor for Trial D; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks. No threshold is added, removed or changed.
+- Code: no file in the repository changes here. #161 stays a draft: not merged, and nothing sent, before a registered R-1 pass.
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| a firm name written as a host (a firm called X.com), the filer's or another firm's, becomes "https://example.com" | answer 34's "every web and mail address", read as worded. Answer 29 kept another firm's name visible; 870 of 5,147 bare hosts in A1800 start with a roster full name. 0 of the 23 desk pairs hold one. A different ruling needs `ripple-link/5`, since `PAIR-LABELS-v4.md`'s input bullet states this case |
+| addresses with an ending outside the 29 stay visible | 279 found by a looser pattern, 1.4 % of the 19,660 the rule finds (A1800, 2026-12-11). The 29 endings are written from memory |
+
+Amended 2026-12-11 (5), owner (answers 35 to 44 of `OWNER-RULINGS-2026-12-09.md`; the probe `hybrid_mask/1`, a rules + cheap-model hybrid for Trial C's address masking, registered before any gold label and any paid call; no model output and no gold label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `aa908a09501e8cb3fe5cff6e921a413f1470d27624bc42fb4c67df0777ac52fd`, 125 lines; `FREEZE.json` records this hash of the whole file.
+- Its first 99 lines are byte for byte the version amendment 2026-12-11 (4) registered (sha256 `e528f919…f6ad`); checked 2026-12-11.
+- Lines 100-103 add answer 35 (the first 103 lines hash to `737225f1…a1d7`, the version the plan was built from). Lines 104-116 add answers 36-41, asked on the plan's six open questions.
+- Its first 116 lines hash to `892c1a88…de99`, the version this amendment cited before answers 42-44; checked 2026-12-11.
+- Lines 117-120 add answer 42: open question 3 re-asked with a web example, because answer 41's example was a place.
+- Lines 121-125 add answers 43 and 44: 43 clarifies answer 40; 44 answers this amendment's earlier open row on Trial C.
+- How 39-41 were asked: the owner did not understand a multi-select confirmation of open questions 2-4 ("Tego pytania nie rozumiem"); the main session re-asked each with an example.
+- Plan: `hybrid-mask/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3).
+- Frozen files: `hybrid-mask/FREEZE.json`, sha256 `d963c233dd82fae8cf397b002f6a88d4b2c4d8ce64593e5a6a29f4b6cfa7f4ca`. It lists 54 files of the probe folder and 5 inputs outside it; 0 mismatches on 2026-12-11.
+- This amendment is merged before any gold item is built; the commit is the probe's external timestamp.
+
+Owner answers 35 to 44, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 35 | Address masking (Trial C). Proposed rule P (`address-masking/REVIEW.md`): link shape decides (http(s)://, www., mail, host with a path, bare host all in lower case, pinned IANA ending list with a guard) → "https://example.com"; a bare host with a capital letter is a name: the filer's full name → "[COMPANY]", another firm stays. Options: "Reguła P (Recommended)"; "P bez listy IANA"; "Zostaw jak jest". | owner (free text, none of the options): "Zaczynam myslec, ze powinnismy stworzyc hybryde sztywnych regul + uzycia promptow na tanim modelu (np deepseek v4 flash). Sztywne regexy tam gdzie mamy 100% pewnosci, a model dla reszty. Sprobuj stworzyc cos takego uzywajac newsow ktore posiadamy" — rule P not adopted; a rules + cheap-model hybrid is to be built and tested on held texts |
+
+| # | question put to the owner (hybrid_mask/1, `hybrid-mask/PLAN.md` §15) | answer |
+|---|---|---|
+| 36 | (open question 1) A domain used as ANOTHER firm's name, e.g. in filer X's text "sprzedajemy przez Amazon.com" or "obligacje 58.com Notes". Options: "To nazwa, zostaje (Recommended)" — stays visible, changes answer 34's "every address" wording; "To adres, ukrywamy" — answer 34 as sealed. | "To nazwa, zostaje (Recommended)" — name reading; supersedes answer 34 on this point for hybrid_mask/1 and Trial C |
+| 37 | (open question 6) Another legal body sharing the filer's name, e.g. filer AES writes "AES Southland": hide "AES" there too ("[COMPANY] Southland")? Options: "Tak, ukrywamy (Recommended)" — brand reading, the full-name rule stays rigid; "Nie, zostawiamy" — strict reading, the rule errs 9 of 150 and about 28,000 matches go to the model. | "Tak, ukrywamy (Recommended)" — brand reading |
+| 38 | (open question 5) Paid probe: about 743 calls to deepseek v4.1 flash, expected 0.04 USD, cap 0.70 USD (inside the 1 USD of answer 28); send only after registration and after the owner checks 10 items. Options: "Tak, limit 0,70 USD (Recommended)"; "Niższy limit 0,20 USD". | "Tak, limit 0,70 USD (Recommended)" |
+| — | (open questions 2-4, multi-select confirmation of three assumptions) | "Tego pytania nie rozumiem" — re-asked with examples |
+
+| # | question put to the owner (re-asked with examples) | answer |
+|---|---|---|
+| 39 | (open question 4) "Using the news we hold": the masking runs on filing descriptions, e.g. "We sell our products through Walmart.com and our website www.acme.com". Options: "Na opisach z raportów (Recommended)" — held filing texts before 2026-12-08; "Chcę też na artykułach" — add news as a separate measurement. | "Na opisach z raportów (Recommended)" |
+| 40 | (open question 2) Honest Company writes "odwiedź naszą markę na BabyBrand.com" (no "Honest" in it). Hide it? Options: "Nie, zostaje (Recommended)" — as answer 29; "Tak, ukrywamy". | "Nie, zostaje (Recommended)" |
+| 41 | (open question 3) "We opened a store in Jackson" (a city, or Jackson Financial). When the model is unsure? Options: "Jako nazwę firmy (Recommended)"; "Jako miejsce". | "Jako nazwę firmy (Recommended)" |
+
+| # | question put to the owner (correction of answer 41) | answer |
+|---|---|---|
+| 42 | Answer 41 was asked with a geographic example ("Jackson": city or company), but the plan's open question 3 meant WEB location vs name. Re-asked: "Customers order through Chewy.com" — web address or the store's name? When the model is unsure: "Nazwa, zostaje widoczne (Recommended)" (stays visible; if it is the filer, "[COMPANY]"); "Adres, ukrywamy" ("https://example.com"). | "Nazwa, zostaje widoczne (Recommended)" — unsure between web address and name → name. Answer 41 (city vs company → company) stays as given and covers the geographic case |
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 43 | (clarifies answer 40) Honest writes "Zamów na BabyBrand.com" (its brand, without "Honest"); the host works as a link one visits, not as a name. Answer 40's example ("odwiedź naszą markę na BabyBrand.com") was similar and got "zostaje". Options: "Link ukrywamy (Recommended)" — any host used as a link is "https://example.com" whoever owns it (answer 34); "BabyBrand.com" stays visible only where it is used as a name; "Marka zawsze zostaje". | "Link ukrywamy (Recommended)" — answer 40 holds for a brand host used as a NAME; a host used as a link is ADDRESS |
+| 44 | Answer 36 also covers Trial C, but sealed ripple-link/4 still states answer 34's address reading. What does Trial C do before the hybrid_mask/1 result? Options: "Czeka na wynik (Recommended)" — Trial C starts only after Trial B anyway; ripple-link/5 is sealed after the result; "Może ruszyć na starej" (ripple-link/4). | "Czeka na wynik (Recommended)" — Trial C does not send before hybrid_mask/1's result is registered and ripple-link/5 is sealed |
+
+What the answers decide:
+
+| answer | decides |
+|---|---|
+| 35 | rule P is not adopted; the hybrid H is built and tested |
+| 36 | the name reading, for `hybrid_mask/1` and for Trial C (row 36's own words): a firm name written as a host is a name. Another firm's stays visible (`OTHER`); the filer's own is `OWN` → "[COMPANY]". Every bar of the probe is scored under it. Answer 34's reading (such a host is an address) is reported only |
+| 37 | the brand reading: the full-name rule also hides the filer's name inside another legal body's name, and stays in the certain layer |
+| 38 | cap 0.70 USD |
+| 39 | the frame is the held filing texts of export A1800 (2026-12-07); no news story is masked or read |
+| 40 | a host used as a name of a filer brand or site that does not carry the company's name is `OTHER`, visible; only where it is used as a name (answer 43). Gold `names_filer` is yes only when an `ADDRESS` host carries the company's own name, so B4 does not count such a brand's address as an own-name leak |
+| 41 | unsure between a place (city, region, country) and a company → a company name |
+| 42 | unsure between a web or mail location and a name → the name (`OWN` or `OTHER`). Already in `prompt/system.txt` line 17 and `prompt/gold-instruction.txt` line 14; no file changed |
+| 43 | a host used as a link one visits is `ADDRESS` → "https://example.com", whoever owns it, a filer brand host without the company's name included. Already so in `prompt/system.txt` step 2, `prompt/gold-instruction.txt` step 2 and `score.py` (`must_hide`: every gold `ADDRESS` is hidden); no file changed |
+| 44 | Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
+
+What answer 36 changes, and what it does not:
+
+| item | under answer 36 |
+|---|---|
+| answer 34's address reading | superseded on this point for `hybrid_mask/1` and Trial C (row 36): another firm's name written as a host is kept. The probe's bars count C wrong where it hides one |
+| arm C in the probe | unchanged: `trial_c.mask_text` at `d038e01`, answer 34 as sealed, the rule Trial C runs today |
+| Trial C's `ripple-link/4`, its seal and `PAIR-LABELS-v4.md`'s input bullet ("a firm name written as a host … included") | sealed and unchanged. Its code and that bullet still hide another firm's name written as a host, so they contradict answer 36 until `ripple-link/5` and a new seal exist (amendment 2026-12-11 (4), "Open, for the owner"). Answer 44: Trial C does not send before then |
+| answer 34's open row "a firm name written as a host … becomes https://example.com" | answered by 36, for `hybrid_mask/1` and Trial C |
+
+- Answer 40's example uses the host as a location ("visit our brand at BabyBrand.com"); answer 43 settles it: answer 40 holds for a filer brand host used as a name.
+- A filer brand host without the company's name used as a link is `ADDRESS` → "https://example.com" (answer 43); the certain layer hides every `www.` and `http(s)://` link.
+- Answer 41's example is a place, not a web location: one line was added to the model prompt and the gold instruction for it.
+- Answer 42 is the location-vs-name line that was there already: "If you are unsure between ADDRESS and a name, choose the name (OWN or OTHER)." (`prompt/system.txt` line 17).
+- No prompt, gold-instruction or scoring file changed for answers 42-44.
+
+Probe `hybrid_mask/1` (registered here before any gold label and any paid call):
+
+| item | registered value |
+|---|---|
+| question | does a hybrid H (rigid rules where no wrong match was found under the brand reading, one cheap model label for every other host- or name-shaped span) mask Trial C's passages with fewer errors than the current rule C (answer 34) and than rule P |
+| input | export A1800 (`reruns-1207/census/export-A1800.ndjson`, sha256 `9c0b63075a43d8d2fdeaad6f75ae8741a5d1d1cabd488a05f42e4f48d9235704`): its roster at A and its 6,382 held `candidate` sections with text, read by `measure.py` (sha256 `3608ed12…b62a`) into `held.pkl` (`f74bcf32…7fa1`). No story line is parsed |
+| population | 5,705 texts; 677 left out as `no_roster_names_at_A` (no CIK of the section has a roster row at A); `trial_a.passages_of` (≤ 3,500 B): 138,714 passages |
+| certain layer | generator v3 (`generator_v3.py`): links `http(s)://` and `www.` in any case and mail, each passing test L; a lower-case host with a path and one of the 29 endings, passing test P2; the exchange-notation ticker (answer 26); answer 29's full name with ≥ 1 capital, not glued (test N), not phrase-like, not after a capitalised word. Links and paths → "https://example.com"; names and tickers → "[COMPANY]". 103,098 spans |
+| certainty criterion | written before labelling (`certain/CRITERION.md`, 2026-12-11T16:26Z, sha256 `53174e15…63c4`). It counts another body sharing the filer's name as a wrong name match (the strict reading) |
+| certainty, link, mail and path rules | fresh seeded sample of 50 per rule: 0 wrong each, exact one-sided 95 % upper bound 5.82 % |
+| certainty, name rule | fails `CRITERION.md` as written: 9 of 150 wrong (round 1 2 of 100; fresh 7 of 50), exact upper 10.24 %. 0 of 50 fresh only under the brand reading |
+| certainty, ticker rule | every A1800 match labelled: 0 of 86; the exact upper bound 3.42 % applies to text outside A1800 only |
+| criterion changed after the labels | answer 37 made the brand reading the definition of "wrong" for the name rule after these labels existed. The author's first fresh labels had already scored the name rule under it (50 of 50 `OK`); a re-read found the 7. `certain/CRITERION-ADDENDUM-2026-12-11.md` (sha256 `83895431…f643`) states this; `CRITERION.md` is unchanged |
+| certain layer, second reader | a blind agent who did not write the rules labels the 250 fresh items and the 100 round-1 name items, one label per item, before gold, under `CRITERION.md` plus the addendum. A match inside another legal body's name gets its own label `OTHER_BODY`: right under the brand reading, also reported as wrong under the strict reading. Its counts go to the owner with the word "certain" |
+| candidates | every other span the generator finds, 12 types: 5 bare-host types, host + path not P2, odd links (incl. a host after `/` or `@`), a name with no capital, a glued name, a phrase-like name, a name after a capitalised word, a name found only after a length-preserving fold. 11,847 in 5,362 passages (3.87 %) |
+| model | route `deepseek/deepseek-v4.1-flash`, build `deepseek/deepseek-v4.1-flash-20260910`, through OpenRouter, as stage 2 pins it. The route list read before the first send must show that build at ≤ 0.0505 / 0.48 USD per Mtok and list `response_format` and `structured_outputs`, else stop with no send |
+| provider | of those, the lowest input price, then output price, then name; at most 3; `allow_fallbacks` false, `require_parameters` true; an answer from another provider is outcome `wrong_provider` |
+| call | one per passage holding a candidate; ≤ 16 candidates a call in text order; each shown with 200 characters each side and the filer's roster names and tickers; temperature 0; `reasoning` off; strict `json_schema` (label enum `ADDRESS`, `OWN`, `OTHER`, `PLAIN`); `max_tokens` 32 + the bytes of the longest possible answer pretty-printed; the span echoed and compared byte for byte |
+| system prompt | `prompt/system.txt`, the name reading (answer 36), 2,581 B. `send.py` accepts no other system file: `prompt/a34/system.txt` ends in exit 2 `input_sha256_mismatch` before any network call |
+| labels | `ADDRESS` → "https://example.com"; `OWN` → "[COMPANY]"; `OTHER` and `PLAIN` → as written. Unsure between a web or mail location and a name → the name (answer 42); unsure between a place and a company → a company name (answer 41). A host used as a link is `ADDRESS`, whoever owns it (answer 43) |
+| failure | after one retry, a call not `ok` writes its spans as answer 34's rule does (`fallback_a34:<outcome>`) |
+| unit | Parts R and S: (type, span lower case) across filers, one seeded occurrence scored; Part O: (lowest CIK, type, span lower case) |
+| sample | Part R 400 proportional to each type's units (not `C_name_variant`); Part S each type topped up to 30 (165); Part O the first 150 loose-own units. 715 units from 578 texts. Part R in 351 clusters (shared passage, CIK or string); it stands for 1,111 occurrences |
+| sends | 675 calls (659 passages, 2,032 spans), then a byte-equal repeat of 68 calls, reported only |
+| systems | H; P = `pmask.py` (`3b387149…59a7`) with `rule.py` (`ea49214b…ee56`); C = `trial_c.mask_text` at `d038e01`. P's and C's renderings computed before any send |
+| scoring | `score.py`, frozen in `FREEZE.json`, run with reading `name`; after the send it also reads `send.py`'s attempt log `requests.jsonl` for stop events; tested on synthetic gold (22 of 22 cases, 2026-12-11) |
+
+Decision on the second reader's result (registered before the reader runs; `certain/CRITERION-ADDENDUM-2026-12-11.md`):
+
+| reader's result for a rule | then |
+|---|---|
+| 0 items `WRONG_KIND` or `WRONG_EDGE` | the rule stays certain; continue to gold |
+| ≥ 1 item `WRONG_KIND` or `WRONG_EDGE` | stop before any gold item; those items go to the owner with the reader's label and reason |
+| the owner confirms ≥ 1 of them wrong | the rule leaves the certain layer and its matches become candidates. This changes `candidates.jsonl`, `sample.jsonl` and `send-input.jsonl`, so it needs `hybrid_mask/2`, a new freeze and a dated amendment before any gold item |
+| the owner overturns every one | the rule stays certain; continue to gold; the report gives the reader's count and the owner's overturns |
+
+Gold procedure (before any send):
+
+| step | who | sees | writes |
+|---|---|---|---|
+| 1 | labellers A and B: a new agent instance per batch of 50 items, 0 USD | `prompt/gold-instruction.txt`; per item the filer's names and tickers and the whole passage (≤ 3,500 B, rebuilt from `held.pkl`, checked by `passage_sha256`) with one span marked; items in ascending `sha256("hybrid-mask/1:gold:" + item_id)` | one JSON line: label, `names_filer`, `host_as_name`, `span_edge`, `unsure`, reason ≤ 20 words |
+| 2 | adjudicator C, a new agent instance | items where A and B differ in label, `names_filer` or `host_as_name`, or either is unsure; both lines, unattributed | the gold line, naming the decision step 1-4 |
+| 3 | the owner, exactly 10 items, one sitting | 5 adjudicated items and 5 Part R units where P and C differ (hidden vs visible) and that were not adjudicated, each pool in ascending `sha256("hybrid-mask/1:owner:" + item_id)`; if a pool has fewer than 5, the other fills | his label replaces gold |
+| 4 | — | — | gold file frozen, sha256 recorded, before any send |
+
+- Items sit in a folder outside the plan folder holding only item id, names, tickers and the marked passage. Labelling agents get read access to that folder only; their tool-call logs are kept next to the gold file.
+- No labeller sees any rule's or model's output, runs scripts or search tools on the items, or reads other files.
+- Own-flagged gold unit: gold `OWN`, or gold `ADDRESS` with `names_filer` yes.
+- Under the name reading a unit must be hidden only when gold is `ADDRESS` or `OWN`. Gold `OTHER` with `host_as_name` yes must be hidden only under answer 34's reading, which is reported only.
+
+Bars and decision map (`score.py`, written before any gold label or send):
+
+| bar | rule |
+|---|---|
+| reading | every bar uses the name reading (answer 36); the answer-34 reading is reported only |
+| B0 gold (before send) | labellers agree on hide vs keep on ≥ 90 % of the 715 sampled units, on `names_filer` on ≥ 90 % of those both label `ADDRESS`, on `host_as_name` on ≥ 90 %; owner checks exactly 10 and overturns ≤ 1; else stop at 0 USD and revise the instruction as `hybrid_mask/2`. A sampled unit without both labellers' fields stops `score.py` with `missing_input:labeller_fields`, exit 4 |
+| B1 room (before send) | on Part R, C and P each have ≥ 8 errors; else no send |
+| B2 | Part R, H vs C: D = c − b ≥ 8 AND exact cluster sign-flip p < 0.05 (one sign per cluster) |
+| B3 | Part R, H vs P: the same |
+| B4 leak | own-flagged gold units of all parts rendered visible by H ≤ ⌊0.05 × n⌋ |
+| B5 loss | gold keep units of Part R not rendered visible by H ≤ ⌊0.03 × n⌋ |
+| B6 failed calls | ≤ 13 of the 675 main calls end in `fallback_a34`; the send stops at the 14th with the logged reason `b6_exceeded` |
+
+| decision (`score.py`) | condition | then |
+|---|---|---|
+| `stop_b0_gold` (before send) | B0 fails | 0 USD spent; the instruction is revised as `hybrid_mask/2`; C stays |
+| `no_room` (before send) | B0 holds; B1 fails | no send; C stays; the report gives C's and P's Part R error counts |
+| `send` (before send) | B0 and B1 hold | the send runs |
+| `adopt` | run complete; B2-B6 hold; occurrence-weighted C − H > 0 and P − H > 0 on Part R | a later amendment can adopt H |
+| `to_owner_h_beats_c_not_shown_better_than_p` | run complete; B2, B4, B5, B6 hold; B3 fails; occurrence-weighted C − H > 0 | the owner gets "H beats C, not shown better than P" with both counts; C stays until he rules |
+| `to_owner_occurrence_contradiction` | the unit-level bars hold as in one of the rows above, but an occurrence-weighted difference is ≤ 0 | the owner gets both measures; C stays until he rules |
+| `not_adopted_run_incomplete` | `requests.jsonl` holds a stop with reason `cost_cap`, `b6_exceeded` or `cost_above_worst` (main or repeat phase), or a main call has no label row | C stays |
+| `not_adopted` | anything else | C stays; the report gives all three systems' errors |
+
+- False adoption simulated on the drawn Part R with no gain (`power.py`, 4,000 seeded runs, 2026-12-11):
+
+| test | independent units | one outcome per cluster |
+|---|---|---|
+| B3, H error = P's 18.0 % | 0.0333 | 0.0408 |
+| B2, H error = C's 20.3 % | 0.0345 | 0.0400 |
+
+- Power of B2 and B3 together at H 10 % error (`power.py`, 2026-12-11): 0.936 with P's and C's per-type error rates as estimated under the name reading (C 20.3 %, P 18.0 %).
+- The same at their pessimistic values (C 15.9 %, P 14.2 %): 0.495.
+- Those rates come from the certain-layer hand labels of one unblinded labeller; the rates of three types are assumptions.
+- 8 = 2 % of 400. Below 2 points a win is within the residual error expected in an adjudicated agent gold (assumed 1-2 %, not measured).
+- B2 against C mostly measures answer 36's reading: `C_host_cap_29`, where C hides a firm name written as a host, holds 44.6 of C's 81.3 expected Part R errors (54.9 %; pessimistic 28.5 of 63.4, 44.9 %). Construction: `power.py`'s per-type C rates × Part R units per type, 2026-12-11.
+- So B2 can pass mainly because H keeps other firms' X.com visible. A rule with no model that keeps a capitalised bare host visible gains on that type too: P renders 65 of Part R's 95 `C_host_cap_29` units visible where C hides them (`sample.jsonl`).
+- Any `adopt` or `to_owner_*` outcome goes to the owner together with `score.py`'s B2 and B3 split by gold `host_as_name` (`B2_B3_split`).
+
+| cost item | registered value |
+|---|---|
+| cap | 0.70 USD for the probe (answer 38), every send, retry, repeat and provider probe. Each attempt is charged its worst case when it opens and corrected when it returns; a billed cost above the worst case stops the run |
+| expected | 0.0415 USD: 639,662 input tokens at 4.824 B a token (mask-probe/1's 200 sends) and 48,296 output tokens at 2.5 B a token (an assumption), at 0.0498 / 0.1992 USD per Mtok (Baidu, route list read 2026-12-10T19:21:54Z) |
+| worst case | a call: wire bytes × 0.0505 + `max_tokens` × 0.48 µUSD, max 1,329 µUSD; all 743 calls, each retried once: 0.595 USD (`sample.out`, 2026-12-11) |
+| key | `OPENROUTER_API_KEY`, read from an env file on the VPS; never printed |
+| attempt log | a row before the route read and before every send, and a result row after it, written whether or not anything came back |
+
+| file (local, outside the repository, under `hybrid-mask/`) | sha256 |
+|---|---|
+| `PLAN.md`, `REGISTRATION-DRAFT.md`, `send.py`, `score.py`, scripts and their outputs | see `FREEZE.json` |
+| `candidates.jsonl`: 11,847 candidates with P's and C's renderings | `772c29547a2d0383cd1faff919650395746061f842fcb8037c8a66a354b3ead0` |
+| `sample.jsonl`: 715 units | `8f8d924913d8ce34fb9a5f77c3fbd9a356fad9ea5fc5156b8d6ff9a3b32f00a6` |
+| `send-input.jsonl`: 743 calls, the exact user texts | `0a461f82a2e94105678fff5a880f9da1119bf5ebdbc2681921f851d4164487a1` |
+| `prompt/system.txt`: 2,581 B, name reading, the one sent | `efb1604803549ff345542c2f709271688f343413f50dafeb192730d3fd5a48e8` |
+| `prompt/a34/system.txt`: 2,749 B, answer-34 reading, not sent | `875101591a49b2f31aa9345f9d316e156675d1c892821e13b6b80d63997f2e55` |
+| `prompt/user.template.txt`: 231 B | `f846fc1b5d94502714f39ab114d2f16ab9685d72553dc3d941a25811ddad6213` |
+| `prompt/item.template.txt`: 52 B | `2d6cb9f4453dd998bebc6f5838409a45c7076d79f4e82be7bf188faf117a1c1a` |
+| `prompt/response_format.json`: 667 B | `b440281c4b7ec9d2e6ee35249dd5f0f1f8175785f4dba1ab553cc7d4528a2a4f` |
+| `prompt/gold-instruction.txt`: 3,834 B | `85f606cbebc60c4408574fc6bbb01ed27496c56247c6e3b41e054ab2fc22ed9b` |
+| `certain/CRITERION-ADDENDUM-2026-12-11.md`: the brand reading and the second reader | `83895431af27593d523a6939d84df9cf9a8c46e0f5bcac91d798409293fbf643` |
+
+- This block is `REGISTRATION-DRAFT.md` as frozen, with the `FREEZE.json` sha256 filled in.
+
+Known weaknesses:
+
+- Gold is agent work.
+- The labellers read the model's definitions, so gold errors that follow the wording favour H.
+- P's and C's error estimates for power come from one unblinded labeller.
+- The certain layer's prospective check is one sample of 50 per rule, read by the rules' author; a blind second reader comes before gold.
+- The name rule's definition of "wrong" was set by answer 37 after its labels existed.
+- 4 measured split links stay certain.
+- The 200-character window can miss a cue the gold reader sees.
+- The provider takes no seed.
+
+What is decided:
+
+- How Trial C masks web and mail addresses and host- or name-shaped spans.
+- When Trial C may send: not before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed (answer 44).
+- Adopting H needs a later amendment with the result, `PAIR-LABELS-v5.md`, `ripple-link/5` and a new seal, code and tests on #161, and the label call's place in Trial C's order of sends and 1.50 USD cap.
+
+Unchanged:
+
+- Every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D.
+- Trial C's 1.50 USD cap.
+- Trial C's sealed code and `ripple-link/4`'s seal; they keep answer 34's rule, which answer 36 supersedes on a firm name written as a host (see "What answer 36 changes").
+- The twin arm's seed, share, floor, repeat, read rule, both tests and alpha 0.05.
+- Answer 33's 100-pair floor.
+- No threshold of Trials A-D is added, removed or changed.
+- No model output and no gold label existed when this amendment was written: `send.py` had run only against a local fake server (127.0.0.1).
+- Code: no file in the repository changes here.
+
+Closed by owner answers 43 and 44 (open for the owner in this amendment's first version):
+
+| question | answer |
+|---|---|
+| answer 40's example used the host as a location ("visit our brand at BabyBrand.com") | answer 43: a filer brand host without the company's name stays visible only where it is used as a name; used as a link it is `ADDRESS` → "https://example.com". The `ADDRESS` label, answer 34's address rule and the certain layer's links stay as registered |
+| what Trial C does before `ripple-link/5` exists | answer 44: Trial C does not send before `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed |
+
+Amended 2026-12-11 (6), owner (answers 45 to 52 of `OWNER-RULINGS-2026-12-09.md`; `hybrid_mask/1` stopped by answer 48 before any send; the probe `hybrid_mask/2`, registered before any reader label, any gold item and any paid call (its 90 reader items were built and frozen before it); no model output and no `hybrid_mask/2` label existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `21d0a0fc590cd131991a90eb46358f17cbbda7991646bad0b92260e44696fcfe`, 145 lines; `FREEZE.json` records this hash of the whole file.
+- Its first 125 lines are byte for byte the version amendment (5) registered (sha256 `aa908a09…52fd`); checked 2026-12-11.
+- Lines 126-131 add answers 45-47 (the first 131 lines hash to `c76b6835…d120`). Lines 132-135 add answer 48 (the first 135 lines hash to `bd91aa0a…8cce`).
+- Lines 136-141 add answers 49-51 (the first 141 lines hash to `28b6254faf2f4460e7955da4b6e81b172873ed911b1ccd0e41ef4b9e3c8bad72`). Lines 142-145 add answer 52. Prefix hashes checked 2026-12-11.
+- Plan: `hybrid-mask-2/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
+- Frozen files: `hybrid-mask-2/FREEZE.json`, sha256 `171ec1c66782f093bacc0815a1ade93cb865de18122441c9cfcd85bb2bc02859`: 82 probe files (every file of the folder but itself and `scripts/pre-plan/`, two pre-change prompt drafts whose sha256 `PLAN.md` §4b quotes) and 16 external inputs. Re-frozen 2026-12-11 after the second PR #180 review: 0 mismatches of 98.
+- `hybrid-mask/` (v1): the 54 files its `FREEZE.json` (sha256 `d963c233…f4ca`) lists are unchanged, 0 mismatches, checked 2026-12-11 after every v2 run. One file outside that list was written after the freeze: `scripts/plan/__pycache__/score.cpython-314.pyc`, 2026-12-11T18:37:29Z (`find hybrid-mask -newer hybrid-mask/FREEZE.json -type f`). It is kept: deleting it changes the v1 folder. v1 code runs only as `python3 -B`.
+- No reader label or gold item of `hybrid_mask/2` is made before this amendment is merged; the merge commit is the probe's external timestamp.
+- The plan was reviewed under three lenses before the freeze (27 findings, adjudicated by running each; `PLAN.md` section 16). The review notes are frozen.
+- This amendment was reviewed on PR #180 (8 findings, each rerun; `PLAN.md` section 17): decision step 3 changed, one owner question added, wording aligned with the plan.
+- Owner answers 49-51 closed the three open questions, and answer 52 added persons, on 2026-12-11, before any label. Answers 50 and 52 changed the prompt (below); `PLAN.md` section 15.
+- It was reviewed again on PR #180 after answers 49-52 (7 findings, each rerun; `PLAN.md` section 18): no prompt, bar, sample or `send.py` change; counts and defaults added below.
+
+Owner answers 45 to 48, verbatim:
+
+| # | question put to the owner (hybrid_mask/1 second reader, addendum decision table) | answer |
+|---|---|---|
+| 45 | Reader item name-071, WRONG_KIND: filer Hafnia Ltd, fleet table "«Hafnia» Exceed" (a vessel) → "[COMPANY] Exceed". Is hiding "Hafnia" in the vessel name correct? Options: "Poprawne, ukrywamy (Recommended)"; "Błąd, powinno zostać". | "Poprawne, ukrywamy (Recommended)" — overturned, not wrong |
+| 46 | Reader item name-036, WRONG_KIND: filer NANOVIRICIDES, INC., "The «nanoviricides» technology platform can be harnessed against these viruses" → "The [COMPANY] technology platform". Correct? Options: "Poprawne, ukrywamy (Recommended)"; "Błąd, powinno zostać". | "Błąd, powinno zostać" — confirmed wrong |
+| 47 | Item name-036 is a lower-case match from round 1; the frozen certain layer v3 makes no certain match there (it is candidate `t2459-p32-2655`, type C_name_lower, sent to the model). The addendum's literal row says one confirmed wrong item → hybrid_mask/2. Options: "Dopisz wyjaśnienie, jedziemy (Recommended)" — dated amendment: the confirmed error concerns the old rule, the frozen rule (≥ 1 capital) has 0 confirmed wrong and stays certain; the "nanoviricides" gold is corrected to stay visible; continue; "Trzymamy się litery, wersja 2". | "Dopisz wyjaśnienie, jedziemy (Recommended)" |
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 48 | Owner, unprompted, after answer 47: "Nazwy statku może jednak nie powinniśmy maskować". Main session checked: the Hafnia vessel match (reader item name-071) is a CERTAIN match of the frozen layer v3 (not a candidate). Re-asked: "Statek „Hafnia Exceed” w raporcie spółki Hafnia. Ukrywać jako „[COMPANY] Exceed” czy zostawić? Zostawienie oznacza wersję 2 testu (ok. 90 tys. dopasowań nazwy idzie do modelu) i widoczną nazwę spółki w nazwach statków i produktów." Options: "Ukrywamy, jak w odp. 45 (Recommended)"; "Zostawiamy, wersja 2". | "Zostawiamy, wersja 2" — supersedes answer 45: a vessel or product named with the filer's name stays visible; name-071 is confirmed wrong; by the addendum's decision table the full-name rule leaves the certain layer → hybrid_mask/2 |
+
+Owner answers 49 to 52, verbatim:
+
+| # | question put to the owner (hybrid_mask/2, PR #180 open questions 1-3) | answer |
+|---|---|---|
+| 49 | Brightwave's report: "klienci korzystają z aplikacji Brightwave app" — a product named with the filer's name (like the vessel Hafnia Exceed). Hide or keep? (about 1,057 such matches). Options: "Zostaje, jak statek (Recommended)"; "Ukrywamy". | "Zostaje, jak statek (Recommended)" — a product, app or platform named with the filer's name stays visible (THING) |
+| 50 | The filer's name in a street or building: "siedziba przy Brightwave Way", "Brightwave Technology Center". Hide? (about 170 matches). Options: "Ukrywamy (Recommended)"; "Zostaje, jak statek". | owner (free text): "Zostaje, bo po i tak nie wiadomo jaka firma znajduje się przy ulicy Brightwave" — streets, buildings and other named sites carrying the filer's name stay visible (THING); overrides the plan's default (decision step 5: hidden) |
+| 51 | If the hybrid does NOT win, the current rule stays and hides the full name everywhere, also in "Hafnia Exceed" (against answer 48). What about Trial C then? Options: "Rusza z obecną regułą (Recommended)"; "Czeka na lepszą regułę". | "Czeka na lepszą regułę" — if hybrid_mask/2 is not adopted, Trial C does not send until a rule that keeps vessel and product names visible is registered |
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 52 | Main session told the owner (after answer 50) that a person's name carrying the filer's name (filer Ford, "Henry Ford") stays hidden by the plan's default, and that he may say otherwise before merge. | owner (free text): "Osoby powinny zostać" — a person's name carrying the filer's name stays visible (THING-like keep); overrides the plan's default |
+
+What the answers decide:
+
+| answer | decides |
+|---|---|
+| 45 | superseded by 48 |
+| 46 | the filer's name used as a technology or drug-class noun ("The nanoviricides technology platform") stays visible |
+| 47 | moot: name-036 is a candidate (`C_name_lower`) in `hybrid_mask/1` and in `hybrid_mask/2` alike |
+| 48 | a vessel or a product named with the filer's name stays visible. name-071 is a confirmed wrong match of the certain full-name rule (v3 `name_c`), so by `hybrid-mask/certain/CRITERION-ADDENDUM-2026-12-11.md` row 3 that rule leaves the certain layer: `hybrid_mask/2`, a new freeze and this amendment before any gold item |
+| 49 | a product, app or platform named with the filer's name stays visible (`THING`), as the plan's default |
+| 50 | a street, building or other named site carrying the filer's name stays visible (`THING`); overrides the plan's default (`OWN`, hidden) |
+| 51 | if `hybrid_mask/2` is not adopted, Trial C does not send until a rule that keeps vessel and product names visible is registered |
+| 52 | a person's name carrying the filer's name stays visible (`THING`); overrides the plan's default (`OWN`, hidden) |
+
+`hybrid_mask/1` (amendment (5)): what happened and what carries over:
+
+| item | state |
+|---|---|
+| sends | none; 0 USD |
+| stop | answer 48, by `hybrid-mask/certain/CRITERION-ADDENDUM-2026-12-11.md` (sha256 `83895431…f643`) row 3: one owner-confirmed wrong match of a certain rule takes that rule out of the certain layer → `hybrid_mask/2` before any gold item. `hybrid_mask/1` stops before any send |
+| carries over | the reader's result for the 4 link rules: their code is unchanged in `hybrid_mask/2` |
+| gold (`hybrid-mask-gold/`) | built on v1's sample; kept on disk, unchanged; not used for any `hybrid_mask/2` bar, count or choice |
+| v1 fresh adjudicator and owner's 10-item sitting | not run: `hybrid-mask-gold/fresh-c/` does not exist and no file in `hybrid-mask-gold/` is newer than `FRESH-C-RULES.md` apart from `scripts/name036_check.*` (checked 2026-12-11) |
+
+Second reader's result (`hybrid_mask/1`, plan §10 step 4):
+
+| rule | items | `OK` | `OTHER_BODY` | `WRONG_KIND` | `WRONG_EDGE` |
+|---|---|---|---|---|---|
+| `mail_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `path_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `scheme_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `www_c`, fresh | 50 | 50 | 0 | 0 | 0 |
+| `name_c`, fresh | 50 | 42 | 8 | 0 | 0 |
+| `name`, round 1 | 100 | 76 | 22 | 2 (name-036, name-071) | 0 |
+
+- Construction: one `label` per line of `hybrid-mask-gold/reader/batch-01.jsonl` to `batch-04.jsonl`, grouped by the `item_id` prefix before the last `-`; 350 lines, 350 distinct ids; counted 2026-12-11.
+- Link, mail and path rules: 0 wrong of 50 each, exact one-sided 95 % upper bound 5.82 %, as amendment (5) states.
+- Strict reading, reported only (`OTHER_BODY` and `WRONG_KIND` counted wrong): fresh 8 of 50, round 1 24 of 100.
+- name-071 ("«Hafnia» Exceed", a vessel of filer Hafnia Ltd) is a certain match of v3's name rule: answer 48 confirms it wrong.
+- name-036 is not a certain match of v3: `python3 -B hybrid-mask-gold/scripts/name036_check.py` (sha256 `866606f8…672d`) runs `generator_v3.py` (`1d1b3eab…6631`) on that passage; output `name036_check.out` (`cffbefbf…1f6f`), 2026-12-11: certain spans overlapping characters 2655-2668 none; candidate `C_name_lower` 2655-2668 "nanoviricides". So answer 47 is moot.
+
+Deviation 1, the second reader ran in parallel with gold labelling:
+
+- Plan §10 orders step 4 (second reader) before step 5 (gold); addendum row 2 stops the probe "before any gold item".
+- One script run built the gold items and the reader items (`ITEMS-MANIFEST.json`, written 18:22:55Z); labellers A and B and the reader then ran at the same time.
+- File modification times, 2026-12-11: label files of A and B 18:24:53Z to 18:29:51Z; reader files 18:29:47Z to 18:30:03Z.
+
+Deviation 2, the first adjudicator C was not a fresh instance:
+
+- Plan §5 step 2 needs C to be a new agent instance that sees both lines unattributed. The agent that adjudicated had seen attributed A and B lines for 2 items during a completeness check.
+- On items disputed only because a labeller was unsure, it changed fields A and B agreed on:
+
+| field A and B agreed on | items the first C changed | of them disputed only by unsure |
+|---|---|---|
+| label | 3 (`e0ad4253ab3e`, `f655d38f7bd2`, `b403a1742501`) | 3 |
+| `names_filer` | 3 (the same items) | 3 |
+| `host_as_name` | 22 | 22 |
+
+- Construction: `hybrid-mask-gold/gold-pre-owner.jsonl`, the 239 rows with `gold_source` `adjudicated` (476 `agreed`), a field counted where `a_` and `b_` agree and gold differs; 2026-12-11.
+
+`hybrid_mask/1` files, kept unchanged and not used for `hybrid_mask/2`:
+
+| file (local, `hybrid-mask-gold/`) | sha256 |
+|---|---|
+| `reader/batch-01.jsonl` | `75e8960a574e64ae1e4a25c5f0e1b983a4aae61076a3e2cfc2a3e1ad2666ec8c` |
+| `reader/batch-02.jsonl` | `24143c8688f540fad3bd3de22bcfa2563c092ab67290c62d61b44631f6d1270a` |
+| `reader/batch-03.jsonl` | `906bae02d94296092deeb757b3f76110f1c48d82ab323490464aeafae7c361c0` |
+| `reader/batch-04.jsonl` | `73c9d3b1520da0ae42f2a4247114f458d61bdb5af7a62117070c7e64e8667928` |
+| `reader/batch-01..04.jsonl` concatenated in order (the value `hybrid-mask-2/FREEZE.json` records) | `500a6078ef12908fce546b7da4d626f9dfc010bc6360110860fb8133c9b5a0bd` |
+| `ITEMS-MANIFEST.json`: 715 gold items in 15 batches, 350 reader items in 4 batches | `4574099683e320c7e37cb66caa34500b5994c6a57e7c78921f3b3a234f0812b1` |
+| `item-unit-map.json`: item id → v1 sample unit | `48d1d7309b122d7d42396259483bc042957ea37ed0b623587192d583f3bbabbd` |
+| `adjudication-input.jsonl`: 239 items, two unattributed readings each | `723ae345321fedf404e12657e9047a10c72481dacda20274d655489b31fcf108` |
+| `adjudicated.jsonl`: the first C's 239 lines | `41f7712e79f51b8eb5c0b6edb1a1713ee9c363ce57dcae6848cec7a96dc51f36` |
+| `gold-pre-owner.jsonl`: 715 rows (476 agreed, 239 first C) | `c8bb3f9c33d6a0ef37303ae9134e0c230d49e72dec0cb49b01eb2d4d7be10fdc` |
+| `owner-key.json`: v1's 10 owner items | `9733232dab4accf3e0ec85a4d167071f9b8cc66cbe4fb21ae9c3172ba00766a6` |
+| `OWNER-FORM.md` | `425711e3c4e69ce34c3755a5c50c55c0385fb0735066ad3753ae09b3117530c1` |
+| `FRESH-C-RULES.md`: v1's fresh-C instructions, never run | `55fa4e7296302bfd6581864b033726ca0e46ed156fdf415b0afa1e3e8d6e8d16` |
+| `scripts/build_items.py` | `7e2b2ca6dedec2bfd79bd6ea3c2c49f465e3e7e622057849cbdd0f349f2c0ecc` |
+
+| `hybrid_mask/2` remedy for both deviations | registered value |
+|---|---|
+| order | strict steps: reader → its result registered → labellers A and B → a fresh C started after every A and B line exists → the owner's 10 → gold frozen → send |
+| record | the labellers' and C's start and end times (`PLAN.md` §5b) |
+| fresh C | a new agent instance that has labelled no item and read no A or B line before step 3; it sees both lines unattributed, in random order (`PLAN.md` §5b step 3) |
+| step order | step 2 does not start before step 1's result is registered as a dated note; step 3 does not start before step 2 has ended (`PLAN.md` §5b) |
+| v1 gold | no labeller, C or owner form of `hybrid_mask/2` can reach it |
+
+Probe `hybrid_mask/2` (registered here before any reader label, any gold item and any paid call):
+
+| item | registered value |
+|---|---|
+| question | does H v2 (rigid rules for links, mail, P2 paths and exchange tickers; one cheap model label for every other host- or name-shaped span, the filer's full name included) mask Trial C's passages with fewer errors than the current rule C (answer 34) and rule P, while leaving the filer's full name visible in at most 3 of 300 Part N units (a point cap; exact one-sided 95 % upper bound at 3 of 300: 2.56 %), hiding at most 10 % of Part N's vessels, products and other keep units, and making no more Part N errors than C |
+| input | export A1800 (`9c0b6307…5704`), `held.pkl` (`f74bcf32…7fa1`), as amendment (5); no story line is parsed |
+| population | 5,705 texts (677 left out as `no_roster_names_at_A`); 138,714 passages ≤ 3,500 B |
+| certain layer | generator v4 = v3 without its full-name rule: `http(s)://` 4,371, `www.` 8,554, mail 183, P2 paths 240 → "https://example.com"; exchange tickers 86 → "[COMPANY]" |
+| full-name sub-rules | none kept certain. Criterion `certain/CRITERION-v2.md` (sha256 `9c4a827a…573d`, hashed 2026-12-11T19:09:20Z, before any label; local mtimes only, no external timestamp): `N1_legal` 3 wrong of 100, `N3_subject` 7 of 100 fail; `N2_defined` 0 of 100 labelled (population 102) and `N4_group` 0 of 100 pass but cover 278 of 89,664 matches (0.31 %) and are sent to the model too. The labeller was the sub-rules' author, not blind. `N1b_legal_strict` (addendum `410fe89f…6202`) was written after N1's labels and fails as written (3 `UNSURE` of 100). None of these labels moves a bar: no sub-rule is kept |
+| candidates | v1's 12 types (11,847) plus every v3 full-name match: `C_name_full_cap` (spaces or tabs, then a capital letter or a digit, follow on the same line) 28,367, `C_name_full` 61,297. 101,511 in 28,224 passages (20.35 %) |
+| labels | `ADDRESS` → "https://example.com"; `OWN` → "[COMPANY]" over the span only; `THING`, `OTHER`, `PLAIN` → as written. Decision steps: 1 `PLAIN`, 2 `ADDRESS`, 3 `OWN` (the filer itself or a legal body named with its name, not inside the name of a step-4 thing; answer 37 as worded), 4 `THING` (answers 46, 48, 49, 50, 52), 5 `OWN` (every other use of the filer's name as a name), 6 `OTHER`. Unsure address vs name → name (42); place vs company → company (41); legal body vs thing → legal body (by default, no owner answer). The frozen lines, verbatim, follow this table |
+| prompt | `prompt/system.txt` (4,185 B, `004e3967…8633`), mirrored in `prompt/gold-instruction.txt`; examples synthetic ("Norvale Exceed", "norvirex", "Brightwave Southland LLC", "the Brightwave app", "the Brightwave 2024 Equity Incentive Plan", "Brightwave.com, our online marketplace", "our headquarters at 100 Brightwave Way", "the Brightwave Technology Center", "our founder, Martha Brightwave"), none in any held text or roster name. The pre-review prompt (`6d7d2b91…56d1`) the pre-step-3 prompt (`scripts/pre-step3/system.txt`, `27acb29c…5fd9`) and the pre-answer-50 prompt (`scripts/pre-answer50/system.txt`, `0617d807…6e6d`) are kept and refused by `send.py` (`scripts/send_tests.out`) |
+| call | one per passage holding a candidate: the whole passage once, ≤ 32 candidates a call marked `<span id="N">…</span>`; route, build, provider pin, settings, `max_tokens` rule and echo check as amendment (5); strict `json_schema` with the 5 labels |
+| failure | after one retry, a call not `ok` writes its spans as rule C does (every full name hidden) |
+| unit | Parts R, S, N: (type, span lower case) across filers, one seeded occurrence; Part O: (lowest CIK, type, span lower case); seed prefix `hybrid-mask/2` |
+| sample | Part R 400 (v1's 11 types, proportional over 3,734 units), Part S 165, Part O 150, Part N 300 (150 per full-name type): 1,015 units from 820 texts; Part R in 340 clusters, standing for 1,027 occurrences. 205 units of R, S, O (151 scored spans) are also v1 sample units with v1 gold; that gold is not used and no labeller, C or owner form can reach it |
+| sends | 943 calls (939 passages, 4,455 spans), then a byte-equal repeat of 95 calls, reported only |
+| systems | H; P = v1's `pmask.py` + `rule.py`; C = `trial_c.mask_text` at `d038e01` |
+| scoring | `scripts/plan/score.py`, frozen; reading `name`; tested on synthetic gold, 50 of 50 cases (2026-12-11, after answers 49-52), with a mutation check of each new rule (every mutation turns a named case red) |
+
+Frozen label lines and decision steps 3-4 (`prompt/system.txt`, sha256 `004e396777dbd157695ad8ebaee0a3ea7be339423e5e6f7ca031047ec91c8633`), verbatim:
+
+> OWN: the span is the filing company's name, or a web host carrying it, used as a name in any way that THING does not cover: the company's current or former name; a name for the whole company; the company's name standing as a heading, page header, title or table entry; its name used for its business, stores, staff or shares ("Brightwave stores"), or inside the name of its own plan, program, policy, code, agreement, division, team or event ("the Brightwave 2024 Equity Incentive Plan"); a website carrying its name used as the name of the company or of its store, marketplace, portal, platform or brand ("Brightwave.com, our online marketplace"); a subsidiary, parent, predecessor, partnership, fund, trust or other legal body named with its name ("Brightwave" in "Brightwave Southland LLC, our subsidiary"), in a report of Brightwave Technologies, Inc.
+>
+> THING: the span is not written as a web host, and the filing company's name is used inside the proper name of a vessel, a product or product line, an app or platform, a drug, a class of drugs, a technology, a street, building or other named site, or a person. Examples: "Norvale" in the fleet-table entry "Norvale Exceed" (a vessel) in a report of Norvale Ltd; "norvirex" in "The norvirex technology platform" in a report of Norvirex, Inc.; "Brightwave" in "the Brightwave app", in "our headquarters at 100 Brightwave Way", in "the Brightwave Technology Center" and in "our founder, Martha Brightwave".
+>
+> 3. If the span names the filing company itself, or a legal body whose name carries the company's name, and is not inside the name of a thing listed in step 4: OWN.
+> 4. If the company's name is used inside the name of a vessel, product, product line, app, platform, drug, drug class, technology, street, building, other named site or person: THING.
+
+- Step 3's exception "and is not inside the name of a thing listed in step 4" is in `prompt/gold-instruction.txt` too; added 2026-12-11, before any label. Rejected alternative: step 3 without it (`scripts/pre-step3/system.txt`). Symptom: read literally, "Hafnia" in the vessel "Hafnia Exceed" names the filer, so step 3 gives `OWN` before step 4 is reached, in gold and in the model alike, and the owner's 10 take only Part N units with gold `THING`, `OTHER` or `PLAIN`. A plausible risk, not a measured one: no label existed.
+- Reruns after the step-3 change, 2026-12-11: `sample.py` → `sample.jsonl` and `send-input.jsonl` byte-identical (`cmp`), system 3,990 B; `checks.py` output identical; `send_tests.py` every case the same outcome, the pre-step-3 prompt refused (exit 2 `input_sha256_mismatch`); `send_worst_modes.py` rerun (`PLAN.md` §9, §13).
+- Answers 50 and 52 moved streets, buildings, other named sites and persons from step 5 (`OWN`) to step 4 (`THING`), 2026-12-11, before any label: `OWN` no longer lists building, site and street; `THING` and step 4 list them and a person; the same lines changed in `prompt/gold-instruction.txt` (`26002b6e…0728`). The prompt before is kept in `scripts/pre-answer50/` (`system.txt` `0617d807…6e6d`).
+- Reruns after it, 2026-12-11: `sample.py` → `sample.jsonl` and `send-input.jsonl` byte-identical (`cmp`), system 4,185 B; `checks.py` output identical; `send_tests.py` every earlier case the same outcome, the pre-answer-50 prompt refused (exit 2 `input_sha256_mismatch`), and a prompt check of answers 49, 50 and 52 passes (5 of its 6 checks fail on the pre-answer-50 prompt); `score_test.py` 50 of 50 (T28: answer 50, T29: answer 49); `mutation_check.py` and `send_worst_modes.py` rerun (`PLAN.md` §7, §9, §13).
+
+Second reader (step 1, before any gold item):
+
+| item | registered value |
+|---|---|
+| reads | the 86 exchange-ticker matches (no blind reader read them in v1) and 4 controls that are wrong by the criterion (2 other firms' tickers in exchange notation, 2 filer tickers outside it), 90 items with opaque ids (`reader/reader-items.jsonl`) |
+| who | a new agent instance, 0 USD, that wrote no rule and read no label |
+| rules | `reader/READER-RULES.md` |
+
+| reader's result | then |
+|---|---|
+| fewer than 3 of 4 controls `WRONG_*` | the run does not count; a second new instance reads once; if it also misses ≥ 2 controls, stop before gold until the owner has seen both runs and ruled |
+| controls ≥ 3 of 4, and 0 of the 86 `WRONG_*` | the ticker rule stays certain; continue to gold |
+| ≥ 1 of the 86 `WRONG_*` | stop before any gold item; the items go to the owner |
+| the owner confirms ≥ 1 | the probe continues (H, P and C render certain tickers alike, so no bar moves); the owner decides Trial C's ticker rule before `ripple-link/5` |
+| the owner overturns every one | continue to gold; the report gives the count and the overturns |
+
+Gold procedure (steps 2-5, before any send):
+
+| step | who | writes |
+|---|---|---|
+| 2 | labellers A and B, a new instance per batch of 50; `prompt/gold-instruction.txt`; the whole passage with one span marked | label, `names_filer`, `body` (`OWN` only: `filer`, `group`, `unrelated`), `host_as_name`, `span_edge`, `unsure`, reason |
+| 3 | adjudicator C, a NEW instance, started after every A and B line exists | gold for items where A and B differ in label, `names_filer`, `body` or `host_as_name`, or either is unsure; a field both agree on is kept (only exception: a value the label makes impossible) |
+| 4 | the owner, exactly 10 items, each with the whole passage: 3 Part N units with gold `THING`, `OTHER` or `PLAIN`; 4 adjudicated; 3 Part R units where P and C differ, not adjudicated; each pool in ascending `sha256("hybrid-mask/2:owner:" + item_id)`, a short pool filled by the next | his label replaces gold |
+| 5 | — | gold frozen, sha256 recorded, before any send |
+
+Bars and decision map (`score.py`):
+
+| bar | rule |
+|---|---|
+| B0 gold (before send) | A and B agree on hide vs keep on ≥ 90 % of the 715 units of Parts R, S, O and on ≥ 90 % of Part N's 300 units; on `names_filer` on ≥ 90 % of units both label `ADDRESS`; on `body` on ≥ 90 % of units both label `OWN`; on `host_as_name` on ≥ 90 % of the 715 units; the owner checks exactly 10 and overturns ≤ 1. Else stop at 0 USD; a revised instruction is a new probe version (`hybrid_mask/3`). A sampled unit without both labellers' fields stops `score.py` with `missing_input:labeller_fields`, exit 4 |
+| B1 room (before send) | as amendment (5) |
+| B2, B3 | as amendment (5): Part R, D = c − b ≥ 8 AND exact cluster sign-flip p < 0.05, H vs C and H vs P |
+| B4 leak | own-flagged gold units of Parts R, S, O rendered visible by H ≤ ⌊0.05 × n⌋ |
+| B4n leak (new) | gold `OWN` units of Part N rendered visible by H ≤ 3 (⌊0.01 × 300⌋, fixed by Part N's size; a point cap) |
+| B5 loss | gold keep units of Part R (`THING` included) not rendered visible by H ≤ ⌊0.03 × n⌋ |
+| B5n loss (new, answers 48-50, 52) | gold keep units of Part N (`THING`, `OTHER`, `PLAIN`) not rendered visible by H ≤ ⌊0.10 × n⌋ |
+| Part N net (new) | Part N errors H ≤ C |
+| B6 failed calls | ≤ 18 of the 943 main calls fall back; `send.py` stops at the 19th with `b6_exceeded` |
+
+| decision (first row that holds) | condition | then |
+|---|---|---|
+| `stop_b0_gold` (before send) | B0 fails | 0 USD; C stays; a revised instruction is a new probe version (`hybrid_mask/3`) |
+| `no_room` (before send) | B0 holds; B1 fails | no send; C stays; the report gives C's and P's Part R error counts |
+| `send` (before send) | B0 and B1 hold | the send runs |
+| `not_adopted_run_incomplete` | a logged stop `cost_cap`, `b6_exceeded` or `cost_above_worst`, a main call without a label row, or a send log whose last event is not `finished` (a log without `route_read_open` stops scoring with `missing_input:requests`, exit 4) | C stays |
+| `to_owner_b4n_failed` (new) | B2, B4, B5, B6 pass; B4n fails | the owner gets the leak counts, B3 and the occurrence-weighted C − H and P − H; "H beats C on hosts" is said only if C − H > 0; he decides (for example H for hosts and rule C for full names); C stays until he rules |
+| `to_owner_part_n_net_worse` (new) | B2, B4, B4n, B5, B6 pass; Part N errors H > C | owner; C stays until he rules |
+| `to_owner_answer48_loss` (new) | as above with Part N H ≤ C; B5n fails | owner; C stays until he rules |
+| `adopt` | B2, B3, B4, B4n, B5, B5n, B6 pass; Part N errors H ≤ C; occurrence-weighted C − H > 0 and P − H > 0 on Part R | a later amendment can adopt H |
+| `to_owner_h_beats_c_not_shown_better_than_p` | as `adopt` but B3 fails; occurrence-weighted C − H > 0 | owner |
+| `to_owner_occurrence_contradiction` | unit-level bars pass, an occurrence-weighted difference ≤ 0 | owner |
+| `not_adopted` | anything else | C stays |
+
+| power and false adoption (`scripts/plan/power.py`, v1's rates and test on v2's drawn Part R, 4,000 seeded runs, 2026-12-11) | value |
+|---|---|
+| P(B2 and B3 pass), H error 10 %, point / pessimistic | 0.934 / 0.491 |
+| the same with `C_name_prefixed` C/P error 0.05 (answer 37 as worded; an assumption) | 0.797 / 0.215 |
+| B3 passes with no gain, independent / one draw per cluster | 0.0328 / 0.0405 |
+| B4n passes at a true leak of 0.5 % / 1 % / 2 % (exact binomial, n 300, limit 3) | 0.935 / 0.647 / 0.149 |
+| P(adopt), all bars jointly, v1 point rates, H 10 %: Part N keep units K 2 / 10 / 30, leak 0.5 %, loss 0 (`joint_power.out`; K, leak and loss are assumptions; B4-B6 at 0.989) | 0.750 / 0.869 / 0.880 |
+| the same, v1 pessimistic rates | 0.394 / 0.457 / 0.462 |
+
+| exposure at Trial C if the model mislabels full names (A1800 frame, report only; 25,007 passages hold a full-name candidate; independence assumed) | name passages showing ≥ 1 visible full name |
+|---|---|
+| per-span leak 1 % | 866 (3.46 %) |
+| per-span leak 2.56 % (upper bound at 3 of 300) | 2,111 (8.44 %) |
+| per-span leak 5 % | 3,828 (15.31 %) |
+
+- In every outcome but `adopt`, C stays, and C hides every full name, vessel and product names included. Answer 51: Trial C then does not send until a rule that keeps vessel and product names visible is registered.
+- Answer 51 names vessel and product names only. Whether that rule must also keep technology nouns (46), apps and platforms (49), streets and buildings (50) and persons (52) visible is not decided here; it matters only if H is not adopted.
+
+Cost (`scripts/plan/sample.out`, nothing sent):
+
+| item | value |
+|---|---|
+| calls | 943 + 95 repeat = 1,038 |
+| expected | 0.1013 USD (observed prices 0.0498 / 0.1992 USD per Mtok); 0.1311 USD at the cap prices |
+| worst case, every call once | 0.667 USD |
+| worst case, every call retried once | 1.334 USD |
+| cap | 0.70 USD (answer 38), unchanged. It covers every call once at its worst case, not every call retried at its worst case; `send.py` stops before an attempt whose worst case would pass it. Only the cap bounds the retry case: a truncated attempt followed by an `ok` retry is no B6 failure |
+
+Trial C at run time (if H is adopted):
+
+- 782-2,720 label calls on 3,840 passages, expected 0.069-0.238 USD inside its 1.50 USD cap.
+- Reserve 2 × each label call's worst case per group before its first label send.
+- Every call once at its worst case at the upper volume is about 1.61 USD (2,720 × (568.9 + 23.5) µUSD; 23.5 µUSD = the current system text's 465 B more than the text 568.9 was measured with, × 0.0505 µUSD), above the whole 1.50 USD cap. What Trial C does when the cap cannot reserve a group's label calls is open for `ripple-link/5`.
+- Trial C's report counts `mask_fallback` pairs and gives every result with and without them; a limit on their share is set before `ripple-link/5`.
+- Trial C does not send before this probe's result is registered and `ripple-link/5` is sealed (answer 44).
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; answer 33's 100-pair floor; rubric `link-pre/6`; `ripple-category/3`; Trial A's masks.
+
+Closed by owner answers 49-52 (2026-12-11, before any label; nothing in this amendment is open for the owner):
+
+| question | default in the frozen files before | answer | effect |
+|---|---|---|---|
+| "the Brightwave app" or "the Brightwave platform" in a report of Brightwave Technologies: visible or hidden? (1,057 frame matches, 172 units, by a regex) | `THING`, visible | 49: visible | none: the default holds |
+| the filer's name in a street, building, site or other named asset ("Brightwave Way"): hidden or visible? (streets 29 matches, buildings and sites 139) | `OWN`, hidden | 50: visible | `THING`; the prompt, `send.py`, the tests, `FREEZE.json` and this amendment changed by new commits |
+| the filer's name in a person's name (in the same default; answer 50 does not mention persons) | `OWN`, hidden | 52: visible | `THING`; the same changes, with answer 50's (a title regex finds 32 frame matches, 11 units, 0 Part N units; a first-name regex 13 frame matches, 1 Part N unit) |
+| if H is not adopted, does Trial C keep rule C, which hides vessel, product and technology names? (rule C hides all 89,664 full-name matches of the frame: `scripts/plan/build.out`, `C_name_full` 61,297 and `C_name_full_cap` 28,367, every one `HIDE_NAME` under C and P) | none needed by this probe | 51: Trial C waits for a rule that keeps vessel and product names visible | no file of this probe; the bullet after the decision map |
+
+- No sample unit, seed, bar rule or bar limit changed. B4n's n (gold `OWN` units of Part N) and B5n's n (gold keep units of Part N) are gold counts, and no gold exists. Answers 50 and 52 move some Part N units from `OWN` to keep: by the regexes of `PLAN.md` §15, 1 street unit, 1 building unit, up to 5 "Way…" units, 0 title-person units and 1 first-name person unit (`34a50a645996`, "David C. Dauch"). B4n's limit stays 3 (fixed by Part N's size); B5n's limit ⌊0.10 × n⌋ follows its n.
+- Persons counted (`scripts/plan/persons_sites.out`, 2026-12-11): a first-name regex (73 listed first names, up to 2 initials, then the full name) finds 13 frame matches. Persons without a title or a listed first name are not counted.
+- 11 of those 13 name a founder, director or officer of the filer in the filer's own report; the other 2 are an institute ("Richard E. Dauch Institute") and a legal body ("Joseph T. Ryerson & Son, Inc.").
+- Answer 52 therefore keeps visible a filer's officer whose surname is the filer's name: Part N unit `34a50a645996`, "David C. Dauch, Chairman of the Board & Chief Executive Officer" in a report of Dauch Corp. Answer 50's reason (nobody knows which firm sits on "Brightwave street") does not hold for such a name.
+
+Decided by default, with no owner answer behind them:
+
+- unsure legal body vs thing → `OWN`;
+- the filer's name in its own plans, programs, policies, codes, agreements, divisions, headings and page headers → `OWN`;
+- a website carrying the filer's name used as the name of its marketplace, portal, platform or brand → `OWN` (answer 42's option text);
+- answer 49 covers names not written as a web host; a host used as a platform name stays `OWN` ("uhaul.com website and mobile app"; 125 of 1,620 `own_loose` host candidates have platform, app, marketplace, portal, brand or store within 40 characters after them, 11 sampled units: `adjudication_counts.out` line 4);
+- a legal body whose name holds a site or person name carrying the filer's name ("Value Line Distribution Center, Inc.", "Joseph T. Ryerson & Son, Inc.") → `OWN` by step 3 (answer 37); the prompt reaches it only through its "unsure legal body vs thing" line, because step 3 excludes a name inside a step-4 thing; 8 frame matches, 0 sampled units (`persons_sites.out`);
+- answer 37 is inherited as worded; its cost argument (about 28,000 matches to the model) no longer applies in v2; the owner may change it before `ripple-link/5`.
+
+Amended 2026-12-12, owner (answer 54 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_worth/1`, a standalone run of Trial C's twin arm, registered before any send; no verdict of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `bf36198800cf879111559b81eb8eb33e2dd9379b25c2794f9d0c377be3a37b47`, 155 lines; `FREEZE.json` records this hash of the whole file.
+- Its first 145 lines are byte for byte the version amendment (6) registered (sha256 `21d0a0fc…fcfe`); checked 2026-12-12.
+- Lines 146-149 add answer 53 (a `hybrid_mask/2` ticker reader item). It is not registered here: `hybrid_mask/2` is paused (below).
+- Lines 150-155 add answer 54.
+- Plan: `mask-worth-test/PLAN.md`, local, outside the repository; one-off probe, so its code stays outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
+- Frozen files: `mask-worth-test/FREEZE.json`, sha256 `75d59f58b361c08a7f44fe44c257c75706738f1bd916a6f08b6504c7d77e6b5b`: 37 probe files (every file of the folder but itself) and 31 external inputs, among them #161's five `probes/chain_census` modules at `d038e01` and the 14 label files that chose the `flagged` stories. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches of 68, 2026-12-12.
+- Review notes live in `mask-worth-review/`, outside the frozen folder. Review of 2026-12-12: 13 findings, each re-run; 11 applied, 1 applied in another form, 1 left to the owner (`PLAN.md` §11).
+- No request of `mask_worth/1` is sent before this amendment is merged; the merge commit is the probe's external timestamp, and `send.py` logs it.
+
+Owner answer 54, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 54 | Owner asked: "Czy możemy zrobić test sprawdzający czy maskowanie jest wogole warte pisania kodu? Może to gra nie warta świeczki". Proposed: a standalone test first — about 300 held (pre-2026-12-08) pairs, stage-4 question asked unmasked, masked (simple answer-29/34 rule, code on #161) and masked again (noise floor), answer 31's reading; hybrid_mask/2 paused (owner's 10 items too) until its result; est. 0.1-0.3 USD, cap 1 USD. Options: "Tak, test najpierw (Recommended)"; "Najpierw dokończ hybrydę"; "Bez testów, rezygnujemy". | "Tak, test najpierw (Recommended)" — paid sends approved within a 1 USD cap, after registration |
+
+What answer 54 decides:
+
+| item | state |
+|---|---|
+| `hybrid_mask/2` (amendment (6)) | paused before any send: its gold labels stay on disk, unsent; the owner's 10 items are paused too. It resumes or closes by the decision map below |
+| Trial C | unchanged: it does not send before R-1 passes, `hybrid_mask/1`'s result is registered and `ripple-link/5` is sealed (answer 44) |
+| masking rule measured | the current one: answers 29, 26 and 34 as built on draft PR #161 at `d038e01` (`trial_c.mask_text`): the full registered name and the ticker in exchange notation become "[COMPANY]", every web or mail address "https://example.com" |
+
+`mask_worth/1`, as frozen (`PLAN.md` sections 1-6):
+
+| item | registered value |
+|---|---|
+| pairs | 345: one category × one company passage whose masked and unmasked stage-4 bodies differ |
+| arms per pair | U (passage as written), M (masked), M2 (M's bytes again, the noise floor). U keeps the heading that says names are "[COMPANY]", as Trial C's twin does, so U and M differ only in the passage |
+| question | `ripple-link/4` (seal `a1addc0b…266f`, `REGISTERED_QUESTIONS` on #161) |
+| model and route | `typesafe/jev-1.13-20260917` at `https://openrouter.ai/api/v1/systemone`; no provider pin, as Trial C's stage 4 (the dated build id is the pin) |
+| body | `trial_c.stage4_body`: category text, passage (≤ 3,500 B), story (first 6,000 B) |
+| keys | `sha256("mask-worth/1:stage4:" + sha256(body) + ":" + draw)`; draw 1 for M2 only |
+| order | 3 rounds; a pair's arms in a seeded permutation (`sha256("mask-worth/1:arms:" + pair_id)` mod 6), round r holding each pair's r-th arm, pairs in seeded order per round. M and M2 of a pair always fall in different rounds |
+| identification arm (reported only) | round 4, 321 name pairs: "which of these four companies wrote it?" over M's passage; the filer and 3 deeper filers of its stratum; chance 25 %. No rule reads it |
+| cost, expected | 145,055 µUSD (0.145 USD) at 3.83 B per token: main 132,120, identification 12,933 |
+| cost, every request once at its worst case | 556,249 µUSD (bytes × 0.042, rounded up; largest body 13,061 B = 549 µUSD, under Trial C's 1,504 µUSD ceiling) |
+| cap | 1,000,000 µUSD (answer 54). `send.py` checks spent + the next attempt's worst case ≤ cap before every attempt; a closed attempt counts at its stated cost, else at its worst case; an attempt never closed counts at its worst case |
+| stops | `cost_cap`, `cost_above_worst`, `model_changed`, `three_failed` (3 failed attempts in a row); one retry on a transport failure, 429 or 5xx |
+| sender | `send.py`, stdlib, on the VPS: key from an env file, never printed; `send-input.jsonl` must hash to `132f1de9…024b`; attempt `open` logged before the socket and `close` after it, whether or not anything came back; mask-probe/1's quiet windows; a request answered for good is never resent |
+| resume | after `cost_cap`, `three_failed` or a crash the sender may be restarted without the owner; after `model_changed` or `cost_above_worst` it refuses to start (exit 8, `resume_refused`, log untouched) and the owner decides |
+| exit codes | 0 finished; 8 stopped or refused; 4 `input_missing`, `input_not_frozen` or `key_missing`, before any send; 2 usage |
+
+Categories and pairs (`PLAN.md` sections 3-4):
+
+| item | value |
+|---|---|
+| categories | 9 in 8 events, all W stories observed 2026-12-01T14:44Z..2026-12-07T13:34Z: the 8 reference answers of `ripple-category/3` that are W stories (1418, 1990, 7422, NSA × 2, 7778, 9832, 8677; inside its seal `537333ee…bd73`), and 1 written at 0 USD under that prompt (the California AB 1798 law the NCCN story cites; owner answer 4 rules on that story) |
+| why 9, not the scout's 60 | measured 2026-12-12: an E1 walk in seeded order gave 0 categories in 34 stories, and the 31 W stories that a pre-12-08 label file marks `category` or `unsure` gave 1 new event. The writer rule and both changes are dated in `categories/WRITER-RULE.md` before and after each reading |
+| corpus | the visible rung at the story's T (deviation: Trial C's held rung is empty before 2026-12-02) |
+| exclusions | Trial C's, with the companies the story names always excluded (deviation: Trial C excludes them only after A-3) |
+| take | in BM25 order over the keyword tokens, the first 400: every twin candidate ranked 1-45, then the first 9 candidates of each roster-rank stratum below rank 45 (large ≤ 500, mid 501-2,000, small > 2,000 in the roster copy at A, SEC's own row order, undocumented); a CIK in at most 3 pairs |
+| result | 25 pairs ranked 1-10, 88 ranked 11-45, 232 ranked 46-400; 88 large, 110 mid, 140 small, 7 unranked; 325 hide a name or ticker, 20 only an address; 32-82 pairs per event |
+
+Reading, unchanged from answers 31 and 32:
+
+| item | rule |
+|---|---|
+| read | pairs whose U, M and M2 verdicts are all `linked`, `not_linked` or `bad_passage` (argmax per question, ties to the first listed option, as `trial_c.verdict`) |
+| strict parse | a response naming another model, missing a question, naming an option outside `ripple-link/4` or carrying a probability outside [0, 1] reads `unanswered`, and its pair is not read |
+| test 1 | one-sided exact binomial, b (U flips only) against c (M2 flips only) |
+| test 2 | exact two-sided McNemar on `linked`, M against U |
+| reading | either test significant at alpha 0.05: `brand_effect`; neither: `no_measurable_brand_effect`, worded "not detected at N pairs" with each test's smallest detectable excess |
+
+Decision map (`score.decide`, the first row that holds; written before any send):
+
+| # | decision | condition | then |
+|---|---|---|---|
+| 1 | `no_conclusion` | no `main_finished` event in the log, or spent > 1,000,000 µUSD, or fewer than max(100, ⌈0.9 × 345⌉) = 311 pairs read | nothing concluded; masking and `hybrid_mask/2` stay as they are; the owner decides |
+| 2 | `to_owner_inconclusive` | c significantly above b (one-sided exact binomial, alpha 0.05): the noise floor is broken | owner |
+| 3 | `to_owner_inconclusive` | only test 1 significant, and not significant over the pairs whose M and M2 probability tables differ (a cached M2 always has M's table) | owner |
+| 4 | `to_owner_inconclusive` | a test significant, but not after dropping the event holding most of that test's flips | owner |
+| 5 | `keep_masking` | test 1 or test 2 significant, rows 2-4 not holding | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
+| 6 | `to_owner_inconclusive` | neither test significant over all pairs, but one significant over the 113 pairs ranked 1-45 | owner |
+| 7 | `remove_masking` | neither test significant, and the one-sided 95 % upper bound on the excess flip rate over the pairs ranked 1-45 ≤ 5 points | recommend Trial C without masking, with exactly U's bytes (the "[COMPANY]" heading included; another heading is a new measurement); `hybrid_mask/2` closed unsent. A later amendment makes the change |
+| 8 | `to_owner_inconclusive` | anything else | owner, with the numbers |
+
+| the bound | construction |
+|---|---|
+| pairs read | the 113 ranked 1-45 (Trial C's band); the same bound over all read pairs is reported, no rule |
+| excess flip rate | P(M ≠ U) − P(M ≠ M2), estimated (b − c) ÷ N |
+| pairs independent | Newcombe (1998) method 10 on the paired 2×2, Wilson limits at z = 1.645 |
+| events as units | mean of (M ≠ U) − (M ≠ M2), CR1 cluster variance over the events present (8), Student t at K − 1 degrees of freedom (7: 1.894579) |
+| bound read | the larger of the two |
+| limit | 5 points. Only twin candidates can change in Trial C (8 of 23 desk pairs, 34.8 %, amendment 2026-12-11), so 5 points among candidates move at most 1.74 points of all Trial C verdicts, under L6's 3 % repeat line. L6 bounds random noise and this excess is a one-way bias; at the 34.8 %'s Wilson upper limit (55.1 %) the 5 points move 2.76 points, still under 3 |
+
+How often each row holds (`build/power.py` over the 345 frozen pairs, their events and bands, 2,000 runs per cell, seed 54, 2026-12-12; repeat flip rate p_r assumed, since no stage-4 repeat has been sent; jev's K3 of 2026-11-30 changed the top option in 1.88 % of 7,872 choice answers; excess δ in every band; brand flips lean 50/50; "clustered" multiplies δ per event by Gamma(1, 1) and p_r by Gamma(2, ½)):
+
+| true excess (points) | P(remove) / P(keep), p_r 1 % | p_r 3 % | p_r 5 % | p_r 8 % | clustered, p_r 3 % |
+|---|---|---|---|---|---|
+| 0 | 0.82 / 0.00 | 0.54 / 0.01 | 0.37 / 0.02 | 0.25 / 0.02 | 0.55 / 0.01 |
+| 2 | 0.25 / 0.25 | 0.21 / 0.15 | 0.16 / 0.13 | 0.14 / 0.11 | 0.22 / 0.14 |
+| 3 | 0.10 / 0.50 | 0.11 / 0.32 | 0.10 / 0.24 | 0.09 / 0.18 | 0.13 / 0.29 |
+| 5 | 0.00 / 0.88 | 0.02 / 0.68 | 0.03 / 0.55 | 0.03 / 0.45 | 0.04 / 0.55 |
+| 7 | 0.00 / 0.96 | 0.00 / 0.90 | 0.01 / 0.81 | 0.01 / 0.69 | 0.02 / 0.75 |
+
+- The rest of each cell is `to_owner_inconclusive`. Full grid, the bound's coverage (0.957-0.993 independent, 0.886-0.994 clustered) and the cache cells: `PLAN.md` section 7b.
+- Main limit, measured: only 113 pairs rank 1-45. With no effect, removal comes out 0.37-0.82 of the time at p_r 1-5 % (0.25 at 8 %); most of the rest goes to the owner. The earlier all-pairs bound gave 0.78-0.98, but it also recommended removal in 0.536-0.610 of runs at an excess of 5 points confined to ranks 1-45 (deep pairs calm); the bound over ranks 1-45 gives 0.035-0.038 there.
+- Vendor cache: row 3 needs no threshold. With no effect and M2 cached in half or 90 % of pairs, `keep_masking` comes out ≤ 0.021 (the earlier ≥ 95 % equal-table guard: 0.118-0.551). Its price: if jev's repeats are often table-equal by nature, an effect only test 1 finds goes to the owner (excess 5 points, natural equal share 0, 0.3, 0.7: keep 0.68, 0.46, 0.02).
+- Tests: `score_test.py`, 39 tests, OK; 46 mutations of `score.py` and `send.py`, each alone on a copy: 46 red on a named test (`build/mutate.out`, 2026-12-12). Among them every decision row, the strict parse, the cap at every call's worst case, an attempt never closed counted at its worst case, the frozen-input hash, the quiet windows, the retry, the stops, the resume refusal, the exit codes and the key never reaching the log.
+
+What a reading does not say:
+
+- `remove_masking` does not say the brand has no influence: short forms, first words, subsidiaries and products stay visible in U and M alike. U's heading says the names are "[COMPANY]" while U shows them; if that makes the model ignore the names, it hides a brand effect.
+- `keep_masking` does not say the brand is the cause: M2 repeats M's bytes exactly, so a model that reacts to any change of input bytes flips U against M as well. No arm measures that (open question below).
+- The rule measured over-masks vessel, product, street and person names (answers 48-52) and writes "(NYSE:[COMPANY]-B)" (answer 53). That makes U and M differ more, so it errs toward finding an effect.
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap and its twin arm; answer 33's 100-pair floor; `ripple-link/4` and its seal; `ripple-category/3`; rubric `link-pre/6`; Trial A's masks; `hybrid_mask/2`'s frozen files.
+- Code: no file in the repository changes here. #161 stays a draft; this probe imports it read-only at `d038e01` to build, and copies the verdict and the tests into `score.py` (checked equal by `score_test.py`).
+
+Open, for the owner (not decided here):
+
+| question | what turns on it |
+|---|---|
+| what `remove_masking` means for Trial C's twin arm and for Trial D | with no masking Trial C has no twin to send, so answer 33's rule has no reading; Trial D's masking is then the owner's |
+| whether 9 categories in 8 events are enough | pairs of one event share a story and a category; the event bound and row 4 account for it, at the cost of more `to_owner_inconclusive` |
+| whether to add pairs ranked 1-45 before sending | removal at no effect is 0.37-0.82 with 113 such pairs; about 200-300 would give 0.87-0.95 at p_r 3 % (review estimate, Newcombe bound only). More pairs need more categories, i.e. paid stage-2 calls |
+| whether to add a placebo arm | it would separate the brand from sensitivity to any byte change. A placebo token ("[FIRM]") changes fewer bytes than a name does; an unrelated name of the same length carries a brand of its own. Expected cost +44,000 µUSD, worst case +168,848 µUSD, inside the 1 USD cap; it changes answer 31's twin reading, so it is the owner's |
+
+Amended 2026-12-12 (2), owner (answers 55-58 of `OWNER-RULINGS-2026-12-09.md`; the probe `mask_worth/2`, which supersedes `mask_worth/1` above before any send; no verdict of either existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local, sha256 `cef7b0eeb3d918186b6689487e548133c6fe14344d469ba3a49441a94cbdf2b0`; answers 55-58 are its last rows.
+- Plan: `mask-worth-2/PLAN.md`, local, outside the repository (CONTRIBUTING rule 3). Paths below are relative to the probe's local state folder.
+- Frozen files: `mask-worth-2/FREEZE.json`, sha256 `7ae851fdc522ec7aaee711e07201f59f04a95f5f3609f72e004ef1b693faf0e0`: 20 probe files and 17 external inputs, among them #161's six imported `probes/chain_census` modules at `d038e01` (`export.py` included), and `mask_worth/1`'s `FREEZE.json` and `PLAN.md`. `check_freeze.py` (read-only, separate from the writer `build/freeze.py`): 0 mismatches, 2026-12-12.
+- The owner rulings file is append-only: `FREEZE.json` pins its first 25,982 bytes, through row 58 (sha256 `cef7b0ee…b2b0`); rows appended later pass the check, a changed row does not.
+- `mask_worth/1` is superseded and never sent: its folder `mask-worth-test/` stays unchanged as a draft (`FREEZE.json` `75d59f58…6b5b`). The `mask_worth/1` text above is not edited; where this amendment differs, this amendment holds.
+- Rule: the procedure is registered, not its outputs. Categories, pairs and stage-4 bodies come from a paid stage-2 run and are frozen in a dated note before the first stage-4 send.
+- No request of `mask_worth/2` is sent before this amendment is merged; the merge commit is logged by both senders.
+
+Owner answers 55-58, verbatim:
+
+| # | question put to the owner (mask_worth/1, PR #181 open questions) | answer |
+|---|---|---|
+| 55 | Too little material (8 events, 113 band pairs). Options: "Dokładamy kategorie (Recommended)" — paid stage 2 (ripple-category/3) over the 1,138 E1 stories of 2026-12-01..07 (about 0.3 USD), then about 200-300 band pairs, new registration; total expected about 0.5-0.6 USD, cap 1 USD; "Wysyłamy jak jest" (0.145 USD, often inconclusive). | "Dokładamy kategorie (Recommended)" |
+| 56 | Add a control (placebo) arm — the name replaced by a neutral word — to tell a brand effect from the model's sensitivity to any text change (about +0.04 USD)? Options: "Tak, dodaj (Recommended)"; "Nie". | "Tak, dodaj (Recommended)" |
+| 57 | If the test shows masking changes nothing, Trial C runs unmasked. And Trial D? Options: "Też bez maskowania (Recommended)" — masking code removed entirely; "Decyduję wtedy". | "Też bez maskowania (Recommended)" — supersedes answer 33's Trial D rule in that case |
+
+| # | question put to the owner (mask_worth/2, PR #181 open question 1) | answer |
+|---|---|---|
+| 58 | Row 7 ("byte sensitivity"): masking changes the model's verdicts, but the fictional firm "Veltrano Group" changes them about as much (e.g. 6% vs 5%), so the model reacts to the text change, not to knowledge of the real firm. What then? Options: "Usuwamy maskowanie (Recommended)" — as row 9 (answer 57): Trials C and D unmasked, code removed; "Zostawiamy maskowanie"; "Decyduję po wyniku". | "Usuwamy maskowanie (Recommended)" — row 7's action is row 9's |
+
+Stage 2 of `mask_worth/2` (paid, `send2.py`; `PLAN.md` section 3):
+
+| item | registered value |
+|---|---|
+| input set | every E1 first sighting of W (`window-W.ndjson`, sha256 `65d0269b…`): 1,138 stories, observed 2026-12-01..2026-12-07T17:32Z; 0 refused before a send |
+| order | ascending `sha256("mask-worth/2:stage2:" + group_id)`; frozen as `stage2-input.jsonl`, sha256 `19a5ad391b5306ea3fcc54c539a5065b823688af0a6aba556ed4e23d987d963b` |
+| prompt | `ripple-category/3` (seal `537333ee…bd73`) as `trial_c.stage2_body` builds it at `d038e01`: temperature 0.7, `max_tokens` 1,000, strict `json_schema`, reasoning off |
+| draws | 1 per story. Deviation: Trial C sends 2. Answer 55's 0.3 USD is one draw; the categories are inputs here, not a measurement |
+| model and route | `deepseek/deepseek-v4.1-flash-20260910` at `https://openrouter.ai/api/v1/chat/completions`, as Trial C registers stage 2 |
+| provider | one, pinned before the first send: of the route list's providers at ≤ 0.0505 / 0.48 USD per Mtok, the lowest input price, then output price, then name; `allow_fallbacks` false, `require_parameters` true, `max_price` set. A first send refused with 400, 404 or 422 before any answer was read moves to the next provider; at most 3 |
+| route read | before every send, in its own attempt row; the pinned provider missing → `route_changed`, listed above the registered price → `price_changed` |
+| stops for the owner | `route_changed`, `price_changed`, `provider_refused`, `model_changed` (a model other than the build or the route), `cost_above_worst`; the sender then refuses to restart (exit 8, `resume_refused`) |
+| worst case per call | body bytes × 0.0505 + 1,000 × 0.48 µUSD, rounded up; at most 1,632 µUSD |
+| shared cap | before each call: spent + this call's worst case ≤ 1,000,000 − 680,400 = 319,600 µUSD, else stop `reserve_reached`. 680,400 µUSD = the main run's largest worst case (300 pairs × 4 arms × 567 µUSD) |
+| stop | all 1,138, or `reserve_reached`; stories after a stop get no category (a seeded tail) |
+| end that feeds pairs | a log ending in `finished` or a `reserve_reached` stop, with no owner stop anywhere in it; else the pair builder refuses (`stage2_owner_stop` or `stage2_not_ended`) and no pairs are built |
+| checks | `trial_c.read_stage2` checks 1-8; protected names = the story's issuer, tagged and named companies |
+| dedup | Trial C's D5, in time order (T, group, index): dropped when an earlier kept category of another story, within 7 days, has keyword-token Jaccard ≥ 0.3 and ≥ 6 shared top-10 filers (visible rung at T) |
+| the 9 categories of `mask_worth/1` | dropped. 8 were the seal's reference answers and 1 was agent-written, under a writer stop rule amended twice after reading yields. Their 8 stories are among the 1,138 and get stage 2's own answer. Rejected: a separate stratum (more stage-4 sends under the one cap; a stratum chosen partly by an agent) |
+
+Pairs (`build/pairs.py`, 0 USD, after stage 2 ends; `PLAN.md` section 4):
+
+| step | rule |
+|---|---|
+| corpus | the visible rung at the story's T (deviation as in `mask_worth/1`) |
+| exclusions | Trial C's, with `named_may_exclude` on; co-filers skipped (deviation as in `mask_worth/1`) |
+| band | BM25 ranks 1-45 over the keyword tokens; no pair below rank 45 (the deep strata of `mask_worth/1` are dropped) |
+| candidate | masked passage ≠ the passage as written; the placebo maps back to M span for span; every arm body ≤ 13,500 B |
+| stratum | the CIK's first row in the roster copy at A: large ≤ 500, mid 501-2,000, small > 2,000, unranked |
+| category order | ascending `sha256("mask-worth/2:category:" + group_id + ":" + index)` |
+| within a category | candidates interleaved by stratum (first of large, mid, small, unranked, then the second of each), ties by BM25 rank |
+| caps | a CIK in at most 2 pairs; an event (one W story) in at most 12 pairs |
+| stop | 300 pairs |
+| floor | fewer than 200 pairs → note status `below_floor`, `send4.py` refuses; no stage-4 request of this registration is sent and the probe closes as `below_floor`. Any later send needs a new registration, stating its power at the pair count found, before its first stage-4 send. Rejected: sending as is down to 100 read pairs (review sims at 150 pairs, p_r 3 %: removal at no effect 0.72; answer 55 chose 200-300 pairs) |
+| note | `PAIRS-NOTE.json`, dated, written last and never rebuilt in place: sha256 of the stage-2 log, `categories.jsonl`, `pairs.jsonl`, `send-input-4.jsonl`, `FREEZE.json`, `build/pairs.py` and `placebo.py`; the stage-2 end and spend; the room left for retries; counts |
+
+Arms (`PLAN.md` section 5):
+
+| arm | body |
+|---|---|
+| U | `trial_c.stage4_body(ripple-link/4, …)` with the passage as written; the "[COMPANY]" heading kept |
+| M | the masked passage (answers 29, 26, 34 as built on #161) |
+| M2 | M's bytes again; key draw 1 |
+| P (placebo, answer 56) | every span M hides holds a fixed fictional firm of the same kind: name "Veltrano Group", ticker in exchange notation "VLTN", web or mail address "https://www.veltrano.com" |
+| ID (reported only) | round 5, as in `mask_worth/1` |
+
+- Why a fictional firm: U and P both put a name-shaped string where M has a placeholder; only U names a real firm. Model sensitivity to the change alone moves U and P alike.
+- Rejected: "[FIRM]" (3 bytes from "[COMPANY]" per span and still a placeholder, so a much smaller change than U's); an unrelated real filer's name (a brand of its own).
+- Checked: no roster row at A holds "veltrano" or the ticker "VLTN"; a passage already holding either token, "[COMPANY]" or "https://example.com" is not a candidate. P = two `trial_c.mask_text` passes (names and addresses, then tickers); P with its tokens put back must equal M exactly.
+- Not perfect: the fictional name has its own letters and length; a passage over 3,500 B is cut at a different point in each arm, as U and M already are.
+- Order: each pair's 4 arms in a seeded permutation (`sha256("mask-worth/2:arms:" + pair_id)` mod 24), one arm per round; pairs seeded per round. M and M2 of a pair always fall in different rounds.
+
+Cost (one cap of 1,000,000 µUSD over stage 2 and stage 4, answers 54 and 55):
+
+| part | requests | worst case (µUSD) | expected (µUSD) |
+|---|---|---|---|
+| stage 2 | 1,138 | limited to 319,600 by the reserve | 253,712-323,631 (3.83 B per token; 12-140 output tokens on average) |
+| stage 4, U / M / M2 / P | ≤ 1,200 | ≤ 680,400 | about 149,700 (mean body 11,377 B in the rehearsal) |
+| stage 4, identification | ≤ 300 | about 42,000, not reserved | about 11,200 |
+| total | | ≤ 1,000,000 | about 410,000-480,000 |
+
+- Stated risk: stage 2 above 319,600 µUSD stops before its last stories; the upper estimate is 4,031 µUSD over.
+- `send4.py` checks before every attempt: stage-2 spent + stage-4 spent + this attempt's worst case ≤ 1,000,000; and before any send: stage-2 spent + the main rounds' worst case ≤ 1,000,000 (`reserve_short`).
+- Stated assumption: the 680,400 µUSD reserve covers no retried attempt charged at its worst. At the registered worst case (stage 2 at 319,600, all 1,200 bodies at 13,500 B) one such retry stops round 4 with `cost_cap`, and row 1 holds.
+- The note records the room left for retries. With stage 2 at its limit and the rehearsal's mean body (11,377 B) it is 106,800 µUSD, 188 retries at 567 µUSD. Rejected: a reserve raised by k × 567 µUSD (it lowers the stage-2 limit inside the expected stage-2 range).
+
+The frozen chain (each step refuses with a named error, exit 4 or 8, unless the step before it matches):
+
+| step | checks |
+|---|---|
+| on the Mac | `check_freeze.py` exit 0: probe files and external inputs |
+| `send2.py` (VPS) | takes the freeze sha256 as an argument; its own folder matches that `FREEZE.json` (`check_freeze.py --probe-only`); logs the sha256 in `started` |
+| `build/pairs.py` | the whole freeze matches the sha256 given; every stage-2 `started` event names it; the note records it |
+| `send4.py` (VPS) | its own folder matches the sha256 given; the note and every stage-2 `started` event name it; the stage-2 log, its end and its spend equal the note's; logs both sha256 values in `started` |
+| `score.py` | takes the note sha256; `pairs.jsonl`, `send-input-4.jsonl` and the stage-2 log hash to the note's values; every stage-4 `started` event names the note |
+
+- The freeze sha256 is an argument, not a constant: the senders are hashed in `FREEZE.json`, so a constant inside them could not name it. The operator passes the value registered above.
+
+Reading (per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; a pair is read when all four arms read `linked`, `not_linked` or `bad_passage`):
+
+| test | construction | alpha |
+|---|---|---|
+| 1 | one-sided exact binomial, u-only against r-only (answer 31) | 0.05 |
+| 2 | two-sided exact McNemar on `linked`, M against U (answer 31) | 0.05 |
+| 3 (brand) | one-sided exact binomial, u-only against p-only | 0.05 |
+| 4 (brand) | one-sided exact binomial over the pairs where U and P disagree on `linked`: U on the side test 2 leans to (toward `linked` when to ≥ from) against P on it; counted only when test 2 is significant | 0.05 |
+| 5 | one-sided exact binomial, p-only against r-only | 0.05 |
+| 6 (artefact) | test 3 reversed: p-only against u-only | 0.05 |
+| 7 (artefact) | test 4 reversed; counted only when test 2 is significant | 0.05 |
+
+- Robust: a test stays significant after dropping the event that holds most of its deciding side (for test 2, of its larger side).
+- Rejected: test 4 two-sided. A placebo-only artefact (the fictional name read as less linked, U unchanged) made it fire with no brand effect: `keep_masking` in 0.332 / 0.143 of runs at a 3-point artefact and 0.698 / 0.347 at 5 points (p_r 1 / 3 %; 300 pairs, s 5 points, δ 0, 1,000 runs; review 2026-12-12).
+
+Decision map of `mask_worth/2` (`score.decide`, the first row that holds; it replaces `mask_worth/1`'s map):
+
+| # | decision | condition | then |
+|---|---|---|---|
+| 1 | `no_conclusion` | no `main_finished` event; or stage-2 + stage-4 spent > 1,000,000 µUSD; or read pairs < max(100, ⌈0.9 × planned⌉) | nothing concluded; the owner decides |
+| 2 | `to_owner_inconclusive` | r-only significantly above u-only | the noise floor is broken; owner |
+| 3 | `to_owner_inconclusive` | of tests 1-2 only test 1 significant, and not over the pairs whose M and M2 tables differ | possible vendor cache; owner |
+| 4 | `to_owner_inconclusive` | test 1 or 2 significant, and none of the significant ones is robust | owner |
+| 5 | `to_owner_placebo_artifact` | test 1 or 2 significant, rows 2-4 not holding, and test 6 or a counted test 7 significant | the placebo moves verdicts away from M more than the real name does, so it is no clean control here; owner |
+| 6 | `keep_masking` | test 1 or 2 significant, rows 2-5 not holding, and at least one of test 3 and a counted test 4 significant and robust | keep masking; the owner chooses rule P (`address-masking/REVIEW.md`) or resuming `hybrid_mask/2` |
+| 7 | `remove_masking_byte_sensitivity` | test 1 or 2 significant; test 3 and a counted test 4 not significant; test 5 significant over all read pairs and over the pairs whose M and M2 tables differ; the one-sided 95 % upper bound on the U-over-P excess flip rate ≤ 5 points | no brand effect beyond the placebo detected, bound ≤ 5 points; action: row 9's (answer 58). Rejected: the label `remove_masking` (rows 7 and 9 would share it, and the result would not say whether masking changed verdicts) |
+| 8 | `to_owner_inconclusive` | test 1 or 2 significant, anything else | owner |
+| 9 | `remove_masking` | tests 1 and 2 not significant, and the one-sided 95 % upper bound on the excess flip rate ≤ 5 points | Trial C runs unmasked with exactly U's bytes; Trial D also runs unmasked and the masking code is removed entirely (answer 57, which supersedes answer 33's Trial D rule in this case); `hybrid_mask/2` closed unsent. A later amendment makes the change |
+| 10 | `to_owner_inconclusive` | anything else | owner, with the numbers |
+
+- The bound of row 9: as `mask_worth/1` (the larger of Newcombe method 10 at z = 1.645 and the events-as-units bound), over all read pairs, which are all band pairs now. Student t at K − 1 degrees of freedom is computed (`score.t95`), equal to the table to 6 decimals at 1, 2, 7, 15, 24, 30, 60 and 120. Limit 5 points, construction unchanged.
+- The bound of row 7: the same construction on P(U flips) − P(P flips) (Newcombe on the paired u / p table, CR1 on d = u − p per event). Same 5-point limit.
+- The result's `reading` is `masking_effect` or `no_measurable_masking_effect`; it never names a brand effect, which only row 6 states.
+
+How often each row holds (`build/power.py`, 2,000 runs per cell, seed 56, 2026-12-12; events of 12 pairs; three verdicts, M linked / not_linked / bad_passage with 0.40 / 0.45 / 0.15; M2 flips with p_r; byte sensitivity s moves U and P together; U also flips with p_r and δ, P with p_r; p_r, s and δ assumed, no stage-4 repeat has been sent; cells P(remove) / P(keep) / P(row 7)):
+
+| pairs | s (points) | δ (points) | p_r 1 % | p_r 3 % | p_r 8 % |
+|---|---|---|---|---|---|
+| 300 | 0 | 0 | 0.97 / 0.00 / 0.00 | 0.89 / 0.01 / 0.00 | 0.62 / 0.01 / 0.00 |
+| 300 | 0 | 3 | 0.26 / 0.39 / 0.01 | 0.29 / 0.16 / 0.01 | 0.18 / 0.07 / 0.01 |
+| 300 | 0 | 5 | 0.03 / 0.84 / 0.00 | 0.05 / 0.53 / 0.00 | 0.05 / 0.25 / 0.00 |
+| 300 | 5 | 0 | 0.03 / 0.00 / 0.87 | 0.06 / 0.01 / 0.60 | 0.06 / 0.02 / 0.21 |
+| 300 | 5 | 3 | 0.00 / 0.50 / 0.31 | 0.00 / 0.30 / 0.29 | 0.01 / 0.15 / 0.12 |
+| 300 | 5 | 5 | 0.00 / 0.88 / 0.05 | 0.00 / 0.66 / 0.06 | 0.00 / 0.36 / 0.04 |
+| 200 | 0 | 0 | 0.98 / 0.00 / 0.00 | 0.81 / 0.00 / 0.00 | 0.45 / 0.01 / 0.00 |
+| 200 | 0 | 5 | 0.05 / 0.53 / 0.00 | 0.05 / 0.30 / 0.00 | 0.05 / 0.12 / 0.00 |
+
+| placebo artefact a (300 pairs, s 5, δ 0) | P(keep) | P(row 5) | P(row 7) |
+|---|---|---|---|
+| 3 points, p_r 1 % | 0.000 | 0.60 | 0.30 |
+| 3 points, p_r 3 % | 0.002 | 0.26 | 0.42 |
+| 5 points, p_r 1 % | 0.000 | 0.84 | 0.06 |
+| 5 points, p_r 3 % | 0.001 | 0.52 | 0.17 |
+
+- The rest of each cell is `to_owner_inconclusive` or row 5. Full grid, the clustered, lean, artefact and cache cells: `mask-worth-2/build/power.out`.
+- Pure byte sensitivity (s 5, δ 0) yields `keep_masking` in 0.004-0.015 of runs.
+- Row 7 at a brand of 5 points on top of 5 points of byte sensitivity: 0.04-0.06. A brand of 3 points is under the 5-point limit, so row 7 may hold: 0.12-0.31.
+- Grey zone: δ 3 points at 300 pairs and p_r 3 % gives remove 0.29, keep 0.16, owner 0.55; at p_r 8 %: 0.18, 0.07, 0.75.
+- Removal at an excess of exactly 5 points: 0.03-0.05 (pairs independent) and 0.07 (clustered: δ × Gamma(1, 1), p_r × Gamma(2, ½) per event). The bound covers the true excess in 0.945-0.983 of runs (independent) and 0.954-0.982 (clustered).
+- `mask_worth/1` with 113 band pairs gave removal 0.54 at no effect and p_r 3 %; here 0.89 at 300 pairs, 0.81 at 200.
+
+Tests and rehearsal (2026-12-12):
+
+- `score_test.py`: 73 tests, OK; every decision row 1-10 has a named test. No test opens a socket: the transport is replaced at import.
+- Mutations (`build/mutate.py`, each alone on a copy): 120 of `score.py`, `send2.py`, `send4.py`, `sendlib.py`, `placebo.py`, `check_freeze.py` and `build/pairs.py`, 120 red on a named test (`build/mutate.out`). Among them every rule: rows 4-7 and the seven tests, row 7's label and its answer-58 reason, the shared cap in both senders, the stage-2 reserve and end, the route read before each send, the provider pin, order and fallback, every check of the frozen chain, the append-only rulings entry, the pair caps, band, stop and order, and the placebo's map-back check.
+- One mutation (the missing-key error turned into an empty key) let a key-less run reach the sender loop through `main()` in the first mutation pass. It was stopped while still waiting out the 06:00-09:41Z quiet window, before any socket; the tests now replace the transport, and that mutation goes red in 1.6 s.
+- Review of head `bd681dc` (2026-12-12): 18 findings, each run before a verdict; all 18 accepted, 3 of them with part of the remedy rejected. The table is `mask-worth-2/PLAN.md` §12.
+- Rehearsal (`build/rehearse.py`, a fake vendor on 127.0.0.1 only, a fake key): `send2.py` over the real 1,138 bodies, `build/pairs.py`, `send4.py`, `score.py`, all exit 0. Seen in the log: the provider fallback after a 404, the retry after a 503. Only the fake key reached the server and no log holds it. Fake answers gave 8 categories (1 dropped by D5) and 75 pairs from 7 events, `below_floor` at the real floor; the rehearsal lowers the floor to 50 to reach stage 4. At 3.83 B per token the real stage-2 bodies cost 255,813 µUSD.
+- Rehearsal rerun on this revision (code frozen as `27f552f6…357f`, which differs from the registered `FREEZE.json` in `PLAN.md` alone): all four steps exit 0, 1,508 posts to 127.0.0.1 only, stage-2 end `finished`, the same 75 pairs from 7 events. A stage 2 ending in `model_changed` makes `build/pairs.py` exit 8 `stage2_owner_stop` with no note.
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap and twin arm; answer 33's 100-pair floor except its Trial D rule in the `remove_masking` case (answer 57); `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; `hybrid_mask/2`'s frozen files.
+- Code: no file in the repository changes here; #161 stays a draft and is imported read-only at `d038e01`.
+
+Questions of this amendment:
+
+| question | answer |
+|---|---|
+| what row 7 leads to: masking moves 6 % of verdicts, "Veltrano Group" moves 5 %, and the U-over-P excess is at most 5 points | owner answer 58: row 9's action (Trials C and D unmasked with exactly U's bytes, masking code removed, `hybrid_mask/2` closed unsent); row 7 is `remove_masking_byte_sensitivity` |
+| whether the categories and pairs note needs a repository record before stage 4 | decided by default, not by the owner: no separate commit; `send4.py` logs the note's sha256 in its `started` event before the first stage-4 send. Rejected: a dated commit (an external timestamp, at the cost of a merge between stage 2 and stage 4) |
+
+Amended 2026-12-12 (3), result of `mask_worth/2` (registered in amendment (2) above, merge `b74d519`; scored by the frozen `score.py`, decision row 9; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: pairs `mw2-pairs/` (`PAIRS-NOTE.json`, `pairs.jsonl`, `send-input-4.jsonl`, `categories.jsonl`); stage-2 log `mw2-run2/`; stage-4 log and responses `mw2-run4/`; score `mw2-score.json`.
+- `mw2-run2/` and `mw2-run4/` are copies of the VPS run folders, made on 2026-12-12.
+- This amendment needed no VPS access.
+- The result: `remove_masking`, reading `no_measurable_masking_effect`, worded "not detected at 300 pairs".
+
+How it ran (times UTC, 2026-12-12; read from the two `requests.jsonl` logs):
+
+| step | when | facts |
+|---|---|---|
+| stage 2 (`send2.py`, VPS) | 09:47:33-10:35:32 | run 1 stopped `route_unread` at 09:47:44 after 5 stage-2 calls: a `URLError` on a route read, a registered restartable stop |
+| stage 2, restart | 09:48:10 | restarted once by a loop that restarted only on the registered restartable stops; the log ends in `finished`; no owner stop anywhere in it |
+| stage 2, `started` events | 2 | both name freeze `7ae851fd…f0e0`, merge `b74d519`, input `19a5ad39…963b` |
+| stage 2, answers | 1,138 of 1,138 | 4 transport failures retried (`RemoteDisconnected` 1, `TimeoutError` 2, `URLError` 1), each charged at its worst case; 1,144 route reads, 1 failed |
+| stage 2, provider | 1 pinned, no fallback | every answer names `deepseek/deepseek-v4.1-flash` from the pinned provider |
+| pairs (`build/pairs.py`, Mac) | note written 10:41:20 | `PAIRS-NOTE.json` sha256 `327f47a4da227a8a15f5c419ae245e4df8960ba1c4666a99c46b1488b4400c64`, status `ready`, stage-2 end `finished` |
+| stage 4 (`send4.py`, VPS) | 10:41:36-11:24:35 | 1 `started` event naming that note and freeze `7ae851fd…f0e0`; `main_finished` at 11:16:44; the log ends in `finished`; no stop |
+| stage 4, answers | 1,471 | 1,200 main (U, M, M2, P) and 271 identification; 2 transport failures (`TimeoutError` 1, `RemoteDisconnected` 1), both after `main_finished`, retried and charged at their worst case; every answer names `typesafe/jev-1.13-20260917` |
+
+Stage 2's categories and the pairs (`PAIRS-NOTE.json`):
+
+| item | count |
+|---|---|
+| stage-2 outcomes, 1,138 stories | `ok` 123, `no_category` 979, `names_a_company` 34, `schema_violation` 2 |
+| categories read / dropped by D5 / kept | 127 / 14 / 113 |
+| categories that gave pairs | 31 |
+| pairs / events | 300 (the target) / 30 |
+| pairs by band | top10 75, 11-45 225 |
+| pairs by stratum | large 46, mid 75, small 170, unranked 9 |
+| pairs by kind | name 277, address_only 23 |
+| candidates skipped | nothing masked 1,015; CIK cap 24; event cap 49 |
+| main rounds' worst case / retry room | 611,703 µUSD / 249,280 µUSD (450 attempts) |
+
+Checks made before this amendment (Mac, read-only, 2026-12-12):
+
+| check | result |
+|---|---|
+| `check_freeze.py` | exit 0; 37 files checked; 0 mismatches; `FREEZE.json` sha256 `7ae851fdc522ec7aaee711e07201f59f04a95f5f3609f72e004ef1b693faf0e0` |
+| stage-2 log `requests.jsonl` | sha256 `7ae8957b…b7fa`, equal to the note's `stage2_log_sha256` |
+| `pairs.jsonl` / `send-input-4.jsonl` / `categories.jsonl` | `59db3eed…f333` / `739f38e3…527f` / `c203f79d…bebe`, each equal to the note's value |
+| stage-4 log `requests.jsonl` | sha256 `1939113e9eea7b8e6589d7b36a9e7887027db86319df2ec8619cd2428066c953`; the note was written before it, so the note holds no hash of it; its only `started` event names the note |
+| `python3 -B -I mask-worth-2/score.py mw2-pairs mw2-run2 mw2-run4 <note sha256>`, rerun from the state folder | exit 0, empty stderr; output byte-identical to `mw2-score.json`, sha256 `3d405c9cecc8b9c1387b8197f9fe301af333edb646aea53c0549dd3c55b82be5` |
+
+Result (`mw2-score.json`; per read pair: u = M ≠ U, r = M ≠ M2, p = M ≠ P; intervals are Wilson 95 %):
+
+| measure | value |
+|---|---|
+| pairs planned / read | 300 / 300; row 1's floor is max(100, ⌈0.9 × 300⌉) = 270 |
+| U flips (M ≠ U) | 13 of 300, 4.33 % (2.55-7.27 %) |
+| M2 flips (M ≠ M2), the noise floor | 9 of 300, 3.00 % (1.59-5.60 %) |
+| P flips (M ≠ P) | 10 of 300, 3.33 % (1.82-6.03 %) |
+| U and M2 both flip | 4 |
+| u-only / r-only | 9 / 5 |
+| excess flip rate, (u-only − r-only) / read | 4 / 300 = 1.33 points |
+| one-sided 95 % upper bound, pairs independent (Newcombe method 10, z = 1.645) | 3.60 points |
+| one-sided 95 % upper bound, events as units (CR1, Student t at 29 degrees of freedom) | 3.43 points |
+| bound used by row 9 (the larger) against its limit | 3.60 ≤ 5 points |
+| U-over-P bound (row 7's; row 7 not reached) | 3.19 points independent, 3.22 by event |
+| largest u-only count in one event | 2 (in 2 of 30 events) |
+| cache share | 1 of 300 pairs has identical M and M2 probability tables (0.33 %); 0 pairs have identical M and M2 response bytes |
+
+| test (registered in amendment (2)) | counts | p | significant at 0.05 |
+|---|---|---|---|
+| 1: u-only against r-only, one-sided | 9 against 5 | 0.212 | no |
+| 2: McNemar on `linked`, M against U, two-sided | to `linked` 3, from `linked` 8 | 0.227 | no |
+| row 2: r-only against u-only, one-sided | 5 against 9 | 0.910 | no |
+| 3: u-only against p-only, one-sided | 8 against 5 | 0.291 | no |
+| 4: U against P on test 2's side (`from_linked`), one-sided | 8 against 4 | 0.194 | not counted: test 2 not significant |
+| 5: p-only against r-only, one-sided | 6 against 5 | 0.500 | no |
+| 6: p-only against u-only, one-sided | 5 against 8 | 0.867 | no |
+| 7: test 4 reversed | 4 against 8 | 0.927 | not counted: test 2 not significant |
+
+- Robustness was not computed: it applies only to a significant test, and none is.
+- Smallest excess the frozen tests would have detected here (`smallest_detectable`): test 1, 13 u-only against 5 r-only, 2.67 points; test 2, 12 against 3, 3.00 points; test 3, 13 against 5, 2.67 points.
+- Tied top options: 16 of 1,200 stage-4 answers, in 16 pairs, had two options tied for the greatest probability in one question; `score.py`'s `top` gave each to the option listed first, as `trial_c.verdict` does.
+- 14 of the 16 ties lie across the verdict boundary; the first-listed option put all 14 on the counted side (`business_description`, or `linked`'s options).
+- 4 of the 16 pairs are u-only or r-only (2 each); in 3 of them the tied arm is U, M or M2, which decides that flag; in 1 the tie is in arm P alone.
+- Test 1 without the 16 pairs: 7 u-only against 3 r-only over 284 pairs, one-sided p 0.172 (176 of 1,024), not significant; row 9 still holds.
+- Construction: a scratch script calling the frozen `score.py`'s own parse and verdict functions over `mw2-run4/responses/`, 2026-12-12.
+
+Placebo readings (reported; no row past row 2 reads them when tests 1 and 2 are not significant):
+
+- P flips 10 of 300 (3.33 %), between M2's 9 and U's 13.
+- No excess of P over M2 detected at 300 pairs: p-only against r-only 6 against 5 (test 5, p 0.500).
+- No excess of U over P detected at 300 pairs: u-only against p-only 8 against 5 (test 3, p 0.291).
+
+Identification arm (round 5, reported only; chance = 1 of 4 options = 25 %):
+
+| measure | value |
+|---|---|
+| pairs with an identification question / asked / read | 271 of 300 (`pairs.jsonl` holds none for 29) / 271 / 271 |
+| the model picks the true filer over M's masked passage | 251 of 271, 92.6 % (Wilson 95 % 88.9-95.2 %) |
+| U flips among those pairs, filer picked / not picked | 10 / 1 |
+
+- Reading, reported only: in 92.6 % of these pairs the masked passage still told the model which of 4 filers wrote it.
+
+Verdict mix (1,200 verdicts = 300 pairs × 4 arms; argmax per question as `trial_c.verdict`; by-arm, by-band, by-stratum and by-kind counts computed on 2026-12-12 by a scratch script calling the frozen `score.py`'s own parse and verdict functions, totals equal to `mw2-score.json`):
+
+| group | linked | not_linked | bad_passage | verdicts |
+|---|---|---|---|---|
+| all | 152 (12.7 %) | 743 (61.9 %) | 305 (25.4 %) | 1,200 |
+| arm U | 34 | 191 | 75 | 300 |
+| arm M | 39 | 184 | 77 | 300 |
+| arm M2 | 41 | 183 | 76 | 300 |
+| arm P | 38 | 185 | 77 | 300 |
+| band top10 | 59 | 186 | 55 | 300 |
+| band 11-45 | 93 | 557 | 250 | 900 |
+| stratum large | 32 | 118 | 34 | 184 |
+| stratum mid | 28 | 216 | 56 | 300 |
+| stratum small | 90 | 391 | 199 | 680 |
+| stratum unranked | 2 | 18 | 16 | 36 |
+| kind name | 147 | 704 | 257 | 1,108 |
+| kind address_only | 5 | 39 | 48 | 92 |
+
+Flips by band, stratum and kind (`mw2-score.json`):
+
+| group | read pairs | U flips | M2 flips | P flips | u-only | r-only |
+|---|---|---|---|---|---|---|
+| band top10 | 75 | 4 | 3 | 4 | 2 | 1 |
+| band 11-45 | 225 | 9 | 6 | 6 | 7 | 4 |
+| stratum large | 46 | 3 | 1 | 5 | 3 | 1 |
+| stratum mid | 75 | 2 | 2 | 0 | 1 | 1 |
+| stratum small | 170 | 7 | 6 | 4 | 4 | 3 |
+| stratum unranked | 9 | 1 | 0 | 1 | 1 | 0 |
+| kind name | 277 | 11 | 9 | 9 | 7 | 5 |
+| kind address_only | 23 | 2 | 0 | 1 | 2 | 0 |
+
+Cost (µUSD; "charged" counts an attempt with no stated cost at its worst case, as registered; route reads cost 0):
+
+| part | attempts | charged | stated by the vendor | registered expectation |
+|---|---|---|---|---|
+| stage 2 | 1,142 (1,138 answered, 4 failed) | 139,017 | 133,602 | 253,712-323,631; limit 319,600 |
+| stage 4, U / M / M2 / P | 1,200 | 147,120 | 147,120 | about 149,700 |
+| stage 4, identification | 273 (271 answered, 2 failed) | 12,229 | 11,904 | about 11,200 |
+| total | 2,615 | 298,366 | 292,626 | about 410,000-480,000 |
+| cap (answers 54 and 55) | | 1,000,000 | | 29.8 % of it used |
+
+- Stage-4 charged split: `main_finished` logs 286,137 spent over both stages; 286,137 − 139,017 = 147,120 for the main rounds; 298,366 − 286,137 = 12,229 for identification.
+
+Decision (`score.decide`, the first row that holds):
+
+| row | condition, as measured | holds |
+|---|---|---|
+| 1 | `main_finished` logged; 298,366 ≤ 1,000,000 µUSD; 300 read ≥ 270 | no |
+| 2 | r-only against u-only, 5 against 9 | no |
+| 3-8 | each needs test 1 or 2 significant; neither is | no |
+| 9 | tests 1 and 2 not significant; bound 3.60 ≤ 5 points | yes: `remove_masking` |
+
+- Result fields: `decision` `remove_masking`, `row` 9, `reading` `no_measurable_masking_effect`, `wording` "not detected at 300 pairs", `why` "not detected and the excess is at most 0.0360".
+
+Consequences of row 9: registered in amendment (2) and answers 57 and 58, except rows whose source says "inferred". This amendment records them; it does not make them:
+
+| consequence | source | state on 2026-12-12 |
+|---|---|---|
+| Trial C runs unmasked with exactly U's bytes: `trial_c.stage4_body(ripple-link/4, …)` with the passage as written, the "[COMPANY]" heading included; another heading is a new measurement | row 9; `mask_worth/1` row 7 | not done; a later amendment makes the change |
+| Trial D runs unmasked | answer 57 | not done |
+| the masking code is removed from #161 entirely | answer 57 | not done; #161 stays a draft at `d038e01` |
+| `ripple-link/5` is sealed without masking | inferred from answers 44 and 57; neither row 9 nor answer 57 names `ripple-link/5` | not sealed. Open for that amendment: row 9 measured the bytes `ripple-link/4` produces, so any text `ripple-link/5` changes is outside what this probe measured |
+| Trial C's send gate | answer 44 in full: "Trial C does not send before hybrid_mask/1's result is registered and ripple-link/5 is sealed"; amendment (6) reads it on `hybrid_mask/2`'s result; amendment 2026-12-12 (answer 54) adds "R-1 passes" | open, for the owner or the later amendment; this amendment picks no reading. `hybrid_mask/2` closes without a result, so its "result is registered" condition can never be met as written |
+| Trial C's twin arm (answers 29-31) | inferred: under row 9 there is no masked body to twin; `mask_worth/1`'s open questions already state "with no masking Trial C has no twin to send" | open for the later amendment; not listed as unchanged below |
+| answer 53's Trial C rule (the share-class suffix hidden too, from `ripple-link/5`) | inferred: a masking rule, with no object once masking is removed (answer 57) | open for the later amendment; not superseded by any answer |
+| answer 33's Trial D rule | superseded by answer 57 in the `remove_masking` case | superseded |
+| `hybrid_mask/2` (amendment (6)) is closed unsent | row 9 | closed; details below |
+
+`hybrid_mask/2` at its close (no paid call of it was sent):
+
+| item | value |
+|---|---|
+| frozen files | `hybrid-mask-2/FREEZE.json` at its registered bytes, sha256 `171ec1c66782f093bacc0815a1ade93cb865de18122441c9cfcd85bb2bc02859` (checked 2026-12-12) |
+| ticker reader | passed with owner answer 53 (1 `WRONG_EDGE` of 86 items, confirmed by the owner) |
+| gold before the owner's items | `hybrid-mask-2-gold/gold-pre-owner.jsonl`, sha256 `924e2812d5640d81884578bc9bfb63fd6dc1788b75b1f2e652dd0ccb5043247c`, 1,015 items: 756 agreed by labellers A and B, 259 disputes adjudicated by a fresh labeller C. "Agreed" = every dispute field (`label`, `body`, `names_filer`, `host_as_name`) equal and neither labeller unsure (`assemble.py`); all 259 disputes carry an unsure flag (`gold-pre-owner.meta.json`, `dispute_reasons`) |
+| A/B agreement on hide vs keep (one field only, a narrower measure than "agreed") | parts R+S+O 688 of 715, 96.22 %; part N 298 of 300, 99.33 %; all 986 of 1,015 |
+| the owner's 10 items | never done |
+| kept | every file on disk, unchanged; nothing of it is used by Trial C or D |
+
+Incidents (none changed an input or an output of `mask_worth/2`):
+
+| # | when (UTC) | what happened | effect |
+|---|---|---|---|
+| 1 | 2026-12-12T09:15Z | the main session ran `ls` and `grep` on the VPS inside the 06:00-09:41:30Z quiet window, from a broken wait loop | read-only; nothing written; stage 2 started at 09:47:33, after the window |
+| 2 | 2026-12-12T10:29:08Z and 10:29:22Z | two read-only VPS reads by the SEC full-index probe (§12) inside the 2 minutes before :30 | read-only; recorded in that probe's `RESULT.md`; they fell during this probe's stage 2 |
+| 3 | 2026-12-11T21:13:26Z | during `hybrid_mask/2` gold work the main session ran `hybrid-mask-2/scripts/freeze.py` believing it a check; it rewrote that probe's `FREEZE.json` with the grown rulings file's hash | restored at once to the registered bytes, `171ec1c6…2859`; note `hybrid-mask-2-gold/OWNER-RULING-53-NOTE.md`; checks since then use a read-only script outside the probe folder |
+
+Observation, recorded and not acted on:
+
+- `bad_passage` is 305 of 1,200 verdicts (25.4 %): the model's top answer to `passage_kind` was not `business_description`.
+- It is not a masking finding: the four arms hold 75-77 `bad_passage` verdicts each, and 74 of the 300 pairs read `bad_passage` in all four arms (79 in at least one).
+- It concerns Trial C's stage-4 passage pick (`trial_c.best_passage` at `d038e01`, reused read-only here), which chooses the passage every arm shows.
+- By group (verdict mix table above): top10 18.3 %, 11-45 27.8 %; large 18.5 %, mid 18.7 %, small 29.3 %, unranked 44.4 %; name 23.2 %, address_only 52.2 %.
+- Nothing is changed by it here: no bar, rule or threshold of Trials A-D moves.
+
+- Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; the files of `mask_worth/1`, `mask_worth/2` and `hybrid_mask/2`.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-12 (4), owner (answers 61, 62, 64 and 65 of `OWNER-RULINGS-2026-12-09.md`; cut v3 for Trials A and C, with its order, condition and fallback; written before any read of stories observed from 2026-12-08T00:00:00Z):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | Trials A and C read filings `extract_version` `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e` (cut v3, §12.4 "Version 3 against version 2", PR #185 as merged; a later head that keeps this version needs no change here) when decision 2's condition holds; otherwise decision 3 | decision 3 of amendment (3) of 2026-12-09 (cut v2; "cut v3 is not deployed before Trial C ends"). Owner answer 64: "Chcę też poprawić cięcie teraz"; answer 65: "Przed 15.12, dla Próby A też" (deploy before 2026-12-15) |
+| 2 | condition, fixed before any result: by 2026-12-14T10:43:30Z, the end of the last start window before 2026-12-15T00:00:00Z (§12.2, deploy runbook for step 15), the VPS image is release v0.20.0, built from main with PR #185 and this amendment merged; one `filingvault-extract.service` run on it ended with exit 0 and `left` 0 (its journal envelope quoted in the run notes); and the read-only checks passed: v3 rows = held primary documents, and for the 9,075 documents of §12.4's measurement the v3 rows equal that measurement's output in verdict, refusal, method, span and text digest | new |
+| 3 | otherwise, Trial A reads `d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8` (cut v2) and the VPS runs v0.19.0 until Trial A's export completes: a switched image goes back to v0.19.0 in the same start window, followed at once by one hand start of `filingvault-extract.service` under v0.19.0, which writes v2 rows for any document collected under v0.20.0 | new; the review of 2026-12-12 (finding 1: documents collected under the v3 image have no v2 row) |
+| 4 | Trial C reads cut v3 in both cases (decided by default, owner may override). Under decision 3, v0.20.0 is deployed after Trial A's export completes, by the same steps; Trial C's export follows decision 8 of amendment (3) | owner question 2 of the cut v3 design |
+| 5 | `export.py` refuses an export in which a held primary document has no `sections` row of the binary's version: `uncut_under_version`, exit 7 (PR #185; decided by default, owner may override). It is a named refusal, so decision 8 of amendment (3) allows the repeat. Each failure below therefore ends in a refusal or in a complete export, never in an export that completes on a partial cut | owner question 3 of the cut v3 design; the review of 2026-12-12 (finding 2) |
+| 6 | the export's `filingvault` is built from main at PR #185's merge (decision 1) or from tag `v0.19.0` (`ba7261c`, decision 3). Before the export starts, the operator runs that binary's `sections extract` on an empty store (the store copy is made inside `export.py`, so it does not exist yet) and starts the export only when it prints decision 1's or 3's version. Under decision 3 this binary from tag `v0.19.0` replaces the filings row's rule above that the version is the one built from the checked-out `filing-contract`. An export whose `meta.extract_version` names another version is void before any Trial A number is computed, is reported with its exit, and is repeated with the right binary; `trial_a.py` is not run on it | the review of 2026-12-12 (finding 2: no code refuses a wrong-version binary) |
+| 7 | order, each step only after the one before: PR #185 merged with CI green on its head; this amendment merged with CI green, its version equal to the one `filingvault` built from main prints; tag `v0.20.0` (owner); `image.yml` green; the image pulled and checked on the VPS (`sections extract` on an empty store prints decision 1's version); the switch and the hand start in one start window (target 2026-12-13 10:18:00-10:43:30Z, spare 2026-12-14 same window); the read-only checks. No switch before this amendment is on main | the review of 2026-12-12 (finding 3: the amendment could merge after the switch) |
+| 8 | a review change under `filing-contract/src/section/` or in `section.rules` before PR #185 merges changes decision 1's version: this amendment is then updated to the merged version before it merges, and §12.4's measurement is run again | — |
+| 9 | answers 61 and 62: decisions 8 and 7 of amendment (3) are confirmed as written, the 70% half of decision 7 included | the two "owner to confirm" marks in those rows |
+
+Failure cases and what Trial A reads (decision 3's fallback, written before the switch):
+
+| case | found | action | Trial A reads |
+|---|---|---|---|
+| PR #185, this amendment, the tag or the image not ready by the 2026-12-14 window | before any switch | no switch before Trial A's export completes | v2 |
+| the switch exits 3 (env unchanged: window closed, a unit active, a precondition) | in the window | switch again in the next window: 2026-12-14 10:18:00Z only | v3 if decision 2 then holds, else v2 |
+| the extract exits 8 (`left` > 0) or 7 (lock) | in the window | start it again in the same window while before 10:43:30Z; else in the next window, or the 08:50Z timer runs it on the v0.20.0 image | v3 if decision 2 holds by 2026-12-14T10:43:30Z, else v2 |
+| the extract exits 2 or 4, or a read-only check fails | in the window | back to v0.19.0 in the same window. No v2 extract is needed when the switch came after that day's 08:50Z extract and before the next 06:10Z collect: no document was collected under v0.20.0 | v2 (a second switch on 2026-12-14 only for a cause that needs no code change) |
+| switched 2026-12-13, the fallback chosen later (decision 2 not met by 2026-12-14T10:43:30Z) | after the 2026-12-14 06:10Z collect ran under v0.20.0 | back to v0.19.0 in the 2026-12-14 window and one hand start under v0.19.0 (v2 rows for that day's documents); if missed, in any start window before 2026-12-15T06:10Z; the 2026-12-15 08:50Z timer on v0.19.0 fills any remaining v2 row | v2 |
+| decision 2 met; the 2026-12-15 08:50Z extract fails or leaves documents | the export refuses `uncut_under_version` | one hand start in the 2026-12-15 10:18:00-10:43:30Z window, then the export again | v3 |
+| decision 2 met; a wrong v3 cut found later | — | no switch back; Trial A reads v3 and the defect is reported with its result; another version is a new registration | v3 |
+
+- v0.20.0 differs from v0.19.0 in `filing-contract` (cut v3) and in `deploy/systemd/filingvault-coverage` (`710cc16`); no schema changes, so a switch back is the `NEWSVAULT_IMAGE` line only (§12.2, v0.17.0 deploy). v3 rows stay in the store after a switch back; readers pick rows by version.
+- Kept until Trial A's export completes: the v0.19.0 image on the VPS, the env backup `newsvault.env.bak-v0.19.0` the switch writes, and a `filingvault` built from tag `v0.19.0` on the export host.
+- Tuning documents in the test window: 37 of the 9,075 documents cut v3 was tuned on were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` under v2, a cut of 6,586 words under v3). Over the 9,038 received before 2026-12-08, no document is worse (review of 2026-12-12).
+- For Trial A's bars, v3 moves 3 of 9,075 documents between "printed text" and "refused" (1 cut → refused, 2 refused → cut; §12.4, 2026-12-12); the 74 span changes reach only A-2 (reported) and A-5's twin ranks. The main reader of the cut is Trial C's passage pick.
+- Numbers measured on cut v2 sections and cited for Trial C: answer 60's passage-pick difference (3 of 300 pairs, 15 of 5,085 band rows) and `mask_worth/2`'s results. v3 changes 5 of the 300 pairs' sections (§12.4). They stay labelled "measured on cut v2"; the 0 USD passage-pick difference is run again at v3 before Trial C's first send (decided by default, owner may override).
+- Decided by default, owner may override: the 2 title-alone `RISK FACTORS` run-throughs (D4) and the 20-F `PART I` start (D8) stay for a later version; the 3 overrun pairs stay in `passage_fix/1` and are reported apart; the boundary probe (§12.4) runs at v3 after Trial A's export, not as a deploy condition; the v0.20.0 switch changes the image line only, and v0.20.0's `filingvault-coverage` is installed after Trial A's export.
+- Unchanged: every bar, seed, stratum, count, budget and window of Trials A-D; decision 8's instant rule; Trial C's 1.50 USD cap.
+- Code: PR #185 (`filing-contract` cut v3, `export.py`'s refusal) and #161 (`trial_c.EXTRACT_VERSION` = decision 1's version, `test_an_export_of_cut_v2_is_refused`). This amendment changes no code.
+
+Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local. The two rows, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 63 | Fix the "bad passages" now: ripple-link/5 wording (rules, licences and certifications the company works under count as business description) plus a test on about 600 pre-2026-12-08 passages (305 bad + about 300 good as control), est. 0.07 USD, cap 0.20 USD; design and bars registered before any send; result goes into ripple-link/5 before sealing. Options: "Tak, limit 0,20 USD (Recommended)"; "Tak, ale bez płatnego testu". | "Tak, limit 0,20 USD (Recommended)" |
+| 66 | Passage-fix test (passage_fix/1): wording-only fix (F2), 605 calls, about 0.08 USD, cap 0.20 USD; the owner labels at most 10 English passages. Options: "Tak, jak zaprojektowano (Recommended)"; "Tak, ale bez moich ocen". | "Tak, jak zaprojektowano (Recommended)" |
+
+- Plan: `passage-fix/DESIGN.md`, local, outside the repository (CONTRIBUTING rule 3).
+- Frozen files: `passage-fix/FREEZE.json`, sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`; 14 probe files and 18 external inputs (the owner rulings file as append-only, through row 66).
+- `check_freeze.py` on 2026-12-12T16:21Z: exit 0, 32 files checked, 0 mismatches; `--probe-only` exit 0, 14 files checked.
+- Basis: `mask_worth/2`'s 305 `bad_passage` verdicts of 1,200 come from `passage_kind` = `other_section_text` alone; in a blind sample of 40 bad U passages, 14 of 18 disagreements with the question's own definition are rule text (`bad-passage/REPORT.md`, 2026-12-12).
+- A first version of the plan (frozen 2026-12-12, `413f2785…b4ea`) was reviewed before registration and never registered; it is kept unchanged in `passage-fix-superseded/2026-12-12-a/`. Its review changed the gold, the bars and the decision map below.
+- A second version (frozen 2026-12-12T14:48:54Z, `939988cf…7fc0`, named by this amendment before it was merged) was reviewed too; it is kept unchanged in `passage-fix-superseded/2026-12-12-b/`. Its review changed the audit count, the held-out set, the sender's windows and exits, and the tests below (DESIGN §17).
+- A third version (frozen 2026-12-12T15:33Z, `2164553a…4436`, named by this amendment before it was merged) was reviewed too; it is kept unchanged in `passage-fix-superseded/2026-12-12-c/`. Its review added the vendor to each `started` event, a named refusal of a run log cut short, the cap-stop wording below and 28 tests; inputs and the note did not change (DESIGN §18).
+
+| item | registered value |
+|---|---|
+| change | `ripple-link/5` = `ripple-link/4` with two `passage_kind` option texts extended (DESIGN §3); candidate `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7` |
+| the other `ripple-link/5` | ripple-link/4's wording under the new name, `question_version` `8bdb8a842d8193da7c974ed5dac9bed96d9c7a7af132ea7b9466263d8b82daca`; every seal names `ripple-link/5` by `question_version` |
+| bodies | `mask_worth/2`'s frozen bodies with the heading they were sent with (heading (a), Trial C's registered form): 305 bad (U 75, M 77, M2 76, P 77) and 225 good U under the new wording; the 75 bad U again unchanged, interleaved; 605 requests |
+| input | `pf-input/NOTE.json` sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626` |
+| route | `typesafe/jev-1.13-20260917`, `/api/v1/systemone`, as Trial C |
+| cost | expected 75,656 µUSD; cap 200,000 µUSD (0.20 USD, answers 63 and 66); ceiling 600 µUSD per call; rounds 1-2 must fit the cap at their worst (194,706), else `reserve_short` |
+| gold | two blind agents on 109 passages (69 bad U; 40 good U as blinding decoys that no bar reads) under the candidate rubric |
+| the owner's 10 items | bad-U items only: agent disputes first, at most 8, then agreed items as an audit up to 10 (at least 2 audits) |
+| gold refusals (`send.py`, before any call) | `gold_not_frozen` unless the gold hashes as given and covers exactly the 69 bad-U passages sent and the 109 label items; `gold_malformed` when an owner role or label is outside the rubric; `gold_insufficient` when unresolved > 20 % of the 69 bad-U items, or fewer than 15 bad-U pairs have gold business or gold other, or the owner differs from the agents on 2 or more audited items, or fewer than 2 items were audited; nothing is then paid and the owner decides |
+| audit count | read from `gold.tsv`, the hashed file, which holds the owner's role and label on each of the 10 items; `gold-note.json` decides nothing |
+| dry run | `send.py … --dry-run` runs every check above on the Mac and sends nothing; it is run before the copy to the VPS |
+| restart and scoring | `send.py` refuses `resume_refused` when an earlier start of the run folder logged another merge, freeze, note or gold; a restart at another vendor address is refused the same way; a crash while sending exits 8 (`crashed`, restartable); after `cost_cap`, a restart sends only requests whose worst case still fits the cap; a run log line that is not JSON is refused `input_malformed`, exit 4; `score.py` checks its own folder against `FREEZE.json`, the note, input, gold and response hashes, that every `started` event names the same four, and that every one logged the real vendor (`not_the_vendor`) |
+| sender windows | no attempt in 06:00:00-09:41:30Z, nor from 3 minutes before a :00/:16/:30/:46 firing to the end of that minute (the release switch scripts' windows); no copy and no send while the cut v3 switch or Trial A's export runs |
+| no send before | this amendment is merged and `gold.tsv` is frozen |
+
+Text-change floors (`build.floors_of`, frozen in the note; over the 225 pairs of `mask_worth/2` whose U verdict is linked or not_linked; the floor is the largest changed-text arm):
+
+| floor | M | M2 | P | floor used |
+|---|---|---|---|---|
+| good → `bad_passage` | 2 | 2 | 3 | 3 / 225 = 1.33 % |
+| linked ↔ not_linked | 11 | 11 | 10 | 11 / 225 = 4.89 % |
+
+- Byte-identical repeat (M against M2), reported only: swap 6 of 222 pairs where both are good; `bad_passage` on one side only 2 of 225.
+
+Bars (U bodies; GB and GO = read bad-U pairs whose gold is business, or other/not readable; Wilson bounds one-sided 95 %; exact tests one-sided binomial):
+
+| bar | construction | holds when | harmful when |
+|---|---|---|---|
+| Q1 | on GB: R_N = share the new wording answers business; exact McNemar, new against unchanged | p ≤ 0.05 and R_N ≥ 0.50 | — |
+| Q1 robust | Q1's test without the event holding most pairs that answer business under the new wording only (ties: lowest event id) | p ≤ 0.05 | — |
+| Q1 held-out | on GB pairs whose passage was not shown in `bad-passage/1`'s blind sample and whose filing held no passage shown in it or in its alt sample (19 of 69 bad-U passages; 38 were shown, 12 more share a filing with a shown passage) | b > c | — |
+| Q2 | on GO: answers business under the new wording | Wilson upper ≤ 0.30 | Wilson lower > 0.30 |
+| Q3 | on good U: answers not business | Wilson upper ≤ 0.05, or not above the flip floor (exact p > 0.05) | Wilson lower > 0.05 |
+| Q4 guard | on good U: verdict linked/not_linked and different from the old one | not above the swap floor (exact p > 0.05) | — |
+| drift guard | on bad-U pairs: the unchanged resend answers business | share ≤ 0.10 | — |
+
+Decision map (`score.py`, the first row that holds):
+
+| row | decision | condition | then |
+|---|---|---|---|
+| 1 | `no_conclusion` | no `main_finished`; spent > 200,000 µUSD; under 90 % read; or unresolved > 20 % | owner |
+| 2 | `to_owner_labels` | GB < 15, GO < 15, or the owner differs on ≥ 2 audited items | owner |
+| 3 | `to_owner_drift` | drift guard fails | owner |
+| 4 | `keep_v4_wording_harmful` | Q2 or Q3 harmful | `ripple-link/5` sealed as `8bdb8a84…`; F5 or F1-limited only by a new registration |
+| 5 | `keep_v4_wording_no_effect` | Q1's p > 0.05 | as row 4 |
+| 6 | `to_owner_harm_unclear` | Q2 or Q3 neither holds nor is harmful | owner, with the numbers |
+| 7 | `to_owner_partial_effect` | Q1's p ≤ 0.05 and R_N < 0.50 | owner, with the numbers |
+| 8 | `adopt_into_ripple_link_5` | Q1 holds and is robust, the held-out guard holds, Q4 holds | `ripple-link/5` sealed as `78b118d4…` by a dated amendment naming this result |
+| 9 | `to_owner` | anything else | owner, with the numbers |
+
+Power (`tools/power.py 2000`, 2026-12-12T15:21:48Z: the frozen scorer on simulated answers over the real 605 requests; gold business 0.43 per bad-U passage; unchanged arm business 0.03; seed 63; 2,000 runs per row; rows 2 (0.0005) and 3 (0.0015) are the same in every scenario and left out, so each line sums to 1 with them):
+
+| scenario (R_N, F, good → bad, swap) | row 4 | row 5 | row 6 | row 7 | row 8 | row 9 |
+|---|---|---|---|---|---|---|
+| works, harm at the floors (0.7, 0.10, 0.0133, 0.0489) | 0 | 0 | 0.071 | 0.010 | 0.8905 | 0.0265 |
+| partial effect (0.4, 0.10, 0.0133, 0.0489) | 0 | 0.0295 | 0.0685 | 0.765 | 0.130 | 0.005 |
+| works only on shown passages or their filings (0.7 there / 0.03 held out, 0.10, 0.0133, 0.0489) | 0 | 0.001 | 0.071 | 0.287 | 0.1245 | 0.5145 |
+| works only on shown passages (0.7 there / 0.03 elsewhere, 0.10, 0.0133, 0.0489) | 0 | 0.0145 | 0.0705 | 0.740 | 0.0425 | 0.1305 |
+| flips 8 % (0.7, 0.10, 0.08, 0.0489) | 0.633 | 0 | 0.364 | 0 | 0.001 | 0 |
+| no effect (all 0.03) | 0 | 0.9965 | 0 | 0.0015 | 0 | 0 |
+
+- Held-out guard by passage only (the second version, 31 passages) against by passage or filing (19): when the wording works only on shown passages or their filings, row 8 in 0.611 against 0.1245; when it works on every passage, 0.8935 against 0.8905 (same simulation, 2026-12-12T15:21Z).
+- Limits of the power table: answers are drawn independently per body, but the 75 bad-U pairs sit in 27 events, the largest holding 7; the simulated gold has no unresolved item and no audit miss; R_N ≥ 0.50 is a point estimate, so a true R_N of 0.40 still reaches row 8 in 0.130 of runs and 0.50 in 0.4735.
+- The floors are the largest of the three arm counts, a rule set with the counts known; against the mean of the arms it moves each edge by one count (Q3 holds to 6 flips against 5; Q4 to 17 swaps against 16).
+- Tests and checks (2026-12-12, local, 0 USD): `test_passage_fix.py` 176 tests OK; `tools/mutate.py` 171 mutations, 171 red (75 from the second version, 66 added after its review, 30 after the third's); the third review's 72 mutations rerun on the new code: 68 red, 3 rewritten in `tools/mutate.py` against the new text and red, 1 alive and equivalent on every real path (an extra owner role no producer writes); `tools/rehearse.py` against a fake vendor on 127.0.0.1: 605 sends, all read, a two-random-labeller gold refused `gold_insufficient`, the rehearsal run refused `not_the_vendor` when scored as real.
+- Decided by default, owner may override: the 3 pairs whose pick lies after an Item 1A heading stay in every bar and are reported apart; a significant effect below R_N 0.50 goes to the owner, not to row 5; row 4 reached through Q3 alone stays automatic.
+- The drift guard sees only a run-day shift toward business on the unchanged bad bodies. A shift toward other text shows only as Q3 flips on good U, so Q3 harmful (17 or more of 225; byte-identical repeat: 2 of 225) can reach row 4 without the owner; row 4 keeps `ripple-link/4`'s wording.
+- Cut v3 (answers 64 and 65): this test's passages are cut v2 texts frozen in `mask_worth/2`'s bodies, so cut v3 moves none of them; the test needs no VPS change and no cut, so it is off the 2026-12-15 path; the cause it targets, rule text inside a correct Item 1, stays under cut v3 (DESIGN §12).
+- Trial C still sends only after Trial B passes R-1 and `ripple-link/5` is sealed (answer 59).
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2`.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-12 (6), owner (answers 69 and 70 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `72d70021fcab23878deb9133062108e7f6948e71901009b8cb2951727fddd630`; `passage_fix/1`'s gold, before any send; no answer of the test existed):
+
+- First gold (2026-12-12): `gold_insufficient`, decision row 2 `to_owner_labels`, 0 USD. The owner's label differed from both agents on 3 of 5 audited items (registered limit: fewer than 2).
+
+| item | passage | both agents | owner, first | owner, after answer 70 |
+|---|---|---|---|---|
+| `pf-053` | ISO certifications, environmental permits, safety rules | business_description, rule yes | other_section_text | business_description |
+| `pf-001` | FCC universal-service contribution rules | business_description, rule yes | other_section_text | business_description |
+| `pf-019` | a patent list | business_description, rule yes | other_section_text | business_description |
+
+- Answer 70 (verbatim): "Nie doczytalem definicji kategori OPIS. Mysle ze modele mialy racje". The owner withdrew the three audit labels as a reading error.
+- The change came after the stop and before any model answer of this test existed, so it cannot follow the test's result. It is a change of gold after a registered refusal, and the result is reported with it.
+- Files: first gold `pf-gold-superseded-1/gold.tsv` sha256 `48353ea973b9a0fed726775d510e162ee952e82754a4b1e7464744a14f5fd097`; owner file as first labelled sha256 `df38a90f608bd093f4ebed57de8040ff54ad22f663799151995451486309bdd8`; corrected owner file sha256 `9bc062e987d8d82dd64a62a96a7c542bd1007af81516602e92a067e6e18ac557`; gold sent with `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5`.
+- New gold: 109 items, 5 disputes, 0 unresolved, 5 audits, 0 audit disagreements; bad-U pairs with gold business 58, other 17 (floors 15).
+- `send.py --dry-run` on the Mac (2026-12-12T22:14Z): exit 0, 605 requests; `check_freeze.py` exit 0, FREEZE sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`.
+- Unchanged: every bar, the decision map, the cap of 0.20 USD and the send inputs (note sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626`).
+
+Amended 2026-12-12 (7), result of `passage_fix/1` (registered in amendment (5) above, merge `46746aa`; gold in amendment (6), merge `b55f2ca`; scored by the frozen `score.py`, decision row 7; owner answer 71 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `eb73b27f36d56eb1c95e82dfdcc490d4f92ac67cec42f6e945477bc8797c9c53`; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: input `pf-input/`; gold `pf-gold/`; run log and responses `pf-run/`, a copy of the VPS run folder made on 2026-12-12; score `pf-score.json`.
+- This amendment needed no VPS access and no paid call.
+- The result: row 7, `to_owner_partial_effect`. The new wording moved 15 gold-business bad-U pairs to business and 0 the other way (p 3.05e-5), but R_N is 0.276, below the registered 0.50.
+- The owner then wrote the new wording into `ripple-link/5` (answer 71). The test did not reach row 8, `adopt_into_ripple_link_5`; the adoption is the owner's answer, not the test's decision.
+
+How it ran (times UTC, 2026-12-12; read from `pf-run/requests.jsonl`):
+
+| step | when | facts |
+|---|---|---|
+| `started` events | 22:18:59 | 1; names merge `46746aa`, freeze `71710dd6…2bff`, note `c82727fa…0626`, gold `8cb69f39…99d5` and the real vendor |
+| round 1: bad U, new (N) and unchanged (O) wording interleaved | 22:18:59-22:22:01 | 150 attempts, 150 answers |
+| round 2: good U under N | 22:22:02-22:26:35 | 225 attempts, 225 answers; `main_finished` at 22:26:36 |
+| round 3: bad masked bodies (M, M2, P) under N | 22:26:36-22:36:03 | 231 attempts, 230 answers; `finished` at 22:36:04; exit 0 |
+| transport failures | 22:31:46 | 1 `RemoteDisconnected` in round 3, retried once at 22:32:16 and answered; charged at its worst case, 503 µUSD |
+| answers | | 605 of 605 requests; every one HTTP 200 naming `typesafe/jev-1.13-20260917` |
+| sender windows | 22:27:00-22:30:59 | no attempt opened (the :30 firing's window); the last before opened at 22:26:59, the next at 22:31:00 |
+
+Checks made before this amendment (Mac, read-only, 2026-12-12):
+
+| check | result |
+|---|---|
+| `check_freeze.py` | exit 0; 32 files checked; 0 mismatches; `FREEZE.json` sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff` |
+| input | `pf-input/NOTE.json` sha256 `c82727fa…0626`; `send-input.jsonl` `732dc342…e09b`, equal to the note's value |
+| gold | `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5` |
+| run log `pf-run/requests.jsonl` | sha256 `86d580a9646cd4efcf3080ce5b6adc73f38f8586d1667ff1161705d3fb7675a2`; 1,215 lines: 606 `open`, 606 `close`, 1 `started`, 1 `main_finished`, 1 `finished` |
+| responses `pf-run/responses/` | 606 files, each hashing to its name (605 answers and the failed attempt's empty file); `ls \| sort \| xargs shasum -a 256 \| shasum -a 256` there gives `36641463310a9c46772ec39b65fa88c6523d41ed08a9d00e8c0b90e1d2c78c66` |
+| `python3 -B score.py ../pf-input ../pf-run ../pf-gold <merge> <freeze> <note> <gold>`, rerun from `passage-fix/` with the four values above | exit 0, empty stderr; output byte-identical to `pf-score.json`, sha256 `cfe22570a8b2f946f930fe47906a90e5a0a3356e66f79d42e0b69d2450648c7e` |
+
+Result (`pf-score.json`; GB and GO = read bad-U pairs whose gold is business, or other; b = business under N only, c = business under O only; Wilson at z 1.645, each side a one-sided 95 % bound; exact tests one-sided binomial):
+
+| bar | measured | holds when | holds |
+|---|---|---|---|
+| Q1, on GB (58 pairs) | N business 16, O business 1; b 15, c 0; p 3.05e-5 (2⁻¹⁵); R_N 16 / 58 = 0.276 (Wilson 0.191-0.381) | p ≤ 0.05 and R_N ≥ 0.50 | no: p met, R_N not |
+| Q1 robust | without the event holding most b pairs (3 of the 15): b 12, c 0, p 2.44e-4 | p ≤ 0.05 | the test is met; the scorer's `robust` field is false because it is set only when Q1 holds |
+| Q1 held-out (GB pairs among the 19 held-out passages: 16) | b 4, c 0; R_N 4 / 16 = 0.25 | b > c | yes |
+| Q2, on GO (17 pairs) | business under N 0 of 17; Wilson upper 0.137 | upper ≤ 0.30; harmful when lower > 0.30 | yes; not harmful |
+| Q3, on good U (225) | not business under N 6 of 225 (2.67 %); Wilson 0.0139-0.0507; p against the flip floor 0.083 | upper ≤ 0.05, or p > 0.05 against the floor; harmful when lower > 0.05 | yes, by the floor clause only (upper 0.0507 > 0.05); not harmful |
+| Q4 guard, on good U (225) | swaps 7 of 225 (3.11 %); p against the swap floor 0.926 | p > 0.05 | yes |
+| drift guard, on 75 bad-U pairs | O business 1 of 75 (1.33 %) | share ≤ 0.10 | yes |
+| read | 605 of 605: bad U/N 75, bad U/O 75, good U/N 225, bad masked/N 230 | ≥ 90 % of each part | yes |
+| gold | GB 58, GO 17; unresolved 0; audit disagreements 0 of 5 | GB and GO ≥ 15; fewer than 2 disagreements | yes |
+
+- Floors, frozen in the note (amendment (5)): flip 3 / 225 = 1.33 %; swap 11 / 225 = 4.89 %.
+- Q1's Wilson bounds and the 42-of-58 bounds below were computed for this amendment with the frozen `common.wilson`, 2026-12-12; `pf-score.json` does not hold them.
+
+Decision (`score.py`, the first row that holds):
+
+| row | condition, as measured | holds |
+|---|---|---|
+| 1 | `main_finished` logged; 75,845 ≤ 200,000 µUSD; every part read in full; unresolved 0 | no |
+| 2 | GB 58 and GO 17 ≥ 15; audit disagreements 0 | no |
+| 3 | drift 0.0133 ≤ 0.10 | no |
+| 4 | Q2 and Q3 not harmful | no |
+| 5 | Q1's p 3.05e-5 ≤ 0.05 | no |
+| 6 | Q2 and Q3 both hold | no |
+| 7 | Q1's p ≤ 0.05 and R_N 0.276 < 0.50 | yes: `to_owner_partial_effect` |
+
+- Registered meaning of row 7 (amendment (5)): "owner, with the numbers".
+- Row 8 needed Q1 to hold, Q1 robust, the held-out guard and Q4; of these only Q1's R_N ≥ 0.50 failed.
+- Amendment (5)'s power table put the "partial effect" scenario (R_N 0.4) in row 7 in 0.765 of runs.
+
+Reported, no rule reads them (amendment (5); DESIGN §8):
+
+| Q1 split | n | N business | O business | R_N | b | c | p |
+|---|---|---|---|---|---|---|---|
+| passage seen in `bad-passage/1` | 35 | 11 | 1 | 0.314 | 10 | 0 | 0.00098 |
+| only its filing read | 7 | 1 | 0 | 0.143 | 1 | 0 | 0.5 |
+| neither (the held-out set) | 16 | 4 | 0 | 0.25 | 4 | 0 | 0.0625 |
+| distinct passages (lowest-`seq` pair of each) | 53 | 15 | 1 | 0.283 | 14 | 0 | 6.10e-5 |
+
+| masked arm under N (bad bodies) | business | bodies | share | Wilson |
+|---|---|---|---|---|
+| M | 15 | 77 | 19.5 % | 13.1-27.9 % |
+| M2 | 14 | 76 | 18.4 % | 12.2-26.8 % |
+| P | 14 | 77 | 18.2 % | 12.1-26.5 % |
+
+- M and M2 give the same `passage_kind` under N in 72 of 75 pairs.
+
+| 300 U bodies | linked | not_linked | bad_passage |
+|---|---|---|---|
+| before (`mask_worth/2`) | 34 | 191 | 75 |
+| under N | 45 | 190 | 65 |
+
+| gold `rule` tag (yes when mainly about laws, regulators, licences, permits, approvals or certifications; DESIGN §6) | GB: business under N | GO: business under N |
+|---|---|---|
+| yes | 15 of 33 | 0 of 0 |
+| no | 1 of 24 | 0 of 17 |
+| split | 0 of 1 | 0 of 0 |
+
+- 15 of the 16 GB pairs answered business under N carry the `rule` tag yes.
+- The 3 overrun pairs (pick after an Item 1A heading): each answered `other_section_text` under N and O; gold `other_section_text` for all 3.
+
+Cost (µUSD; "charged" counts an attempt with no stated cost at its worst case, as registered):
+
+| part | attempts | charged | stated by the vendor |
+|---|---|---|---|
+| round 1, bad U (N and O) | 150 | 18,488 | 18,488 |
+| round 2, good U | 225 | 28,197 | 28,197 |
+| round 3, bad masked | 231 (230 answered, 1 failed) | 29,160 | 28,657 |
+| total | 606 | 75,845 | 75,342 |
+| registered | | expected 75,656; cap 200,000; 37.9 % of the cap used | |
+
+- `main_finished` logs 46,685 spent, rounds 1-2; 75,845 − 46,685 = 29,160 for round 3.
+
+The owner's answer (`rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local), verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 71 | passage_fix/1 result (score.py, decision row 7 `to_owner_partial_effect`, 2026-12-12T22:36Z, 75,845 µUSD of the 0.20 USD cap): new wording recovers 16 of 58 gold-business bad-U passages (R_N 0.28, b 15 / c 0, p 3.05e-5; bar R_N ≥ 0.50 not met); no harm on 17 gold-other (0); good-U flips to bad 6 of 225 (p vs floor 0.083); swaps 7 of 225; drift 1.3%. Write the new wording into ripple-link/5? Options: "Tak, wpisujemy (Recommended)" — the pick fix separately after Trial B; "Nie, zostaje stare". | "Tak, wpisujemy (Recommended)" — ripple-link/5 takes the candidate passage_kind wording (question_version 78b118d4…); passage-pick fix after Trial B |
+
+Consequences of answer 71 (this amendment records them; it seals nothing):
+
+| consequence | source | state on 2026-12-12 |
+|---|---|---|
+| `ripple-link/5` takes the candidate `passage_kind` wording (DESIGN §3), `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7`; the other `ripple-link/5`, `8bdb8a84…`, is not used | answer 71 | chosen, not sealed; sealing happens with `ripple-link/5` after Trial B; Trial C sends only when Trial B passes R-1 and `ripple-link/5` is sealed (answer 59) |
+| heading of the stage-4 body | amendment (3) ("another heading is a new measurement"); DESIGN §3 | open; this result covers heading (a) only, the "[COMPANY]" heading `mask_worth/2` sent; a seal with another heading is outside it |
+| passage-pick fix (`trial_c.best_passage`; F5 in DESIGN §2) | answer 71 | not done; after Trial B, by its own registration |
+
+Incident (it changed the gold, not an input or output of the run):
+
+| # | when | what happened | effect |
+|---|---|---|---|
+| 1 | 2026-12-12, before any send | the owner's first gold differed from both agents on 3 of 5 audited items and was refused `gold_insufficient`; he withdrew the three labels as a reading error (answer 70) | the gold was corrected before any model answer of this test existed; this result is scored on the corrected gold `8cb69f39…99d5`; details in amendment (6) |
+
+What stays open:
+
+- 42 of 58 GB pairs (72.4 %; Wilson 61.9-80.9 %) still get an answer other than business under the new wording.
+- 65 of 300 U bodies still read `bad_passage` under N, against 75 before: 59 of the 75 bad U and 6 of the 225 good U.
+- That residual is the passage-pick fix's input, which answer 71 puts after Trial B.
+- Not measured (DESIGN §8): whether the links the new wording lets through are correct; that is Trial C's L5c.
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2` and `passage_fix/1`.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-14, result of amendment (4)'s deploy (cut v3, registered in amendment (4) above, merge `fb84082`; read-only checks of the VPS, no story text read):
+
+- Decision 2 met 2026-12-13T10:24Z.
+- Trials A and C read cut v3 (decision 1).
+- No case of amendment (4)'s failure table occurred up to the last check, 2026-12-14T09:49Z.
+- The run notes and every check output named below are kept outside the tree.
+
+| decision 7's step | evidence |
+|---|---|
+| PR #185 merged, CI green on its head | merge `7b1cc38`, 2026-12-12T15:52:28Z; head `941affc`, every check success |
+| amendment (4) merged, CI green on its head | merge `fb84082`, 2026-12-12T15:52:56Z; head `531fe57`, every check success |
+| amendment (4)'s version equal to what `filingvault` built from main prints | not recorded as its own step. The image built from `fb84082`, main at the tag, printed it on the VPS (row "image pulled and checked") |
+| tag `v0.20.0` | on `fb84082` |
+| `image.yml` green | the run on the tag, started 2026-12-12T15:57:28Z: success |
+| image pulled and checked on the VPS | 2026-12-13T09:47:16Z: `v0.20.0@sha256:1d53bc2c6d9b340c508ddf254d3266d351f33411520f859636bed93108bf5d66`; `sections extract` on an empty tmpfs store printed `9e03a3d0…` |
+| switch and hand start in one start window | the 2026-12-13 10:18:00-10:43:30Z window (table below) |
+
+| decision 2's clause | evidence, 2026-12-13 | construction |
+|---|---|---|
+| the VPS image is release v0.20.0 | `NEWSVAULT_IMAGE` = `…:v0.20.0@sha256:1d53bc2c…5d66` from 10:18:01Z | the switch script's `diff` of the env file before and after: 2 lines changed, both the image line, 0 other lines |
+| one extract run on it ended with exit 0 and `left` 0 | hand start 10:18:01Z to 10:23:52Z (351 s), `ExecMainStatus` 0; envelope `planned` 9,075, `written` 9,075, `left` 0, `stopped_by` null | `systemctl --user show filingvault-extract.service`; the last JSON line of the unit's journal since 10:17Z |
+| v3 rows = held primary documents | 9,075 = 9,075 at 10:23:59Z; 0 held primaries without a v3 `business` row | `sqlite3 -readonly` on the live filings store |
+| the 9,075 documents of §12.4's measurement equal its output | 9,075 of 9,075 equal at 10:24:05Z; 0 absent, 0 different | the v3 rows dumped read-only, compared per document with the measurement's output in verdict, refusal, method, start, end, text digest, words and document words |
+
+- The envelope's verdict counts equal §12.4's version 3 column, both cut methods counted together: 7,050 = 2,715 + 4,335.
+- Rows of the earlier versions kept, 2026-12-13T10:23:59Z: 9,075 of version 2 (`d6daabfc…`), 9,038 of version 1 (`bb239011…`); same query as the v3 rows.
+
+| first timer run on v0.20.0, 2026-12-14 | time | result | construction |
+|---|---|---|---|
+| `filingvault-collect` | 06:10:00Z to 06:10:06Z | exit 0, 0 new documents | `systemctl --user show`; the length of the envelope's `documents` |
+| `filingvault-extract` | 08:50:00Z to 08:50:02Z | exit 0, `planned` 0, `left` 0 | as on 2026-12-13 |
+| read-only checks | 09:49:15Z | 9,075 held primaries, 0 without a v3 row | as on 2026-12-13 |
+
+- A held primary with no v3 row makes Trial A's export refuse (decision 5), so a missing cut cannot reach Trial A.
+
+Not exercised yet:
+
+- A timer run's v3 cut of a newly collected document: the 2026-12-14 filingvault collect brought none.
+- `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export of 2026-12-15 counted 0 uncut filings under the version, so the refusal did not fire. Decision 6's binary check ran on that export (Trial A result above).
+
+Amended 2026-12-15, owner (answers 72 to 79 of `OWNER-RULINGS-2026-12-09.md`; answers 72 to 78 at file sha256 `adc5c185d40e5394b896b0f432ec11f50aa2ba0c1e8f4c380de1cfb2d5741db3`; Trial B's labelling run on the test block, A-3's agent, and the open points of amendment 2026-12-09 (5) part 2; written after Trial A's run and Trial B's draw of 2026-12-15 and before any label of the test window; the questions were built from counts and file sizes, no story text was read for them):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | each of Trial B's two labellers is a series of fresh agents, each reading one chunk of that labeller's batch: at most 60 groups, cut in the batch's `link-batch/1` order and rendered as `work/build.py` renders `batches/*.txt`; the test block's 1,300 groups make 21 chunks of 60 and 1 of 40 | the registered "two blind agents, each labels every drawn group", for a batch one agent cannot read: 8,005,983 B a batch (`draw --block test`, 2026-12-15) against W's whole-read batch of 60 groups (339,861 B as ndjson, 337,880 B as the `.txt` its agents read; 2026-12-09). Answer 72 |
+| 2 | each chunk agent gets rubric `link-pre/6` and the labeller text `instruction-agent-{1,2}-v6b.txt` (sha256 as amendment 2026-12-10 (3) registered) with only the batch path and the group count changed; input and tools as that amendment; no agent sees another chunk, any label or any stratum | answer 72 |
+| 3 | a series counts as one agent in every rule that names an agent: the κ ≥ 0.6 / 70% rule, the agreed negative, the owner queue and R-1's two readings (added here: answer 72 names the κ rule only) | answer 72 |
+| 4 | the reviewer (agent 3, up to 100 agreed negatives) follows rows 1 to 3: chunks of at most 60 in its registered `link-batch/1` order, its template `instruction-agent-3-v6b.template.txt` with `<N>` and the batch path changed | answer 72; replaces, for the batch path only, amendment 2026-12-10 (4)'s "`<N>` is replaced by the batch's group count, and nothing else" |
+| 5 | the F-5 same-event agent is not chunked: one fresh agent reads every group it is registered to read, because it marks pairs and a pair split across chunks would count as two events, raising the count Trial C's ≥ 20-event minimum reads. If those groups exceed 60, F-5's event count is reported as an upper bound and Trial C's minimum is not read on it until a pairing rule across chunks is registered. F-5 has no registered text or order: both are written, hashed and put into the run document before the first labeller starts; order ascending `sha256("link-f5/1:" + group_id)` | the construction "one further agent reads the `category` groups and marks pairs" (F-5 row above). Departs from answer 72's "likewise" for F-5 (added here; owner to confirm) |
+| 6 | A-3's agent is a series of 2 fresh agents of 50 items each, in `a3-draw.ndjson` order (the registered `link-a3/1` digest order), rendered as text like the labellers' chunks (added here: answer 73 names one fresh agent reading 2 chunks of 50; owner to confirm). Text: `instruction-a3-v2.template.txt`, sha256 `f0b19a87f2e74645d67b8d921b94600032d044e44ffa0d9d3f3f1639b239b927`, written 2026-12-15 before any item was read, with `<N>` = 50 and `<BATCH>` = the chunk's path. It replaces v1 (sha256 `b479360f…bfed2`), which also counted a ticker as a name while forbidding any knowledge beyond the name; v1 was never run. Per item the agent sees its position, the company `name` and the story `text`; the key from position to `group_id` and `cik` stays outside its file | the A-3 row's "an agent reads each", which named no text. Answer 73 |
+| 7 | A-3's answers: `yes` becomes `named`; `no` and `unsure` become `not_named` (the 3-field TSV `trial_a.py --a3-labels` reads, joined through the key). Precision = `named` ÷ 100; the bar (≥ 90%) is unchanged. The `unsure` count is reported beside precision | answer 73 |
+| 8 | in a sitting the owner reads the full `text` and, beside it, a Polish summary of that text marked as an aid; the label is by the text. One more fresh agent writes each summary from the text alone: at most 5 sentences of who did what and when, as the text says; no rubric, no category or test vocabulary (`category`, D1, T1-T4, V1-V11), no question about other companies, no agent label, reason or stratum. Its tools follow the labellers' tools row: Read of its own input file only. Its text is written and hashed in the run document before the first labeller starts. The summaries are a second file per sitting; the sitting file stays as registered (added here: answer 74 names the aid, not these limits) | part 2's open point "what the owner reads". Answer 74 |
+| 9 | confirmed as written: (a) reads "agenci się nie zgadzają" on the three labels as written, and (a)'s mixed `link-owner-queue/1` order | part 2's "owner to confirm" mark. Answer 75 |
+| 10 | the spot check stays report only: no void and no other threshold | part 2's open point "a rule on the spot-check rate". Answer 76 |
+| 11 | when only the owner's labels count, R-1 is reported `not_readable`, and the owner chooses E1, E1+ or option (c) at once: the extension cannot make agent labels count, so it is not run for R-1 (added here). R-1g, F-1 and F-6, which read the same per-stratum estimator, are not read either (added here: answer 77 names R-1 only) | part 2's open point "how R-1, R-1g, F-1 and F-6 read when only the owner's labels count". Answer 77 |
+| 12 | a rule answer the owner gives during Trial B changes no label: the agents' and the owner's labels, earlier and later, stay under `link-pre/6` in every block of Trials B and C (the 2026-12-15..21 extension and Trial C's forward block included), because those labels are pooled with or compared against `link-pre/6` labels (R-1's 14-day read; Trial C's L2). The answer goes into the next rubric version, used first after Trials B and C. Each answer is written into the run notes before the next sitting; the owner's labels made after it are reported apart | part 2's open point "rule questions during Trial B". Answer 78; its question named 2026-12-22 as an example of a later block, which this row corrects (added here) |
+
+- Every "owner to confirm" and "added here" in this amendment (rows 3, 5, 6, 8, 11, 12) was confirmed by the owner on 2026-12-15, before any label existed: answer 79 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `60d3f4f91e49912d97a7c3e8c01898d67c76c979c2ce794d55495529a98bd4ef`.
+- A chunk whose output fails the format check (the header line, the chunk's exact positions or group ids, one label each, the end line) is run once more by a fresh agent with the same text. The check runs before any label of that chunk is read for a result. Both outputs are kept and reported. A chunk is never run again for what its labels say. Each chunk's counts per label are reported; none gates anything.
+- Chunk sizes, measured 2026-12-15 by summing the line lengths of each 60-line slice (`awk`, no text read): labeller 1 225,934 to 419,275 B, 19 of 22 chunks over W's 339,861 B; labeller 2 259,792 to 426,972 B, 18 of 22 over; A-3 439,315 and 435,236 B. Chunks of this size are untested on W.
+- Agents: 44 labeller agents (22 a labeller), the reviewer's 2 at most, F-5's 1, A-3's 2, the summary agent's as the sittings need. 0 USD.
+- The run document for the test block (chunk files, their sha256, the exact prompts) is written before the first agent starts; its sha256 goes into the run notes.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window of Trials A-D; rubric `link-pre/6`; the κ ≥ 0.6 / 70% rule; the sitting size of at most 10; Trial A's results of 2026-12-15.
+- Code: none changes here.
+
+##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
+
+- Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
+- Minimum: ≥ 20 distinct events. Expected about 18 under D1 (category groups in the inside sample × 12 ÷ 16, W's events per group). Below 20: 200 more inside groups from 2026-12-15..21 are labelled (agents, 0 USD) before any send.
+- Sends are group-atomic: every arm of a group completes before the next starts. L9 is read after the first 50 stage-4 requests.
+- Verdict cache (D5): a later category reuses an earlier one's verdicts when keyword Jaccard ≥ 0.3 AND its BM25 top 10 shares ≥ 6 of 10 filers AND it is observed within 7 days of the earlier T; per (candidate filer, earlier category); the earliest group's `observed_at` is T; never merged after the fact, a later match stored as `also_matches`.
+- L4, L5c and L7 are read per event (one vote per event). A pass needs the Wilson lower bound above the kill line; a kill needs the upper bound below the pass line.
+
+| bar | measure | pass (written now) | if missed |
+|---|---|---|---|
+| L1 | drafts parse; names a company | ≥ 95%; ≤ 5% | prompt rejected |
+| L2 | `no_category` on label-`not_category`; a category on label-`category`; links per `not_category` group | ≥ 75%; ≥ 80%; ≤ 1.0 | prompt rejected |
+| L3 | blind reader: stage-2 category matches the sealed one; shuffled control | ≥ 60%; ≤ 15% | stop stage 2 |
+| L4 | new-link precision@5, `category` arm vs `story_text` arm, per-event sign test | ≥ 25% AND ≥ `story_text` + 10 pp | drop stage 2; owner decides |
+| L4o | oracle arm (labeller's phrase) vs stage-2 arm precision@5 | report | — |
+| L5a | `linked` on random controls | ≤ 5% | kill |
+| L5b | `linked` on near negatives labelled `no` | ≤ 20% | owner decides |
+| L5c | precision; pooled recall, `category` arm | ≥ 70%; ≥ 60% | stop |
+| L5e | stage-4 (`typesafe/jev-1.13-20260917`) `linked` precision vs "rank ≤ k" at equal link count | stage 4 ≥ rank rule + 10 pp | stage 4 dropped |
+| L6 | a repeat changes `event_concerns_business` | ≤ 3% | stop |
+| L7 | events with ≥ 1 correct new link | Wilson lower > 20% (n = 20: ≥ 8) | under 20% point: kill |
+| L8 | correct new links inside the `issuer_peer` top 20 | report; at ≥ 80% the owner decides | — |
+| L9 | µUSD per stage-4 request, after 50 | ≤ 200 | stop; cost table redone |
+| L10 | controls | as A-5 | void |
+| L11 | cache joins the labellers call two events; same-event pairs the cache missed | wrong ≤ 10% of joins; missed reported | cache off |
+
+- Pair label `yes`: the event changes something the passage names (product sold, input bought, customer group, rule or certification depended on); "same broad industry" alone is `no`. Its three worked examples per answer are committed before Trial C, not here.
+
+##### Trial D: two weeks forward (only after Trial C passes)
+
+- E1, cache on, 1 draw, 1 random control per category call. Caps 0.75 USD a day, 3.0 a week, 8.0 total (D6), apart from the shadow's 30 USD.
+- Agents label 10% of groups; the owner checks 10. R-1 is read again on a fresh stratified outside sample of 600.
+- Kill: L5a > 5% on ≥ 100 controls (Wilson lower bound > 5%); 3 days at the day cap; R-1 upper bound < 0.50.
 
 
 ### 3.6 `Brief` — `propose` to a person
@@ -2609,7 +5562,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | MG14 | **the channel to other companies is asked beside the stance and not inside it, its options say what the text reports and not what follows for others, and each channel carries one sign for them or none; since ripple/3 the stance and the direction each have one `none`** (§3.5, "The channel to other companies", "ripple/3") | what is asked: `question::tests::each_channel_to_other_companies_fixes_their_sign_or_has_none`: the 7 channel ids in order, the 4 direction ids of `effect_on_others`, the 7 stance ids of `category_stance` (5 and 8 under `ripple-shadow/1`, where the mutations below ran), the tie-break sentence, no option id and none of 7 effect words in the channel's wording, one phrase per option beside its sign in `CHANNEL_SIGNS`, the exclusions of `state_action`, and each row of §3.5's sign table held to that constant (mutations 2026-11-23 on defdbb9, a changed wording run again with the version re-pinned: the descriptions of `demand_rises` and `demand_falls` swapped / `rival_weakened` worded "from a cause shared by its industry" / the descriptions of `favourable` and `adverse` swapped / `state_action` given no sign in the constant / `demand_falls` signed `favourable` there / §3.5's `demand_falls` row saying `favourable` / its `contagion` row saying `favourable` / ", as similar companies may" added to `contagion` / an option id written into the instruction / the tie-break sentence cut / `rival_weakened` moved below the demand options / the exclusions cut from `state_action` / `mixed` removed / "other than the company reported on" cut from `spillover_effect`: red each; on 8ea32d3 the first four and the two §3.5 rows were green; mutation 2026-11-30, `question.rs` reading `ripple-shadow-1.json` again: red)<br>what ripple/3 changed: `…::ripple_3_asks_the_publishers_role_and_gives_the_stance_and_the_effect_one_none`: the 8 `publisher_role` ids in order, the Form 8.3 exclusion of `activist_shareholder`, the 5 `event_freshness` ids, the named partners left out of `category_stance`, the plaintiff and law-firm exclusion of `ev_restates_financial_statements`, one `none` in the stance and in the direction, and none of the 10 dropped ids asked (mutations 2026-11-30: `question.rs` reading `ripple-shadow-1.json` again / "and its named partners, customers or suppliers" cut from the file / "; not a disclosure of holdings, such as a Form 8.3" cut from it: red each, the version test red beside the last two)<br>the ids kept from `ripple-shadow/1`: `…::a_question_kept_from_ripple_shadow_1_carries_its_bytes_and_a_changed_one_a_new_id`, each kept id's encoded entry against v1's sha256 in `tests/fixtures/ripple-shadow-1.question-digests.json`, §3.5's count of 54 and `DROPPED` against the ids v1 asked and ripple/3 does not (mutations 2026-11-30, runs `fix-v3-mut-*`: `kp_departure_announced` worded "quits" for "leaves" with §3.5's version, size and file sha256 moved to match, green on cb6cacc / the 54 written 53 / `cause_scope` taken out of `DROPPED`: red each, the new test alone)<br>the examples: `…::every_example_expects_one_channel_and_the_direction_its_sign_gives`: all 20 examples held to one channel, a signed channel's direction held to its sign with `none` allowed beside it (`neutral` until 2026-11-30), 8 further readings as literals (9 until `cause_scope` went; mutation 2026-11-30, the repurchase's direction carried as v1's `neutral`: red, and the reading test of MG13 red beside it; mutations 2026-11-23, an example expecting two channels / the open models expecting `demand_rises` / the repurchase expecting `adverse` / the export ban's `cx_state_body_acts_against` false / the delayed chip maker expecting `adverse` / the same expecting `demand_falls` / the tender expecting `demand_rises` / the law-firm alert expecting `state_action` / `favourable` beside `adverse` on the 2% outlook cut / the bank's direction removed / the tender's channel removed: red each; on 8ea32d3 the first four were green)<br>the counts: `…::the_committed_ripple_shadow_document_parses_and_has_the_version_the_design_names` (mutations, "65 questions (13 choice, 52 noul)" / "21 synthetic stories" in §3.5: red each; green on 8ea32d3; mutation 2026-11-30, "61 questions (12 choice, 52 noul)": red) | **enforced on what is asked and on the examples**<br>no code reader: the sign table is the constant and §3.5; nothing maps an answer to a sign yet<br>not claimed: that a build reads an example as its author does, or that the options are exclusive on real text; the validation of 2026-11-30 (§3.5, "ripple/3") measured answers on real text and is no test<br>unguarded: an option's wording beyond its one held phrase; the position of the two questions in the document; an example's text, and its readings beyond the channel, the direction and the 8 literals; the K rows, the D rows and the derived byte counts of §3.5, which no test reads |
 | MG15 | **a shadow run's cut is taken under the store lock, bounded and with no network, and its labelling holds no lock and reads the cut and the key read-only, both as unprivileged containers on a read-only root** (§3.5, "The shadow run on the VPS") | `deploy/systemd/modelgate-shadow` run under `/bin/dash` against stub `docker`, `flock` and `timeout`, both docker calls compared word for word but the cutoff, which is held between the UTC clock before and after the run on a host set to `TZ=JST-9`; `XDG_RUNTIME_DIR` afterwards holds `bellwether-shadow.lock` only: `services/modelgate/tests/deploy.rs::a_run_cuts_under_the_store_lock_then_labels_with_the_real_binary_and_writes_its_spend` (mutations 2026-11-23, each alone by a script that applied one change, ran both deploy test binaries and restored the file: the cut's `--network none` removed / the cut's `flock` removed / the key mount without `readonly` / the run without `--read-only` / without `--cap-drop ALL` / without `no-new-privileges` / the run on `--network none` / the leftover sweep removed / the cutoff a constant / from `date` without `-u` / a day old / the shadow lock opened on the store lock's file / not opened / the timer run's `--limit` removed: red each)<br>a `--limit` by hand is sent once and alone: `…::a_limit_given_by_hand_replaces_the_settings` (mutation, the setting's limit added beside it: red)<br>the wrapper's words against the parser: the stub hands them to the real `modelgate` as a dry run over `snapshot_v1`, so an option the binary does not take exits 2 there<br>dry run: `…::a_dry_run_has_no_network_and_no_key_and_writes_no_metric` (mutations that day, the dry branch given the live mounts / metrics written for a dry run / `MODELGATE_LIMIT` passed to a dry run / `mkdir -p` of the cache removed: red each) | **enforced against stubs**<br>holes: docker, `flock` and `timeout` never run in a test; `--network bridge` reaches any host, so "the vendor only" rests on the binary's constant endpoint; `shellcheck` and `systemd-analyze verify` run in `deploy.yml` only |
 | MG16 | **a shadow run's cut is removed however the run ends, and only an envelope that states its cost rewrites the spend metrics** (§3.5, same) | `…::every_exit_path_removes_the_cut_and_only_an_envelope_with_its_cost_rewrites_the_metrics`, 14 endings: each lock held, the cut's 7 and 4, `timeout`'s 124, a 137 at 180 s (exit 7) and at 179 s (exit 137) by a stub `date`, a cut that left no directory and one that left two (exit 2 each), the run's 7 and 2, 8 with a cap reached, 8 and 0 with no cost (mutations 2026-11-23, the `EXIT` trap removed / 124 passed through / the success stamp not carried over an exit 8 / a cost-less envelope written as empty samples / every 137 read as the bound / none / the bound compared with `-le` / no `docker rm` after a 137 / the directory count `-ge 1` / `-le 1`: red each); `…::a_signalled_run_exits_130_and_leaves_no_cut`, TERM, INT, HUP, QUIT and PIPE sent to the process group while a stub run that outlasts the test is in flight (mutations, the signal trap removed / each of the five names dropped alone: red each; with `INT TERM` alone HUP, QUIT and PIPE left the cut); the metric text from the real binary's envelope: MG15's first test (mutation, `--total-cap-usd` given the day cap: red) | **enforced against stubs**<br>holes: SIGKILL runs no trap, and that cut stays until the next run's sweep; the exit-8 envelope is a test constant, its shape that of the real binary's in one run by hand with the network denied (§3.5, "Unguarded"); a 137 at 180 s or later is the bound whatever sent it; an exit 7 changes no metric |
-| MG17 | **no cap, price, build, age limit or request limit of the shadow has a default, and a total cap above the owner's 15 USD or an argument restating a setting is refused before any container starts** (§3.5, D6) | `…::each_setting_is_required_and_the_owners_ceiling_and_the_argument_list_are_held`, 36 refusals at exit 2 with no docker call: each of the 8 settings unset; 13 malformed (totals of 15.01, `1e1` and `015`, a run cap of `00.40`, a day cap of `1.5.0`, a model starting `-`, holding `:` or a space, a relative question path and one with a space, 2.5 hours, limits of 0 and 2.5); `NEWSVAULT_IMAGE` and `XDG_RUNTIME_DIR` unset; each of the template's 7 placeholders; 6 argument lists. A missing key file, vault or gate directory exits 4 with no docker call (mutations 2026-11-23, a `:-1` default on the run cap / the ceiling test removed / made `<` / made 150 / reading an unset name / the argument check removed / `--from-seq` allowed in a live run / the key file check removed / a template placeholder made a value / the limit's line removed / given a default / its 0 allowed / its characters widened / the template's limit made a value / removed / the leading-zero refusal removed / the model's characters widened by `:` / by a space / the question path's by a space / its line removed / the hours' by `.` / a default image / the vault check removed / the gate directory check removed: red each); the textfile directory: `newsvault`'s `tests/deploy.rs::the_templates_textfile_placeholder_is_refused_by_every_script_before_it_runs` (mutation, the script's check removed: red) | **enforced for the script**<br>holes: the ceiling is a constant of the script, so a changed script raises it; run and day caps and the request limit have no ceiling; the comparison ran under macOS `awk` only, never mawk or gawk; `set -u`, `LC_ALL=C` or the `XDG_RUNTIME_DIR` line removed: no test red; the key's vendor-side limit is outside this repository (D2) |
+| MG17 | **no cap, price, build, age limit or request limit of the shadow has a default, and a total cap above the owner's 30 USD (D6) or an argument restating a setting is refused before any container starts** (§3.5, D6) | `…::each_setting_is_required_and_the_owners_ceiling_and_the_argument_list_are_held`, 36 refusals at exit 2 with no docker call: each of the 8 settings unset; 13 malformed (totals of 30.01, `1e1` and `015`, a run cap of `00.40`, a day cap of `1.5.0`, a model starting `-`, holding `:` or a space, a relative question path and one with a space, 2.5 hours, limits of 0 and 2.5); `NEWSVAULT_IMAGE` and `XDG_RUNTIME_DIR` unset; each of the template's 7 placeholders; 6 argument lists. A missing key file, vault or gate directory exits 4 with no docker call (mutations 2026-11-23, a `:-1` default on the run cap / the ceiling test removed / made `<` / made 150 / reading an unset name / the argument check removed / `--from-seq` allowed in a live run / the key file check removed / a template placeholder made a value / the limit's line removed / given a default / its 0 allowed / its characters widened / the template's limit made a value / removed / the leading-zero refusal removed / the model's characters widened by `:` / by a space / the question path's by a space / its line removed / the hours' by `.` / a default image / the vault check removed / the gate directory check removed: red each; mutations 2026-12-07, the ceiling made 15: red, 6 tests, this one and `a_run_cuts_under_the_store_lock_then_labels_with_the_real_binary_and_writes_its_spend`, whose settings hold a total of 30, among them; made 31: red, this one alone); the textfile directory: `newsvault`'s `tests/deploy.rs::the_templates_textfile_placeholder_is_refused_by_every_script_before_it_runs` (mutation, the script's check removed: red) | **enforced for the script**<br>holes: the ceiling is a constant of the script, so a changed script raises it; run and day caps and the request limit have no ceiling; the comparison ran under macOS `awk` only, never mawk or gawk; `set -u`, `LC_ALL=C` or the `XDG_RUNTIME_DIR` line removed: no test red; the key's vendor-side limit is outside this repository (D2) |
 | MG18 | **the shadow never holds the store lock at another unit's start, ends before its own next firing, exits 7 without failing, and every metric it writes is read by a rule** (§3.5, same) | `services/newsvault/tests/deploy.rs`: `the_shadow_fires_every_30_minutes_and_frees_the_store_lock_before_any_other_start`, derived from `SLOTS`, the backup's and the roster's timers and the script's `cut_bound` and `cut_kill` (mutations 2026-11-23, the timer at :15,45 / :20,50 / :10,40 / hourly / with `Persistent=true` / `cut_bound=300` / `WantedBy=timers.target` removed: red each); `the_shadow_unit_succeeds_on_exit_7_records_its_result_and_ends_before_its_next_firing` (mutations, `SuccessExitStatus` removed / made `7 8` / `TimeoutStartSec=1710` / the result line removed / the NTP check removed / `TimeoutStopSec=600` added: red each); `the_shadow_staleness_threshold_is_two_intervals_plus_one_runs_bound` (mutation, 3,600: red); `every_metric_written_has_an_alert_rule_and_no_rule_reads_another` (mutations, the near-cap rule removed / the cap-reached rule reading nothing / a fifth family written: red each); `the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs_it` (mutations, the Dockerfile building `newsvault` only / without the question file / the publish job's dry run removed / the template naming another question path: red each; 2026-11-30, the Dockerfile, the template and `image.yml` still naming `ripple-shadow-1.json` and `ripple-shadow/1`: red); `the_deploy_workflow_runs_each_validator_on_its_file` (mutation, `shellcheck` without the script: red); the alerts' two sides: `promtool test rules`, in CI only, and `each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case` (mutations, one quiet case removed / one firing case removed: red each) | **enforced as text; `promtool`, the image's dry run, `shellcheck` and `systemd-analyze` in CI only**<br>holes: the four alert expressions are evaluated in CI only: 8 mutations run 2026-11-23 turned no local test red (`== 0` made `== 1` / another unit label / `by (unit)` dropped / `or absent(…)` dropped / `> 0` made `> 1` / 0.8 made 0.9 / the day's spend / the day's cap); "ends before its own next firing" is `TimeoutStartSec` killing the run, since nothing holds `MODELGATE_LIMIT` × a request's seconds under the 1,290 s it leaves (§3.5); the 180 s bound and "a collect is over by slot + 15 min" are arithmetic, not measurements of a run; `timeout`'s kill and the lock's release are never exercised; no unit is started; 8 firings a day can meet a 90-minute slot's collect |
 | MG19 | **the gate's store is copied daily as one consistent database plus exactly the blobs it names, the copy never holds the shadow lock at a firing, and a restored copy reads back with the source's counts** (§3.5, "The store's daily copy") | `services/modelgate/tests/backup.rs`: `the_archive_is_the_database_and_its_named_blobs_and_a_restore_verifies_with_the_sources_counts`, the script against stubs whose `docker run` execs the real binary, over a store one stubbed live run wrote plus an unnamed blob, a staging file and a key-like file (mutations 2026-11-24, each alone: `flock --nonblock` / the flock on the store lock's file / the store mount without `readonly` / `--network none` removed / the tar taken from the live store / the `verify` step removed / the vault's metric family or `.prom` file written / the retention pattern matching every store / `blob_names` without the responses / without the question files / `snapshot` copying every blob file: red each; after the review that day, each green before its assertion existed: `timeout`'s bound a literal 9999 / its kill grace a literal 9999 / an `--env` added to both containers / a second mount on the `verify` container / `row_counts` over 5 of the 7 tables / `blobs.bytes` 0: red each); `a_held_lock_a_snapshot_past_its_bound_or_a_copy_verify_refuses_writes_nothing` (mutations, `timeout`'s 124 passed through / the held lock's 7 made 0 / a failed `verify` ignored / `verify` reading no blob: red each; after the review: `docker rm --force modelgate-backup` removed / a failed `tar` ignored, the stub `tar` leaving part of an archive / the snapshot's own exit not passed on / the store directory check removed: red each); `a_snapshot_is_refused_under_a_writers_lease_and_verify_names_a_missing_or_altered_blob` (mutations, `leased_read` taking no lock / a non-empty `--out` accepted: red each; after the review: `leased_read` without the `LOCK` check / without the database check / `snapshot` skipping a named blob the store lacks: red each); `a_store_without_write_access_is_copied_and_a_damaged_table_page_is_refused`, the store's files mode 444 and its directories 555, then the second half of the root page of `labels` overwritten in the copy and in the source (mutations, `LOCK` opened for writing / `quick_check` removed from `copy_database` / from `verify`: red each); `store::tests::a_copy_of_a_database_a_leaseless_writer_holds_is_refused_and_taken_once_it_lets_go` (mutations, `copy_database` by `fs::copy` / the busy timeout of 0 removed, the refusal then 5 s late: red each); `store::tests::a_copys_reader_keeps_the_lease_until_it_is_dropped` (mutation, the lease dropped at the open: red); `tests/binary.rs::schema_states_what_snapshot_and_verify_write_and_exit_with` (mutations, `snapshot`'s `mutates` false / its exit 7 removed: red each). `services/newsvault/tests/deploy.rs`: `the_gate_backup_holds_the_shadow_lock_between_two_firings_and_outwaits_a_timer_run` (mutations, the timer at 23:20 / at 23:40 / `lock_wait=740` / `snapshot_bound=190` / `Persistent=true` / `SuccessExitStatus=7` / the result line removed / the stale threshold 172,800: red each; after the review: `TimeoutStartSec=600` with the stale threshold 173,490 / the timer's `[Install]` section removed: red each); `each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case` (mutations, the failed rule renamed / the promtool case with the stamp never written removed: red each); `every_metric_written_has_an_alert_rule_and_no_rule_reads_another` (mutation, the stale rule reading the vault's stamp: red) | **enforced against stubs; `promtool`, `shellcheck` and `systemd-analyze` in CI only**<br>holes: no test runs docker, `flock` or `timeout`, so the lock's wait and release and the bound's kill are never exercised; the 150 s bound and the archive's size are not measured on the production store; the two alert expressions are evaluated in CI only: 5 mutations run 2026-11-24 turned no local test red (`or absent(…)` removed / the stale severity `warning` / the failed rule reading `unit="backup"` / its `== 1` / `time() -` dropped), and `promtool` was not run on them; `blob_names` as one `UNION … ORDER BY` and `snapshot` reading names and counts from the source: no test red (mutations 2026-11-24), the first a temp file no test withholds, the second equal under `LOCK`; the `XDG_RUNTIME_DIR` line removed: no test red, `set -u` exits 2 at the lock's path; a hot journal is measured by hand, not held by a test, and not on a read-only mount; `tests/backup.rs` ran its tests one at a time until 2026-12-06, since a child of one held another's `LOCK` until its exec; since `fix/modelgate-lease-unlock` they run in parallel and the store's lease unlocks on drop (§12.2, W1: 11 red of 320 runs before, 0 of 960 after; `store::tests::a_dropped_store_frees_its_lease_while_a_copy_of_the_lock_descriptor_stays_open`); the write, rename, scan, lookup and retention steps are held by the vault backup's tests (§11.5 step 7 PR 7) and by one retention assertion here; no unit is started and no restore has been run on the VPS |
 | FV1 | **`vault-core` depends on no workspace member, names the socket module on no code line and names no table in SQL text, and `news-provider` and `sec-edgar` declare no store** (§12.1, owner rule 2026-11-24; and since §12.8 step 10, neither context reaches the other or its adapters; and since §12.8 step 11b `filing-contract` declares `canon` alone; and since the review of §12.8 step 13 `services/filingvault` names the socket module on no code line either) | `repo_invariants::clients::tests::the_store_core_depends_on_no_workspace_member` over `cargo metadata --no-deps`: a dependency of any kind, `dev` included, whose name is a member's; a workspace with no member named `vault-core` is a failure, not a pass<br>no HTTP client: row R4's allowlist, which does not name the crate<br>no socket module, since §12.8 step 4: `repo_invariants::sockets::tests::the_store_core_names_the_socket_module_on_no_code_line`, a text scan of every `.rs` file below `vault-core` and, since the review of §12.8 step 11b (2026-11-28), `filing-contract` (`sockets::SOCKET_FREE`; a `target/` directory skipped), build scripts, `tests/` and test modules included, for the whole word `net` on a code line (a `//` comment cut off); a workspace with no member at either, or one holding no Rust file, is a failure; `…::each_spelling_of_the_socket_module_is_seen_and_a_comment_or_a_longer_word_is_not`, `…::a_workspace_whose_store_core_is_absent_is_a_failure_and_a_clean_one_passes`<br>no table in SQL text, since §12.8 step 16: `repo_invariants::sql::tests::the_store_core_names_no_table_in_sql_text`, a text scan of each `.rs` file under `vault-core/src` down to its first `#[cfg(test)]` line of any kind, as CI's size step counts (a `//` comment outside a string literal cut off, `\n`, `\t` and `\r` escapes read as spaces), for every name after the upper-case word `FROM`, `INTO`, `UPDATE`, `TABLE`, `JOIN`, `ON` or `REFERENCES` (`sql::KEYWORDS`), a comma list read whole and quotes and call parentheses dropped, and, since the second review of PR #104, each argument of a `pragma_` call after a keyword and of the call after the upper-case word `PRAGMA` (`sql::PRAGMA`; `PRAGMA user_version`, with no call, names nothing); a name starting `pragma_` is SQLite's and no finding, and a scan that finds none is a failure, the positive control (`log_copy.rs`'s size query reads two); a workspace with no member `vault-core` is a failure; `…::each_keyword_before_a_name_is_seen_and_a_comment_a_longer_word_or_a_test_is_not`, `…::a_core_that_is_absent_or_shows_no_pragma_is_a_failure_and_a_clean_one_passes`<br>one SQLite opener: row T1's scan, whose `OPENERS` name `vault-core/src/sqlite.rs` once<br>no store in the seam or in the SEC facts crate, since the review of §12.8 step 6: `repo_invariants::clients::tests::the_seam_and_the_sec_facts_crate_declare_no_store` over `cargo metadata --no-deps`: a dependency of any kind named `rusqlite` or `vault-core` declared by `news-provider` or `sec-edgar` (`STORE_FREE`); a workspace with no member of either name is a failure | **enforced for the `vault-core` clause** (mutations 2026-11-25, each alone over `cargo test --no-fail-fast -p repo-invariants`, the manifest and the lock restored after each): `news-provider` added to `vault-core/Cargo.toml`: red; `canon` added to its `[dev-dependencies]`: red; `STORE_CORE` naming a crate that is no member: red; `sec-edgar` added to `vault-core/Cargo.toml` after §12.8 step 6: red<br>the rows that cover the crate by its existing, the same day: `ureq` added to `vault-core/Cargo.toml`: red, row R4's two workspace tests; a `Connection::open` written in `vault-core/src/lib.rs`: red, row T1's workspace test; row G1's two mutations are in its cell. The first, the second and `news-provider` added were run again after step 4 gave the crate `rusqlite`: red each<br>**enforced for the socket clause** (mutations 2026-11-25, each alone over `cargo test --locked --no-fail-fast -p repo-invariants`, 74 green unmutated, the file restored after each): `use std::net::TcpStream;` in `vault-core/src/lib.rs`: red; `use std::{fs, net};` in `lease.rs`: red; a function naming `std::os::unix::net::UnixStream` in `sqlite.rs`: red; the three lines step 3 measured at 0 red (below): 1 red; `use std::net::TcpStream;` in a new `vault-core/build.rs`, in a new `vault-core/tests/wire.rs`, and in a new `vault-core/wire.rs` reached from `lib.rs` by `#[path = "../wire.rs"]`: red each (0 red each, 74, 74 and 99 passed, while the scan read `vault-core/src` alone, the same day). The scan itself, each red in a synthetic-tree test: the word changed; a comment counted; a substring match (`network`); another member read in place of the core; an absent core passing; the first file alone read; `src` alone read<br>**enforced for the SQL clause** since §12.8 step 16 (decided in the build, open to the owner; mutations 2026-11-29, each alone over `cargo test --offline --locked --no-fail-fast -p repo-invariants` in the offline sandbox, 89 green unmutated, the file restored after each): `const _: &str = "SELECT digest FROM blobs";` in `vault-core/src/verify.rs`: red; the scan reading no line: 3 red, its three tests; the scan reading below the test module: 2 red, the workspace test (`log_copy.rs`'s test creates `kept`) and the synthetic one. After the review of PR #104 (2026-11-29), the three above again, red as before, and three shapes the first scan read as clean (a compiled copy of its function returned nothing for each, the review's check): `"SELECT digest\nFROM blobs"` in `verify.rs`, `, blobs` appended to `log_copy.rs`'s `FROM pragma_page_count(), pragma_page_size()`, `"CREATE INDEX i ON blobs (digest)"`: red each. The second review of PR #104 (2026-11-29, the same command, 89 green unmutated): `"SELECT name FROM pragma_table_info('blobs') WHERE name = 'bytes'"` and `"PRAGMA table_info(blobs)"`, each alone at the top of `vault-core/src/blobs.rs`: 0 red each before the change, red each after it in the workspace test; the scan dropping a `pragma_` call's arguments, and skipping the `PRAGMA` statement: red each in the synthetic test. Before the scan, a constant holding `SELECT story_id FROM items` in `vault-core/src/lib.rs`: 0 red of 74 (2026-11-25)<br>unguarded for the SQL clause: a statement split across string literals or source lines so the name opens the next line, a name built by `format!` or `concat!`, a lower-case keyword, a `'"'` character literal (it opens a string for the comment cut), a table named as a Rust argument of `rusqlite`'s `pragma*` methods (not measured), SQL in `vault-core/tests/` or below the first `#[cfg(test)]` line (the second review measured three shapes the row already named, each 0 red of 89: a lower-case `select digest from blobs`, `blobs` opening the next source line, the `SELECT` below a `#[cfg(test)] pub const` above real code); a keyword before a word in an error's text, and an alias after `ON`, are findings<br>**enforced for the store clause** (mutations 2026-11-25, each alone over `cargo test --no-fail-fast -p repo-invariants`, 75 green unmutated, the manifest and the lock restored after each): `rusqlite` added to `providers/sec-edgar/Cargo.toml`: red; `vault-core` added to it: red; `rusqlite` added to `news-provider/Cargo.toml`: red; `vault-core` added to it: red; `vault-core` added to its `[dev-dependencies]`: red; `STORE_FREE` naming a crate that is no member: red. Before the test, the first four: 0 red of 74 each (the review's run, the same day)<br>unguarded for the store clause: a declared-dependency question over two crate names, so a store reached through a third crate, a file written with `std::fs`, and `providers/edgar-press` or `providers/open-web-feed` declaring either name are not seen (not measured)<br>why a scan: the module is reached with no manifest line, and rows FV1 and R4 read manifests<br>**enforced for the filings context** since the review of §12.8 step 13 (2026-11-29): the socket scan reads `services/filingvault` whole, `tests/` included (`sockets::FILINGS_CONTEXT`; 0 code lines named the module that day). Mutations that day, each alone over `-p repo-invariants` in the offline sandbox, the file restored after each: a `std::net::TcpStream::connect_timeout` to 127.0.0.1:9 with a write, in `show::show`: 0 red of 87 before the scan read the crate, red in `…::the_store_core_names_the_socket_module_on_no_code_line` after; `SOCKET_FREE` without it: red in `…::each_spelling_of_the_socket_module_is_seen_and_a_comment_or_a_longer_word_is_not`<br>**enforced for the `filing-contract` clause** since §12.8 step 11b: `repo_invariants::clients::tests::the_filing_contract_depends_on_canon_and_on_a_committed_list_of_crates` over `cargo metadata --no-deps`: the crate's declared dependencies of every kind equal `CONTRACT_DEPENDENCIES` (`canon`), each a member; a workspace with no member `filing-contract` is a failure. The clause on synthetic trees: `…::a_contract_dependency_off_the_list_or_a_missing_contract_is_named`. Mutations 2026-11-28, each alone over `-p repo-invariants` in the offline sandbox, the manifest and the lock restored after each: `scraper` added to `filing-contract/Cargo.toml`: red; `CONTRACT_DEPENDENCIES` naming `canons`: red (and the synthetic test); `ureq` added: red; `filing-contract` added to `services/newsvault/Cargo.toml`: red in the context clause's test, the first run of that mutation<br>**enforced for `filing-contract`'s socket and clock clauses** since the review of §12.8 step 11b: the socket scan above and row R4's clock scan read the crate whole. Mutations 2026-11-28, each alone over `-p repo-invariants` in the offline sandbox, the file restored after each: `use std::net::TcpStream;` in `filing-contract/src/lib.rs`: red in `…::the_store_core_names_the_socket_module_on_no_code_line`; a function calling `std::time::SystemTime::now()` there: red in `clocks::tests::no_provider_and_no_part_of_the_seam_outside_wire_and_clock_reads_a_clock`; `SOCKET_FREE` without the crate: red in `…::each_spelling_of_the_socket_module_is_seen_and_a_comment_or_a_longer_word_is_not`; the clock scan without it: red in `clocks::tests::the_scan_covers_the_seam_crate_and_every_provider_member`. Before the change, a `TcpStream::connect`, a `std::fs::read` and a `SystemTime::now` written together in that file: 0 red of 98 over `-p repo-invariants -p filing-contract` (review of PR #102, 2026-11-28)<br>unguarded for the `filing-contract` clause: a crate reached through `canon` (it reaches `chrono`, `sha2`, `const-hex`, `unicode-normalization`); a parser written inside the crate; a file read with `std::fs` (no scan reads for it)<br>unguarded: a manifest question, so a file of another crate read by path passes (the unit tests of `vault-core/src/blobs.rs` read `providers/open-web-feed/tests/fixtures`, §12.6)<br>unguarded: a clock read in `vault-core` (`SystemTime::now` written in `vault-core/src/lib.rs`: 0 red, 2026-11-25; the clock scan reads `news-provider`, `pit`, `providers/*` and `filing-contract`), a type of a context spelled without a dependency<br>unguarded, measured 2026-11-25 over the same command, 74 passed: an `extern "C"` block declaring `socket` there: 0 red (calling it needs `unsafe`, which row G1's floor forbids)<br>unguarded, what a text scan of whole words cannot see: a socket opened inside a dependency that is no HTTP client of row R4's list; the word built by a macro; a `/* */` comment is read as code and a `//` inside a string cuts the line. A local or a field named `net` is a finding<br>unguarded, measured 2026-11-25 over `cargo test --locked --no-fail-fast -p repo-invariants -p vault-core`, 99 passed each: a module file outside the crate's directory (`wire.rs` at the workspace root, holding `use std::net::TcpStream`, a `TcpStream::connect` call and a `rusqlite::Connection::open`) reached from `vault-core/src/lib.rs` by `#[path = "../../wire.rs"]`: 0 red; the same file reached by `include!`: 0 red<br>before step 4, measured 2026-11-25: `use std::net::TcpStream`, a function calling `TcpStream::connect` and the `SELECT` constant, written together in `vault-core/src/lib.rs`: 0 red, 71 passed. No scan is planned for a clock (§12.8, step 3 as built)<br>**enforced for the context clause** since §12.8 step 10: `repo_invariants::clients::tests::the_filings_context_and_the_news_context_reach_each_other_through_no_member` over `cargo metadata --no-deps`, a walk from `filingvault` and from `newsvault` over declared edges of any kind (`clients::reached_from`, the walk row MG10 reads); `filingvault` may reach neither `newsvault`, `edgar-press` nor `open-web-feed`, `newsvault` neither `filingvault` nor `filing-contract` (`CONTEXTS`); a context that is no member is a failure. The walk on a synthetic tree: `…::a_sibling_reached_through_another_member_is_named_from_either_side`. Mutations 2026-11-27, each alone, the manifest and the lock restored after each: `newsvault` added to `services/filingvault/Cargo.toml`: red; `edgar-press` added: red; `open-web-feed` added to its `[dev-dependencies]`: red; `filingvault` added to `services/newsvault/Cargo.toml`: red; `CONTEXTS` naming `filingvaults`: red; the walk reading direct edges only: red in the synthetic test. Review mutations 2026-11-27, each alone over `-p repo-invariants -p filingvault`: `CONTEXTS` without `open-web-feed`; without `edgar-press`; a context that is no member skipped: red each in `…::each_news_adapter_reached_from_filingvault_is_named_and_a_missing_context_fails` (0 red each before it, the mutation review of `672f82b`)<br>unguarded for the context clause: a manifest question, so a news store file read through `std::fs` passes; the `filingvault` binary links `news_provider::collect`, `provider` and `conformance` (§12.1) |
@@ -2623,6 +5576,8 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | FV11 | **an item label reads as one item however its number and letter are spaced, a 20-F item's lettered part and a letter in parentheses are not the next item, and a heading split over two blocks is read only when the first pass finds none** (§12.4, method version 2, since 2026-12-05) | `filing-contract/tests/section.rs::item_1_dot_a_however_it_is_spelled_ends_item_1`: `Item 1.A.`, `Item 1 A.`, `Item1A.`, `ITEM 1.A`, `Item 1-A` and `Item 1A. A Summary of Our Risks` each end item 1; `…::a_contents_entry_spelled_item_1_dot_a_is_the_next_entry`; `…::a_letter_in_parentheses_is_a_paragraph_of_item_1_and_ends_nothing`: `Item 1(a). General Development of Business` and `ITEM 1 (b)` end nothing<br>`…::in_a_20_f_item_4_dot_a_is_a_part_of_item_4_and_item_4a_ends_it`: `Item 4.A.` and `Item 4 B.` end nothing, `Item 4A.` and `ITEM4A` end item 4; `…::a_parts_directive_reads_lettered_once_and_nothing_else`<br>`…::a_heading_split_over_two_blocks_is_cut_by_the_second_pass`: a 10-K and a 20-F; `…::a_document_the_first_pass_cuts_has_the_same_span_with_a_split_heading_beside_it`: the span of the document without the split pair, moved by the pair's bytes<br>`…::a_lone_item_1_label_followed_by_an_unrelated_block_is_not_joined`, `…::a_block_holding_more_than_the_label_takes_no_title`, `…::a_label_and_a_title_with_a_block_between_them_are_not_joined`: `heading_not_found`; `…::a_lone_label_before_a_sentence_still_ends_the_section`<br>`…::the_second_pass_does_not_read_a_split_contents_list`: a contents list linking `Item 1.` and Item 2, the section still ends at Item 1A; `…::the_heading_method_reports_the_second_passs_span`: `methods()` gives the span the cut has | **enforced** (mutations 2026-12-05, each alone over `-p filing-contract`, offline sandbox, the file restored byte for byte after each; each red in the tests named and in no other): the second pass dropped (`a_heading_split…`, `a_lone_label_before_a_sentence…`); the first pass run over the joined blocks (`a_document_the_first_pass_cuts…`); a letter set apart never joined (`item_1_dot_a…`, `a_contents_entry…`); a glued label not split (`item_1_dot_a…`, `in_a_20_f…`); `parts lettered` taken out of the rules file, and the letter joined in every form (`in_a_20_f…`, each); every lone label joined to the block after it (`a_lone_label_before_a_sentence…`); any two blocks joined when together they name the section (`a_block_holding_more…`); a heading named by its first words alone (`a_lone_item_1_label…`, `a_block_holding_more…`, `a_document_the_first_pass_cuts…`); any `parts` value read, and `parts` repeated (`a_parts_directive…`, each)<br>**enforced** since the review of 2026-12-05 (19 mutations, each alone over the whole workspace: 14 red, 5 green; the 5 and the parenthesis rule's, each alone over `-p filing-contract` after the tests were added, each red in the one test named): the label joined to the next two blocks, and over one skipped block (`a_label_and_a_title_with_a_block_between…`); the contents method run in step 3a (`the_second_pass_does_not_read…`); `methods()` giving the first pass's heading span only (`the_heading_method_reports…`); a letter joined to a number that holds one (`item_1_dot_a…`); a letter in parentheses joined (`a_letter_in_parentheses…`)<br>guarded by a test this row does not own: step 3a run after a refusal other than `heading_not_found` is red in `…::a_contents_anchor_after_every_item_heading_is_end_not_found`<br>unguarded: that no stored document is cut worse; that is the measurement of 2026-12-05 in §12.4, run by hand over a copy of the store, and no test repeats it. Whether a cut is the right section: row FV6 |
 | FV8 | **a filings unit never holds the news store's lock, and each filings unit that writes the filings store holds its own** (§12.2, "Directory and lock", since §12.8 step 17) | `repo_invariants::unit_locks::tests::no_filingvault_unit_takes_the_news_stores_lock`: a text scan of every `deploy/systemd/filingvault-*` file and of each script one of them starts from `%h/.local/lib/bellwether/` (`newsvault-backup`, `newsvault-unit-result`, `filingvault-coverage`), comment lines skipped, for `bellwether-store.lock`; and of every `ExecStart` of `filingvault-collect.service`, `filingvault-backup.service` and, since owner decision 2026-12-01, `filingvault-extract.service` (the first only until the review of PR #121, 2026-12-01) for `flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock` first. Its control: `…::a_planted_news_lock_or_a_writer_without_its_lock_is_named`. `services/newsvault/tests/deploy.rs::the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock` and `…::the_filings_backup_takes_the_filings_lock_without_waiting_and_records_its_result` hold the same two lines word for word, and since owner decision 2026-12-01 `…::the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root` the extract's | **enforced** since 2026-12-01. Mutations 2026-12-01, each alone, red each: `%t/bellwether-store.lock` given to the collect unit (here and in the deploy test); the filings lock dropped from the backup unit (here and in the deploy test); a `flock` of the news lock written into the filingvault case of `newsvault-backup`; a second `ExecStart` without the filings lock in the collect unit (2026-12-01 review: before it, red only in the deploy test); the filings lock dropped from the extract unit (owner decision 2026-12-01's build)<br>unguarded: a lock taken under another name or through a variable; a filings service outside `unit_locks::WRITERS` is not read for the filings lock, and a new `filingvault-*` file is red only because `scanned`'s exact list changes; the scan reads `newsvault-backup` whole, so a news-lock line written in its news case would read as a filings one |
 | FV9 | **the filings store's daily copy is one consistent snapshot of `filings.sqlite3` plus packs of every blob it names: the newest log archive and the packs restore to a store `filingvault blobs verify` accepts; no log archive holds the live log, its journal or WAL, `LOCK` or a blob** (§12.2, "Backup", since §12.8 step 17) | `services/filingvault/tests/backup.rs::each_night_packs_what_no_pack_holds_and_the_restore_verifies`: the script `deploy/systemd/newsvault-backup filingvault` under `/bin/dash` against a stub `docker` whose `run` execs the real binary, two nights over a store one stub collect run wrote: night 1 packs every blob (`end <rows>`), night 2 writes no pack; the newest archive and the pack unpacked with `tar` hold `filings.sqlite3` and `blobs` only, and `blobs verify` exits 0 with every row's blob present; on night 2 the stub replaces the live log once the snapshot exits 0, and the restored log is the snapshot's (since the review of PR #121 at `f2d7323`)<br>`…::a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing`, `…::a_snapshot_refuses_by_name_and_writes_nothing_to_stdout` (the lease held: 7), `…::blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage` (an undecodable blob, a row's length, a row whose blob is gone), `…::blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version`<br>`services/newsvault/tests/deploy.rs::the_filings_backup_copies_its_own_log_under_its_own_names`: the stub records the container's name, mount and words, and the archive's members | **enforced** since 2026-12-01. Mutations 2026-12-01, each alone, red each: the filingvault case not running `blobs pack` (the restore test); its tar taking the log from `$store` (the restore test since the review of PR #121: green there before it, red only in row B3's `the_backup_writes_through_the_container_renames_scans_then_keeps_the_seven_newest`, through the line both stores share); the skip list naming `commit.sqlite3`, the container named `newsvault-backup`, the packs' gauge named `newsvault_backup_packs_bytes` (the deploy test); a dry run writing the copy; `CopyError::LeaseHeld` read as `io_failed`; `verify` handed no rows; `recorded_length` reading `stored_bytes`; `is_sound` ignoring `indexed.absent` (red here and in two `newsvault` blobs tests); the pack's log version not checked<br>unguarded: `blobs.stored_bytes` (§12.6); the folder's steps (write, rename, scan, retention) are held by row B3's tests of the same script; `shellcheck` and no restore were run on the VPS |
+| FV12 | **the filings reader lists and reads the daily index SEC writes, `company.<day>.idx`, a row's form read from the `Form Type` column; and a business day a held listing names with no such file reads above 0** (§12.3, "The reader since 2026-12-10"; §12.2, `FilingvaultListingDayUnread`) | `services/filingvault/tests/collect.rs::a_day_the_listing_names_only_by_company_and_json_is_asked_and_listed`: a listing of `company.` and `index.` names only, 3 `company.` urls asked, 10 rows listed a day<br>`sec_edgar::tests::a_company_row_reads_its_form_from_the_form_type_column` (10 real lines of `company.20261207.idx`, `SCHEDULE 13G/A`, `NT 10-Q`, `SEC STAFF LETTE` among them), `…::a_form_index_body_is_no_company_index`, `…::a_company_line_off_the_form_column_does_not_read`, `…::a_listing_lists_only_the_days_of_the_index_read`, `…::every_daily_file_names_its_day_and_another_name_none`, `…::each_index_is_asked_under_its_own_file_name`; `filingvault::discover::tests::a_listed_index_row_is_read_whole_or_the_day_fails`; `tests/cli.rs::a_rules_file_listing_a_form_the_index_cannot_carry_is_refused`<br>gauge: `tests/ledger.rs::a_business_day_the_listing_names_without_a_company_index_counts_in_the_gauge`, `…::a_day_whose_company_index_a_later_listing_names_leaves_the_gauge`, `…::a_closure_the_listing_names_without_a_company_index_is_not_counted`, `…::a_listing_naming_no_form_index_covers_no_day`; rule: its `promtool` case (§12.2) | **enforced** (mutations 2026-12-10, each alone over the named crate in the offline sandbox, the file restored after each): `discover::DAILY_INDEX` set to `DailyIndex::Form`: red in the collect test, 198 red of 314 over `-p filingvault`; the form read as the line's first word: red in the row test; as the word before the CIK: red in the row test and in the discover test (`NT 10-K`); the column taken from the `CIK` heading: red in the row and off-column tests; the heading's first column not checked: red in the form-body test; the two column checks dropped: red in the off-column test; the `form` prefix for `company.`: red in the listing and url tests; the dot after the prefix not required (`company20261111.idx` read as a day): red in the listing test, 0 red of 335 before its case (review of 2026-12-10); only `.idx` names counted by `named_days`: red in its test; a line that does not read skipped whatever it holds: red in the discover test; the width check dropped: red in the rules test; every named day counted, the weekend check dropped, the holiday check dropped, the `--at` bound dropped: red in the gauge test each; the closure check dropped: red in the closure test, 0 red of 335 over `-p filingvault -p sec-edgar` before it (review of 2026-12-10); the gauge read from the reader's own names: red in the 3 gauge tests. `promtool`: §12.2<br>**unguarded, the A-F1 gap (review of 2026-12-09)**: a weekday no held listing names by any file, before the newest day a held listing names, reads 0 in `forward_unlisted` and in this gauge (§12.2's `unlisted` row; §12.6, the gap rule, not built). Had SEC left 2026-12-07 to 12-09 out of the listing altogether and listed `form.` again from 12-10, nothing would have fired; a day the listing names by another file only is this row's gauge<br>unguarded: a company name of 62 bytes or more runs into the form column, and its line is skipped unless a listed form is one of its words (0 of 15,110 lines over 60 bytes, 4 files, 2026-12-10; 0 of 1,629,086 lines over 60 bytes in the store's 313 `form.` files of 2025-09-02 to 2026-12-04, its company-name column, read 2026-12-10 from a read-only copy); `edgar-press` still reads `form.` and is run by no unit |
+| FV13 | **a contents cut ends at the first body heading of a `next` item after its start when that comes before the next entry's target, and no other item ends it there; `ltem`/`1tem` read `item` and `la`/`ia` after it `1a`; a `title` of the rules file, a trailing page number dropped, heads its item with no `Item` word, and no other lettered number does** (§12.4, method version 3, since 2026-12-12) | `filing-contract/tests/section.rs::a_contents_cut_ends_at_the_bodys_item_1a_heading_before_the_next_entry`: a linked list with no usable Item 1A entry, the cut ends at the body's `Item 1A.`; `…::a_cross_reference_to_another_item_does_not_end_a_contents_cut`: an `Item 7.` line inside Item 1 ends nothing<br>`…::a_20_f_contents_cut_ends_at_the_bodys_item_4a_heading_before_the_next_entry`: a 20-F's item 4 ends at the body's `Item 4A.`, its next entry Item 5; `…::a_next_entrys_anchor_before_the_item_1a_heading_ends_a_contents_cut`: the next entry's anchor, a block before `Item 1A.`, ends it; `…::a_body_heading_of_a_later_next_item_ends_a_contents_cut`: with no Item 1A, the body's `Item 1B.` ends it<br>`…::item_1a_typed_with_a_letter_for_a_digit_ends_item_1`: `ltem 1A.`, `1tem 1A.`, `Item lA.` and `ITEM IA.` each end item 1<br>`…::only_a_title_of_the_rules_heads_an_item_with_no_item_word`: `1A. Risk Factors` and `1A. Risk Factors 12` end item 1, `1B/2`, `$1B - $2B`, `1C. Cybersecurity to` and `1A. Risk Factors of` end nothing; `…::a_title_directive_needs_a_number_and_a_title`<br>`filing-contract/tests/section_review.rs::a_contents_entry_of_two_words_names_its_item`: since version 3 an `Item 7.` heading stands where version 2's fixture held Item 1A | **enforced** (mutations 2026-12-12, each alone over `-p filing-contract`, the file restored after each; 14 of 14 red): the early end reverted (`a_contents_cut_ends…`, `a_cross_reference…`); the early end at any item (`a_cross_reference…`, `a_contents_entry_of_two_words…`); `ltem` not read, `la`/`ia` not read (`item_1a_typed…`, each); the `title` match removed, the `title 1a risk factors` line removed from the rules file, every lettered `next` number read as its item (`only_a_title…`, each); `1tem` replaced by `ltem`, the title matched without dropping the page number (`item_1a_typed…`, `only_a_title…`; both green before the cases `1tem 1A.` and `1A. Risk Factors 12` were added, review of 2026-12-12); no early end for a `parts lettered` rule (`a_20_f_contents_cut…`), the body heading taken over an earlier next entry (`a_next_entrys_anchor…`), only the first `next` item read (`a_body_heading_of_a_later…`), a title matched as a prefix, a title matched with the block's last word dropped (`only_a_title…`, each); all five green before these tests, the first three changing 27, 154 and 1 of the 9,075 stored cuts (each mutant over the store copy of §12.4's measurement, 2026-12-12 15:14-15:17Z)<br>unguarded: that no stored document is cut worse; that is the measurement of 2026-12-12 in §12.4, run by hand over a copy of the store and tuned on the same documents. `1tem` and the page-number drop have no stored case. Whether a cut is the right section: row FV6 |
 | N1 | **no test build opens a socket to a host that is not the loopback, so a test whose lease, flag or gate is mutated away still sends nothing to a vendor, SEC included** (2026-11-27, §12.8 step 10; on that day a mutated test binary and a reviewer's probe each sent to `www.sec.gov`) | guard: `news_provider::wire::Wire::exchange` refuses, before ureq and before DNS, a url whose host `is_loopback` does not admit: `localhost`, a bracketed IPv6 loopback, a dotted-decimal IPv4 of 2 to 4 parts starting `127`; a hex, octal or one-part loopback is refused too. Compiled under `cfg(any(test, feature = "loopback-only"))`, and every member that reaches `news-provider` (it too, by a dev-dependency on itself) turns the feature on in `[dev-dependencies]` only, so cargo's resolver 2 builds the binary an integration test spawns with the guard and a release build without it (measured 2026-11-27: the guard's text 1 time in `target/debug/filingvault` after `cargo test -p filingvault --no-run`, 0 after `cargo build -p filingvault`)<br>tests: `news_provider::wire::tests::a_test_build_refuses_a_host_beyond_loopback_before_the_socket` (a send to `0.0.0.0`, which the kernel keeps on this host); `…::sec_s_host_is_beyond_loopback_and_every_loopback_spelling_is_not` (SEC's url is never sent); `filingvault` `tests/cli.rs::the_binary_the_tests_spawn_sends_to_loopback_only` and `newsvault` `tests/roster.rs::the_binary_the_tests_spawn_sends_to_loopback_only` read the spawned binary's bytes for the guard's text; `repo_invariants::clients::tests::every_member_that_reaches_the_seam_tests_against_the_loopback_only` over `cargo metadata`<br>mutations 2026-11-27, each alone, inside a macOS `sandbox-exec` profile that kills a process on any connect beyond localhost: the guard's `if` disabled: the first test red, `Connection refused`; `is_loopback` true for every host: both wire tests red; `loopback-only` dropped from `services/filingvault/Cargo.toml`'s dev-dependency: `tests/cli.rs`'s test red under `cargo test -p filingvault` and the manifest test red; the feature moved to the normal dependency: the manifest test red<br>the known case, same profile: `tests/cli.rs::an_error_writes_one_object_to_stderr_and_nothing_to_stdout` with its lease removed runs a real collect, which ends `robots_stopped` exit 7 with the robots attempt `failed` and no status; the binary was not killed. The whole suite in that profile: 1,407 pass | **enforced** for every member that reaches `news-provider`<br>unguarded: `modelgate`'s own `ModelWire` (row MG1), which talks to a model and whose tests use a `127.0.0.1` listener; a socket opened outside the wire (`std::net` connect, a spawned `curl`: none in the tree, `grep` 2026-11-27); a member that names the feature in a normal dependency is red in the manifest test, not refused by cargo |
 
 ---
@@ -3730,7 +6685,7 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 - Disk criterion: the VPS's free space read and an alert on it, or an accepted risk recorded in N2. State: met (owner decision 2026-11-23).
   - Free space read 2026-11-22: 63 GB free of 193 GB (`df -h`, root filesystem, the one the store, a staging copy and 7 backups share, N1).
   - The alert is the VPS's shared host rule `LowDiskSpace` in `~/monitoring/prometheus/alert.rules`: `node_filesystem_avail_bytes / node_filesystem_size_bytes * 100 < 15` for 5m, routed to the same Telegram receiver; read on the VPS 2026-11-22.
-  - Not in this repository: the rule belongs to the shared monitoring stack (§11.5 step 7, "Alerting"); none of the 24 rules in `deploy/prometheus/newsvault.rules.yml` (17 before the shadow's four of 2026-11-23, the gate copy's two of 2026-11-24 and `NewsvaultGateRefused` of 2026-11-26) reads disk, and `newsvault-monitoring-check` does not check the shared rule.
+  - Not in this repository: the rule belongs to the shared monitoring stack (§11.5 step 7, "Alerting"); none of the 37 rules in `deploy/prometheus/newsvault.rules.yml` (18 `Newsvault`, 7 `Modelgate`, 12 `Filingvault`; `grep -c '^\s*- alert:'`, 2026-12-07) reads disk, and `newsvault-monitoring-check` does not check the shared rule.
   - The store's growth: N1's "Packs" table, six days read 2026-11-24; not a measured trend.
   - The filings store's initial fill is about 1.60 GB in one copy at night 1's bytes (§12.9); its backup packs blobs since step 17, chosen because 9 whole copies at the estimate of 2026-11-24, 4.26 GB, did not fit (§12.9).
 - A missed `collect` day is mostly recovered late with a later `observed_at`, so it gives no cutoff inside that day: the PRN sitemap walk reads back to its last basis (sitemap depth about 70.5 h, measured 2026-11-17) and the GNW id walk to the highest id of the previous RSS read (§11.2). Lost as `live_ingest`: items of RSS-only hosts (the Fed, CNW) and of any outage longer than a host's list depth. Not tested on a real outage.
@@ -3740,7 +6695,7 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 | V1 | a backup restores | newest pre-deploy copy into an empty directory; `blobs verify` exit 0; `ledger` for one day at a fixed `--at` before the copy was taken equal to the live store's, each read by a build that reads its schema | **met** 18:09-18:10Z for a whole-store archive: N1's drill table; 1 of 10,358 fields differs, the rows committed after the copy. Since 2026-11-24 the copy is a log archive plus packs: rehearsed on the VPS 2026-11-25 09:36Z, N1's pack-shape drill table: `blobs verify` exit 0, 18,930 of 18,930, 0 failed; user_version, items, `MAX(seq)` and blob rows equal to the live store's; no `ledger` comparison is recorded for that copy | 1 | the `ledger` comparison on a pack-shape copy; a real restore, N1's restore runbook steps 1 and 9 to 11; the Mac sync of `Backups/bellwether` (N1) |
 | V2 | production runs v0.5.1 after a pre-deploy check on a restored copy | on V1's copy: migrate with a v0.5.1 writer (`publish`; `blobs compress` refuses with no active dictionary before it migrates); `items --at` exit 0; a real `cut`; `validate`; rehearse the SQL rollback (§3.1) and compare v0.4.0's `ledger`; then deploy | **met**: copy migrated 15 to 17 by `publish --at 2026-11-22T18:00Z` (attempts: `open_web_wires` 4,853, `robots` 5, all `live_ingest`); `items --at 2026-11-22T18:00Z` exit 0; `cut` exit 0 in 1.05 s; SQL rollback, then v0.4.0 `ledger` equal in every field but `unpublished_seq_ranges`; not rehearsed: production's 16 to 17 step with an active dictionary and `.zst` blobs, since the copy predates v0.4.0's migration and the dictionary (§3.9) and migrated with every blob raw; deployed 18:11Z, image `sha256:24e624e8…`; first run 18:30Z exit 0; user_version 17; 5,066 attempts `live_ingest`; 7 new blob files, all `.zst` | 1 | the SQL rollback on a store with an active dictionary is not rehearsed; production's own 16 to 17 step ran (user_version 17) |
 | V3 | a real cut over production data validates and rebuilds to the same bytes | `cut`; `snapshot-contract validate`; a second `cut` with `--through-seq` on a store that has grown; same `snapshot_id` and `data_sha256`; record peak RSS, file size and ZSTD ratio with no pass condition | **met**, peak RSS not measured: §3.0's first real cut; the rebuild ran on the live store after the deploy | 2 | peak RSS on a real cut |
-| V4 | a `vault` failure reaches the owner without anyone reading `ledger` | (a) `promtool check rules` and `test rules` cover the 24 rules, 17 before the shadow's four of 2026-11-23, the gate copy's two of 2026-11-24 and `NewsvaultGateRefused` of 2026-11-26, none of the three installed (`.github/workflows/deploy.yml`); (b) the VPS's Prometheus lists them healthy and one test alert reaches the owner and resolves; (c) a named heartbeat fires when Prometheus, Alertmanager or the route is down, or that absence is an accepted risk in N2 | (a) met: each rule has a case in `newsvault.rules.test.yml`; `deploy/` unchanged from v0.4.0 to v0.5.1. (b) met 2026-11-23: `newsvault-monitoring-check` on the VPS, 12:44Z after the roster rules were installed and Prometheus reloaded: exit 0, `no drift`, 17 rules each `health` `ok`, every Newsvault alert routed to `telegram`, the run_date route at 49h (11:26Z, before the install: exit 1 naming only the two roster rules not yet loaded); test alert `NewsvaultTest` added 11:27:52Z with `--start` and `--end` 11:37:52Z, the firing message reached the owner's Telegram at 11:28Z and the resolved one at 11:38Z (owner's screenshot). (c) not met: `NewsvaultWatchdogStale` uses `absent()` and catches a dead watchdog, not a dead Prometheus | 1 | (c): the owner picks an option below |
+| V4 | a `vault` failure reaches the owner without anyone reading `ledger` | (a) `promtool check rules` and `test rules` cover the 37 rules (18 `Newsvault`, 7 `Modelgate`, 12 `Filingvault`; `grep -c '^\s*- alert:'`, 2026-12-07), none of the three installed (`.github/workflows/deploy.yml`); (b) the VPS's Prometheus lists them healthy and one test alert reaches the owner and resolves; (c) a named heartbeat fires when Prometheus, Alertmanager or the route is down, or that absence is an accepted risk in N2 | (a) met: each rule has a case in `newsvault.rules.test.yml`; `deploy/` unchanged from v0.4.0 to v0.5.1. (b) met 2026-11-23: `newsvault-monitoring-check` on the VPS, 12:44Z after the roster rules were installed and Prometheus reloaded: exit 0, `no drift`, 17 rules each `health` `ok`, every Newsvault alert routed to `telegram`, the run_date route at 49h (11:26Z, before the install: exit 1 naming only the two roster rules not yet loaded); test alert `NewsvaultTest` added 11:27:52Z with `--start` and `--end` 11:37:52Z, the firing message reached the owner's Telegram at 11:28Z and the resolved one at 11:38Z (owner's screenshot). (c) not met: `NewsvaultWatchdogStale` uses `absent()` and catches a dead watchdog, not a dead Prometheus | 1 | (c): the owner picks an option below |
 | V5 | the deployed build runs 7 clean days | `newsvault ledger --source open_web_wires --at <D+1 00:30Z> --from D --to D --expected-runs 31 --check` exit 0 for each day D of 7 consecutive full UTC days after the deploy day on v0.5.1; any other exit resets the count; a later deploy resets it only when it changes how news is collected (owner decision 2026-12-04, below); no `vendor_archive` backfill during the window; per day record continuity, `walk_unread` and `listing_unusable` counts, with no pass condition | not met by 2026-12-03, no 7 consecutive clean days: the count restarts on 2026-12-04 after v0.14.0's deploy (owner decision 2026-12-04, below); 2026-12-04 holds 17 failed document attempts that are no 410 (read 12:54Z, Decision 2026-12-04 below), so the earliest pass is 2026-12-11; the wait that does not block the other hosts (§10 per-host queues, built 2026-12-04, not deployed) changes how news is collected, so its deploy restarts the count; it first started 2026-11-24 under the rule of that day (below); 2026-11-23 is not clean under either rule; of the 9 full days 2026-11-24 to 2026-12-02, read 2026-12-03 with the deployed v0.14.0, which does not hold §8 row R24: 2 exit 0, the longest run 2 (11-28 to 11-29); under row R24's rule 5 would exit 0, the longest run 3 (11-27 to 11-29); 3 days fail only on documents answered 410 (the table below); one earlier day, 2026-11-21, on v0.3.1 at least to 22:55Z (that hour's copy is at user_version 15; v0.4.0's writer migrates to 16): 31 of 31 runs, 323 attempts, 0 failed, 158 new items | none | after 21 days, by 2026-12-13, V5 is reported not met with its causes |
 | C2 | no `items` row with `seq <= seq_high_water` can change | a trigger refuses `UPDATE` and `DELETE` on `items`; a named test goes red without it (§8 rows R1, S1) | not met: owner decision 7 waits for the takedown design (decision i); no production path updates `items`; a changed row older than 7 days is not recoverable from the Nextcloud copies | 3 | design takedown, then the guard |
 | C3 | where each cut was written is recorded | a record of written cuts that decision i reads | not met: "Open since 2026-11-22" above | 3 | with decision i; a cadence once a timer is wanted |
@@ -5649,7 +8604,7 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
            | the run_date route, `repeat_interval` 49 h | a child of the top route in `~/monitoring/alertmanager/alertmanager.yml` | `deploy/monitoring/alertmanager.route.yml` | 2026-11-21 |
 
          - Not bellwether's: the top route (receiver `telegram`, `group_by` `[alertname, job]`, `group_wait` 30 s, `group_interval` 5 min, `repeat_interval` 24 h), the one receiver `telegram`, `telegram.tmpl`, the other rule file (`alert.rules`: 9 gunbot rules and 5 shared host rules, read 2026-12-02).
-         - Every Newsvault alert the run_date route does not match, and each of the four Modelgate alerts, goes to the top route's receiver; no route reads `severity`.
+         - Every Newsvault alert the run_date route does not match, and each Modelgate alert, goes to the top route's receiver; no route reads `severity`.
          - AlphaLens's child route (`alertname=~"Alphalens.*"` to the receiver `blackhole`, added 2026-11-22) and that receiver were deleted 2026-12-02; the loaded config names neither, and the run_date route is still there (read 2026-12-02 14:25 to 14:45Z).
            - The repository's stacks match it since 2026-12-02: `services/newsvault/tests/monitoring.rs`'s `config show` and the `monitoring-check` job's config name one receiver, `telegram`, and no AlphaLens route; the stub's other rule file is `alert.rules`. The check still reports drift for an alert routed to a receiver named `blackhole` (row A1).
          - Install or update, as the deploy user from a checkout of the commit to install; back up each file first; never print `alertmanager.yml`, which names the chat:
@@ -6233,7 +9188,7 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 | `services/filingvault` | exists since step 10 (2026-11-27): `store` (schema, sink, sweep), `discover` (requests, how each answer reads, the plan), `collect` (the run), `ledger` (`ledger check`), `cli` (the parser, `schema`), `rules`, `error`, `pace_option`, since step 11b `lag` (the lag file's reader), since step 13 `show` (`filings show`), and since step 17 (2026-12-01) `snapshot`, `verify` (`blobs verify`) and `pack` (`blobs pack`); §12.8, steps 10 and 17 as built | the filings context: its schema, attempt sink, fetch loop, coverage ledger, reader and CLI; its lag policy file (§12.3) | a news table or source, `story_id`, the 31-run schedule; an HTTP dependency; a `Connection::open` | `vault-core`, `news-provider`, `providers/sec-edgar`, `canon`, `pit`, and `filing-contract` since step 11b |
 | `services/modelgate` | exists; since 2026-12-06 takes its store lease from `vault-core` (§12.2, the `ledger` lease flake) | the only exit to a language model | — | `canon`, `snapshot-contract`, `vault-core` |
 | `repo-invariants` | exists; holds gate FV1's `vault-core` test since step 3, its socket scan since step 4, and since step 7 the pace-root scans over the services' sources and the news units (`pace_roots`, §8 row R19); holds FV1's context test since step 10 (2026-11-27), over one walk of the member graph, `clients::reached_from`, which row MG10 reads too; holds FV1's `filing-contract` test since step 11b (2026-11-28), and since step 17 (2026-12-01) holds the filings units under both unit-file gates: the pace-root unit scan reads a start behind `--entrypoint`, and `unit_locks` is §8 row FV8 | invariants that span crates | — | none |
-| `probes/observation_lag/` | exists; second run made 2026-11-25; the annual-forms run registered and made 2026-11-25: 86,741 s (§12.3) | the measured lag per (source, provenance) | — | — |
+| `probes/observation_lag/` | exists; second run made 2026-11-25; the annual-forms run registered and made 2026-11-25: 86,741 s; its `company.<day>.idx` run made 2026-12-11: 79,641 s, the entry stands (§12.3) | the measured lag per (source, provenance) | — | — |
 | `probes/section_cut/` | since step 15 (2026-12-01): its registration, `PREREGISTRATION.md`; no script, `filingvault sections check` runs it; not run yet. Kept because it runs at every `extract_version` | counts the cut's structural checks over the working pool (§12.4, option C); step 15b's trial is registered in §12.4 itself (2026-12-03) | filing text | — |
 | `deploy/systemd/filingvault-*` | collect and backup built in step 17 (2026-12-01), each with its timer, and `filingvault-coverage`, the collect unit's gauge writer; extract and its timer built in step 15 (owner decision 2026-12-01, §12.2) | the units and timers of the filings store: collect, backup, and extract once built | the news store's lock file (§8 row FV8) | — |
 | the deployable-level files: `deploy/systemd/newsvault-backup`, `deploy/systemd/newsvault-unit-result`, `deploy/monitoring/*`, `deploy/prometheus/newsvault.rules.yml` | exist; since step 17 (2026-12-01) `newsvault-backup` has a `filingvault` case, `newsvault-unit-result` writes the labels `filings` and `filingsbackup` with no change (and `filingsextract` since step 15), and the rules file holds nine `Filingvault` alerts (`FV-Q11`; `FilingvaultExtractFailed` since step 15, owner decision 2026-12-01; `FilingvaultExtractMissed` and `FilingvaultExtractBacklog` since owner decision 2026-12-02) | what the host does for every store of this repository: the backup, the unit-result metrics, the one rules file and its install check (row A1) | a filings rule reading a `newsvault_` family other than the three the unit-result script writes (§12.2) | — |
@@ -6439,6 +9394,8 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
   - No collect run by `--at`: `fill_start` and `backfill_days_not_complete` are null, never 0. `--format prometheus` then refuses the read by name, `NoFillStart`, exit 4 `input_absent` with stdout empty, so `filingvault-coverage` keeps the last file. Before 2026-12-02 it wrote the gauges with exit 1.
   - Tests: `tests/ledger.rs::the_backfill_gauge_counts_no_day_before_the_fill_start`, `…::the_backfill_gauge_counts_the_fill_start_and_not_the_day_before`, `…::the_backfill_gauge_counts_no_complete_day` (mutation 2026-12-02, the `!complete` clause dropped: red, 5 for 1; the same mutation on `main` before this test: green, 296 passed over `-p filingvault`), `…::with_no_collect_run_the_backfill_count_is_null_and_the_gauges_are_refused`, `tests/cli.rs::ledger_check_writes_prometheus_gauges_for_exits_0_and_1_and_an_object_for_an_error`, `…::ledger_check_before_the_first_run_answers_no_in_json_and_human`.
   - Rejected: the gauge as `forward_unasked + forward_unlisted + forward_rewritten + forward_open` (step 17's plan Q4). Symptom: a day both rewritten and open counts twice, so the gauge names more days than exist (critique point 13); red under that mutation.
+  - Since 2026-12-07, additive to `/2`: `open_filings_failed_again`, the open filings on which at least 2 collect runs (`ledger::FAILED_RUNS_AGAIN`) each closed a `transient_failure`, on the manifest or on a document, by `--at`; distinct runs per filing, not failures (`store::transient_failure_runs_at`). A gauge read by `FilingvaultFilingFailedAgain` ("Alerts and metrics", below); `filingvault.prom/1` unchanged, as for `sections_cut_through_timestamp_seconds`. Tests: `tests/ledger.rs::an_open_filing_two_runs_failed_counts_and_one_run_or_a_close_does_not`, `…::two_filings_failing_once_each_or_two_files_failing_in_one_run_count_none`.
+  - Since 2026-12-10, additive to `/2`: `listing_days_without_form_index`, the business days (no Saturday or Sunday, listed holiday or closure) from `fill_start` to the day before `--at`'s UTC date that a held listing names by any `<kind>.<YYYYMMDD>.<extension>` item (`sec_edgar::named_days`) and none names by the reader's `company.<day>.idx`; null with no collect run by `--at`, as the backfill count. "form index" in the name is the day index the reader reads. `days_without_form_index` lists those days. The exit is unchanged. A gauge read by `FilingvaultListingDayUnread` ("Alerts and metrics", below); `filingvault.prom/1` unchanged. Tests: §8 row FV12.
 - `usable_listings` counts distinct bodies (owner decision 2026-11-27, review LBD-6: a store whose only run received nothing answered 0 for its first 3 days). An `empty` listing does not count, being the ambiguous case of EF1: `tests/ledger.rs::a_store_holding_only_an_empty_listing_answers_no` (mutation 2026-11-27, every held listing counted usable: red).
 - `last_data_received_mismatch` counts the listed days whose newest usable or `empty` answer names another day, or none, in `Last Data Received`; each day's `last_data_received` is in `per_day`. A count, not a gate (owner decision 5, 2026-11-27, review LBD-5): the header's match with its day is measured on 2 days (2026-11-10, 2026-11-12). `tests/ledger.rs::an_index_body_of_another_day_is_counted_by_its_last_data_received`; the newest usable answer is the one read: `…::the_newest_usable_answer_names_the_days_last_data_received`.
   - A header the parser cannot read counts the same as another day's body: `Sept 3, 2026` reads none, `Sep 3` and `September 3` read the day (review N7, 2026-11-27). How SEC spells September is not measured.
@@ -6609,7 +9566,14 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
   - takes the filings lock without waiting (exit 7 while a collect or backup holds it) and then the store's `LOCK` lease, as every writer does; `--network none`, and neither the pace root nor the contact mounted: it sends nothing, so SEC's shared bucket is not touched (`deploy.rs::the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root`);
   - `--deadline-after 780`: no document is cut past 120 s before `TimeoutStartSec`; such a run exits 8, `stopped_by` `deadline`, `left` the rest, which the next day's run cuts (`tests/sections.rs::a_deadline_stops_the_extract_with_exit_8_and_the_next_run_cuts_the_rest`); the option is the command's start plus its seconds (`tests/cli.rs::extract_deadline_after_is_the_commands_start_plus_the_seconds`, since the review of 2026-12-02). Rejected: a fixed `--limit`. Symptom: the time per document is unmeasured, so any limit is chosen before a measurement, and either times out (`FilingvaultExtractFailed`) or leaves documents for no reason;
   - a document collected at 06:10 reads `not_extracted` in `filings show` until the run at 08:50 ends;
-  - its time per document, measured once: 1,798 primaries in about 55 s, 2026-12-02 (§12.8, step 15 as built), about 30.6 ms each. At that rate the 780 s deadline cuts about 25,500, 14 times night 1's 1,798. Unmeasured on a filled store and on documents of the February to April peak.
+  - its time per document, each a hand-started run over every held primary:
+
+    | run | documents | seconds | ms each | documents in 780 s at that rate |
+    |---|---|---|---|---|
+    | first extract, 2026-12-02 (§12.8, step 15 as built) | 1,798 | about 55 | 30.6 | about 25,500 |
+    | version 2, 2026-12-07 (§12.4), journal start to envelope | 9,038 | 322.6 | 35.7 | about 21,900 |
+    | version 3, 2026-12-13 ("Linking trials A-D", "Amended 2026-12-14"), unit start to exit | 9,075 | 351 | 38.7 | about 20,200 |
+  - Unmeasured on documents of the February to April peak.
 - Run accounting is the `runs` table. A start that cannot take the lease writes no row; the unit's result metric and the "missed" alert carry it.
 - A run killed mid-way leaves its `runs` row and at most one attempt open; the next writer's startup closes both as `interrupted`.
 - A run an error ends closes its `runs` row with the error code's exit and `stopped_by` `error`. An answer whose blob write failed closes `failed`, with its status and no blob, so "SEC answered" is kept (review 2026-11-27, PIT-4 and PIT-5).
@@ -6630,13 +9594,15 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 
 **Alerts and metrics.**
 
-Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` (owner decision 2026-12-01); `FilingvaultExtractMissed` and `FilingvaultExtractBacklog` (owner decision 2026-12-02); `FilingvaultExtractWindowMissed` and `FilingvaultSectionsWaiting` (owner decision 2026-12-02, a later list): eleven, each with a quiet and a firing `promtool` case (`deploy.rs::each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case`):
+Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` (owner decision 2026-12-01); `FilingvaultExtractMissed` and `FilingvaultExtractBacklog` (owner decision 2026-12-02); `FilingvaultExtractWindowMissed` and `FilingvaultSectionsWaiting` (owner decision 2026-12-02, a later list); `FilingvaultFilingFailedAgain` (2026-12-07, below); `FilingvaultListingDayUnread` (2026-12-10, below): thirteen, each with a quiet and a firing `promtool` case (`deploy.rs::each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case`):
 
 | alert | fires when | producer of the metric |
 |---|---|---|
 | `FilingvaultCollectFailed` | the collect unit's result is failed, or its exit is other than 0 and 8 | `newsvault-unit-result filings` |
 | `FilingvaultCollectMissed` | `newsvault_unit_result_timestamp_seconds{unit="filings"}` is older than 93,900 s (86,400 + `TimeoutStartSec` 7,200 + `TimeoutStopSec` 300) or absent | the same script |
 | `FilingvaultCoverageOpen` | `filingvault_forward_days_not_complete` is above 0 | `filingvault ledger check --format prometheus`, run by `deploy/systemd/filingvault-coverage` as the collect unit's last `ExecStopPost` |
+| `FilingvaultFilingFailedAgain` | `filingvault_open_filings_failed_again` is above 0: an open filing on which two collect runs each got a `transient_failure` | the same |
+| `FilingvaultListingDayUnread` | `filingvault_listing_days_without_form_index` is above 0: a business day a held quarter listing names with no `company.<day>.idx` | the same |
 | `FilingvaultCoverageStale` | `filingvault_ledger_at_timestamp_seconds{schema="filingvault.prom/1"}` is older than 93,900 s or absent: the coverage script keeps the last file for any exit but 0 and 1, so a gauge is never refreshed as 0 (§8 row R6) | the same |
 | `FilingvaultBackupFailed`, `FilingvaultBackupStale` | as `modelgate`'s two backup rules read their unit and stamp; stale over 174,690 s (2 × 86,400 + 1,800 + 90) | `newsvault-unit-result filingsbackup`; the backup script: `filingvault_backup_last_success_timestamp_seconds` |
 | `FilingvaultExtractFailed` | the extract unit's result is failed, or its exit is other than 0 and 8 (8: the deadline stopped it); a failed unit whose exit reads 8 fires (the first clause's case, since the review of 2026-12-02) | `newsvault-unit-result filingsextract` |
@@ -6644,6 +9610,14 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | `FilingvaultExtractBacklog` | two consecutive extract runs ended exit 8: every `newsvault_unit_exit_status{unit="filingsextract"}` sample of the last 87,390 s reads 8 (its minimum and its maximum: the minimum alone reads 8 beside an exit 101, 125 or 137), and the run stamp changed inside that range | the same script |
 | `FilingvaultExtractWindowMissed` | the timer's window has closed (its firing 08:50:00 UTC plus `TimeoutStartSec` 900 plus systemd's 90 s stop: 09:06:30) and no extract run has ended since that window opened | the same script |
 | `FilingvaultSectionsWaiting` | `filingvault_sections_cut_through_timestamp_seconds` is before the 08:50:00 UTC opening of the last extract window whose bound (09:06:30) is at or before the ledger read | `filingvault ledger check --format prometheus`, run by `filingvault-coverage` after each collect run |
+
+- `filingvault-coverage` reads at `--at $(date -u +%Y-%m-%dT%H:%M:%S.%NZ)`, the full fraction, since 2026-12-11; the ledger compares `closed_at <= --at` to the microsecond (`store::stamp`):
+  - The gap it closes: a whole-second `--at` left out every close in the same clock second before the read. Read-only on the VPS 2026-12-11 (`attempts.closed_at`, Prometheus `query_range` over the filingvault gauges, `ledger check` re-run under image v0.19.0 read-only with no network): the 12-11 run's last close, 06:10:41.195539Z, was cut by `--at 06:10:41Z`, so `filingvault_forward_days_not_complete` read 1, not 0, and `FilingvaultCoverageOpen` fired at 06:10:58Z with every day complete; `--at 06:10:41.195539Z` reads 0. Of the 10 nights 12-02 to 12-11, 5 cut a close, 2 changed a gauge (12-08 `filingvault_backfill_days_not_complete` 1, not 0; 12-11 above), 1 fired the alert.
+  - `date` runs after the collect process exits (the third `ExecStopPost`), so `--at` is at or after every close of that run, and before the container's own now on the same clock. `%N`, not `%6N`: macOS `date` prints `%6N` literally (2026-12-11).
+  - `deploy.rs::the_coverage_read_is_not_before_the_script_started` (mutation 2026-12-11, the line reverted to `%SZ`: red, `--at …11:03:37Z` before the test's start at `…11:03:37.528260`).
+  - Rejected: `--at` rounded up to the next second. Symptom: `ledger check` refuses an `--at` after its now, exit 2 `is after now` (run 2026-12-11), and the script keeps the last file for exit 2, so a false alert becomes a stale gauge.
+  - Rejected: `--at` from `runs.finished_at`. Symptom: a new CLI flag or a SQLite read in the script, a new surface for the same reading as `%N`.
+  - Rejected: a `for:` on the rule. Symptom: the gauge holds its value 24 h, until the next collect's read, so a `for:` under a day fires the same false alert later.
 
 - 93,900 s has no margin over its own construction. Night N ending at once and night N+1 running to `TimeoutStartSec` and then all of `TimeoutStopSec` puts the stamps 93,900 s apart, plus the scrape's delay, so `FilingvaultCollectMissed` can fire for one evaluation; that night N+1 ended in `timeout`, so `FilingvaultCollectFailed` fires for it too. A run stopped by `--deadline-after 7080` sends nothing after 7,080 s, 120 s inside `TimeoutStartSec`, and keeps the 300 s of `TimeoutStopSec` as margin (review of PR #121, 2026-12-01; kept, owner decision 2026-12-01).
 - The extract's two rules of owner decision 2026-12-02, both `warning`, as `FilingvaultExtractFailed`:
@@ -6670,7 +9644,42 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - A release whose `extract_version` differs makes every held primary wait: it fires at the next collect's read unless the release's runbook ran the extract by hand first (step 15's runbook, step 3).
   - `ledger check`'s JSON keeps the count, `sections_waiting`; no rule reads it. `tests/sections.rs::ledger_check_cuts_through_the_first_waiting_primary_or_its_own_instant` (mutation 2026-12-02, the read's instant whatever waits: red); `…::ledger_check_counts_the_primaries_waiting_for_this_versions_cut`: 10 before an extract, 7 after a limit of 3, 0 after the rest (mutation 2026-12-02, the count read under another `extract_version`: red).
   - `promtool` cases, the read and the first waiting close: day 1 06:30 and day 0 07:00, firing; day 1 06:30 and day 0 10:00, quiet; day 1 06:30 and nothing waiting, quiet; day 1 09:06:29 and day 1 06:30, quiet; day 1 09:06:30 and day 1 08:49:59, firing; day 1 09:06:30 and day 1 08:50:00, quiet. Mutations 2026-12-02 over the CI image, each alone: the bound 32,789 and 32,791; the length 989 and 991; the opening 31,800 with no length; the modulus 86,399; the threshold less 86,400; `<=` for `<`: `promtool test rules` exit 1 each.
+- `FilingvaultFilingFailedAgain` (2026-12-07), `warning`:
+  - The gap it closes, the night of 2026-12-07 (run `filings-20261207T061000.765232Z`, read-only on the VPS that day: `runs` and `attempts`): exit 8, `stopped_by` null, `closed` 429, 2 filings open after it (`runs.planned`), each after one `transient_failure` (a manifest 504, a document 502). No rule fired: exit 8 is a success for the unit and for `FilingvaultCollectFailed`; both filings sit on fill days, which `FilingvaultCoverageOpen` does not read; `filingvault_backfill_days_not_complete` read 2 with no alert.
+  - `runs.left_open` is not this count: it is the open filings the run did not ask (`store::run_counts`), 0 that night.
+  - The threshold, 2 runs, is the retry design, not that night's numbers: a `transient_failure` keeps the filing open, and each run asks every open filing again, manifest first, then its open documents ("Schedule and run accounting", above). A failure that is transient closes at the next run.
+  - What it counts is wider than a broken retry: any 2 runs that ever failed a still-open filing, consecutive or not, whatever the cause (`store::FAILED_RUNS` has no window and reads no `status`). SEC trouble on two nights fires it with the retry working: every transport error, 408, 429, 5xx and traffic 403 is `transient_failure` (`sec-edgar`'s `bytes_of_200`), and open filings are asked newest index day first, so a throttle early in the filing phase meets the same filings each night. A traffic-403 stop also fires `FilingvaultCollectFailed` (`ErrorCode::TrafficStopped`, exit 7). Two local causes are also `transient_failure` and repeat each night: a blob write that fails (a full disk; the run aborts, `collect.rs` `writer.put`) and a manifest answered 200 that `filed()` cannot read.
+  - Measured rate, read-only on the VPS 2026-12-07: 2 `transient_failure` attempts on 12-06 and 2 on 12-07, on 4 filings; at that rate two random failures on one filing are rare, so a firing is mostly correlated trouble, SEC's or ours.
+  - The retry, read-only on the VPS 2026-12-07 over every `transient_failure` attempt ever closed (not registered first): 4 attempts, 2 on 12-06 and 2 on 12-07. The 2 of 12-06 (manifests, 504) were each asked by the next run, `usable`, and their filings closed; the 2 of 12-07 were not yet asked again. The gauge's query over that store: 4 filings, each failed by 1 run, so it reads 0.
+  - It fires at the coverage read after the second failing run, about 24 h after the first, and holds until a run closes the filing (the gauge is re-read after each run). A filing the budget or the deadline left unasked on the second night is not counted until a second run fails it.
+  - Not read by it: a filing left unasked night after night by the deadline or the budget, with no second failure; a fill day whose index attempt failed. One run failing two files of one filing counts one run.
+  - Rejected: two consecutive collect runs ending exit 8, as `FilingvaultExtractBacklog` reads the extract. Symptom: all 6 runs from 2026-12-02 to 12-07 ended 8 (4 `budget`, 1 `deadline`, 1 a failed request), so it fires for the whole fill and on any two nights with a transient each, which the next run repairs: 12-06 and 12-07 each had 2, on 4 different filings.
+  - Rejected: `filingvault_backfill_days_not_complete` above 0 for N nights. Symptom: a `truncated` fill day holds that gauge above 0 until a release raises the body limit ("Reader", above), and an open filing on a forward day is not in it.
+  - Rejected: the open filings at each read (`runs.planned`), above 0 on two reads in a row. Symptom: 382 after 12-06 (the deadline, in the fill) and 2 after 12-07, of which none had failed before, so it would have fired on 12-07 with no filing failed twice.
+  - Deploy: the gauge comes with the image and the rule with the rules file. Under an image without the gauge the series is absent and the rule is silent; `FilingvaultCoverageStale` does not see it, since the file is still written.
+  - Runbook, when it fires: `filingvault ledger check --at <now> --store … --rules … --holidays …` as `filingvault-coverage` runs it, with `--format json` and the default `--limit`. `open_filings.filings` names each open filing with its `manifest_attempt` and each open document's `last_attempt` (`status`, `verdict`, `closed_at`). `manifest_attempt` carries no `status`; read it read-only: `sqlite3 -readonly <store>/filings.sqlite3 "SELECT run_id, status, verdict, closed_at FROM attempts WHERE kind = 'manifest' AND target = '<accession>' ORDER BY seq"`. By `status` on the failing attempts:
+
+    | `status` | cause | action |
+    |---|---|---|
+    | 5xx, 408, 429 | SEC's side | none: the next run asks again; it resolves at the read after the run that closes the filing |
+    | null | a transport error (timeout, connection), SEC's side or the network | as for 5xx |
+    | 403, or a traffic page | the pace | read `FV-Q4` (below) first; `FilingvaultCollectFailed` fires beside it |
+    | 200 | local: a blob write failed (check the disk; the run's `stopped_by` is the error) or the manifest is unreadable to `filed()` | fix the cause; a release for a manifest `filed()` refuses |
+
+  - No command closes or acknowledges an open filing: a file that fails every night keeps it firing, and a silence in Alertmanager is the only way to quiet it.
+  - `promtool` case: the gauge 0 for a day, above 0 for a day, 0 after, scraped every 5 min: quiet at 23 h 55 min, firing at 24 h and at 36 h with `{{ $value }}` 1, quiet at 48 h; `FilingvaultCoverageOpen` quiet beside it. The input is two series with `instance` and `job` labels, as a scrape adds: 1 and 1 from 24 h, 1 and 0 from 36 h. Mutations 2026-12-07 over the CI image, `--network none`, each alone: `>= 0` for `> 0`, `> 1` for `> 0`, the forward gauge for this one: `promtool test rules` exit 1 each. With one unlabelled series (the case before PR #145's review): `max` removed and `sum` for `max` each exit 0; with the labelled pair each exits 1, and so do `min` and `count` for `max` (mutation 2026-12-07); `FilingvaultCoverageOpen`'s case gained the same pair for the same reason (`max` removed: exit 0 before, 1 after).
+  - Cost: the query reads every manifest and document attempt (`attempts_by_target` on `kind`, plus temporary B-trees for `GROUP BY` and `count(DISTINCT)`). Read-only on the VPS 2026-12-07, 24,033 such attempts: `sqlite3 -readonly` wall time 0.03 to 0.05 s over 3 runs (`/usr/bin/time`, process start included), against the coverage script's 240 s.
+  - Producer mutations 2026-12-07, in the offline sandbox, each alone: `FAILED_RUNS_AGAIN` 1; `count(*)` for `count(DISTINCT run_id)`; the `closed_at <= --at` clause dropped; documents only; manifests only; a document's full target for its accession; closed filings counted: `tests/ledger.rs` red for each; the gauge dropped from `ledger::GAUGES`: `tests/backup.rs::every_filingvault_family_a_rule_reads_has_a_writer` red.
+- `FilingvaultListingDayUnread` (2026-12-10), `warning`:
+  - The gap it closes: from 2026-12-07 the listing named `company.<day>.idx` and `index.<day>.json` and no `form.`; the reader counted `form.` names only, so the runs of 12-08 to 12-10 planned no day after 12-04, exit 0, and no rule fired. `FilingvaultCoverageOpen` reads 12-07 first at the read after the 12-11 run (owed once day + 3 is before the read's date), and never reads a day once a later day is listed (§8 row FV12, the A-F1 note).
+  - Computed 2026-12-10 offline from the 5 past-quarter listings and the 2026-12-10 listing: 3 (12-07, 12-08, 12-09) under a `form.` reader, 0 under the `company.` reader.
+  - Read over every held listing, as the listed days are: one listing naming the reader's file of the day resolves it at the next read. No `for:`; on 12-07 to 12-09 the two files of a day carry one listed write, to the second.
+  - Not read by it: a day no held listing names by any file (§8 row FV12); a weekend day, holiday or closure named only by another file.
+  - Runbook, when it fires: `filingvault ledger check --format json` as `filingvault-coverage` runs it; `days_without_form_index` names the days. Read the newest listing blob read-only for the names those days carry. A day index of another name is a reader change, after a registered probe of its format (§12.3, the daily-index format probe).
+  - `promtool` case: the gauge 0 for a day, 1 from 24 h, 0 from 36 h on one series and from 48 h on the other, scraped every 5 min: quiet at 23 h 55 min, firing at 24 h and at 36 h with `{{ $value }}` 1, quiet at 48 h; `FilingvaultCoverageOpen` quiet beside it. Mutations 2026-12-10 over the CI image, `--network none`, each alone: `>= 0` for `> 0`, `> 1` for `> 0`, the forward gauge for this one, `max` removed, `sum` for `max`, `min` for `max`: `promtool test rules` exit 1 each.
+  - Deploy: the gauge comes with the image and the rule with the rules file. Under an image without the gauge the series is absent and the rule is silent.
 - `filingvault_forward_days_not_complete`: owed forward index days (on or after the store's first run date, older than 3 days) that are not complete, each once ("Reader", above). `filingvault_backfill_days_not_complete`: listed days from `fill_start` to the day before the first run date that are not complete ("Reader", above); a gauge with no alert, so the initial fill pages nobody, and 0 once every day of the window is read; a `truncated` day holds it above 0 until a run under a higher body limit reads it ("Reader", above). `filingvault_forward_closed`: no alert.
+- `filingvault_listing_days_without_form_index`: business days a held listing names with no file the reader reads ("Reader", above; `FilingvaultListingDayUnread`).
 - `filingvault_sections_cut_through_timestamp_seconds`: the first primary waiting for this image's cut, by its `closed_at`, at the collect's read (`FilingvaultSectionsWaiting`, above).
 - Size gauges: `filingvault_blob_raw_bytes`, `filingvault_blob_stored_bytes` (sums over `blobs`), and the backup's `filingvault_backup_last_success_bytes` and `filingvault_backup_packs_bytes`; no alert reads them; their quotient is the production compression ratio.
 - Route (step 17's plan Q12, owner decision 2026-12-01): no filings alert is on the run_date route; each goes to the top route, as the backup alerts do.
@@ -6983,7 +9992,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     | R4 | — | the 22:55 news backup exits 0 |
 
     - Kept: `~/.bellwether/filingvault` and the folder's filings files; nothing is deleted.
-- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
+- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). Steps 2 and 3 again with v0.17.0 on 2026-12-07 and v0.20.0 on 2026-12-13 (§12.4). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
 
   | step | what | go on when |
   |---|---|---|
@@ -7218,8 +10227,21 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - The entry: `probe_id` `edgar_index_write_annual-20261125`, `probes` 23, `leaks` 0 (by construction under a max), `seconds` 86,741.
   - It is 8,181 s below the 8-K `94,922 s`. Both maxima subtract from the write instant of `form.20261110.idx`, so the difference is between two acceptance instants. The 8-K lags and the annual-form lags are never pooled.
   - Unmeasured: a February or March index day, when most annual reports are filed; any other index day or quarter; the four forms with no row.
+  - Since the reader reads `company.<day>.idx` (above), the scalar's construction subtracts another file's write instant. The value stands: `company.20261110.idx` and `company.20261112.idx` carry `form.`'s listed write to the second, so the 23 lags and both floors are unchanged.
+  - On the three days whose only index is `company.`, the registered run gives 79,641 s, so the entry stands (registered 2026-12-10, before any request; run 2026-12-11T10:29Z, 21 requests of a ceiling of 24, no refusal; `probes/observation_lag/PREREGISTRATION.md`, the sections of 2026-12-10 and 2026-12-11):
+
+    | per index day | 2026-12-07 | 2026-12-08 | 2026-12-09 |
+    |---|---|---|---|
+    | `company.` write instant, header and listing 0 s apart | 2026-12-08T03:07:21Z | 2026-12-09T03:07:13Z | 2026-12-10T03:07:19Z |
+    | rows of the eight forms, all sampled and usable, 0 off-day | 3 | 5 | 9 |
+    | MAX of the lags | 33,747 s | 27,600 s | 51,123 s |
+    | floor | 79,641 s | 79,633 s | 79,639 s |
+
+    - Scalar: 79,641 s = 22.12 h, set by the floor of 2026-12-07; the MAX of the 17 lags is 51,123 s, because no sampled row was accepted before its index day began in New York. `probe_id` `edgar_index_write_annual-20261211`.
+    - 7,100 s below 86,741 s: `entry_stands`, the registered outcome. The policy file is not edited.
+    - Its results file and listing copy are not committed, because they name accession numbers; they are kept outside the tree with the request log and the raw answers.
   - Why a floor (registered 2026-11-25, the section "a floor under the registered scalar"): `archive_observation` dates an on-time row at the later of its acceptance and its index day's start, plus the scalar, which is at or after the file's write only when the scalar is at least the write instant less that start; a sparse sample may hold no row accepted before the start.
-  - The floor does not cover a day whose index is written later after its start than the two sampled, or an index rewritten after the run.
+  - The floor does not cover a day whose index is written later after its start than the two sampled, or an index rewritten after the run. The three `company.` days of 2026-12-07 to 12-09 were written 291 s to 339 s later after their day's start than the two sampled; 86,741 s is above their floors by 7,100 s to 7,108 s.
   - The same test on the 8-K entry: `94,922 s` is above both bounds, by 15,620 s and 15,580 s.
   - Its entry is in `services/filingvault/policy/observation-lag.json` since step 11b (owner decision 2026-11-28, step 11's plan Q2), read by `news_provider::lag_policy::LagPolicy` through `filingvault::lag::read` under the required `filings collect --lag-policy`, and listed in `repo-invariants/src/line_ends.rs`: `tests/manifest.rs::the_committed_lag_policy_holds_the_measured_entry_and_one_without_it_is_refused`.
   - Rejected: a second entry in `news-provider/policy/observation-lag.json`. That file is hashed whole into the news run envelope's `observation_lag_policy_version`, so a filings measurement would change the version a news run records.
@@ -7242,16 +10264,172 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     - A header missing or not parsing leaves the receive instant alone to compare (review F2: an unparseable one hid the rewrite for good): `…::a_rewrite_after_an_answer_whose_last_modified_does_not_parse_is_asked`. Rejected: refusing it; symptom, one header SEC shapes otherwise would stop every later run.
     - Not caught: an older body served after the write, as a cache would; its header shows it, and it is neither asked again nor counted. Stub runs (review 2026-11-27; a check at 12:00Z on each of 76 days): 01-05 rewritten and one older answer served, 31 false-0 nights for good; deciding by the header with 60 s tolerance, 0; the header 1 s before the listing on every day with 0 s tolerance, 72 false exit-1 nights and 2,247 index requests against 230. No evidence that SEC serves an older `form.*.idx`: 0 of the 8 QS-3 listing responses carry `age`, `cache-control`, `x-cache` or `x-age`, and no `form.*.idx` response is in the offline data. Decided 2026-11-27: nothing now. Both inputs are stored (`attempts.response_headers`, each held listing's blob, `store::held_listings`, `store::stored_last_modified`), so it can be computed later from any store. After step 17 has production nights, a registered probe counts days whose stored `Last-Modified` is more than 60 s older than the newest listed write while the answer was received after it; its decision rule (count only, one re-ask per new listed write, or exit 1) is registered before it runs. Rejected now: deciding by the header with any tolerance; the listing-to-header skew is measured on 2 files only (`probes/observation_lag/PREREGISTRATION.md`, 0 s on both), and a too-small tolerance reproduces N4. A listed write in the repeated autumn hour reads the earlier instant (`acceptance_instant`, `.earliest()`), up to 1 h early; 0 of 496 QS-3 values fell in one (review F9). One in the spring hour New York skips reads at the offset before the change (`sec_edgar::listing_written`); until 2026-11-27 it refused the listing `permanent_failure` for good, so that quarter never completed and every later day of it went unplanned (review F-NEW-1, a stub run: exit 1 on 39 nights, 70 listing requests against 52). 0 of 496 QS-3 values fell in one: `sec_edgar::tests::a_listed_write_in_the_skipped_spring_hour_reads_at_the_offset_before_the_change`.
     - A `form.*.idx` item with no `last-modified` refuses its listing `permanent_failure`: 29 of 29 of 2026 Q4 and 496 of 496 of 2024 Q4 to 2026 Q3 carry one (the QS-3 run, §12.2).
+- The daily-index format probe, `sec_daily_index_format`: has SEC replaced `form.<day>.idx` by `index.<day>.json` and `company.<day>.idx` from 2026-12-07, and does a new file carry what the reader needs? Standing owner permission for registered probes, 2026-11-28; probe-only PRs, 2026-11-30. Registered 2026-12-10, before any request:
+
+  | known before registering, 0 requests to SEC | value | construction |
+  |---|---|---|
+  | the quarter listing the 2026-12-10 run stored | received 2026-12-10T06:10:01.944Z, 200, blob `a9093011…2071b9`: 47 days, 2026-10-01 to 2026-12-09 | read 2026-12-10 at 09:47Z and again at 09:50Z, read-only from the store's blob |
+  | days with `company.`, `crawler.`, `form.`, `master.` `.idx` and `sitemap.<day>.xml` | 44, the last 2026-12-04 | the same blob |
+  | days with only `company.<day>.idx` and `index.<day>.json` | 3: 2026-12-07, 2026-12-08, 2026-12-09 | the same blob |
+  | days with both `form.<day>.idx` and `index.<day>.json` | 0, so no day of 2026 Q4 compares the new file with the old one directly | the same blob |
+  | listed write of the new files, New York | 22:07:13 to 22:07:21 on their own day; `form.*.idx` of 2026 Q4 to 11-12: 22:01:28 to 22:16:41 (§12.2) | the same blob |
+  | listed sizes, rounded to KB by SEC | `index.<day>.json` 984, 881, 834 KB; `company.<day>.idx` 598, 539, 510 KB (12-07, 12-08, 12-09) | the same blob |
+  | the first listing naming a new file | received 2026-12-08T06:10Z: `company.20261207.idx`, `index.20261207.json` | the store's listing blobs, read 2026-12-09 |
+  | effect | `sec_edgar::listed_items` counts only `form.<day>.idx` names, so no day after 2026-12-04 is planned. The runs of 2026-12-08, 12-09 and 12-10 asked index days 12-02 to 12-04 only; 12-10's asked 0 manifests and 0 documents, exit 0. `listings` and `filings` rows with a day on or after 2026-12-05: 0; newest `listings.index_day` 2026-12-04 | `runs`, `attempts`, `listings`, `filings`, read-only 2026-12-10 at 09:55Z |
+
+  | what the reader needs, per row | read by | readable when |
+  |---|---|---|
+  | form type | `discover::index_read`: the row's first word, matched exactly against the rules' forms | text, surrounding spaces trimmed; the identity keeps a form's inner space (`SC 13D`) |
+  | CIK | `sec_edgar::filing_of`; the manifest url | decimal digits, leading zeros dropped |
+  | date filed | `filing_of`; `archive_observation` for a late row (§12.3) | a calendar day, as `YYYYMMDD` or `YYYY-MM-DD` |
+  | accession | `filing_of`; the manifest url | `##########-##-######`; 18 digits without dashes read with them; from a path `edgar/data/<CIK>/<accession>.txt` only when the path's CIK is the row's |
+  | company name | not read by the reader | recorded, not in the rule |
+  | per file: the day it holds | `discover::index_data_day`, the ledger's `last_data_received_mismatch` | recorded, not in the rule |
+
+  - A row's identity is (form type, CIK, date filed, accession). An entry naming several CIKs is one row per CIK, as `form.<day>.idx` lists one row per filer.
+  - `index.<day>.json`: a field is carried when an entry holds a key whose name states it (`form`, `cik`, `date` or `filed`, `accession`, `file` or `path`) and whose value reads as above. The key for each field is chosen once per file from its first entry and written to the log before any set is compared; every entry is read under it.
+  - `company.<day>.idx` and the store's `form.20261204.idx`: rows after the dashed separator; path, date filed and CIK read from the end, as `sec_edgar::index_row`; form type from the columns its `Form Type` heading spans, both files being fixed width. Request 10 checks this reading of `company.` against `form.` on one day.
+
+  | registered 2026-12-10, before the run | value |
+  |---|---|
+  | requests | at most 12: the 10 of the next table in its order, plus at most 2 retries; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), as the fresh-document probe's (§12.10). Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | robots | request 1 read with Python's `urllib.robotparser`; nothing else is sent unless it allows `/Archives/edgar/daily-index/` to `*` |
+  | redirects | none followed; a 3xx is recorded and stops the run |
+  | decoding and body limit | a gzip body is decoded before anything reads it; 64 MiB decoded, `discover::BODY_LIMIT`; a longer body is cut, recorded `truncated` and not readable |
+  | retry | one per request, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt other than 200 or disallowing as above; request 2 other than 200; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding a phrase of `sec_edgar::TRAFFIC_PAGE_PHRASES`; any status other than 200, 403 or 404. Nothing is sent after a stop |
+  | the control's other side | the store's `form.20261204.idx`: the raw blob of the newest usable `index` attempt of 2026-12-04, read-only on the VPS outside 06:00 to 09:45Z; 0 requests to SEC |
+  | recorded per request | the path; request start and answer end, UTC; the status; every response header; raw and decoded length; decoded sha256; `truncated`. Per file read: entries or rows, rows of each field carried, row identities, and the identities in one file and not in the other |
+  | kept | raw bodies, headers and the request log, outside the tree in durable storage, not a temporary directory |
+  | committed | counts, field names, statuses and write instants only; no body, no accession |
+
+  | # | path under `/Archives/edgar/daily-index/2026/QTR4/` (1: `/robots.txt`) | why |
+  |---|---|---|
+  | 1 | `/robots.txt` | the robots check |
+  | 2 | `index.json` | the listing at the run, with each item's `last-modified` |
+  | 3 | `form.20261207.idx` | absence: 403 with `AccessDenied` or 404 expected; the absent-index probe (§12.2) read 403 `AccessDenied` for a missing day |
+  | 4 to 6 | `index.20261207.json`, `index.20261208.json`, `index.20261209.json` | the new file, its fields and its write instant |
+  | 7 to 9 | `company.20261207.idx`, `company.20261208.idx`, `company.20261209.idx` | the reference each day's `index.<day>.json` is compared with, and the second candidate |
+  | 10 | `company.20261204.idx` | control: on a day with both, is `company.<day>.idx` the same rows as `form.<day>.idx`? |
+
+  - Decision rule, read in this order, first match wins. The reader fix it names is a code change on `sec-edgar` and `filingvault`: its own PR, with the owner's yes.
+
+    | outcome | when | then |
+    |---|---|---|
+    | (c), void | a stop; or the control fails: request 10 not 200, or its row identities differ from those of the store's `form.20261204.idx` | stop and report to the owner; nothing decided |
+    | (c), the old file is served | request 3 answers 200 with a body `discover::index_read` reads usable or empty; or request 2 names `form.<day>.idx` for any of 2026-12-07 to 12-09 | stop and report to the owner: the change may be to the listing only |
+    | (a) | for each of the 3 days: `index.<day>.json` answers 200; every entry carries form type, CIK, date filed and accession, each readable; its row identities include every identity of `company.<day>.idx` | the reader fix reads `index.<day>.json` |
+    | (b) | for each of the 3 days: `company.<day>.idx` answers 200; every row carries the 4 fields, each readable; and every (CIK, accession) pair readable from `index.<day>.json` is among its rows | the reader fix reads `company.<day>.idx` |
+    | (c) | anything else | stop and report to the owner |
+
+  - Not shown by it:
+    - Whether SEC writes `form.<day>.idx` for these days later; a later listing shows that.
+    - Any other day; rows SEC adds to a new file after the run.
+    - SEC's own description of the change: no notice was read.
+    - The observation lag under the new file: the 86,741 s of §12.3 subtract from `form.<day>.idx` write instants. `probes/observation_lag/` runs again on any change to the daily-index construction (`probes/README.md`).
+- The daily-index format probe's run, 2026-12-10, 10:04:31Z to 10:04:49Z. Every number below was computed 2026-12-10 from the kept bodies and log.
+  - Outcome, by the registered rule: **(b)**. The reader fix reads `company.<day>.idx` (below).
+  - 10 requests, no stop, no retry; gap from one answer's end to the next request's start 1.219 s to 1.228 s. Client: a Python script (`http.client`, no redirect followed) with the registered head; robots.txt allows `/Archives/edgar/daily-index/` to `*`. Scripts, bodies and log kept outside the tree.
+  - Request 2's decoded body is byte-identical to the listing blob the 06:10Z run stored (`a9093011…2071b9`); request 3 answered 403 with `AccessDenied`.
+  - `index.<day>.json`: a JSON array; every entry holds the six string keys `cik`, `companyName`, `formType`, `dateFiled` (`YYYYMMDD`), `fileName` (`edgar/data/<CIK>/<accession>.txt`), `url` (the `-index.htm` page). One CIK per entry, no leading zeros. No `Last Data Received`; `company.<day>.idx` keeps it.
+  - `Last-Modified` of both new files equals the listed write on each day.
+
+  | day | JSON entries = `company.` lines | identities, each file | identical duplicate lines, each file | `company.` identities not in the JSON | JSON (CIK, accession) pairs not in `company.` | annual forms, equal in both |
+  |---|---|---|---|---|---|---|
+  | 2026-12-07 | 4,166 | 4,126 | 40 | 2 | 0 | 3: 10-K 2, 10-K/A 1 |
+  | 2026-12-08 | 3,754 | 3,711 | 43 | 0 | 0 | 5: 10-K 2, 10-K/A 1, 20-F 1, 40-F/A 1 |
+  | 2026-12-09 | 3,553 | 3,528 | 25 | 0 | 0 | 9: 10-K 7, 10-K/A 2 |
+
+  - Control: `company.20261204.idx` and the store's `form.20261204.idx` hold 3,637 lines and 3,562 identities each, 0 in one and not the other.
+  - Why not (a): `company.<day>.idx` cuts a form type at 15 characters. `SEC STAFF LETTER` (16, 2 rows on 12-07) reads `SEC STAFF LETTE` there and in full in the JSON. None of the 8 annual forms is over 7 characters.
+  - Read otherwise than the registered text, the decision unchanged under the literal text:
+    - Accession key: `file` also matches `dateFiled`; one key per field, taken in order, gives `fileName`. Literally, the accession is unreadable in all 11,473 entries: (a) fails and (b) holds.
+    - Form type: the `.idx` headings' offsets are not the data's (`company.`: heading `CIK` at 74, `SCHEDULE 13G/A` fills 62–75). Read from column 62 to the CIK token (`form.`: columns 0–16), the boundary holding on every line of the 5 files. By the heading's span, the control is still 0 and 0, and (b) still holds.
+- The reader since 2026-12-10, the probe's outcome (b):
+  - `filingvault::discover::DAILY_INDEX` is `sec_edgar::DailyIndex::Company`: the listing's days are its `company.<day>.idx` names, each day is asked at that url, and robots, the pace and the attempt rows are those of any index request.
+  - A row: CIK, date filed and path read from the end, as before; the form type is the words from the byte where the heading line's `Form Type` starts up to the CIK (`sec_edgar::IndexTable::row`). A body with no heading line starting `Company Name` is no index: `permanent_failure`.
+  - The form is compared whole: `NT 10-K` is not `10-K`, as it never was under `form.`'s first word. A rules file listing a form over `sec_edgar::FORM_TYPE_WIDTH`, 15, is refused `input_unparseable`, as one of two words is.
+  - A line that does not read whole and holds a listed form as one of its words fails the day `permanent_failure`; one that holds none is skipped. Not checked: a company name of 62 bytes or more running into the form column; 0 of the 15,110 lines of the 4 files read have a name over 60 bytes.
+  - The held listings already name `company.` for every day: 359 days in the 5 past-quarter listings and the 2026-12-10 listing, 356 of them with `form.` too, `company.` written 0 s (283) or 1 s (73) after `form.`. 0 of 313 days answered by 2026-12-09 had `company.` written after their first answer, so no held day reads `rewritten` after the switch. Computed 2026-12-10 from those blobs, read-only from the VPS, and the store copy of 2026-12-09 11:31Z.
+  - `edgar-press` keeps `DailyIndex::Form`: no unit runs it.
+  - The gauge for the next such change: §12.2, `FilingvaultListingDayUnread`. Gates: §8 row FV12.
+- The quarterly-index completeness probe, `sec_fullindex_vs_daily`: does `company.<day>.idx` carry every filing SEC's quarterly full index lists for the days after the format change? Owner request 2026-12-10; standing owner permission for registered probes, 2026-11-28; probe-only PRs, 2026-11-30. Registered 2026-12-12, before any request and before any daily file is read for it:
+
+  | known before registering, 0 requests to SEC | value | construction |
+  |---|---|---|
+  | when SEC rewrites the quarterly full index | early on Saturdays: the owner's statement, 2026-12-10 | one measured write: `full-index/2026/QTR1/form.idx`, `Last-Modified` Sat, 28 Nov 2026 08:45:11 GMT, a closed quarter (the second 40-F probe, 2026-11-30, §12.10) |
+  | size of one quarter's `form.idx` | 57,792,529 B decoded, 5,610,093 B gzip | the same request, 2026 Q1 |
+  | daily files on the Mac | `company.20261204.idx`, `company.20261207.idx` to `company.20261209.idx`: requests 10 and 7 to 9 of the daily-index format probe (above), kept bodies; the store's `form.20261204.idx`, the copy that probe's control read | file names listed 2026-12-12; no content read for this probe |
+  | daily files not on the Mac | `company.20261210.idx`, `company.20261211.idx` | the same listing |
+
+  | registered 2026-12-12, before the run | value |
+  |---|---|
+  | requests | at most 8 in this run, retries included: the 4 of the next table in its order, plus at most 1 retry each; strictly one at a time, each sent at least 1 s after the previous answer ended |
+  | request head | `accept-encoding: gzip`, `host`, `user-agent` = the contact under `sec_edgar::CONTACT_CREDENTIAL` (the value of `BELLWETHER_FEED_CONTACT`), as the daily-index format probe's. Refused before any request unless `sec_edgar::contact_is_addressed`'s rule holds. The value is neither recorded nor printed |
+  | robots | request 1 read with Python's `urllib.robotparser`; nothing else is sent unless it allows `/Archives/edgar/full-index/` to `*` |
+  | redirects | none followed; a 3xx is recorded and stops the run |
+  | decoding and body limit | a gzip body is decoded before anything reads it; 256 MiB decoded. Not `discover::BODY_LIMIT` (64 MiB): one quarter's `form.idx` already reached 57,792,529 B (above). A longer body is cut, recorded `truncated` and not readable |
+  | retry | one per request, 10 s later, after a transport error only; no retry of any status |
+  | stop | robots.txt other than 200 or disallowing as above; request 2 other than 200; any 429; any 403 whose decoded body lacks `<Code>AccessDenied</Code>` (SEC's traffic 403); any decoded body holding a phrase of `sec_edgar::TRAFFIC_PAGE_PHRASES`; any status other than 200, 403 or 404. Request 4 answering 403 with `AccessDenied` or 404 is no stop: `form.idx` is recorded absent. Nothing is sent after a stop |
+  | request log | one line per request, written before it is sent and completed after: url, request start and answer end (UTC), status (`none` and the transport error when nothing returned), raw and decoded bytes, sha256 of raw and decoded body, `truncated`, every response header |
+  | kept | raw bodies, headers and the request log in a `full-index/` folder beside the daily-index format probe's kept bodies, outside the tree, in durable storage |
+  | committed | counts, statuses, write instants, header lines and form types only; no body, no accession |
+  | client | a Python script (`http.client`, no redirect followed), run from the Mac, not from the VPS |
+
+  | # | url | why |
+  |---|---|---|
+  | 1 | `https://www.sec.gov/robots.txt` | the robots check |
+  | 2 | `https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/` | the listing: which files exist, and each one's write time |
+  | 3 | `…/full-index/2026/QTR4/company.idx` | the quarterly side of the comparison |
+  | 4 | `…/full-index/2026/QTR4/form.idx` | recorded only: present or absent, and its identities against request 3's |
+
+  - Identity of a row: (form type, CIK, date filed, accession), as the daily-index format probe defines it.
+    - Read from the end of the line: path, date filed, CIK, as `sec_edgar::index_row`. Accession from the path `edgar/data/<CIK>/<accession>.txt`.
+    - Form type: in a `company.` file, from the byte where its own heading line's `Form Type` starts up to the CIK, as `sec_edgar::IndexTable::row`; in a `form.` file, the text before the column where its heading's `Company Name` starts. Trimmed.
+    - Form types are compared on their first 15 characters, `sec_edgar::FORM_TYPE_WIDTH`: `company.<day>.idx` cuts there (`SEC STAFF LETTER`, the probe above).
+    - Sets, not lines: identical duplicate lines count once (40, 43 and 25 on 12-07 to 12-09, the probe above).
+    - A line after the dashed separator that does not read whole is counted per file, never guessed.
+  - Dates: date filed 2026-12-07, 12-08, 12-09, 12-10 and 12-11, the window; and 2026-12-04, the control. Rows dated 12-05 or 12-06 are counted and recorded, not in the rule.
+  - Source of the daily files, fixed now:
+    - 12-04, 12-07 to 12-09: the kept bodies listed above, on the Mac.
+    - 12-10, 12-11: the raw blob of the newest usable `index` attempt of that day in the filings store, copied to the Mac.
+    - Store reads: read-only, after 09:45Z, never in the 2 minutes before :00, :16, :30 or :46 UTC; bytes copied to the Mac; nothing written on the VPS, no temporary file there either.
+    - Recorded per daily file: its source, the attempt's `received_at` where it is a store blob, its sha256, rows, identities, lines not read whole.
+  - The daily union: the identities of `company.<day>.idx` for 12-04 and 12-07 to 12-11 together. A row filed on one day and listed in a later day's file (a late row, §12.3) is found there.
+  - Was the quarterly file rebuilt to include the window: yes when its header's `Last Data Received` reads December 11, 2026 or later, and it holds at least one row dated 2026-12-11. Recorded with request 2's listed write and request 3's `Last-Modified`.
+  - A post-acceptance correction (PAC), recognised only this way: a quarterly identity missing from the daily union whose accession the daily union holds under another form type, CIK or date filed. The accession was disseminated that day and a field changed after it, which is what a PAC changes.
+    - SEC's description of the index files: <https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data>. Not read for this registration: no request to it is allowed, so the rule rests on the accession test, not on that page's text.
+    - A quarterly identity whose accession is nowhere in the daily union is missing, never a PAC.
+  - The control, 2026-12-04, the last day with both `form.<day>.idx` and `company.<day>.idx` (the probe above): it checks that the quarterly file and this comparison find nothing missing in the era before the change. Every quarterly identity dated 2026-12-04 is looked up in the daily union with the store's `form.20261204.idx` in place of `company.20261204.idx`. Without it, a missing row on 12-07 to 12-11 could come from how the quarterly file is built and not from the new daily files.
+  - Decision rule, read in this order, first match wins:
+
+    | outcome | when | then |
+    |---|---|---|
+    | void | a stop; request 3 not 200 or `truncated`; a quarterly line not read whole whose text holds a date of the window or the control; a daily file of the window or the control not readable from its source | stop and report to the owner; nothing concluded |
+    | not rebuilt | the quarterly file was not rebuilt to include the window (above) | no conclusion; the run is repeated unchanged on Saturday 2026-12-19 after 10:00Z, with its own budget of 8 requests, its date added here as a dated line before it is sent; a second `not rebuilt` goes to the owner |
+    | control fails | a quarterly identity dated 2026-12-04 is missing from the control's union and is no PAC | the missing rows of every day, the control's included, reported to the owner by form type; nothing concluded about the new files |
+    | complete | every quarterly identity dated 2026-12-07 to 2026-12-11 is in the daily union, or is a PAC | the daily files are complete for these dates; PACs reported by count and form type |
+    | incomplete | otherwise | the missing rows reported to the owner by form type and day; any reader change is its own PR, with the owner's yes |
+
+  - Recorded, deciding nothing:
+    - Request 4: status; when 200, its identities in the window against request 3's, both ways.
+    - Daily identities in the window that the quarterly file does not hold, by form type and day: a filing SEC withdrew or corrected after the daily file was written.
+    - The same comparison against `company.20261204.idx`; the probe above found it equal to `form.20261204.idx` (3,562 identities each).
+  - Not shown by it:
+    - A row SEC added to a daily file after our copy: the 12-07 to 12-09 copies were taken 2026-12-10T10:04Z; such a row reads missing here.
+    - Any day outside the window; any later change to the quarterly file.
+    - Whether SEC documents the Saturday rewrite: one measured write, above.
 - A read made before the fill and one made after differ at the same instant; `--through-seq` makes a read reproducible (§12.5).
 
 **Discovery and the ledger.**
 
-- Discovery is the daily form index on `www.sec.gov`: 4 requests a run (a quarter listing and three index days), beside the robots.txt read. Rejected: per-filer JSON on `data.sec.gov`, one request per filer on every day, on a host with no caller, no robots read and no index day for the observation rule.
+- Discovery is the daily index on `www.sec.gov`, `company.<day>.idx` since 2026-12-10 (above): 4 requests a run (a quarter listing and three index days), beside the robots.txt read. Rejected: per-filer JSON on `data.sec.gov`, one request per filer on every day, on a host with no caller, no robots read and no index day for the observation rule.
 - Each level has its own attempt row, opened before the socket through `news-provider`'s attempt slot (row R4's permit):
 
   | level | request | on a usable answer |
   |---|---|---|
-  | 1 | `form.<day>.idx` | one `listings` row per row of a listed form |
+  | 1 | `company.<day>.idx` | one `listings` row per row of a listed form |
   | 2 | `/Archives/edgar/data/<lowest CIK that listed it, no leading zeros>/<accession without dashes>/<accession>-index-headers.html`: 7 of 7 answered so, and a combined filing's page was the same bytes under its other CIK (§12.10, the manifest probe, 2026-11-28; 1 combined accession, whose filer prefix is its lowest CIK) | the `filings` row, its `filers` rows, one `documents` row per selected file |
   | 3 | each selected file, at its manifest's folder with the entry's `FILENAME` in place of the page's name: the document probe's question (§12.10) | the blob on its `documents` row |
 
@@ -7302,9 +10480,9 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - the span crosses a boundary: `filingvault` writes it and the relation map will read it (§4).
 - Two versions from the one crate, both by `canon::digest::extract_version`, no new `Domain`: `extract_version` over the rules file's sha256 and the files under `src/section/`; `manifest_version` over the files under `src/manifest/`. A manifest-parser fix does not move the version the trust file certifies.
 - The tokenizer is written inside the crate. Rejected: a parsing dependency. A bump in `Cargo.lock` would move spans with no version change.
-- Method, version 2 (steps 1 to 4 are version 1's; 3a and the label reading below since 2026-12-05), over the raw bytes:
+- Method, version 3 (steps 1 to 4 are version 1's; 3a and the label reading below since 2026-12-05; step 2's early end, the mistyped labels and `title` since 2026-12-12), over the raw bytes:
   1. tokenize into text runs, block boundaries and anchors with byte offsets; a malformed document is a refusal;
-  2. find the contents list's links whose text names the item (10-K "Item 1" with "Business"; 20-F "Item 4" with "Information on the Company"; combined headings admitted by the rules file); the start is the link's target and the end is the target of the next entry of the same list;
+  2. find the contents list's links whose text names the item (10-K "Item 1" with "Business"; 20-F "Item 4" with "Information on the Company"; combined headings admitted by the rules file); the start is the link's target and the end is the target of the next entry of the same list, or the first body heading of an item of the rule's `next` list after the start when that comes first (since version 3);
   3. with no linked contents list, the heading rule: a block whose whole text is the item heading; a candidate followed by a page-number block, or inside a run of five or more item headings, is a contents line; a heading inside quotation marks is never a candidate; exactly one candidate must remain;
   3a. only when steps 2 and 3 find no heading: step 3 once more over blocks in which a block that is an item label alone (`Item 1.`, `Items 1 and 2.`) and the block after it are one block when together they are a heading of the rules file; a document steps 2 and 3 place is never read by 3a;
   4. the refusals below.
@@ -7314,6 +10492,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - known limits, not changed: `<title>` text is a block, counted in `document_words` and a possible heading candidate; 10-K Item 5's official title is 17 words, over the 15-word heading limit, so it ends no section (counted by script 2026-12-01; the 10-K rule's `next` list does not name it);
   - a block's words: lowercase letters and digits, every other character a separator; a heading line holds at most 15 words; an item is 1 or 2 digits and at most one letter;
   - an item label reads the same however it is spaced (since 2026-12-05): `Item1A.` is split after `item`, and one letter set apart from the number (`Item 1.A.`, `Item 1 A.`, `Item 1-A`) joins it, so each reads `item 1a`. Before, `1.A` read as item 1 and `Item1A` as no item, and neither ended the section. Measured 2026-12-05 (blocks of at most 15 words in the 4,269 10-K and 10-KT documents of the table below, by script): the separator before an item 1 letter is `.` in 65 blocks, a space in 11 and `-` in 1;
+  - since version 3: a first word `ltem` or `1tem` reads `item`; after an item word, `la` or `ia` reads `1a`; a block whose words, a trailing page number dropped, are a `title` of the rule reads with `item` before it (`1A. Risk Factors`). Stored cases, 2026-12-12 ("Version 3 against version 2" below): `ltem 1A.`, `Item lA.`, `ITEM IA.`, `1A. Risk Factors`. `1tem` and the page-number drop change none of the 9,075 stored outcomes (review of 2026-12-12, each dropped alone); only row FV13's tests produce them;
   - a letter in parentheses stays a word in every form (review of 2026-12-05): `Item 1(a). General Development of Business` reads item 1 and ends nothing. Symptom, a synthetic 10-K with that sub-heading 180 words into the section: 2,589 words cut by version 1, 183 by the label reading without this rule. Measured the same day, the same blocks: 34 labels hold a letter in parentheses, 32 a paragraph (`Item 15(a)`, `15(b)`, `15(c)`, `5(a)`, `5(c)`) and 2 an item (`ITEM 9(A).`, one document); none is of item 1, so no stored cut moves;
   - known limit, not changed: `Item 1. A. Overview of the Company` reads item 1A and ends the section (the same synthetic document: 183 words where version 1 cut 2,590). No stored 10-K holds an item 1 label with a letter set apart before a title that is not item 1A's, 1B's or 1C's (2026-12-05, the count above). Rejected: joining only after a single separator character. Symptom: 2 stored 20-F documents spell the next item `ITEM 4. A. UNRESOLVED STAFF COMMENTS`;
   - in a rule with `parts lettered` (the 20-F) a letter set apart stays a word: `Item 4.A.` reads item 4 and ends nothing, and only the joined `Item 4A` or `ITEM4A` is the next item. Rejected: the letter joined in every form. Symptom (2026-12-05, blocks of at most 15 words in the 1,012 20-F documents of the table below, counted by script): a label with the letter set apart heads "Unresolved Staff Comments" in 48 blocks and "History and Development of the Company" in 16, and stands alone in 24;
@@ -7324,7 +10503,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - a contents link whose target no anchor names is skipped, and with none left the heading rule runs;
   - a run of item lines counts page-number lines between them, and ends before a line naming an item the run already named. Rejected: no repeat rule. Symptom (review 2026-12-01, synthetic): the real heading right after a 6-line contents list with no page and no `PART I` between joined the run, so the document was `heading_not_found`, and on a linked document the heading method placed no span and C5 read `not_applicable`;
   - the start byte is the first byte of the block the contents anchor sits in or precedes (`contents_anchor`), or the heading's first character (`heading`); the end byte is the same byte of what follows. Rejected: the anchor's `<`. Symptom (review 2026-12-01, synthetic): `<p>Item 1. <a name="i1"></a>Business</p>` cut from the prose after that heading and kept the next item's heading, failing C1, C3 and C4;
-  - the rules file `filing-contract/section.rules` holds the 10-K family (`10-K`, `10-KT`, their amendments: item 1, three headings, next `1a 1b 1c 2`) and the 20-F family (item 4, one heading, next `4a 5`, `parts lettered`); a form outside both, the 40-F among them, is `no_rule_for_form`.
+  - the rules file `filing-contract/section.rules` holds the 10-K family (`10-K`, `10-KT`, their amendments: item 1, three headings, next `1a 1b 1c 2`, `title 1a risk factors`) and the 20-F family (item 4, one heading, next `4a 5`, `parts lettered`); a form outside both, the 40-F among them, is `no_rule_for_form`.
 - Rejected: a regex over extracted text. Of probe 1's 40 cuts, 33 start at a contents line, 4 at a cross-reference and 3 at the real heading (§12.10).
 - Recorded per (`raw_blob`, `form`, `extract_version`, section): `verdict` (`cut`, `refused`), `refusal`, `method` (`contents_anchor`, `heading`), `start_byte`, `end_byte`, `text_sha256`, `text_bytes`, `words`; since the build, `document_words` (C6's denominator). No time column: a row is read by its document (owner decision 2026-12-01, §12.5). `form` is in the key because the cut takes it as input. A refusal made after the span keeps its `method`.
 - The text is not stored: it is rendered from the blob and the span on each read and checked against `text_sha256`.
@@ -7396,7 +10575,67 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   |---|---|---|
   | 10-K, runs through Risk Factors | 17: the 13 above and 4 more | 2 headings `1A. Risk Factors` with no "Item" (8,010 and 14,053 words after) and 2 `RISK FACTORS` with no label (3,909 and 17,000); all 4 cut the same by version 1 |
   | 20-F, keeps an Unresolved Staff Comments heading | 48, at most 31 words, median 7; 2 of them newly cut | 48 against the first script's 44: the two constructions differ, the cuts are the same kind |
-- Deploy, not run: an image with version 2 is a later `extract_version`, so §12.2's deploy runbook for step 15 applies, steps 2 and 3 again: one hand start of `filingvault-extract.service` inside a start window writes version 2's row for every held primary. Until it ends, every document reads `not_extracted`. The first extract cut 1,798 documents in about 55 s (§12.8, step 15); the bound is `TimeoutStartSec` 900 s, and exit 8 means start it again.
+- Deployed with v0.17.0 on 2026-12-07, by §12.2's deploy runbook for step 15: step 2's image switch, then step 3. No unit file changed, so none was installed. The deploy record is kept outside the tree.
+  - The switch changed the `NEWSVAULT_IMAGE` line only, at 10:18:00Z.
+  - One hand start of `filingvault-extract.service`, 10:18:01Z to 10:23:23Z: exit 0, `left` 0, 9,038 of 9,038 planned rows written under `d6daabfc…`.
+  - 322.6 s from the journal's start line to the envelope, against the deadline of 780 s.
+  - Rows and verdicts of both versions: Trial A's run of 2026-12-07, row "the two versions".
+- Version 3 against version 2, measured 2026-12-12 (owner answer 64 of 2026-12-12). Bar, written 2026-12-12T13:58:41Z before any version 3 run: version 2's bar, and every changed document listed and read.
+  - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-12 (`stat` equal before and after): 9,075 primary documents (7,550 10-K family, 18 10-KT, 1,327 20-F, 180 40-F); each blob's sha256 checked, 0 mismatches. `section()` of main at `e514ad0` (version 2) and of `ca0a9b3` (version 3), one tool linking `filing-contract`, 8 threads, 39 s wall. The tool's version 2 run equals the stored rows, 9,075 of 9,075. The review of 2026-12-12 rebuilt both runs from `git archive` copies: the same output bytes. The tool and its outputs are kept outside the tree.
+  - `extract_version` of version 3: `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e`.
+  - Deployed with v0.20.0 on 2026-12-13: "Linking trials A-D", "Amended 2026-12-14".
+  - In-sample: the rules were written from a census of these 9,075 documents and judged on the same documents. No held-out set. 37 of the 9,075 were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` → cut of 6,586 words). Over the 9,038 received before 2026-12-08: 0 worse (review of 2026-12-12, sqlite3 over the store copy).
+
+  | family (the form less `/A`) | documents | cut, same span | cut, other span | cut → refused | refused → cut | refused, other refusal | refused, same refusal |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | 7,550 | 5,857 | 47 | 1 | 2 | 0 | 1,643 |
+  | 10-KT | 18 | 15 | 0 | 0 | 0 | 0 | 3 |
+  | 20-F | 1,327 | 1,102 | 27 | 0 | 0 | 0 | 198 |
+  | 40-F | 180 | 0 | 0 | 0 | 0 | 0 | 180 |
+  | all | 9,075 | 6,974 | 74 | 1 | 2 | 0 | 2,024 |
+
+  | outcome | version 2 | version 3 |
+  |---|---|---|
+  | cut, `contents_anchor` | 2,714 | 2,715 |
+  | cut, `heading` | 4,335 | 4,335 |
+  | `heading_not_found` | 1,095 | 1,095 |
+  | `too_short` | 712 | 713 |
+  | `no_rule_for_form` | 180 | 180 |
+  | `ambiguous_start` | 29 | 29 |
+  | `overrun` | 5 | 3 |
+  | `malformed_document` | 2 | 2 |
+  | `end_not_found`, `incorporated_by_reference`, `not_html` | 1 each | 1 each |
+
+  | census, by script, each flagged cut read by its end block | version 2 | version 3 |
+  |---|---|---|
+  | 10-K cuts running through Risk Factors: a block of at most 20 words reading Item 1A (`Item`, `ltem`, `tem`; `1A`, `lA`, `IA`, `1.A`) or `Risk Factors` alone, over 500 words before the span's end; 6 cross-references in both runs excluded | 30 | 2 |
+  | 20-F cuts keeping an "Unresolved Staff Comments" tail | 57, at most 31 words | 30, at most 15 words |
+  | 10-K cuts whose first block after the end reads Item 1A or Risk Factors | 5,706 | 5,746 |
+  | 20-F cuts whose first block after the end reads Item 4A or Unresolved Staff Comments | 1,048 | 1,075 |
+  | 10-K cuts / words / median words | 5,905 / 55,104,420 / 7,091 | 5,906 / 54,697,593 / 7,073.5 |
+
+  - The census is a lower bound: a heading no pattern reads (`TEM 1A.` behind a `Table of Contents` line, 2026-12-07 below) is not seen. Not blind: one reader.
+  - Cut, other span, 74, every end block read. No start moved. 10-K, 47, 2 to 44,600 words shorter (median 4,854, 408,710 in all): 27 lose Risk Factors and later items, over 500 words; 6 lose a short Item 1A part of 11 to 55 words before Item 1B, 1C or 2; 13 lose 2 to 4 words: 12 the next heading's label they kept, and `5bcce37fa998` ends at a page-header `Item 1A`; 1 (`53148f789268`) ends 7 words earlier at Item 1B and still runs through Risk Factors. Every other new end is an Item 1A heading. 20-F, 27: 5 to 31 words shorter, each new end an `Item 4A` heading.
+  - Cut → refused, 1: `f9bf5ab4bafe`, `too_short`. Its version 2 cut started inside a contents list and ran 20,138 words through Risk Factors.
+  - Refused → cut, 2: `67f7682ac9cd` (15,459 words) and `a7e8f3ec72c5` (6,586), both version 2 `overrun`; each runs from `Item 1. Business` to `Item 1A. Risk Factors`.
+  - No document is worse. The first variant made 7 worse and was narrowed (below).
+  - Rejected, each run 2026-12-12 over the same 9,075 documents:
+    - step 2's early end at any item, not only a `next` item (`extract_version` `ba792772…`). Symptom: `665b3a9316bf` ended at an `Item 7. Management's Discussion…` cross-reference, 8,248 words to 740; the 20-F `9776396dae99` ended at the filer's `ITEM 4D: PROPERTY, PLANTS AND EQUIPMENT`, 14,556 to 2,932. Its output was not kept; the review of 2026-12-12 rebuilt it and also found `16fc34fc293e` ending at the filer's `ITEM 4E. UNRESOLVED STAFF COMMENTS` and `e0169597f488` (D8 below) refused `too_short`;
+    - every lettered `next` number with no `Item` word read as that item. Symptom: 5 cuts ended early at `$1B - $2B` (2 documents, a table), `1B/2` (a trial phase), and the wrapped cross-references `1C. Cybersecurity to` and `1A—"Risk`;
+    - `Risk Factors` alone read as Item 1A (it would fix D4). Symptom, from the census list, not a run: `a1a50867c013` and `68f2236227ca` hold it as a sub-heading inside Item 1, 787 and 2,507 words before the real Item 1A;
+    - a 20-F `title` for `4A`: not built. Item 4's parts are spelled `4.A.History and Development…` in stored bodies, so a joined `4A` sub-heading would end Item 4 at its first part.
+  - Open, version 3 (counts 2026-12-12 unless dated):
+
+  | # | defect | count |
+  |---|---|---|
+  | D4 | 10-K `RISK FACTORS` heading with no label: the cut runs through it | 2 (`53148f789268` 16,993 words after it, `0ad82e346646` 3,909) |
+  | D7 | 20-F contents cut whose list gives no Item 4A entry ends at Item 5 and keeps "Item 4A. Unresolved Staff Comments" | 30, at most 15 words |
+  | D8 | 20-F contents cut starting at `PART I` (`e0169597f488`): Items 1 to 3, Risk Factors among them, before Item 4 | 1, 40,799 words after the Item 3 heading |
+  | D9 | heading cut ending at an item label inside a sentence or a cross-reference line | 3 (2026-12-05) and at least 4 more 20-F end blocks read 2026-12-12 |
+  | D10 | contents cut stopping at the top of the page on which the next item starts (`stops_early`) | 26 (2026-12-07) |
+  | D11 | contents cut starting before the heading (`before_heading`) | 31 (2026-12-07) |
+
+  - The mask_worth/2 pairs (§3.5): 5 of their 300 sections change, among them the 3 bad passages that lay after an Item 1A heading (`355d0b6c` 33,340 → 11,205 words, `ad7fcd92` 21,411 → 8,910, `46903403` 16,056 → 3,414). Numbers Trial C cites from those pairs were measured on version 2.
 
 **How the cut is trusted.**
 
@@ -7515,7 +10754,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Cost: 1.369216 USD in total, the sum of `usage.cost` over the 60 answers, none missing; 0.080543 per consensus document. The 200-document run by the registered construction: 0.080543 × 200 = 16.1086 USD. Against the estimate: 1.66 at 2.0 tokens per word.
   - Tokens per word, measured: prompt tokens ÷ the sample's 1,806,490 words = 1.678 (OpenAI) and 1.703 (DeepSeek). The tokens include the instructions and the line ids; 3 documents' words are estimates (the sample row).
 
-- `probes/section_cut/` is kept: it runs again at every `extract_version`; its boundary probe, below ("Where a cut starts and ends"), also when the fill ends.
+- `probes/section_cut/` is kept: it runs again at every `extract_version`, its boundary probe ("Where a cut starts and ends", below) too.
 - The 43 probe filings are the development set and cannot test the method.
 - The working pool (owner decision 2026-12-01): a filer whose CIK, decimal with no leading zero, has a sha256 that is 0 or 1 modulo 10, read as one big-endian number; about 20% of filers. C and step 15b's trial read the pool alone (`sections::in_pool`).
 - Test set, for a labelled run only (none is registered; option B, 2026-12-04), a seeded draw from stored filings outside the pool, with the 50 probe CIKs excluded: 120 10-K and 40 20-F with thresholds; 40 documents from filers the roster never listed, scored with no threshold. Amendments are in neither.
@@ -7601,7 +10840,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - A rule the readings show wrong is not changed after the count: the counts are published as counted with the error beside them, and a changed rule is a new registration with a new seed.
 - Reported per form family (the form less `/A`) and method, with the construction and the date.
 - Run, offline: `cargo run --release --manifest-path probes/section_cut/export/Cargo.toml -- <raw_dir> <list.tsv> <export_dir>`, then `python3 -B probes/section_cut/boundary.py --export <export_dir> --sheet <file>`, the readings written by hand, then the same with `--readings <file>`. The export, the sheet and the readings hold filing text or blob digests and stay outside the tree; the result holds counts only.
-- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04, to be run again when the fill ends.
+- Counted 2026-12-05, after the registration above was pushed (commit `75b6915`). Corpus of 2026-12-04; counted again after the fill, 2026-12-07 (below).
   - Construction: the 5,396 primary documents of the store copy of 2026-12-04T22:38:40Z (the table of version 2 above), each cut by `section()` of main at `2c3832d`, version 2, `extract_version` `d6daabfc…`; production still runs version 1. 3,707 cuts classified (1,853 `contents_anchor`, 1,854 `heading`); 1,689 refusals not classified. The export, the sheet, the readings and the result JSON are kept outside the tree.
   - No threshold applies. The rule's measured error is in the third table and changes how the first two are read; "Read after the count", below, changes it again.
 
@@ -7705,6 +10944,65 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - `boundary.py` was first committed with the counts (`b0e424a`), after the registration, and its last change, the split below, is after the first result. That the rule's code is the one that counted rests on the first result file, not on git: it equals the published one in every field but the split, whose two halves sum to its numbers.
   - Mutations, 2026-12-05: 104 changes to `boundary.py`, one at a time, under `test_boundary.py` (91 tests, run by no gate): 101 red. The 3 green change no output for any input: a set-apart letter of more than one character names no listed item, the item an end is reported at is a tuple of one, and a lone number is no title with or without its leading number dropped. Of the 60 changes the review added, 41 were green under the first 68 tests and 6 of those moved class counts on this corpus (a dropped title `Legal Proceedings` moved 150 ends); 23 tests were added and the classifier was not changed.
   - After the count the result's `runs_through` detail was split by label and title; every other number of the first run is equal, compared field by field.
+- Counted again 2026-12-07, after cut version 2's deploy and the fill. Same rule, same code, same seed: `boundary.py` and `export/` of main at `d577be9`, unchanged since the first count.
+  - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-07T18:05Z: 9,038 primary documents, each blob's sha256 checked, 0 mismatches. Each cut by `section()` of the tree, `extract_version` `d6daabfc…`. The export equals the store's own version 2 rows (written by the deploy of 2026-12-07, 10:18Z) in verdict, refusal, method and both bytes, 9,038 of 9,038. 7,022 cuts classified (2,707 `contents_anchor`, 4,315 `heading`); 2,016 refusals not classified (10-K 1,636, 10-KT 3, 20-F 198, 40-F 179).
+  - The fill at the copy: 9,039 filings, every primary document `usable`; 14 listed filings have no filing row, 13 closed as permanent manifest failures and 1 open after a transient one (index day 2025-09-18). The fill's own run reported 2 filings still open, index days 2025-09-17 and 2025-09-18.
+
+  | start: family | method | cuts | `at_heading` | `in_contents` | `before_heading` | `after_heading` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,944 | 1,884 | 22 | 26 | 8 | 4 |
+  | 10-K | `heading` | 3,937 | 3,932 | 5 | 0 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 5 | 5 | 0 | 0 | 0 | 0 |
+  | 10-KT | `heading` | 10 | 10 | 0 | 0 | 0 | 0 |
+  | 20-F | `contents_anchor` | 758 | 747 | 0 | 5 | 3 | 3 |
+  | 20-F | `heading` | 368 | 368 | 0 | 0 | 0 | 0 |
+  | all | `contents_anchor` | 2,707 | 2,636 | 22 | 31 | 11 | 7 |
+  | all | `heading` | 4,315 | 4,310 | 5 | 0 | 0 | 0 |
+  | all | all | 7,022 | 6,946 | 27 | 31 | 11 | 7 |
+
+  | end: family | method | cuts | `at_next_item` | `runs_through`, a label | `runs_through`, titles alone | `stops_early` | `cannot_tell` |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | `contents_anchor` | 1,944 | 1,681 | 39 | 202 | 22 | 0 |
+  | 10-K | `heading` | 3,937 | 3,688 | 10 | 239 | 0 | 0 |
+  | 10-KT | `contents_anchor` | 5 | 4 | 0 | 1 | 0 | 0 |
+  | 10-KT | `heading` | 10 | 9 | 0 | 1 | 0 | 0 |
+  | 20-F | `contents_anchor` | 758 | 715 | 38 | 1 | 4 | 0 |
+  | 20-F | `heading` | 368 | 354 | 13 | 1 | 0 | 0 |
+  | all | `contents_anchor` | 2,707 | 2,400 | 77 | 204 | 26 | 0 |
+  | all | `heading` | 4,315 | 4,051 | 23 | 241 | 0 | 0 |
+  | all | all | 7,022 | 6,451 | 100 | 445 | 26 | 0 |
+
+  | the sample: boundary | stratum | cuts | read | agreeing | the reading where it differs |
+  |---|---|---|---|---|---|
+  | start | `at_heading` | 6,946 | 20 | 20 | — |
+  | start | `in_contents` | 27 | 10 | 0 | 10 `at_heading`: the real heading right after the contents list |
+  | start | `before_heading` | 31 | 10 | 10 | — |
+  | start | `after_heading` | 11 | 10 | 9 | 1 `cannot_tell`, the one of the first count |
+  | start | `cannot_tell` | 7 | 7 | 0 | 4 `before_heading`; 3 `at_heading` (among them `A. ITEM 4. …` and `Our Business` twice) |
+  | end | `at_next_item` | 6,451 | 20 | 20 | — |
+  | end | `runs_through`, a label | 100 | 10 | 9 | 1 `at_next_item`: the heading run through is the next page's running header, a document the first draw did not hold |
+  | end | `runs_through`, titles alone | 445 | 10 | 0 | 10 `at_next_item`: a sub-heading inside the section (`Properties`, `Cybersecurity`, `Legal Proceedings`), the cut ending at Item 1A |
+  | end | `stops_early` | 26 | 10 | 8 | 2 `at_next_item`: the Item 1A heading typed `ITEM IA.` (27,295 words to the heading the rule reads) and `TEM 1A.` behind a `Table of Contents` line (9,267 words) |
+
+  - 107 readings. Weighted disagreement: start 0.0050, end 0.0655. The end's is still the titles-alone stratum: 445 ÷ 7,022 = 0.0634.
+  - 61 of the 107 are the first count's readings, carried over: the same blob, the same export line and the same blocks. 46 were read 2026-12-07 from the sheet by the party that ran the count, who saw the rule's class.
+  - Against the first count:
+
+    | quantity | 2026-12-05, corpus of 2026-12-04 | 2026-12-07, after the fill |
+    |---|---|---|
+    | documents | 5,396 | 9,038 |
+    | cuts: `contents_anchor`, `heading` | 1,853, 1,854 | 2,707, 4,315 |
+    | refusals | 1,689 | 2,016 |
+    | starts `at_heading` | 3,666 of 3,707 (98.9%) | 6,946 of 7,022 (98.9%) |
+    | ends `at_next_item` | 3,363 of 3,707 (90.7%) | 6,451 of 7,022 (91.9%) |
+    | ends `runs_through`: a label, titles alone | 70, 259 | 100, 445 |
+    | ends `stops_early` | 15 | 26 |
+    | weighted disagreement: start, end | 0.0043, 0.0718 | 0.0050, 0.0655 |
+
+  - Why they moved: only the 3,642 documents the fill added. Each of the 5,396 earlier documents gives the same export line as on 2026-12-05, so its classes are the same. The deploy of version 2 moves nothing here: both counts cut with the tree's version 2.
+  - The added documents: 3,315 cut (10-K 3,059, 10-KT 4, 20-F 252) and 327 refused (10-K 202, 10-KT 1, 20-F 60, 40-F 64), 91.0% cut against 68.7% of the earlier 5,396; 2,461 of the 3,315 by `heading`.
+  - The wrong ends named under "Read after the count" are inside this corpus too. The added documents were searched for none of them, so the lower bounds there are not raised.
+  - Not read: the label run-throughs over many items, 2 of them (one through items 1A to 7, one from Item 7 through items 1A to 6); the 853 `at_heading` cuts with another own heading earlier; every stratum past its seeded draw.
 
 ### 12.5 The reader
 
@@ -8085,7 +11383,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | exhibits newly listed for filings already closed | one request each, no manifest request |
 | observing that SEC deleted or replaced a filing | a kept probe that re-fetches a seeded 100 stored documents a quarter (owner decision 2026-11-25, `FV-Q9`); no step of §12.8 carries it. Its comparison rule is an owner decision of 2026-12-05, in §12.3, "The script element appended". Compared by raw sha256 alone, 16 of 16 unchanged URLs read as changed |
 | the `edgar-press` contact variable (§10, the roster's pace bullet) | a `newsvault` change; it sends nothing in production |
-| a quarter listing with no `directory.item` array, or a `form.*.idx` name that is no `YYYYMMDD` day | closed, not open: `sec_edgar::listed_days` refuses both since the reviews of 2026-11-27 (PIT-2; `form.2026111.idx` had read as 2026-11-01). `filingvault` closes the listing `permanent_failure`; `edgar-press`'s `read_listing` reads through `listed_days` and refuses it `Refusal::ListingUnparseable` (owner decision 2026-11-27; `listed_days_or_none` and its empty fallback removed): `tests/edgar_press.rs::a_quarter_listing_that_is_no_directory_listing_is_refused_with_its_reason` (`{}`, red with the fallback restored) |
+| a quarter listing with no `directory.item` array, or a name of the index read (`company.*.idx` for `filingvault` since 2026-12-10, `form.*.idx` for `edgar-press`) that is no `YYYYMMDD` day | closed, not open: `sec_edgar::listed_days` refuses both since the reviews of 2026-11-27 (PIT-2; `form.2026111.idx` had read as 2026-11-01). `filingvault` closes the listing `permanent_failure`; `edgar-press`'s `read_listing` reads through `listed_days` and refuses it `Refusal::ListingUnparseable` (owner decision 2026-11-27; `listed_days_or_none` and its empty fallback removed): `tests/edgar_press.rs::a_quarter_listing_that_is_no_directory_listing_is_refused_with_its_reason` (`{}`, red with the fallback restored) |
 | a closure by executive order (2024-12-24, 2025-01-09, 2025-12-24, 2025-12-26 carry no `form.*.idx`, §12.2's holiday cross-check; the orders in §12.2's closure list) | not in the holiday list, which is rebuilt from 5 U.S.C. 6103 by its test. Such a closure on a quarter's last weekday reads `unlisted`, and `ledger check` exits 1 until a later weekday of that quarter is listed, which never comes. Mid-quarter it reads `unlisted` until a later weekday is listed: the 2025 calendar (12-24 and 12-26 closed, 12-25 a holiday) gave exit 1 at 05:00 UTC on 12-28, 12-29 and 12-30, and 0 on 12-27 and 12-31 (review N8, a stub run, 2026-11-27). Planned, built at step 17 (owner decision 2026-11-27): §12.2, the closure list below the holiday table. Not built: the gap rule (row below), an owner option at the same step |
 | a quarter's day SEC first writes after the one re-ask of its listing (§12.2, "Which quarter listings") | never asked. Counted `unlisted`, exit 1, only after the newest day a held listing names; before it, read 0 for good (review N1). A rewrite of a complete quarter's day is neither asked nor counted. No later re-ask of a listing repairs this (§12.2, QS-3 "Caps the result"). Rejected: a second re-ask at day 7, and a weekly re-ask of every past quarter. Symptom: with the listing frozen as measured, each still reads 0 for good when 12-30 is first written on 01-06: 43 false-0 nights of 76, as the built rule, at 83 listing requests against 77 (review 2026-11-27, a stub run: a check at 12:00Z on each day 2025-12-01 to 2026-02-14, a collect run at 06:10Z nightly). Not built: counting an unnamed weekday before the newest named day `unlisted` (the gap rule). It turns those 43 nights into exit 1 that nothing can repair (0 false-0 nights, 77 listing requests), and without a closure list each mid-quarter closure becomes exit 1 for good (6 false exit-1 nights); an owner option together with that list at step 17. Rejected with it: a nightly re-ask while a quarter has an unnamed weekday; run only with the gap rule, it answered as the gap rule alone on every night of the 12-30 case and cost 120 listing requests against 77. A nightly re-ask without the gap rule was not run. Only asking `form.<day>.idx` itself can see a day-file write after the quarter's end, and it cannot tell an unwritten day file from a refusal: the absent-index probe (§12.2, "Which quarter listings", run 2026-11-27) gave outcome (2). A Sunday's `form.20261122.idx` answered 403 with S3's `<Code>AccessDenied</Code>`, which `body_of_200` reads `permanent_failure`, the verdict of S3's `AccessDenied`, which AWS gives for a refused key as well as a missing one. So a per-day ask is no repair for N1, and N1 stays open as stated |
 | a day SEC first writes after later days of its quarter are listed | reads 0, not `unlisted`, until a listing names it; the next run asks it. `form.20250102.idx`, written 2025-01-08 21:39 New York, would have read 0 for about 3.25 days; whether that was its first write is unknown (review N1b, 2026-11-27) |

@@ -404,6 +404,38 @@ fn a_rules_file_without_a_filing_budget_or_of_schema_1_is_refused() -> TestResul
     Ok(())
 }
 
+/// A listed form is one word of at most `sec_edgar::FORM_TYPE_WIDTH` characters, which every
+/// committed form is. Mutation 2026-12-10, the width check dropped: red here.
+#[test]
+fn a_rules_file_listing_a_form_the_index_cannot_carry_is_refused() -> TestResult {
+    let committed = filingvault::rules::read(Path::new(RULES))?.forms;
+    let forms = |list: Value| rules_with("forms", Some(list));
+    let read = read_each(&[
+        forms(serde_json::json!(["10-K", "40-F", "ABCDEFGHIJKLMNO"])),
+        forms(serde_json::json!(["10-K", "40-F", "ABCDEFGHIJKLMNOP"])),
+        forms(serde_json::json!(["10-K", "40-F", "DEF 14A"])),
+    ])?;
+    let width =
+        "the form \"ABCDEFGHIJKLMNOP\" is longer than the 15 characters the daily index holds";
+    assert_eq!(
+        (
+            committed
+                .iter()
+                .all(|form| form.len() <= sec_edgar::FORM_TYPE_WIDTH),
+            read
+        ),
+        (
+            true,
+            vec![
+                Err("exhibits has no key for the family \"ABCDEFGHIJKLMNO\"".to_owned()),
+                Err(width.to_owned()),
+                Err("the form \"DEF 14A\" is not one word".to_owned()),
+            ]
+        )
+    );
+    Ok(())
+}
+
 /// The committed file's exhibit list is section 12.3's, keyed by form family; a body with one
 /// defect in `exhibits` or `text_extensions` is refused by that field, never read as an empty list.
 #[test]

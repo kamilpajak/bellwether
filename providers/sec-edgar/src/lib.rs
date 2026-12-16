@@ -5,6 +5,7 @@
 //! section 12.1).
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use chrono::{
     DateTime, Datelike, LocalResult, Months, NaiveDate, NaiveDateTime, Offset, TimeDelta, TimeZone,
@@ -41,6 +42,9 @@ const COLUMNS: [&str; 5] = [
     "Date Filed",
     "File Name",
 ];
+/// The widest form type `company.<date>.idx` carries: `SEC STAFF LETTER` reads `SEC STAFF LETTE`
+/// on 2026-12-07 (the daily-index format probe, 2026-12-10, architecture.md section 12.3).
+pub const FORM_TYPE_WIDTH: usize = 15;
 /// The separator line the rows start after. Pure dashes, 141 of them on the real file.
 const DASH: char = '-';
 /// The one index column carrying a date and no hour. Taken from [`COLUMNS`] so the heading has
@@ -203,14 +207,72 @@ pub fn listing_url(day: NaiveDate) -> String {
     )
 }
 
-/// The url of a day's form index.
-#[must_use]
-pub fn index_url(day: NaiveDate) -> String {
-    format!(
-        "https://{HOST}{ARCHIVES}{DAILY_INDEX}/{}/form.{}.idx",
-        Quarter::of(day).label(),
-        day.format(INDEX_DATE)
-    )
+/// Which of SEC's daily index files a caller reads. Both are fixed width and hold the same rows:
+/// 3,562 row identities each on 2026-12-04, 0 in one and not the other; from 2026-12-07 the
+/// quarter listing names only `company.` and `index.` files (the daily-index format probe,
+/// 2026-12-10, architecture.md section 12.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DailyIndex {
+    /// `form.<date>.idx`: the form type first, read as the line's first word.
+    Form,
+    /// `company.<date>.idx`: the company name first, the form type in the column its `Form Type`
+    /// heading starts, cut at [`FORM_TYPE_WIDTH`].
+    Company,
+}
+
+impl DailyIndex {
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Form => "form",
+            Self::Company => "company",
+        }
+    }
+
+    /// The url of this index file of `day`.
+    #[must_use]
+    pub fn url(self, day: NaiveDate) -> String {
+        format!(
+            "https://{HOST}{ARCHIVES}{DAILY_INDEX}/{}/{}.{}.idx",
+            Quarter::of(day).label(),
+            self.prefix(),
+            day.format(INDEX_DATE)
+        )
+    }
+
+    /// The lines after the dashed separator and how a row reads, or `None` when the payload is not
+    /// this index: no separator, or for [`Self::Company`] no heading line starting `Company Name`
+    /// and naming `Form Type`.
+    #[must_use]
+    pub fn table(self, payload: &str) -> Option<IndexTable<'_>> {
+        let (heading, lines) = index_lines(payload)?;
+        let form_at = match self {
+            Self::Form => None,
+            Self::Company => Some(heading.iter().find_map(|line| {
+                line.starts_with(COLUMNS[1])
+                    .then(|| line.find(COLUMNS[0]))
+                    .flatten()
+            })?),
+        };
+        Some(IndexTable { lines, form_at })
+    }
+}
+
+/// A daily index's rows as lines, and the byte column its form type starts at when not first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexTable<'a> {
+    pub lines: Vec<&'a str>,
+    form_at: Option<usize>,
+}
+
+impl IndexTable<'_> {
+    /// One line read as a row; `None` for a line that does not read whole.
+    #[must_use]
+    pub fn row(&self, line: &str) -> Option<IndexRow> {
+        match self.form_at {
+            None => index_row(line),
+            Some(at) => company_row(line, at),
+        }
+    }
 }
 
 /// The url of a file an index row names in its `File Name` column.
@@ -281,14 +343,29 @@ pub fn accession_of(url: &str) -> Option<String> {
 #[error("the quarter listing is present and is not a directory listing: {0}")]
 pub struct ListingUnparseable(pub String);
 
-/// The days a quarter's listing holds a form index for. Only `form.<date>.idx` names count: a
-/// quarter directory also holds `company.`, `master.` and `index.json` itself. A body with no
-/// `directory.item` array, or a `form.*.idx` name that is no `YYYYMMDD` day, is refused, never
-/// read as a listing of no day or of another day.
-pub fn listed_days(bytes: &[u8]) -> Result<Vec<NaiveDate>, ListingUnparseable> {
-    Ok(listed_items(bytes)?
+/// The days a quarter's listing holds `index` for. Only that file's names count: a quarter
+/// directory also holds the other index's, `master.`, `crawler.`, `sitemap.`, `index.<date>.json`
+/// and `index.json` itself. A body with no `directory.item` array, or a name of `index` that is
+/// no `YYYYMMDD` day, is refused, never read as a listing of no day or of another day.
+pub fn listed_days(bytes: &[u8], index: DailyIndex) -> Result<Vec<NaiveDate>, ListingUnparseable> {
+    Ok(listed_items(bytes, index)?
         .into_iter()
         .map(|(day, _)| day)
+        .collect())
+}
+
+/// Every day some item of a listing names as `<kind>.<YYYYMMDD>.<extension>`, whatever the
+/// kind: the days SEC wrote any daily file for. A name of another shape names no day.
+pub fn named_days(bytes: &[u8]) -> Result<BTreeSet<NaiveDate>, ListingUnparseable> {
+    Ok(listing_items(bytes)?
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .filter_map(|name| match name.split('.').collect::<Vec<_>>()[..] {
+            [kind, digits, extension] if !kind.is_empty() && !extension.is_empty() => {
+                day_of_digits(digits)
+            }
+            _ => None,
+        })
         .collect())
 }
 
@@ -296,8 +373,11 @@ pub fn listed_days(bytes: &[u8]) -> Result<Vec<NaiveDate>, ListingUnparseable> {
 /// `last-modified`, New York local time, 0 s from the file's own `Last-Modified` on the 2 days
 /// read (`probes/observation_lag/PREREGISTRATION.md`, 2026-11-13). An item of a day with no such
 /// value refuses the listing: 29 of 29 of 2026 Q4 and 496 of 496 of 2024 Q4 to 2026 Q3 carry one.
-pub fn listed_writes(bytes: &[u8]) -> Result<Vec<(NaiveDate, DateTime<Utc>)>, ListingUnparseable> {
-    listed_items(bytes)?
+pub fn listed_writes(
+    bytes: &[u8],
+    index: DailyIndex,
+) -> Result<Vec<(NaiveDate, DateTime<Utc>)>, ListingUnparseable> {
+    listed_items(bytes, index)?
         .into_iter()
         .map(|(day, item)| {
             item["last-modified"]
@@ -329,23 +409,30 @@ fn listing_written(raw: &str) -> Option<DateTime<Utc>> {
     }
 }
 
-/// The `form.*.idx` items of a listing with their days.
-fn listed_items(bytes: &[u8]) -> Result<Vec<(NaiveDate, serde_json::Value)>, ListingUnparseable> {
-    let read: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|why| ListingUnparseable(why.to_string()))?;
-    let items = read["directory"]["item"]
-        .as_array()
-        .ok_or_else(|| ListingUnparseable("no `directory.item` array".to_owned()))?;
+/// The items of a listing naming `index` with their days.
+fn listed_items(
+    bytes: &[u8],
+    index: DailyIndex,
+) -> Result<Vec<(NaiveDate, serde_json::Value)>, ListingUnparseable> {
     let mut days = Vec::new();
-    for item in items {
+    for item in listing_items(bytes)? {
         let Some(name) = item["name"].as_str() else {
             continue;
         };
-        if let Some(day) = day_of_index_name(name)? {
-            days.push((day, item.clone()));
+        if let Some(day) = day_of_index_name(name, index)? {
+            days.push((day, item));
         }
     }
     Ok(days)
+}
+
+fn listing_items(bytes: &[u8]) -> Result<Vec<serde_json::Value>, ListingUnparseable> {
+    let read: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|why| ListingUnparseable(why.to_string()))?;
+    read["directory"]["item"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| ListingUnparseable("no `directory.item` array".to_owned()))
 }
 
 /// An HTTP date, as SEC's `Last-Modified` header carries one: `Wed, 11 Nov 2026 03:01:42 GMT`.
@@ -356,20 +443,28 @@ pub fn http_date(text: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-/// `None` for a name of another file; a `form.*.idx` name must hold [`INDEX_DATE_WIDTH`] digits.
-fn day_of_index_name(name: &str) -> Result<Option<NaiveDate>, ListingUnparseable> {
+/// `None` for a name of another file; a name of `index` must hold [`INDEX_DATE_WIDTH`] digits.
+fn day_of_index_name(
+    name: &str,
+    index: DailyIndex,
+) -> Result<Option<NaiveDate>, ListingUnparseable> {
     let Some(digits) = name
-        .strip_prefix("form.")
+        .strip_prefix(index.prefix())
+        .and_then(|rest| rest.strip_prefix('.'))
         .and_then(|rest| rest.strip_suffix(".idx"))
     else {
         return Ok(None);
     };
+    day_of_digits(digits)
+        .map(Some)
+        .ok_or_else(|| ListingUnparseable(format!("{name:?} names no YYYYMMDD day")))
+}
+
+fn day_of_digits(digits: &str) -> Option<NaiveDate> {
     let shaped = digits.len() == INDEX_DATE_WIDTH && digits.bytes().all(|b| b.is_ascii_digit());
     shaped
         .then(|| NaiveDate::parse_from_str(digits, INDEX_DATE).ok())
         .flatten()
-        .map(Some)
-        .ok_or_else(|| ListingUnparseable(format!("{name:?} names no YYYYMMDD day")))
 }
 
 /// The day a daily index's `Last Data Received:` header names, `Nov 10, 2026` or
@@ -401,35 +496,60 @@ pub struct IndexRow {
 /// on one line finds none, and this one returned `None` for a day holding 5,429 filing rows. Rows
 /// are 194 bytes wide, not the 140 the hand-written fixture had. The predecessor has parsed this
 /// file in production for months by splitting from both ends, which also survives a width change.
+/// `company.` takes one offset from its heading, where `Form Type` starts: byte 62 there and in
+/// the data on 4 real files; its `CIK` heading (74) is not the data's (79), so no other is taken.
 #[must_use]
-pub fn index_rows(payload: &str) -> Option<Vec<IndexRow>> {
+pub fn index_rows(index: DailyIndex, payload: &str) -> Option<Vec<IndexRow>> {
+    let table = index.table(payload)?;
     Some(
-        index_lines(payload)?
-            .into_iter()
-            .filter_map(index_row)
+        table
+            .lines
+            .iter()
+            .filter_map(|line| table.row(line))
             .collect(),
     )
 }
 
-/// The non-blank lines after a daily index's dashed separator, or `None` when there is none.
-#[must_use]
-pub fn index_lines(payload: &str) -> Option<Vec<&str>> {
+/// The lines before a daily index's dashed separator and the non-blank lines after it, or `None`
+/// when there is none.
+fn index_lines(payload: &str) -> Option<(Vec<&str>, Vec<&str>)> {
     let separator_at = payload
         .lines()
         .position(|line| !line.trim().is_empty() && line.trim().chars().all(|c| c == DASH))?;
-    Some(
+    Some((
+        payload.lines().take(separator_at).collect(),
         payload
             .lines()
             .skip(separator_at + 1)
             .filter(|line| !line.trim().is_empty())
             .collect(),
-    )
+    ))
 }
 
-/// One index line read from both ends: form type, then a company name of unknown word count,
+/// A `company.` line: CIK, date and path read from the end, as [`index_row`] does, and the form
+/// type the words from `form_at` up to the CIK. `None` unless a space ends the name's column and
+/// a word starts at `form_at`: so on 15,110 of 15,110 lines of 4 real files (2026-12-04 and
+/// 12-07 to 12-09, the daily-index format probe), whose company names are at most 60 bytes.
+fn company_row(line: &str, form_at: usize) -> Option<IndexRow> {
+    let (name, rest) = (line.get(..form_at)?, line.get(form_at..)?);
+    if !name.ends_with(' ') || rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let [form @ .., cik, date, path] = fields.as_slice() else {
+        return None;
+    };
+    (!form.is_empty()).then(|| IndexRow {
+        form: form.join(" "),
+        cik: (*cik).to_owned(),
+        filed: (*date).to_owned(),
+        path: (*path).to_owned(),
+    })
+}
+
+/// One `form.` line read from both ends: form type, then a company name of unknown word count,
 /// then CIK, date and path. `None` for a line of fewer than four fields.
-#[must_use]
-pub fn index_row(line: &str) -> Option<IndexRow> {
+fn index_row(line: &str) -> Option<IndexRow> {
     let fields: Vec<&str> = line.split_whitespace().collect();
     let [form, .., cik, date, path] = fields.as_slice() else {
         return None;
@@ -772,14 +892,131 @@ mod tests {
 
     /// Mutation 2026-11-25, `company.` or `master.` names counted beside `form.`: red here, and
     /// 0 red of 635 before this test, whose fixture names no day `form.` does not name too.
+    /// Mutation 2026-12-10, the `form` prefix for both kinds: red here. A name that runs on past
+    /// the prefix with no dot names no day of the index. Mutation 2026-12-10, the dot after the
+    /// prefix not required: red here, 0 red of 335 over `-p filingvault -p sec-edgar` before it.
     #[test]
-    fn a_day_only_the_company_or_the_master_index_names_is_not_listed() {
+    fn a_listing_lists_only_the_days_of_the_index_read() {
         let listing = br#"{"directory": {"item": [
             {"name": "company.20261109.idx"}, {"name": "master.20261110.idx"},
-            {"name": "form.20261112.idx"}, {"name": "index.json"}]}}"#;
+            {"name": "company20261111.idx"}, {"name": "form20261111.idx"},
+            {"name": "form.20261112.idx"}, {"name": "index.20261113.json"},
+            {"name": "index.json"}]}}"#;
+        let listed = |days: &[&str]| Ok(days.iter().filter_map(|text| day(text)).collect());
         assert_eq!(
-            listed_days(listing),
-            Ok(vec![day("2026-11-12")].into_iter().flatten().collect())
+            [DailyIndex::Form, DailyIndex::Company].map(|index| listed_days(listing, index)),
+            [listed(&["2026-11-12"]), listed(&["2026-11-09"])]
+        );
+    }
+
+    /// Every kind of daily file names its day, and a name of another shape none. Mutation
+    /// 2026-12-10, only `.idx` names counted: red here.
+    #[test]
+    fn every_daily_file_names_its_day_and_another_name_none() {
+        let listing = br#"{"directory": {"item": [
+            {"name": "company.20261207.idx"}, {"name": "index.20261208.json"},
+            {"name": "sitemap.20261209.xml"}, {"name": "index.json"},
+            {"name": "x.2026120.idx"}, {"name": "x.20261131.idx"}, {"name": ".20261210.idx"},
+            {"name": "a.20261211.b.c"}]}}"#;
+        let named = ["2026-12-07", "2026-12-08", "2026-12-09"];
+        assert_eq!(
+            named_days(listing),
+            Ok(named.iter().filter_map(|text| day(text)).collect())
+        );
+    }
+
+    const COMPANY: &str = include_str!("../tests/fixtures/company.20261207.idx");
+
+    /// A `company.` row's form is the words from the `Form Type` column to its CIK, cut at 15
+    /// characters as SEC cuts it; its CIK, date and path are read from the end. 10 real lines of
+    /// `company.20261207.idx`. Mutations 2026-12-10, each red here: the form read as the line's
+    /// first word; as the word before the CIK; the column taken from the `CIK` heading.
+    #[test]
+    fn a_company_row_reads_its_form_from_the_form_type_column() {
+        let read: Vec<(String, String, String)> = index_rows(DailyIndex::Company, COMPANY)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| (row.form, row.cik, row.filed))
+            .collect();
+        let expected = [
+            ("SCHEDULE 13G/A", "1770787", "20261207"),
+            ("SCHEDULE 13G/A", "1770787", "20261207"),
+            ("497K", "1969674", "20261207"),
+            ("DEF 14A", "1757715", "20261207"),
+            ("NT 10-Q", "1091326", "20261207"),
+            ("10-K/A", "1871181", "20261207"),
+            ("10-K", "1002590", "20261207"),
+            ("10-K", "1999261", "20261207"),
+            ("SEC STAFF LETTE", "2095898", "20261204"),
+            ("SEC STAFF LETTE", "2149773", "20261204"),
+        ]
+        .map(|(form, cik, filed)| (form.to_owned(), cik.to_owned(), filed.to_owned()));
+        assert_eq!(read, expected);
+        assert_eq!(
+            expected.iter().map(|(form, ..)| form.len()).max(),
+            Some(FORM_TYPE_WIDTH)
+        );
+    }
+
+    /// A body whose heading does not start `Company Name` is no `company.` index, whatever its
+    /// rows: a `form.` body read so would give each row a name's fragment as its form. Mutation
+    /// 2026-12-10, the heading's first column not checked: red here.
+    #[test]
+    fn a_form_index_body_is_no_company_index() {
+        let form_body = COMPANY.replace(
+            "Company Name                                                  Form Type   CIK",
+            "Form Type   Company Name                                                  CIK",
+        );
+        assert_eq!(
+            (
+                DailyIndex::Company.table(&form_body),
+                DailyIndex::Form
+                    .table(&form_body)
+                    .map(|table| table.lines.len()),
+            ),
+            (None, Some(10))
+        );
+    }
+
+    /// A line whose name runs into the form column, or whose form column starts with a space,
+    /// does not read. Mutation 2026-12-10, the two checks dropped: red here.
+    #[test]
+    fn a_company_line_off_the_form_column_does_not_read() {
+        let table = DailyIndex::Company.table(COMPANY);
+        let name = "A".repeat(62);
+        let control = format!(" {:<61}10-K             1002590     20261207    edgar/data/1002590/0001193125-26-489707.txt", "STAR GROUP, L.P.");
+        let lines = [
+            format!("{name}10-K             1002590     20261207    edgar/data/1002590/0001193125-26-489707.txt"),
+            format!("{:<62} 10-K           1002590     20261207    edgar/data/1002590/0001193125-26-489707.txt", "STAR GROUP, L.P."),
+            control,
+        ];
+        assert_eq!(
+            lines.map(|line| table.as_ref().and_then(|table| table.row(&line))),
+            [
+                None,
+                None,
+                Some(IndexRow {
+                    form: "10-K".to_owned(),
+                    cik: "1002590".to_owned(),
+                    filed: "20261207".to_owned(),
+                    path: "edgar/data/1002590/0001193125-26-489707.txt".to_owned(),
+                })
+            ]
+        );
+    }
+
+    /// Mutation 2026-12-10, the `form` prefix in both urls: red here.
+    #[test]
+    fn each_index_is_asked_under_its_own_file_name() {
+        let urls = day("2026-12-07")
+            .map(|on| [DailyIndex::Form, DailyIndex::Company].map(|index| index.url(on)));
+        let folder = "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4";
+        assert_eq!(
+            urls,
+            Some([
+                format!("{folder}/form.20261207.idx"),
+                format!("{folder}/company.20261207.idx")
+            ])
         );
     }
 
@@ -790,7 +1027,7 @@ mod tests {
     fn a_form_index_name_that_is_no_yyyymmdd_day_refuses_the_listing() {
         let named = |name: &str| {
             let body = format!(r#"{{"directory": {{"item": [{{"name": "{name}"}}]}}}}"#);
-            listed_days(body.as_bytes()).map_err(|_| "unparseable")
+            listed_days(body.as_bytes(), DailyIndex::Form).map_err(|_| "unparseable")
         };
         assert_eq!(
             [
@@ -834,7 +1071,8 @@ mod tests {
             {"name": "form.20261110.idx", "last-modified": "11/10/2026 10:01:42 PM"}]}}"#;
         let header = http_date("Wed, 11 Nov 2026 03:01:42 GMT");
         assert_eq!(
-            listed_writes(listing).map(|writes| writes.first().map(|(_, at)| *at)),
+            listed_writes(listing, DailyIndex::Form)
+                .map(|writes| writes.first().map(|(_, at)| *at)),
             Ok(header)
         );
     }
@@ -848,7 +1086,8 @@ mod tests {
             {"name": "form.20260306.idx", "last-modified": "03/08/2026 02:30:00 AM"}]}}"#;
         let header = http_date("Sun, 08 Mar 2026 07:30:00 GMT");
         assert_eq!(
-            listed_writes(listing).map(|writes| writes.first().map(|(_, at)| *at)),
+            listed_writes(listing, DailyIndex::Form)
+                .map(|writes| writes.first().map(|(_, at)| *at)),
             Ok(header)
         );
     }
@@ -862,7 +1101,7 @@ mod tests {
             br#"{"directory": {"item": {}}}"#,
             br#"{"directory": {"item": []}}"#,
         ]
-        .map(|body| listed_days(body).map_err(|_| "unparseable"));
+        .map(|body| listed_days(body, DailyIndex::Company).map_err(|_| "unparseable"));
         assert_eq!(
             read,
             [Err("unparseable"), Err("unparseable"), Ok(Vec::new())]

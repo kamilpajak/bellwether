@@ -9,12 +9,14 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
 use rusqlite::Connection;
-use sec_edgar::{listed_writes, Quarter};
+use sec_edgar::{listed_writes, named_days, Quarter};
 use serde_json::{json, Value};
 use vault_core::blobs::BlobStore;
 
 use crate::collect::{fill_start, instant, merge, Writes};
-use crate::discover::{day_states, first_complete_reads, rewritten_days, DayState, BODY_LIMIT};
+use crate::discover::{
+    day_states, first_complete_reads, rewritten_days, DayState, BODY_LIMIT, DAILY_INDEX,
+};
 use crate::error::FilingsError;
 use crate::holidays::Holidays;
 use crate::rules::Rules;
@@ -25,14 +27,19 @@ pub const LEDGER_SCHEMA: &str = "filingvault.ledger/2";
 /// `ledger check --format prometheus`: the gauges node-exporter reads (section 12.2's alerts).
 pub const PROM_SCHEMA: &str = "filingvault.prom/1";
 /// Each gauge is the report field of the same name, prefixed `filingvault_`.
-pub const GAUGES: [&str; 6] = [
+pub const GAUGES: [&str; 8] = [
     "forward_days_not_complete",
+    "listing_days_without_form_index",
     "forward_closed",
     "backfill_days_not_complete",
     "blob_raw_bytes",
     "blob_stored_bytes",
     "sections_cut_through_timestamp_seconds",
+    "open_filings_failed_again",
 ];
+/// An open filing counts in `open_filings_failed_again` once this many collect runs each closed a
+/// `transient_failure` on it: one run asks every open filing again (section 12.2's alerts).
+pub const FAILED_RUNS_AGAIN: u64 = 2;
 /// A forward day is owed once this many days have passed after it (section 12.2's metric).
 pub const FORWARD_GRACE_DAYS: u64 = 3;
 pub const ANSWER_IS_NO: u8 = 1;
@@ -82,6 +89,8 @@ struct Listed {
     /// The listed days the caller admits, each with its quarter.
     listed: BTreeMap<NaiveDate, String>,
     newest_named: BTreeMap<String, NaiveDate>,
+    /// Every day a held listing names a file of, whatever the kind (`sec_edgar::named_days`).
+    named: BTreeSet<NaiveDate>,
     usable_listings: u32,
     attempts: Vec<store::IndexAttempt>,
     states: BTreeMap<NaiveDate, DayState>,
@@ -114,16 +123,18 @@ impl Listed {
     ) -> Result<Self, FilingsError> {
         let mut listed: BTreeMap<NaiveDate, String> = BTreeMap::new();
         let mut newest_named: BTreeMap<String, NaiveDate> = BTreeMap::new();
+        let mut named = BTreeSet::new();
         let mut usable_listings = 0_u32;
         let mut writes = Writes::new();
         for held in store::held_listings(db, known)? {
             usable_listings += u32::from(held.usable);
-            let days = listed_writes(&store::read_blob(blobs, &held.blob)?).map_err(|why| {
-                FilingsError::Unparseable {
-                    what: format!("the stored listing of {}", held.quarter),
-                    why: why.to_string(),
-                }
-            })?;
+            let blob = store::read_blob(blobs, &held.blob)?;
+            let unreadable = |why: sec_edgar::ListingUnparseable| FilingsError::Unparseable {
+                what: format!("the stored listing of {}", held.quarter),
+                why: why.to_string(),
+            };
+            let days = listed_writes(&blob, DAILY_INDEX).map_err(unreadable)?;
+            named.extend(named_days(&blob).map_err(unreadable)?);
             for (day, _) in &days {
                 let day = *day;
                 let newest = newest_named.entry(held.quarter.clone()).or_insert(day);
@@ -143,6 +154,7 @@ impl Listed {
             closed: store::closed_filings_at(db, known)?,
             listed,
             newest_named,
+            named,
             usable_listings,
             attempts,
         })
@@ -235,6 +247,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     let Listed {
         listed,
         newest_named,
+        named,
         usable_listings,
         attempts,
         rewritten,
@@ -268,6 +281,20 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
                 forward_unlisted += 1;
                 not_complete.insert(day);
             }
+        }
+    }
+    let mut without_index = Vec::new();
+    for day in fill_start
+        .iter()
+        .flat_map(|start| named.range(*start..at_date))
+    {
+        let weekend = matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
+        if !listed.contains_key(day)
+            && !weekend
+            && !asked.holidays.holds(*day)?
+            && !asked.holidays.closed(*day)
+        {
+            without_index.push(store::day_text(*day));
         }
     }
     let mut backfill_not_complete = fill_start.map(|_| 0_u32);
@@ -352,6 +379,15 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     )?;
     let last_run = store::last_run(&db, &until)?;
     let open = store::open_filings_at(&db, &until, &days.closed)?;
+    let failed_runs = store::transient_failure_runs_at(&db, &until)?;
+    let failed_again = open
+        .iter()
+        .filter(|filing| {
+            failed_runs
+                .get(&filing.accession)
+                .is_some_and(|runs| *runs >= FAILED_RUNS_AGAIN)
+        })
+        .count();
     let mut listed_open = Vec::with_capacity(open.len().min(asked.limit));
     for filing in open.iter().take(asked.limit) {
         listed_open.push(json!({
@@ -396,6 +432,8 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "forward_closed": forward_closed,
         "forward_days_not_complete": not_complete.len(),
         "backfill_days_not_complete": backfill_not_complete,
+        "listing_days_without_form_index": fill_start.map(|_| without_index.len()),
+        "days_without_form_index": without_index,
         "complete_days": complete_days,
         "open_days": open_days,
         "complete_from": window.as_ref().map(|window| store::day_text(window.from)),
@@ -411,6 +449,7 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
         "sections_cut_through_timestamp_seconds": cut_through,
         "last_run": last_run,
         "open_filings": {"count": open.len(), "limit": asked.limit, "filings": listed_open},
+        "open_filings_failed_again": failed_again,
         "exit": exit,
     });
     Ok(Checked { report, exit })

@@ -32,7 +32,10 @@ pub const NEXT_RUN: &str = "2026-11-13T06:10:00Z";
 pub const ROBOTS_URL: &str = "https://www.sec.gov/robots.txt";
 /// SEC's robots.txt shape on 2026-11-23: `*` disallows paths, none under the daily index.
 pub const ROBOTS: &[u8] = b"User-agent: *\nDisallow: /cgi-bin\nDisallow: /Archives/bin\n";
-pub const INDEX: &str = include_str!("../fixtures/form.20261110.idx");
+/// The rows of the real `form.20261110.idx` cut on 2026-11-15, set in `company.` columns under
+/// the real `company.20261207.idx` heading (the daily-index format probe, 2026-12-10), in
+/// company-name order as SEC writes it.
+pub const INDEX: &str = include_str!("../fixtures/company.20261110.idx");
 /// The fixture's own day, as its rows' `Date Filed` spells it.
 const FIXTURE_DAY: &str = "20261110";
 /// The fixture's `Last Data Received`, as SEC spells it.
@@ -95,7 +98,7 @@ pub fn manifest_url(cik: &str, accession: &str) -> String {
 
 /// The (CIK, accession) of each annual row of [`INDEX`], in file order: 10 rows, 10 accessions.
 pub fn annual_filings() -> Vec<(String, String)> {
-    sec_edgar::index_rows(INDEX)
+    sec_edgar::index_rows(filingvault::discover::DAILY_INDEX, INDEX)
         .unwrap_or_default()
         .iter()
         .filter(|row| ANNUAL.contains(&row.form.as_str()))
@@ -182,7 +185,7 @@ pub fn day(text: &str) -> NaiveDate {
 }
 
 pub fn index_url(text: &str) -> String {
-    sec_edgar::index_url(day(text))
+    filingvault::discover::DAILY_INDEX.url(day(text))
 }
 
 pub fn listing_url(text: &str) -> String {
@@ -208,10 +211,35 @@ pub fn listing_written<T: AsRef<str>>(days: &[(&str, T)]) -> Vec<u8> {
         .iter()
         .map(|(text, written)| {
             format!(
-                r#"{{"last-modified": "{}", "name": "form.{}.idx", "type": "file"}}"#,
+                r#"{{"last-modified": "{}", "name": "company.{}.idx", "type": "file"}}"#,
                 written.as_ref(),
                 text.replace('-', "")
             )
+        })
+        .collect();
+    format!(r#"{{"directory": {{"item": [{}]}}}}"#, items.join(", ")).into_bytes()
+}
+
+/// `body`, an index in [`INDEX`]'s columns, without its rows whose form is one of `forms`.
+pub fn without_forms(body: &str, forms: &[&str]) -> String {
+    let table = filingvault::discover::DAILY_INDEX.table(body);
+    body.lines()
+        .filter(|line| {
+            table
+                .as_ref()
+                .and_then(|table| table.row(line))
+                .is_none_or(|row| !forms.contains(&row.form.as_str()))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// A listing of `items`, each `(name, written)` as SEC's `index.json` carries one.
+pub fn listing_items(items: &[(&str, &str)]) -> Vec<u8> {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(name, written)| {
+            format!(r#"{{"last-modified": "{written}", "name": "{name}", "type": "file"}}"#)
         })
         .collect();
     format!(r#"{{"directory": {{"item": [{}]}}}}"#, items.join(", ")).into_bytes()
@@ -516,7 +544,7 @@ pub fn asked_days(stub: &Stub) -> Vec<String> {
         .iter()
         .filter_map(|url| {
             let name = url.rsplit('/').next()?;
-            let digits = name.strip_prefix("form.")?.strip_suffix(".idx")?;
+            let digits = name.strip_prefix("company.")?.strip_suffix(".idx")?;
             NaiveDate::parse_from_str(digits, "%Y%m%d")
                 .ok()
                 .map(|day| day.format("%Y-%m-%d").to_string())
