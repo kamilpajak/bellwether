@@ -3,7 +3,7 @@
 # (architecture.md section 8 row A1; section 11.5 step 7, "Alerting"). Reads only. Never prints the
 # Alertmanager config, amtool's errors or docker's: the receivers hold the chat's credentials.
 # Exits: 0 no drift, 1 drift found, 2 setup, 4 an absent input, 7 no drift found but Prometheus or
-# Alertmanager did not answer, or a rule is not evaluated yet.
+# Alertmanager did not answer, a reload gauge is missing, or a rule is not evaluated yet.
 set -u
 export LC_ALL=C
 for tool in curl docker sha256sum date awk sed grep sort wc tr dirname; do
@@ -103,17 +103,6 @@ END {
 pick() {
     printf '%s\n' "$fields" | awk -F '\t' -v d="$1" -v k="$2" '$1 == d && $2 == k { print $3 }'
 }
-# Seconds since the epoch of an RFC 3339 time as Go writes it, its fraction dropped.
-epoch='function epoch(t,   y, mo, d, off, era, yoe, doy) {
-    y = substr(t, 1, 4) + 0; mo = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
-    off = substr(t, 12, 2) * 3600 + substr(t, 15, 2) * 60 + substr(t, 18, 2)
-    t = substr(t, 20); sub(/^\.[0-9]+/, "", t)
-    if (t ~ /^[+-][0-9][0-9]:[0-9][0-9]$/) off -= (substr(t, 1, 1) "1") * (substr(t, 2, 2) * 3600 + substr(t, 5, 2) * 60)
-    y -= (mo <= 2); era = int(y / 400); yoe = y - era * 400
-    doy = int((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1
-    return (era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy - 719468) * 86400 + off
-}'
-
 drift=0
 unanswered=0
 ok() { echo "ok $*"; }
@@ -173,20 +162,22 @@ fi
 
 if [ ! -f "$installed" ]; then
     :
-elif info=$(curl -fsS --max-time 10 "$prometheus/api/v1/status/runtimeinfo"); then
-    fields=$(printf '%s\n' "$info" | awk "$walk")
-    changed=$(date -r "$installed" +%s)
-    reload=$(printf '%s\n' "$fields" | awk -F '\t' -v changed="$changed" "$epoch"'
-        $1 == 2 && $2 == "reloadConfigSuccess" { success = $3 }
-        $1 == 2 && $2 == "lastConfigTime" { at = epoch($3) }
-        END { print (success != "true" ? "failed" : at >= changed ? "after" : "before") }')
+# Not runtimeinfo's lastConfigTime: it has whole seconds (Prometheus 3.3.1 and 3.15.1, 2026-12-16),
+# which read a load later in the second of the file's change as before it.
+elif metrics=$(curl -fsS --max-time 10 "$prometheus/metrics"); then
+    changed=$(date -r "$installed" +%s.%N)
+    reload=$(printf '%s\n' "$metrics" | awk -v changed="$changed" '
+        $1 == "prometheus_config_last_reload_successful" { success = $2 + 0; seen = 1 }
+        $1 == "prometheus_config_last_reload_success_timestamp_seconds" { at = $2 + 0; timed = 1 }
+        END { print (!seen || !timed ? "missing" : success != 1 ? "failed" : at >= changed + 0 ? "after" : "before") }')
     case $reload in
         after) ok "prometheus_reload: the last config load succeeded after $installed changed" ;;
         before) no "prometheus_reload: $installed changed after Prometheus last loaded its config" ;;
-        *) no "prometheus_reload: Prometheus's last config reload failed" ;;
+        failed) no "prometheus_reload: Prometheus's last config reload failed" ;;
+        *) not_answered "Prometheus at $prometheus printed no last reload gauge in /metrics" ;;
     esac
 else
-    not_answered "Prometheus at $prometheus did not answer for its runtime info"
+    not_answered "Prometheus at $prometheus did not answer for its metrics"
 fi
 
 amtool() {
