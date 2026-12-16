@@ -6007,9 +6007,9 @@ Q7, grouped daily `adjusted=false&include_otc=false`:
 |---|---|---|
 | daily source | `Nasdaq`+`NYSE` 86.53% (needs 95%); Q3 23 of 23 agree (needs 19) | **not accepted**: the coverage part is missed; the agreement part is met |
 | OTC | 44.72% (needs 80%) | OTC is handled separately and has no source today |
-| Q2 | same row count, 0 changed rows | "no change seen within the run"; bars are not shown final |
+| Q2 | same row count, 0 changed rows | "no change seen within the run"; the settle delay, +3 d, is measured by the revision probe's A (below) |
 | Q3 proxies | 1 agree, 1 disagree | reported only |
-| Q4 | 3 of 6 (needs 5) | bars before 2026-11-23 have no CIK join through Massive: a named gap |
+| Q4 | 3 of 6 (needs 5) | not met for today's tickers. Bars before 2026-11-23 join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`): the as-of reference probe's B decision (below; 8 of 8, 2026-12-07) |
 | Q5 | 2026-12-03 bars in 04:00–09:30 and 16:00–20:00; none in 20:00–04:00 | extended hours are recorded as a separate session; no overnight session is recorded |
 | Q6 | both 200, `execution_date` and `ex_dividend_date` present | splits and dividends come from Massive |
 | Q7 | bracket 2024-11-05 to 2025-01-15 | the backfill starts at 2025-01-15; nothing before it is filled from another source |
@@ -6083,7 +6083,30 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 
 **Results.**
 
-- A: not yet run.
+- A: run 2026-12-08 00:57:03 to 2026-12-16 09:12:23 UTC by `probe.py stage0` and `probe.py refetch` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 2026-12-16 09:12:26 UTC.
+- A requests: 28 (registered 20 to 42): per session 5 stage-0 polls, 1 stage-0 `adjusted=true`, 8 re-fetches. 8 × 403 (stage-0 polls, expected, not counted), 20 × 200; 0 errors counted; stop rule not fired. A and B together: 53 requests (registered 44 to 74).
+- Stage 0: both sessions served on the 5th poll, 2026-12-08 01:17:13 UTC (20:17 New York) and 2026-12-09 01:17:15 UTC; 16,956 and 16,850 rows. 0 tickers with two rows in any fetch.
+- Late stage: 2026-12-08's +7 d ran at 175.9 h, 7.9 h after its earliest time (the scheduled run started late); every other stage ran within 6.2 h of its time (2026-12-08's +3 d, at 78.2 h).
+
+`adjusted=false`, each fetch against the previous fetch (rows present; tickers in both whose `o`, `h`, `l`, `c` or `v` differs, and their largest relative change):
+
+| session | stage | hours after stage 0 | rows | added | removed | changed (share of tickers in both) | `<0.1%` | `0.1-1%` | `>1%` | only `vw`, `n` or `t` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-07 | +3 h | 4.10 | 16,977 | 21 | 0 | 992 (5.85%) | 909 | 43 | 40 | 0 |
+| 2026-12-07 | +1 d | 24.01 | 16,977 | 0 | 0 | 1,634 (9.62%) | 87 | 241 | 1,306 | 0 |
+| 2026-12-07 | +3 d | 73.17 | 16,956 | 0 | 21 | 1,634 (9.64%) | 87 | 244 | 1,303 | 2 |
+| 2026-12-07 | +7 d | 169.18 | 16,956 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2026-12-08 | +3 h | 4.10 | 16,868 | 18 | 0 | 1,098 (6.52%) | 925 | 114 | 59 | 0 |
+| 2026-12-08 | +1 d | 25.17 | 16,868 | 0 | 0 | 1,637 (9.70%) | 96 | 222 | 1,319 | 0 |
+| 2026-12-08 | +3 d | 78.22 | 16,850 | 0 | 18 | 1,637 (9.72%) | 96 | 225 | 1,316 | 5 |
+| 2026-12-08 | +7 d | 175.92 | 16,850 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Against stage 0, `adjusted=false`: +3 h, +3 d and +7 d each carry the same counts, bucket for bucket: 992 changed (909, 43, 40) for 2026-12-07 and 1,098 (925, 114, 59) for 2026-12-08. +1 d against stage 0: 2,626 (15.49%) and 2,735 (16.23%).
+- Not measured: whether the +3 d bars equal the +3 h bars, or whether the tickers added at +3 h are those removed at +3 d. Only counts leave the Mac.
+- `adjusted=true` (reported only, decides nothing): +7 d against +3 d, 25 and 27 tickers changed, all `>1%`; adjusted against unadjusted at +7 d, 61 and 47; adjusted changed while unadjusted did not, per stage +3 h / +1 d / +3 d / +7 d: 15 / 1 / 19 / 25 (2026-12-07) and 11 / 1 / 7 / 27 (2026-12-08).
+- A decision (settle rule): `s` = +3 d, the smallest stage after which every later `adjusted=false` fetch has 0 tickers changed, added or removed, in both sessions. Readers use the bar as of +3 d after the session; every change before it is a correction row (rule "always"). The +3 d to +7 d rule did not fire (0 changes in both sessions).
+- Limit: 2 sessions. +3 d is checked by one later fetch, +7 d; a change after +7 d is not measured.
+- Limit: no stage lies between +1 d (24.0 and 25.2 h) and +3 d (73.2 and 78.2 h), so the bars may settle anywhere in that span: +3 d is the first stage asked after which nothing changed, and the true delay may be shorter.
 - B: run 2026-12-07 15:12:38 to 15:18:02 UTC by `probe.py cik` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 15:18:07 UTC.
 - B requests: 25 (registered 24 to 32), all HTTP 200; 0 errors counted; stop rule not fired. The `active=false` fallback ran once (`KDLY`: no row at 2025-06-02 without it).
 
