@@ -5,7 +5,8 @@ amendments; what they left open is under "Trial B: implementation details". Grou
 sightings and strata are Trial A's. `draw` writes one batch per labeller (group id and text only)
 and, into a folder of its own, a private key for the adjudicator. `audit3` writes the reviewer's
 first 100 agreed negatives and `queue` the owner's sittings (amendment (5) of 2026-12-09).
-`census` writes the reviewer's chunks of every other outside agreed negative and `panel` reads
+`census` writes the reviewer's chunks of every other outside group no series calls `category`
+(agreed negatives and `unsure` against `not_category`, answer 81) and `panel` reads
 R-1, R-1g and F-1 on the two labeller series and the reviewer (amendment 2026-12-16). Stdlib
 only, offline; the clock is read only to refuse a window.
 """
@@ -68,7 +69,8 @@ WILSON_Z = statistics.NormalDist().inv_cdf(0.975)
 QUEUE_SETS = ("agent_positive", "agent_disagree", "audit3_flag")
 PLAN_SCHEMA = "chain_census.trial_b.owner_plan/1"
 # Amendment 2026-12-16, owner answers 80.1-80.4: R-1's truth is the panel of the two labeller series
-# and the reviewer, who reads every outside agreed negative (the census).
+# and the reviewer, who reads every outside agreed negative (the census); answer 81 adds the outside
+# groups whose two series differ with no `category`.
 CENSUS_SCHEMA, PANEL_SCHEMA = "chain_census.trial_b.census/1", "chain_census.trial_b.panel/1"
 PANEL_NAME = "R-1 (panel truth: link-pre/6 applied by two LLM labeller series and an LLM reviewer; no human validation)"
 OWNER_SELECTION = "queue-selected, not random"
@@ -563,9 +565,15 @@ def owner_rates(plan: dict[str, dict], owner: dict[str, str]) -> dict:
 # ---- the reviewer's census, amendment 2026-12-16 ------------------------------------------------
 
 
+def no_category(given: tuple[str, ...]) -> bool:
+    """Neither series `category`: an agreed negative, or `unsure` against `not_category`."""
+    return not any(map(is_positive, given))
+
+
 def census_groups(pool: list[str], groups: dict[str, dict], labels: dict[str, tuple[str, ...]], reviewed: set[str]) -> list[str]:
-    """Every agreed negative of an outside stratum the reviewer has not read, in its batch order."""
-    chosen = [g for g in agreed_negatives(pool, labels) if groups[g]["stratum"] in OUTSIDE and g not in reviewed]
+    """Every outside group of the pool neither series calls `category` (answer 81, item 7) that the
+    reviewer has not read, in its batch order."""
+    chosen = [g for g in pool if no_category(labels[g]) and groups[g]["stratum"] in OUTSIDE and g not in reviewed]
     return sorted(chosen, key=lambda g: digest(f"{BATCH_SEED}{AUDITOR}:", g))
 
 
@@ -653,10 +661,12 @@ def run_census(draw: tuple[str, str, list[str]], audit3_key: str | None, templat
         files[f"chunk-{number:02d}.ids"] = write_text(out / f"chunk-{number:02d}.ids", "".join(f"{g}\n" for g in part))
         files[f"chunk-{number:02d}.prompt.txt"] = write_text(prompts_out / f"chunk-{number:02d}.prompt.txt", reviewer_prompt(template, chunk.resolve(), len(part)))
         placed += [{"group_id": g, "chunk": number, "position": n} for n, g in enumerate(part, start=1)]
-    outside = [g for g in agreed_negatives(pool, labels) if groups[g]["stratum"] in OUTSIDE]
-    meta = {"type": "meta", "schema": CENSUS_SCHEMA, "block": found["blocks"][0], "calibration": found["calibration"], "outside_agreed_negatives": len(outside), "first_reviewed": len(first), "census": len(census), "chunks": math.ceil(len(census) / CENSUS_CHUNK)}
+    outside = [g for g in pool if no_category(labels[g]) and groups[g]["stratum"] in OUTSIDE]
+    differ = sum(1 for g in outside if len(set(labels[g])) > 1)
+    counts = {"outside_agreed_negatives": len(outside) - differ, "outside_differ_no_category": differ, "first_reviewed": len(first), "census": len(census), "chunks": math.ceil(len(census) / CENSUS_CHUNK)}
+    meta = {"type": "meta", "schema": CENSUS_SCHEMA, "block": found["blocks"][0], "calibration": found["calibration"], **counts}
     files["census-key.ndjson"] = write_new(key_out / "census-key.ndjson", [meta] + placed)
-    return {"schema": SCHEMA, "command": "census", "block": meta["block"], "calibration": meta["calibration"], "pool": len(pool), "agreed_negatives": len(agreed_negatives(pool, labels)), **{k: meta[k] for k in ("outside_agreed_negatives", "first_reviewed", "census", "chunks")}, "files": files, "exit": probe.EXIT_OK}
+    return {"schema": SCHEMA, "command": "census", "block": meta["block"], "calibration": meta["calibration"], "pool": len(pool), "agreed_negatives": len(agreed_negatives(pool, labels)), **counts, "files": files, "exit": probe.EXIT_OK}
 
 
 # ---- R-1 on the panel, amendment 2026-12-16 ------------------------------------------------------
@@ -700,7 +710,7 @@ def read_census(paths: list[tuple[str, str]], failed: list[str], found: dict, fi
 
 def readings_of(pool: list[str], groups: dict[str, dict], labels: dict[str, tuple[str, ...]], reviewer: dict[str, tuple[str, str]]) -> dict[str, dict[str, bool]]:
     """(i) both series `category`; (ii) either; (iii) (ii) or a reviewer flag, `category`, `unsure`
-    or a twice-failed chunk, on an outside group. A flag inside E1 is reported only."""
+    or a twice-failed chunk, on an outside group, agreed negative or not. Inside E1: reported only."""
     found = {}
     for g in pool:
         both, either = all(map(is_positive, labels[g])), any(map(is_positive, labels[g]))
@@ -874,7 +884,7 @@ def render_human(result: dict) -> str:
         rows = [[k, v] for k, v in result["queue"].items()] + [["spot", result["spot"]], ["spot missing", result["spot_missing"]], ["sittings", result["sittings"]], ["weeks", result["weeks"]]]
         out.append(probe.table(f"owner plan over a pool of {result['pool']}", ["item", "groups"], rows))
     elif result["command"] == "census":
-        out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}, outside {result['outside_agreed_negatives']}; read in the first sample {result['first_reviewed']}; census {result['census']} in {result['chunks']} chunks\n")
+        out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}, outside {result['outside_agreed_negatives']}; outside, series differ with no category {result['outside_differ_no_category']}; read in the first sample {result['first_reviewed']}; census {result['census']} in {result['chunks']} chunks\n")
     else:
         out.append(f"{result['name']}\n")
         decision = result["decision"]
@@ -911,7 +921,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--out", required=True, help="the folder the reader is given, apart from every input file's folder")
         sub.add_argument("--key-out", required=True, help="a folder for the key, apart from --out and from the batch's folder")
     queueing.add_argument("--audit3", nargs=2, required=True, metavar=("AUDIT3_KEY", "LABELS_3"), help="audit3-key.ndjson and the third agent's labels")
-    censusing = commands.add_parser("census", help="the reviewer's census chunks and prompts: every outside agreed negative not yet reviewed")
+    censusing = commands.add_parser("census", help="the reviewer's census chunks and prompts: every outside group neither series calls category, not yet reviewed")
     censusing.add_argument("key", help="key.ndjson of one draw: the test draw, or the extension (merged week-2) draw")
     censusing.add_argument("batch", help="a batch file of the same draw, for the texts")
     censusing.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then category|not_category|unsure")

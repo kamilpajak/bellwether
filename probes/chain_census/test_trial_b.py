@@ -527,19 +527,36 @@ class Census(unittest.TestCase):
         self.pool = sorted(g for g, e in self.made["drawn"].items() if set(e["roles"]) & set(trial_b.OWNER_POOL_ROLES))
         self.stratum = {g: trial_a.stratum_of(e["first"]) for g, e in self.made["drawn"].items()}
         self.outside = [g for g in self.pool if self.stratum[g] in trial_b.OUTSIDE]
+        self.inside = [g for g in self.pool if self.stratum[g] in trial_b.INSIDE]
         self.folder = temporary(self)
-        self.one = {self.outside[0]: "category", self.outside[1]: "unsure", self.outside[2]: "unsure"}
-        self.two = {self.outside[2]: "unsure", self.outside[3]: "category"}
+        # outside 0, 3, 5: a `category`; 1, 4: `unsure` against `not_category`; 2: `unsure` twice
+        self.one = {self.outside[0]: "category", self.outside[1]: "unsure", self.outside[2]: "unsure", self.outside[5]: "category", self.inside[0]: "unsure"}
+        self.two = {self.outside[2]: "unsure", self.outside[3]: "category", self.outside[4]: "unsure", self.outside[5]: "unsure"}
         self.draw = write_draw(self.folder, "test", self.made, "test", (self.one, self.two))
         run_audit3([self.draw], self.folder)
         self.first = audit_sample(self.folder)
 
-    def test_the_census_is_every_outside_agreed_negative_not_in_the_reviewers_first_sample(self):
+    def census_ids(self) -> set[str]:
+        census(self.draw, self.folder, audit3_key(self.folder))
+        return {line["group_id"] for line in census_lines(self.folder)}
+
+    def test_the_census_is_every_outside_group_no_series_calls_category_not_in_the_reviewers_first_sample(self):
         done = census(self.draw, self.folder, audit3_key(self.folder))
-        expected = [g for g in self.outside if g not in self.first and g not in (self.outside[0], self.outside[1], self.outside[3])]
+        expected = [g for g in self.outside if g not in self.first and g not in (self.outside[0], self.outside[3], self.outside[5])]
         self.assertEqual(sorted(line["group_id"] for line in census_lines(self.folder)), sorted(expected))
-        self.assertIn(self.outside[2], expected)
-        self.assertEqual((done["census"], done["first_reviewed"], done["outside_agreed_negatives"]), (len(expected), 100, len(self.outside) - 3))
+        self.assertEqual((done["census"], done["first_reviewed"], done["outside_agreed_negatives"], done["outside_differ_no_category"]), (len(expected), 100, len(self.outside) - 5, 2))
+
+    def test_an_outside_group_unsure_twice_is_in_the_census(self):
+        self.assertIn(self.outside[2], self.census_ids())
+
+    def test_an_outside_group_unsure_against_not_category_either_way_is_in_the_census(self):
+        self.assertTrue({self.outside[1], self.outside[4]} <= self.census_ids())
+
+    def test_an_outside_group_either_series_calls_category_is_not_in_the_census_whatever_the_other_label(self):
+        self.assertFalse({self.outside[0], self.outside[3], self.outside[5]} & self.census_ids())
+
+    def test_an_inside_group_unsure_against_not_category_is_not_in_the_census(self):
+        self.assertNotIn(self.inside[0], self.census_ids())
 
     def test_g2_not_e1_groups_are_in_the_census_and_no_inside_group_is(self):
         census(self.draw, self.folder, audit3_key(self.folder))
@@ -719,6 +736,12 @@ class Readings(unittest.TestCase):
     def test_a_reviewer_flag_inside_e1_is_not_counted(self):
         self.assertEqual(self.read(("not_category", "not_category"), "category", "in"), {"both": False, "either": False, "flagged": False})
 
+    def test_reading_iii_counts_a_reviewer_flag_on_an_outside_group_whose_series_differ_with_no_category(self):
+        for given in (("unsure", "not_category"), ("not_category", "unsure")):
+            for where in ("out", "g2"):
+                for label, flagged in (("category", True), ("unsure", True), ("failed", True), ("not_category", False)):
+                    self.assertEqual(self.read(given, label, where), {"both": False, "either": False, "flagged": flagged}, (given, where, label))
+
     def test_the_rates_read_the_seeded_draws_and_g2_not_e1_as_its_own_stratum(self):
         groups = {"r": {"stratum": "outside E1, issuer_own", "roles": ["registered"]}, "x": {"stratum": "outside E1, issuer_own", "roles": ["extension"]}, "g": {"stratum": "outside E1, not issuer_own", "roles": ["g2_not_e1"]}, "t": {"stratum": "E1 and G2", "roles": ["top_up"]}}
         got = trial_b.cells_of(sorted(groups), groups, {"r": True, "x": False, "g": True, "t": True})
@@ -785,6 +808,14 @@ class Panel(unittest.TestCase):
         self.assertEqual((done["reviewer"]["flags_outside"], done["reviewer"]["flags_inside_reported_only"]), (3, 2))
         self.assertEqual(done["readings"]["flagged"]["cells"]["outside E1, issuer_own"], [3, 600])
         self.assertEqual(done["readings"]["flagged"]["cells"]["E1 not G2"], done["readings"]["either"]["cells"]["E1 not G2"])
+
+    def test_a_census_flag_on_an_outside_group_whose_series_differ_with_no_category_counts_in_reading_iii(self):
+        differ = sorted(roles_by_stratum(self.made, trial_b.REGISTERED)["outside E1, issuer_own"])[:5]
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "test", self.made, "test", (self.labels[0], {**self.labels[1], **{g: "unsure" for g in differ}}))
+        self.inputs()
+        done = self.panel({g: "unsure" for g in differ})
+        self.assertEqual((done["readings"]["flagged"]["cells"]["outside E1, issuer_own"], done["readings"]["either"]["cells"]["outside E1, issuer_own"], done["reviewer"]["flags_outside"]), ([5, 600], [0, 600], 5))
 
     def test_a_census_chunk_failing_twice_counts_every_one_of_its_groups_as_flagged(self):
         lines = self.inputs()
