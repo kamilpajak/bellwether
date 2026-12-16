@@ -4,8 +4,9 @@ Rust research instrument, uv-free. The design names five services; `vault`'s arc
 collector exist and the other four do not. Nothing here is validated and nothing earns capital.
 
 Read before changing anything: @CONTRIBUTING.md — four size rules — and
-@docs/design/architecture.md, whose §8 is the only count of what is actually enforced and what is
-only claimed.
+`docs/design/architecture.md` (2.5 MB — never read it whole; `grep -n '^## '` for the
+section index, then read only the section you need), whose §8 is the only count of what
+is actually enforced and what is only claimed.
 
 ## Commands
 
@@ -62,9 +63,11 @@ only claimed.
 - No vendor call outside an open attempt row, and an attempt row is written whether or not anything
   came back. "Nothing happened" and "we did not look" must stay different.
 
-## Writing markdown
+## Writing project documents
 
-- Lines you add or change in a committed `.md` file are bullets and tables, not prose paragraphs.
+- These rules cover every committed `.md` file except `CLAUDE.md`, which follows
+  `docs/writing-claude-md.md` in the dotfiles-claude repository instead.
+- Lines you add or change in a project document are bullets and tables, not prose paragraphs.
 - Never edit text under a preregistration freeze or in `docs/inherited/`; add a dated section.
 - One fact per bullet. Delete every word whose removal loses no fact.
 - Keep a conditional rule (if / unless / because) in one bullet or table cell; never split it.

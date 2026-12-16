@@ -505,13 +505,20 @@ class Export(unittest.TestCase):
         self.assertEqual(raised.exception.code, "extract_version_absent")
 
     def test_the_version_is_the_one_the_binarys_dry_run_names(self):
-        report = json.dumps({"extract_version": NEW_VERSION, "planned": 3}).encode()
+        report = json.dumps({"extract_version": NEW_VERSION, "planned": 0}).encode()
         done = mock.Mock(returncode=0, stdout=report, stderr=b"")
         with mock.patch.object(export.subprocess, "run", return_value=done) as ran:
             named = export.binary_version("filingvault", pathlib.Path("store"))
-        self.assertEqual(named, (NEW_VERSION, 3))
+        self.assertEqual(named, (NEW_VERSION, 0))
         self.assertEqual(ran.call_args.args[0][1:3], ["sections", "extract"])
         self.assertIn("--dry-run", ran.call_args.args[0])
+
+    def test_a_held_document_with_no_row_of_the_version_refuses_the_export_by_name(self):
+        report = json.dumps({"extract_version": NEW_VERSION, "planned": 1}).encode()
+        done = mock.Mock(returncode=0, stdout=report, stderr=b"")
+        with mock.patch.object(export.subprocess, "run", return_value=done), self.assertRaises(probe.Refused) as raised:
+            export.binary_version("filingvault", pathlib.Path("store"))
+        self.assertEqual((raised.exception.code, raised.exception.status), ("uncut_under_version", export.EXIT_TRANSIENT))
 
     def test_a_dry_run_that_names_no_version_aborts_by_name(self):
         done = mock.Mock(returncode=0, stdout=b'{"planned": 0}', stderr=b"")

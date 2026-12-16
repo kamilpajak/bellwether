@@ -1675,7 +1675,7 @@ Inputs, all read-only:
 | story text | the `state` of the story's stored request: the body cut to 13,000 bytes, the text the model read. `state_truncated` is carried |
 | answers | read from the stored response bytes. The top option is the greatest probability; a tie goes to the option the question document lists first. A label missing `category_significance` or `publisher_role` is `not_answered` and passes no gate |
 | roster | every usable copy in the news store with its valid time (`Last-Modified`, else `Date`) and observation time (`received_at`), as `roster show` reads them. A story reads the newest copy whose two times are both at or before T |
-| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of one named `extract_version`: the one the `filingvault` built from the checked-out `filing-contract` names (`sections extract --dry-run`), also passed to `filings show --extract-version`. Rows of any other version are ignored; no row of the named version: a named abort, `extract_version_absent`. Owner decision 2026-12-07; registered before it: the one version present, two a named abort (`two_extract_versions`), which ended the run of 2026-12-07. Held primary documents with no row of the named version are counted (`uncut_under_version`) and are no candidate. Then the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
+| filings | the filings store's `filings`, `filers`, `documents`, `attempts` and `sections` rows of one named `extract_version`: the one the `filingvault` built from the checked-out `filing-contract` names (`sections extract --dry-run`), also passed to `filings show --extract-version`. Rows of any other version are ignored; no row of the named version: a named abort, `extract_version_absent`. Owner decision 2026-12-07; registered before it: the one version present, two a named abort (`two_extract_versions`), which ended the run of 2026-12-07. Held primary documents with no row of the named version are counted (`uncut_under_version`) and are no candidate. Since 2026-12-12 any such document refuses the export by name, `uncut_under_version`, exit 7 (Linking trials A-D, the cut v3 amendment). Then the section text `filingvault filings show --at A --section-text --accept-unmeasured-cut` prints from a local copy |
 | A | the fixed instant of a run, given on the command line and never in the future. First run: 2026-12-05T14:30:00Z |
 | day, week | the UTC day of `observed_at`; the ISO week (Monday first) of that day. First and last days of a set are partial and are marked |
 
@@ -2118,6 +2118,20 @@ Dry run on W (code check only, not a Trial A result; 2026-12-09, P in decimal, w
 | A-3 | 6,571 flags on 1,093 groups; 100 drawn, not labelled |
 | A-4 | 10,819 stories, 10,317 groups, redundant share 0.0464; first sightings `en` 9,561, `fr` 218, `de` 144 |
 | A-5 | 2,276 late plants, 0 returned; 0 late sections; 40 twins, all rank 1; not void |
+
+Trial A result (test window 2026-12-08..14, `to` = 2026-12-15T00:00:00Z; filings cut v3, `extract_version` `9e03a3d0…`, amendment 2026-12-12 (4) decision 1; one export, decision 8: started 2026-12-15T10:00:34Z, A = 2026-12-15T10:00Z, exit 0, `meta.extract_version` `9e03a3d0…`, no repeat; decision 6's empty-store check printed `9e03a3d0…` at 09:43:30Z; `trial_a.py` without labels exit 0, 1,486 s by the operator's clock, then `trial_a.py --a3-labels` exit 0 the same day, A-1, A-2, A-4 and A-5 printed identical; A-3 labelled 2026-12-15 by the series of amendment 2026-12-15 rows 6-7, text sha256 `f0b19a87…b927`, both chunks passing the format check, no chunk rerun):
+
+| check | result | read against the bar |
+|---|---|---|
+| strata | E1 ∩ G2 344, E1 ∖ G2 993, outside `issuer_own` 6,851, outside other 2,144, G2 ∖ E1 0, `not_answered` 0, E1 at 0.25 1,098 | report |
+| A-1 | 1,337 E1 groups; median ratio 1.0; least 0.9984; 1,337 ≥ 0.95 (100%); `visible_empty` 0 | pass |
+| A-2 | 1,200 queries (737 more with no About), 141 no target; of 1,059: recall@10 0.8442 whole section, 0.8593 best passage; rank 1: 773 and 778 | report |
+| A-3 | 7,825 flags on 1,275 groups; 100 drawn, all labelled: 36 `yes`, 63 `no`, 1 `unsure` (chunk 1: 16 / 34 / 0; chunk 2: 20 / 29 / 1); precision 36 ÷ 100 = 0.36 | below 0.90: the flag is reported and never excludes |
+| A-4 | 10,890 stories, 10,332 groups, redundant share 0.0512; first sightings `en` 9,483, `fr` 224, `es` 168 | report |
+| A-5 | 2,674 late plants, 0 returned; 0 late sections; 40 twins, all rank 1 | not void |
+
+- A-3's 63 `no`, by the agents' reasons: 59 a common word, phrase, verb, region, job title, URL or amount that equals the key (for example `target`, `people`, `strategy`, `emerging`, `news` in a URL); 4 another company's listing tag, fund, product or self-description. Counted 2026-12-15: Python `re.search` with `re.I` of `common (word|phrase|noun)|as a verb|only as a verb|adjective|job title|region|URL|generic|dividend amount` over the reason field matched 54; the 9 it missed were read one by one (5 common words, 4 other). A reason naming a common word first and another organisation second (2: "SRK Strategies", the SEC's "Project Crypto") counts as a common word.
+- Consequence of A-3: Trial C never excludes a company on the name flag. `mask_worth/2`'s results, cited for Trial C, were measured with `named_may_exclude` on and stay labelled so.
 
 A-6b, yield census of agency documents (0 USD, read-only; D4):
 
@@ -4472,6 +4486,368 @@ Observation, recorded and not acted on:
 - Unchanged: every bar L1-L11 and its pass line, cut, seed prefix, stratum, count, budget and window of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4`, `ripple-category/3` and their seals; Trial A's masks; the files of `mask_worth/1`, `mask_worth/2` and `hybrid_mask/2`.
 - Code: no file in the repository changes here.
 
+Amended 2026-12-12 (4), owner (answers 61, 62, 64 and 65 of `OWNER-RULINGS-2026-12-09.md`; cut v3 for Trials A and C, with its order, condition and fallback; written before any read of stories observed from 2026-12-08T00:00:00Z):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | Trials A and C read filings `extract_version` `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e` (cut v3, §12.4 "Version 3 against version 2", PR #185 as merged; a later head that keeps this version needs no change here) when decision 2's condition holds; otherwise decision 3 | decision 3 of amendment (3) of 2026-12-09 (cut v2; "cut v3 is not deployed before Trial C ends"). Owner answer 64: "Chcę też poprawić cięcie teraz"; answer 65: "Przed 15.12, dla Próby A też" (deploy before 2026-12-15) |
+| 2 | condition, fixed before any result: by 2026-12-14T10:43:30Z, the end of the last start window before 2026-12-15T00:00:00Z (§12.2, deploy runbook for step 15), the VPS image is release v0.20.0, built from main with PR #185 and this amendment merged; one `filingvault-extract.service` run on it ended with exit 0 and `left` 0 (its journal envelope quoted in the run notes); and the read-only checks passed: v3 rows = held primary documents, and for the 9,075 documents of §12.4's measurement the v3 rows equal that measurement's output in verdict, refusal, method, span and text digest | new |
+| 3 | otherwise, Trial A reads `d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8` (cut v2) and the VPS runs v0.19.0 until Trial A's export completes: a switched image goes back to v0.19.0 in the same start window, followed at once by one hand start of `filingvault-extract.service` under v0.19.0, which writes v2 rows for any document collected under v0.20.0 | new; the review of 2026-12-12 (finding 1: documents collected under the v3 image have no v2 row) |
+| 4 | Trial C reads cut v3 in both cases (decided by default, owner may override). Under decision 3, v0.20.0 is deployed after Trial A's export completes, by the same steps; Trial C's export follows decision 8 of amendment (3) | owner question 2 of the cut v3 design |
+| 5 | `export.py` refuses an export in which a held primary document has no `sections` row of the binary's version: `uncut_under_version`, exit 7 (PR #185; decided by default, owner may override). It is a named refusal, so decision 8 of amendment (3) allows the repeat. Each failure below therefore ends in a refusal or in a complete export, never in an export that completes on a partial cut | owner question 3 of the cut v3 design; the review of 2026-12-12 (finding 2) |
+| 6 | the export's `filingvault` is built from main at PR #185's merge (decision 1) or from tag `v0.19.0` (`ba7261c`, decision 3). Before the export starts, the operator runs that binary's `sections extract` on an empty store (the store copy is made inside `export.py`, so it does not exist yet) and starts the export only when it prints decision 1's or 3's version. Under decision 3 this binary from tag `v0.19.0` replaces the filings row's rule above that the version is the one built from the checked-out `filing-contract`. An export whose `meta.extract_version` names another version is void before any Trial A number is computed, is reported with its exit, and is repeated with the right binary; `trial_a.py` is not run on it | the review of 2026-12-12 (finding 2: no code refuses a wrong-version binary) |
+| 7 | order, each step only after the one before: PR #185 merged with CI green on its head; this amendment merged with CI green, its version equal to the one `filingvault` built from main prints; tag `v0.20.0` (owner); `image.yml` green; the image pulled and checked on the VPS (`sections extract` on an empty store prints decision 1's version); the switch and the hand start in one start window (target 2026-12-13 10:18:00-10:43:30Z, spare 2026-12-14 same window); the read-only checks. No switch before this amendment is on main | the review of 2026-12-12 (finding 3: the amendment could merge after the switch) |
+| 8 | a review change under `filing-contract/src/section/` or in `section.rules` before PR #185 merges changes decision 1's version: this amendment is then updated to the merged version before it merges, and §12.4's measurement is run again | — |
+| 9 | answers 61 and 62: decisions 8 and 7 of amendment (3) are confirmed as written, the 70% half of decision 7 included | the two "owner to confirm" marks in those rows |
+
+Failure cases and what Trial A reads (decision 3's fallback, written before the switch):
+
+| case | found | action | Trial A reads |
+|---|---|---|---|
+| PR #185, this amendment, the tag or the image not ready by the 2026-12-14 window | before any switch | no switch before Trial A's export completes | v2 |
+| the switch exits 3 (env unchanged: window closed, a unit active, a precondition) | in the window | switch again in the next window: 2026-12-14 10:18:00Z only | v3 if decision 2 then holds, else v2 |
+| the extract exits 8 (`left` > 0) or 7 (lock) | in the window | start it again in the same window while before 10:43:30Z; else in the next window, or the 08:50Z timer runs it on the v0.20.0 image | v3 if decision 2 holds by 2026-12-14T10:43:30Z, else v2 |
+| the extract exits 2 or 4, or a read-only check fails | in the window | back to v0.19.0 in the same window. No v2 extract is needed when the switch came after that day's 08:50Z extract and before the next 06:10Z collect: no document was collected under v0.20.0 | v2 (a second switch on 2026-12-14 only for a cause that needs no code change) |
+| switched 2026-12-13, the fallback chosen later (decision 2 not met by 2026-12-14T10:43:30Z) | after the 2026-12-14 06:10Z collect ran under v0.20.0 | back to v0.19.0 in the 2026-12-14 window and one hand start under v0.19.0 (v2 rows for that day's documents); if missed, in any start window before 2026-12-15T06:10Z; the 2026-12-15 08:50Z timer on v0.19.0 fills any remaining v2 row | v2 |
+| decision 2 met; the 2026-12-15 08:50Z extract fails or leaves documents | the export refuses `uncut_under_version` | one hand start in the 2026-12-15 10:18:00-10:43:30Z window, then the export again | v3 |
+| decision 2 met; a wrong v3 cut found later | — | no switch back; Trial A reads v3 and the defect is reported with its result; another version is a new registration | v3 |
+
+- v0.20.0 differs from v0.19.0 in `filing-contract` (cut v3) and in `deploy/systemd/filingvault-coverage` (`710cc16`); no schema changes, so a switch back is the `NEWSVAULT_IMAGE` line only (§12.2, v0.17.0 deploy). v3 rows stay in the store after a switch back; readers pick rows by version.
+- Trial A's export completed 2026-12-15T10:05:18Z. The v0.19.0 image (`b81ccd2b…`) was then removed from the VPS (owner, 2026-12-15; no container used it, `NEWSVAULT_IMAGE` named v0.20.0), so a switch back now needs that digest pulled again, and the rollback script refuses until it is. Kept: the env backup `newsvault.env.bak-v0.19.0` and tag `v0.19.0`; no `filingvault` was built from it, as decision 2 held.
+- Tuning documents in the test window: 37 of the 9,075 documents cut v3 was tuned on were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` under v2, a cut of 6,586 words under v3). Over the 9,038 received before 2026-12-08, no document is worse (review of 2026-12-12).
+- For Trial A's bars, v3 moves 3 of 9,075 documents between "printed text" and "refused" (1 cut → refused, 2 refused → cut; §12.4, 2026-12-12); the 74 span changes reach only A-2 (reported) and A-5's twin ranks. The main reader of the cut is Trial C's passage pick.
+- Numbers measured on cut v2 sections and cited for Trial C: answer 60's passage-pick difference (3 of 300 pairs, 15 of 5,085 band rows) and `mask_worth/2`'s results. v3 changes 5 of the 300 pairs' sections (§12.4). They stay labelled "measured on cut v2".
+- The passage-pick difference at v3, 0 USD, 2026-12-16: `best_passage` at `d038e01` against `feat/trial-c-chain` at `a45a2f1`, per pair of `mask_worth/2`'s 300 and per row of its band (ranks 1-45 of its 113 kept categories, 5,085 rows), on the `visible` rung as `mask_worth/2` built it; the `held` rung Trial C ranks on was not measured. Inputs: export A1800 (sha256 `9c0b6307…`, `extract_version` `d6daabfc…`, A = 2026-12-07T18:00Z) and Trial A's export (sha256 `bdbf295e…`, `extract_version` `9e03a3d0…`, A = 2026-12-15T10:00Z). One agent measured (`compare.json` sha256 `c59d4963…`); a second re-derived every count with its own script and refuted none.
+
+| count | export A1800 (v2) | Trial A's export (v3) |
+|---|---|---|
+| pairs whose pick differs between the two code versions | 3 of 300 | 2 of 300 |
+| v2 band rows whose pick differs | 15 of 5,085 | 14 of the 5,055 whose filer has a printed text |
+| v2 band rows with no passage from either version | 0 | 30 (28 categories, 10 filers) |
+| rows with a passage from one version and none from the other | 0 | 0 |
+| band recomputed on the export: rows whose pick differs | 15 of 5,085 | 15 of 5,085, none without a passage |
+| pairs whose branch pick equals `mask_worth/2`'s unmasked-arm request bytes | 297 of 300 | 294 of 300 |
+
+- The v2 column reproduces the 2026-12-12 measurement, and `d038e01`'s pick there equals the unmasked arm's bytes for 300 of 300 pairs.
+- The 6 pairs off the unmasked arm's bytes in Trial A's export: 3 have another section (5 of the 300 pairs' sections differ between the exports, 0 accessions); 2 are the pick rule (both among the 3 it moved on v2); 1 is corpus token rarity (`visible` corpus at the story's T: 6,370 documents in A1800, 6,344 in Trial A's export).
+- Row "Trial C runs unmasked with exactly U's bytes" of amendment 2026-12-12 (3)'s follow-ups: the code now misses U's bytes for 6 of 300 pairs (3 on v2). Open for the owner before `ripple-link/5` is sealed.
+- The two exports differ in A as well as in cut version, so a column difference is not a cut v3 effect alone. The 30 rows with no passage are an A effect: their 10 filers, and all 26 filings export-wide that had printed text in A1800 and none in Trial A's export, have a newer cut filing held after 2026-12-07T18:00Z, which is the one description per filer the reader prints at A (row "453 of 6,835 candidate filings" above). Each still has a `text_sha256`.
+- Consequence for Trial C, open for the owner before its first send: its export is read weeks after the test window, so a filer whose newer description is held between a story's T and A has no printed text at T and leaves that story's ranking. Not counted for the test window.
+- `best_passage` called on such a filer raises `AttributeError`; the measurement script skips the call. Trial C never makes it: its three arms draw only filers with an index document (`ranked`, and `eligible_ciks` for the random control; `trial_c.py` at `a45a2f1`).
+- Decided by default, owner may override: the 2 title-alone `RISK FACTORS` run-throughs (D4) and the 20-F `PART I` start (D8) stay for a later version; the 3 overrun pairs stay in `passage_fix/1` and are reported apart; the boundary probe (§12.4) runs at v3 after Trial A's export, not as a deploy condition; the v0.20.0 switch changes the image line only, and v0.20.0's `filingvault-coverage` is installed after Trial A's export.
+- Unchanged: every bar, seed, stratum, count, budget and window of Trials A-D; decision 8's instant rule; Trial C's 1.50 USD cap.
+- Code: PR #185 (`filing-contract` cut v3, `export.py`'s refusal) and #161 (`trial_c.EXTRACT_VERSION` = decision 1's version, `test_an_export_of_cut_v2_is_refused`). This amendment changes no code.
+
+Amended 2026-12-12 (5), owner (answers 63 and 66 of `OWNER-RULINGS-2026-12-09.md`; the probe `passage_fix/1`, a `ripple-link/5` `passage_kind` wording measured on `mask_worth/2`'s held bodies, registered before any label and any send; no answer of it existed when this was written; no story observed from 2026-12-08T00:00:00Z was read for it):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Source: `rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local. The two rows, verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 63 | Fix the "bad passages" now: ripple-link/5 wording (rules, licences and certifications the company works under count as business description) plus a test on about 600 pre-2026-12-08 passages (305 bad + about 300 good as control), est. 0.07 USD, cap 0.20 USD; design and bars registered before any send; result goes into ripple-link/5 before sealing. Options: "Tak, limit 0,20 USD (Recommended)"; "Tak, ale bez płatnego testu". | "Tak, limit 0,20 USD (Recommended)" |
+| 66 | Passage-fix test (passage_fix/1): wording-only fix (F2), 605 calls, about 0.08 USD, cap 0.20 USD; the owner labels at most 10 English passages. Options: "Tak, jak zaprojektowano (Recommended)"; "Tak, ale bez moich ocen". | "Tak, jak zaprojektowano (Recommended)" |
+
+- Plan: `passage-fix/DESIGN.md`, local, outside the repository (CONTRIBUTING rule 3).
+- Frozen files: `passage-fix/FREEZE.json`, sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`; 14 probe files and 18 external inputs (the owner rulings file as append-only, through row 66).
+- `check_freeze.py` on 2026-12-12T16:21Z: exit 0, 32 files checked, 0 mismatches; `--probe-only` exit 0, 14 files checked.
+- Basis: `mask_worth/2`'s 305 `bad_passage` verdicts of 1,200 come from `passage_kind` = `other_section_text` alone; in a blind sample of 40 bad U passages, 14 of 18 disagreements with the question's own definition are rule text (`bad-passage/REPORT.md`, 2026-12-12).
+- A first version of the plan (frozen 2026-12-12, `413f2785…b4ea`) was reviewed before registration and never registered; it is kept unchanged in `passage-fix-superseded/2026-12-12-a/`. Its review changed the gold, the bars and the decision map below.
+- A second version (frozen 2026-12-12T14:48:54Z, `939988cf…7fc0`, named by this amendment before it was merged) was reviewed too; it is kept unchanged in `passage-fix-superseded/2026-12-12-b/`. Its review changed the audit count, the held-out set, the sender's windows and exits, and the tests below (DESIGN §17).
+- A third version (frozen 2026-12-12T15:33Z, `2164553a…4436`, named by this amendment before it was merged) was reviewed too; it is kept unchanged in `passage-fix-superseded/2026-12-12-c/`. Its review added the vendor to each `started` event, a named refusal of a run log cut short, the cap-stop wording below and 28 tests; inputs and the note did not change (DESIGN §18).
+
+| item | registered value |
+|---|---|
+| change | `ripple-link/5` = `ripple-link/4` with two `passage_kind` option texts extended (DESIGN §3); candidate `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7` |
+| the other `ripple-link/5` | ripple-link/4's wording under the new name, `question_version` `8bdb8a842d8193da7c974ed5dac9bed96d9c7a7af132ea7b9466263d8b82daca`; every seal names `ripple-link/5` by `question_version` |
+| bodies | `mask_worth/2`'s frozen bodies with the heading they were sent with (heading (a), Trial C's registered form): 305 bad (U 75, M 77, M2 76, P 77) and 225 good U under the new wording; the 75 bad U again unchanged, interleaved; 605 requests |
+| input | `pf-input/NOTE.json` sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626` |
+| route | `typesafe/jev-1.13-20260917`, `/api/v1/systemone`, as Trial C |
+| cost | expected 75,656 µUSD; cap 200,000 µUSD (0.20 USD, answers 63 and 66); ceiling 600 µUSD per call; rounds 1-2 must fit the cap at their worst (194,706), else `reserve_short` |
+| gold | two blind agents on 109 passages (69 bad U; 40 good U as blinding decoys that no bar reads) under the candidate rubric |
+| the owner's 10 items | bad-U items only: agent disputes first, at most 8, then agreed items as an audit up to 10 (at least 2 audits) |
+| gold refusals (`send.py`, before any call) | `gold_not_frozen` unless the gold hashes as given and covers exactly the 69 bad-U passages sent and the 109 label items; `gold_malformed` when an owner role or label is outside the rubric; `gold_insufficient` when unresolved > 20 % of the 69 bad-U items, or fewer than 15 bad-U pairs have gold business or gold other, or the owner differs from the agents on 2 or more audited items, or fewer than 2 items were audited; nothing is then paid and the owner decides |
+| audit count | read from `gold.tsv`, the hashed file, which holds the owner's role and label on each of the 10 items; `gold-note.json` decides nothing |
+| dry run | `send.py … --dry-run` runs every check above on the Mac and sends nothing; it is run before the copy to the VPS |
+| restart and scoring | `send.py` refuses `resume_refused` when an earlier start of the run folder logged another merge, freeze, note or gold; a restart at another vendor address is refused the same way; a crash while sending exits 8 (`crashed`, restartable); after `cost_cap`, a restart sends only requests whose worst case still fits the cap; a run log line that is not JSON is refused `input_malformed`, exit 4; `score.py` checks its own folder against `FREEZE.json`, the note, input, gold and response hashes, that every `started` event names the same four, and that every one logged the real vendor (`not_the_vendor`) |
+| sender windows | no attempt in 06:00:00-09:41:30Z, nor from 3 minutes before a :00/:16/:30/:46 firing to the end of that minute (the release switch scripts' windows); no copy and no send while the cut v3 switch or Trial A's export runs |
+| no send before | this amendment is merged and `gold.tsv` is frozen |
+
+Text-change floors (`build.floors_of`, frozen in the note; over the 225 pairs of `mask_worth/2` whose U verdict is linked or not_linked; the floor is the largest changed-text arm):
+
+| floor | M | M2 | P | floor used |
+|---|---|---|---|---|
+| good → `bad_passage` | 2 | 2 | 3 | 3 / 225 = 1.33 % |
+| linked ↔ not_linked | 11 | 11 | 10 | 11 / 225 = 4.89 % |
+
+- Byte-identical repeat (M against M2), reported only: swap 6 of 222 pairs where both are good; `bad_passage` on one side only 2 of 225.
+
+Bars (U bodies; GB and GO = read bad-U pairs whose gold is business, or other/not readable; Wilson bounds one-sided 95 %; exact tests one-sided binomial):
+
+| bar | construction | holds when | harmful when |
+|---|---|---|---|
+| Q1 | on GB: R_N = share the new wording answers business; exact McNemar, new against unchanged | p ≤ 0.05 and R_N ≥ 0.50 | — |
+| Q1 robust | Q1's test without the event holding most pairs that answer business under the new wording only (ties: lowest event id) | p ≤ 0.05 | — |
+| Q1 held-out | on GB pairs whose passage was not shown in `bad-passage/1`'s blind sample and whose filing held no passage shown in it or in its alt sample (19 of 69 bad-U passages; 38 were shown, 12 more share a filing with a shown passage) | b > c | — |
+| Q2 | on GO: answers business under the new wording | Wilson upper ≤ 0.30 | Wilson lower > 0.30 |
+| Q3 | on good U: answers not business | Wilson upper ≤ 0.05, or not above the flip floor (exact p > 0.05) | Wilson lower > 0.05 |
+| Q4 guard | on good U: verdict linked/not_linked and different from the old one | not above the swap floor (exact p > 0.05) | — |
+| drift guard | on bad-U pairs: the unchanged resend answers business | share ≤ 0.10 | — |
+
+Decision map (`score.py`, the first row that holds):
+
+| row | decision | condition | then |
+|---|---|---|---|
+| 1 | `no_conclusion` | no `main_finished`; spent > 200,000 µUSD; under 90 % read; or unresolved > 20 % | owner |
+| 2 | `to_owner_labels` | GB < 15, GO < 15, or the owner differs on ≥ 2 audited items | owner |
+| 3 | `to_owner_drift` | drift guard fails | owner |
+| 4 | `keep_v4_wording_harmful` | Q2 or Q3 harmful | `ripple-link/5` sealed as `8bdb8a84…`; F5 or F1-limited only by a new registration |
+| 5 | `keep_v4_wording_no_effect` | Q1's p > 0.05 | as row 4 |
+| 6 | `to_owner_harm_unclear` | Q2 or Q3 neither holds nor is harmful | owner, with the numbers |
+| 7 | `to_owner_partial_effect` | Q1's p ≤ 0.05 and R_N < 0.50 | owner, with the numbers |
+| 8 | `adopt_into_ripple_link_5` | Q1 holds and is robust, the held-out guard holds, Q4 holds | `ripple-link/5` sealed as `78b118d4…` by a dated amendment naming this result |
+| 9 | `to_owner` | anything else | owner, with the numbers |
+
+Power (`tools/power.py 2000`, 2026-12-12T15:21:48Z: the frozen scorer on simulated answers over the real 605 requests; gold business 0.43 per bad-U passage; unchanged arm business 0.03; seed 63; 2,000 runs per row; rows 2 (0.0005) and 3 (0.0015) are the same in every scenario and left out, so each line sums to 1 with them):
+
+| scenario (R_N, F, good → bad, swap) | row 4 | row 5 | row 6 | row 7 | row 8 | row 9 |
+|---|---|---|---|---|---|---|
+| works, harm at the floors (0.7, 0.10, 0.0133, 0.0489) | 0 | 0 | 0.071 | 0.010 | 0.8905 | 0.0265 |
+| partial effect (0.4, 0.10, 0.0133, 0.0489) | 0 | 0.0295 | 0.0685 | 0.765 | 0.130 | 0.005 |
+| works only on shown passages or their filings (0.7 there / 0.03 held out, 0.10, 0.0133, 0.0489) | 0 | 0.001 | 0.071 | 0.287 | 0.1245 | 0.5145 |
+| works only on shown passages (0.7 there / 0.03 elsewhere, 0.10, 0.0133, 0.0489) | 0 | 0.0145 | 0.0705 | 0.740 | 0.0425 | 0.1305 |
+| flips 8 % (0.7, 0.10, 0.08, 0.0489) | 0.633 | 0 | 0.364 | 0 | 0.001 | 0 |
+| no effect (all 0.03) | 0 | 0.9965 | 0 | 0.0015 | 0 | 0 |
+
+- Held-out guard by passage only (the second version, 31 passages) against by passage or filing (19): when the wording works only on shown passages or their filings, row 8 in 0.611 against 0.1245; when it works on every passage, 0.8935 against 0.8905 (same simulation, 2026-12-12T15:21Z).
+- Limits of the power table: answers are drawn independently per body, but the 75 bad-U pairs sit in 27 events, the largest holding 7; the simulated gold has no unresolved item and no audit miss; R_N ≥ 0.50 is a point estimate, so a true R_N of 0.40 still reaches row 8 in 0.130 of runs and 0.50 in 0.4735.
+- The floors are the largest of the three arm counts, a rule set with the counts known; against the mean of the arms it moves each edge by one count (Q3 holds to 6 flips against 5; Q4 to 17 swaps against 16).
+- Tests and checks (2026-12-12, local, 0 USD): `test_passage_fix.py` 176 tests OK; `tools/mutate.py` 171 mutations, 171 red (75 from the second version, 66 added after its review, 30 after the third's); the third review's 72 mutations rerun on the new code: 68 red, 3 rewritten in `tools/mutate.py` against the new text and red, 1 alive and equivalent on every real path (an extra owner role no producer writes); `tools/rehearse.py` against a fake vendor on 127.0.0.1: 605 sends, all read, a two-random-labeller gold refused `gold_insufficient`, the rehearsal run refused `not_the_vendor` when scored as real.
+- Decided by default, owner may override: the 3 pairs whose pick lies after an Item 1A heading stay in every bar and are reported apart; a significant effect below R_N 0.50 goes to the owner, not to row 5; row 4 reached through Q3 alone stays automatic.
+- The drift guard sees only a run-day shift toward business on the unchanged bad bodies. A shift toward other text shows only as Q3 flips on good U, so Q3 harmful (17 or more of 225; byte-identical repeat: 2 of 225) can reach row 4 without the owner; row 4 keeps `ripple-link/4`'s wording.
+- Cut v3 (answers 64 and 65): this test's passages are cut v2 texts frozen in `mask_worth/2`'s bodies, so cut v3 moves none of them; the test needs no VPS change and no cut, so it is off the 2026-12-15 path; the cause it targets, rule text inside a correct Item 1, stays under cut v3 (DESIGN §12).
+- Trial C still sends only after Trial B passes R-1 and `ripple-link/5` is sealed (answer 59).
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2`.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-12 (6), owner (answers 69 and 70 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `72d70021fcab23878deb9133062108e7f6948e71901009b8cb2951727fddd630`; `passage_fix/1`'s gold, before any send; no answer of the test existed):
+
+- First gold (2026-12-12): `gold_insufficient`, decision row 2 `to_owner_labels`, 0 USD. The owner's label differed from both agents on 3 of 5 audited items (registered limit: fewer than 2).
+
+| item | passage | both agents | owner, first | owner, after answer 70 |
+|---|---|---|---|---|
+| `pf-053` | ISO certifications, environmental permits, safety rules | business_description, rule yes | other_section_text | business_description |
+| `pf-001` | FCC universal-service contribution rules | business_description, rule yes | other_section_text | business_description |
+| `pf-019` | a patent list | business_description, rule yes | other_section_text | business_description |
+
+- Answer 70 (verbatim): "Nie doczytalem definicji kategori OPIS. Mysle ze modele mialy racje". The owner withdrew the three audit labels as a reading error.
+- The change came after the stop and before any model answer of this test existed, so it cannot follow the test's result. It is a change of gold after a registered refusal, and the result is reported with it.
+- Files: first gold `pf-gold-superseded-1/gold.tsv` sha256 `48353ea973b9a0fed726775d510e162ee952e82754a4b1e7464744a14f5fd097`; owner file as first labelled sha256 `df38a90f608bd093f4ebed57de8040ff54ad22f663799151995451486309bdd8`; corrected owner file sha256 `9bc062e987d8d82dd64a62a96a7c542bd1007af81516602e92a067e6e18ac557`; gold sent with `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5`.
+- New gold: 109 items, 5 disputes, 0 unresolved, 5 audits, 0 audit disagreements; bad-U pairs with gold business 58, other 17 (floors 15).
+- `send.py --dry-run` on the Mac (2026-12-12T22:14Z): exit 0, 605 requests; `check_freeze.py` exit 0, FREEZE sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff`.
+- Unchanged: every bar, the decision map, the cap of 0.20 USD and the send inputs (note sha256 `c82727faf49f022d2b0adc9755a168662e365e85fd298989403d5de02a1f0626`).
+
+Amended 2026-12-12 (7), result of `passage_fix/1` (registered in amendment (5) above, merge `46746aa`; gold in amendment (6), merge `b55f2ca`; scored by the frozen `score.py`, decision row 7; owner answer 71 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `eb73b27f36d56eb1c95e82dfdcc490d4f92ac67cec42f6e945477bc8797c9c53`; no story text was opened for this amendment, only model outputs about stories observed before 2026-12-08T00:00:00Z):
+
+- Paths below are relative to the probe's local state folder, as in amendment (2).
+- Folders: input `pf-input/`; gold `pf-gold/`; run log and responses `pf-run/`, a copy of the VPS run folder made on 2026-12-12; score `pf-score.json`.
+- This amendment needed no VPS access and no paid call.
+- The result: row 7, `to_owner_partial_effect`. The new wording moved 15 gold-business bad-U pairs to business and 0 the other way (p 3.05e-5), but R_N is 0.276, below the registered 0.50.
+- The owner then wrote the new wording into `ripple-link/5` (answer 71). The test did not reach row 8, `adopt_into_ripple_link_5`; the adoption is the owner's answer, not the test's decision.
+
+How it ran (times UTC, 2026-12-12; read from `pf-run/requests.jsonl`):
+
+| step | when | facts |
+|---|---|---|
+| `started` events | 22:18:59 | 1; names merge `46746aa`, freeze `71710dd6…2bff`, note `c82727fa…0626`, gold `8cb69f39…99d5` and the real vendor |
+| round 1: bad U, new (N) and unchanged (O) wording interleaved | 22:18:59-22:22:01 | 150 attempts, 150 answers |
+| round 2: good U under N | 22:22:02-22:26:35 | 225 attempts, 225 answers; `main_finished` at 22:26:36 |
+| round 3: bad masked bodies (M, M2, P) under N | 22:26:36-22:36:03 | 231 attempts, 230 answers; `finished` at 22:36:04; exit 0 |
+| transport failures | 22:31:46 | 1 `RemoteDisconnected` in round 3, retried once at 22:32:16 and answered; charged at its worst case, 503 µUSD |
+| answers | | 605 of 605 requests; every one HTTP 200 naming `typesafe/jev-1.13-20260917` |
+| sender windows | 22:27:00-22:30:59 | no attempt opened (the :30 firing's window); the last before opened at 22:26:59, the next at 22:31:00 |
+
+Checks made before this amendment (Mac, read-only, 2026-12-12):
+
+| check | result |
+|---|---|
+| `check_freeze.py` | exit 0; 32 files checked; 0 mismatches; `FREEZE.json` sha256 `71710dd640cb9a530c1f844a4520bf489a3cdc22790dd3b8b28f468c87592bff` |
+| input | `pf-input/NOTE.json` sha256 `c82727fa…0626`; `send-input.jsonl` `732dc342…e09b`, equal to the note's value |
+| gold | `pf-gold/gold.tsv` sha256 `8cb69f39cc26579762ffefb4e45dc8ad3607488af68f62438b580eb1f2f899d5` |
+| run log `pf-run/requests.jsonl` | sha256 `86d580a9646cd4efcf3080ce5b6adc73f38f8586d1667ff1161705d3fb7675a2`; 1,215 lines: 606 `open`, 606 `close`, 1 `started`, 1 `main_finished`, 1 `finished` |
+| responses `pf-run/responses/` | 606 files, each hashing to its name (605 answers and the failed attempt's empty file); `ls \| sort \| xargs shasum -a 256 \| shasum -a 256` there gives `36641463310a9c46772ec39b65fa88c6523d41ed08a9d00e8c0b90e1d2c78c66` |
+| `python3 -B score.py ../pf-input ../pf-run ../pf-gold <merge> <freeze> <note> <gold>`, rerun from `passage-fix/` with the four values above | exit 0, empty stderr; output byte-identical to `pf-score.json`, sha256 `cfe22570a8b2f946f930fe47906a90e5a0a3356e66f79d42e0b69d2450648c7e` |
+
+Result (`pf-score.json`; GB and GO = read bad-U pairs whose gold is business, or other; b = business under N only, c = business under O only; Wilson at z 1.645, each side a one-sided 95 % bound; exact tests one-sided binomial):
+
+| bar | measured | holds when | holds |
+|---|---|---|---|
+| Q1, on GB (58 pairs) | N business 16, O business 1; b 15, c 0; p 3.05e-5 (2⁻¹⁵); R_N 16 / 58 = 0.276 (Wilson 0.191-0.381) | p ≤ 0.05 and R_N ≥ 0.50 | no: p met, R_N not |
+| Q1 robust | without the event holding most b pairs (3 of the 15): b 12, c 0, p 2.44e-4 | p ≤ 0.05 | the test is met; the scorer's `robust` field is false because it is set only when Q1 holds |
+| Q1 held-out (GB pairs among the 19 held-out passages: 16) | b 4, c 0; R_N 4 / 16 = 0.25 | b > c | yes |
+| Q2, on GO (17 pairs) | business under N 0 of 17; Wilson upper 0.137 | upper ≤ 0.30; harmful when lower > 0.30 | yes; not harmful |
+| Q3, on good U (225) | not business under N 6 of 225 (2.67 %); Wilson 0.0139-0.0507; p against the flip floor 0.083 | upper ≤ 0.05, or p > 0.05 against the floor; harmful when lower > 0.05 | yes, by the floor clause only (upper 0.0507 > 0.05); not harmful |
+| Q4 guard, on good U (225) | swaps 7 of 225 (3.11 %); p against the swap floor 0.926 | p > 0.05 | yes |
+| drift guard, on 75 bad-U pairs | O business 1 of 75 (1.33 %) | share ≤ 0.10 | yes |
+| read | 605 of 605: bad U/N 75, bad U/O 75, good U/N 225, bad masked/N 230 | ≥ 90 % of each part | yes |
+| gold | GB 58, GO 17; unresolved 0; audit disagreements 0 of 5 | GB and GO ≥ 15; fewer than 2 disagreements | yes |
+
+- Floors, frozen in the note (amendment (5)): flip 3 / 225 = 1.33 %; swap 11 / 225 = 4.89 %.
+- Q1's Wilson bounds and the 42-of-58 bounds below were computed for this amendment with the frozen `common.wilson`, 2026-12-12; `pf-score.json` does not hold them.
+
+Decision (`score.py`, the first row that holds):
+
+| row | condition, as measured | holds |
+|---|---|---|
+| 1 | `main_finished` logged; 75,845 ≤ 200,000 µUSD; every part read in full; unresolved 0 | no |
+| 2 | GB 58 and GO 17 ≥ 15; audit disagreements 0 | no |
+| 3 | drift 0.0133 ≤ 0.10 | no |
+| 4 | Q2 and Q3 not harmful | no |
+| 5 | Q1's p 3.05e-5 ≤ 0.05 | no |
+| 6 | Q2 and Q3 both hold | no |
+| 7 | Q1's p ≤ 0.05 and R_N 0.276 < 0.50 | yes: `to_owner_partial_effect` |
+
+- Registered meaning of row 7 (amendment (5)): "owner, with the numbers".
+- Row 8 needed Q1 to hold, Q1 robust, the held-out guard and Q4; of these only Q1's R_N ≥ 0.50 failed.
+- Amendment (5)'s power table put the "partial effect" scenario (R_N 0.4) in row 7 in 0.765 of runs.
+
+Reported, no rule reads them (amendment (5); DESIGN §8):
+
+| Q1 split | n | N business | O business | R_N | b | c | p |
+|---|---|---|---|---|---|---|---|
+| passage seen in `bad-passage/1` | 35 | 11 | 1 | 0.314 | 10 | 0 | 0.00098 |
+| only its filing read | 7 | 1 | 0 | 0.143 | 1 | 0 | 0.5 |
+| neither (the held-out set) | 16 | 4 | 0 | 0.25 | 4 | 0 | 0.0625 |
+| distinct passages (lowest-`seq` pair of each) | 53 | 15 | 1 | 0.283 | 14 | 0 | 6.10e-5 |
+
+| masked arm under N (bad bodies) | business | bodies | share | Wilson |
+|---|---|---|---|---|
+| M | 15 | 77 | 19.5 % | 13.1-27.9 % |
+| M2 | 14 | 76 | 18.4 % | 12.2-26.8 % |
+| P | 14 | 77 | 18.2 % | 12.1-26.5 % |
+
+- M and M2 give the same `passage_kind` under N in 72 of 75 pairs.
+
+| 300 U bodies | linked | not_linked | bad_passage |
+|---|---|---|---|
+| before (`mask_worth/2`) | 34 | 191 | 75 |
+| under N | 45 | 190 | 65 |
+
+| gold `rule` tag (yes when mainly about laws, regulators, licences, permits, approvals or certifications; DESIGN §6) | GB: business under N | GO: business under N |
+|---|---|---|
+| yes | 15 of 33 | 0 of 0 |
+| no | 1 of 24 | 0 of 17 |
+| split | 0 of 1 | 0 of 0 |
+
+- 15 of the 16 GB pairs answered business under N carry the `rule` tag yes.
+- The 3 overrun pairs (pick after an Item 1A heading): each answered `other_section_text` under N and O; gold `other_section_text` for all 3.
+
+Cost (µUSD; "charged" counts an attempt with no stated cost at its worst case, as registered):
+
+| part | attempts | charged | stated by the vendor |
+|---|---|---|---|
+| round 1, bad U (N and O) | 150 | 18,488 | 18,488 |
+| round 2, good U | 225 | 28,197 | 28,197 |
+| round 3, bad masked | 231 (230 answered, 1 failed) | 29,160 | 28,657 |
+| total | 606 | 75,845 | 75,342 |
+| registered | | expected 75,656; cap 200,000; 37.9 % of the cap used | |
+
+- `main_finished` logs 46,685 spent, rounds 1-2; 75,845 − 46,685 = 29,160 for round 3.
+
+The owner's answer (`rehearsal-w/OWNER-RULINGS-2026-12-09.md`, local), verbatim:
+
+| # | question put to the owner | answer |
+|---|---|---|
+| 71 | passage_fix/1 result (score.py, decision row 7 `to_owner_partial_effect`, 2026-12-12T22:36Z, 75,845 µUSD of the 0.20 USD cap): new wording recovers 16 of 58 gold-business bad-U passages (R_N 0.28, b 15 / c 0, p 3.05e-5; bar R_N ≥ 0.50 not met); no harm on 17 gold-other (0); good-U flips to bad 6 of 225 (p vs floor 0.083); swaps 7 of 225; drift 1.3%. Write the new wording into ripple-link/5? Options: "Tak, wpisujemy (Recommended)" — the pick fix separately after Trial B; "Nie, zostaje stare". | "Tak, wpisujemy (Recommended)" — ripple-link/5 takes the candidate passage_kind wording (question_version 78b118d4…); passage-pick fix after Trial B |
+
+Consequences of answer 71 (this amendment records them; it seals nothing):
+
+| consequence | source | state on 2026-12-12 |
+|---|---|---|
+| `ripple-link/5` takes the candidate `passage_kind` wording (DESIGN §3), `question_version` `78b118d4343c4b59d12c03d884323e157dd4de38ceb394dae3db61ab16acd5f7`; the other `ripple-link/5`, `8bdb8a84…`, is not used | answer 71 | chosen, not sealed; sealing happens with `ripple-link/5` after Trial B; Trial C sends only when Trial B passes R-1 and `ripple-link/5` is sealed (answer 59) |
+| heading of the stage-4 body | amendment (3) ("another heading is a new measurement"); DESIGN §3 | open; this result covers heading (a) only, the "[COMPANY]" heading `mask_worth/2` sent; a seal with another heading is outside it |
+| passage-pick fix (`trial_c.best_passage`; F5 in DESIGN §2) | answer 71 | not done; after Trial B, by its own registration |
+
+Incident (it changed the gold, not an input or output of the run):
+
+| # | when | what happened | effect |
+|---|---|---|---|
+| 1 | 2026-12-12, before any send | the owner's first gold differed from both agents on 3 of 5 audited items and was refused `gold_insufficient`; he withdrew the three labels as a reading error (answer 70) | the gold was corrected before any model answer of this test existed; this result is scored on the corrected gold `8cb69f39…99d5`; details in amendment (6) |
+
+What stays open:
+
+- 42 of 58 GB pairs (72.4 %; Wilson 61.9-80.9 %) still get an answer other than business under the new wording.
+- 65 of 300 U bodies still read `bad_passage` under N, against 75 before: 59 of the 75 bad U and 6 of the 225 good U.
+- That residual is the passage-pick fix's input, which answer 71 puts after Trial B.
+- Not measured (DESIGN §8): whether the links the new wording lets through are correct; that is Trial C's L5c.
+- Unchanged: every bar of Trials A-D; Trial C's 1.50 USD cap; `ripple-link/4` and its seal; the files of `mask_worth/2` and `passage_fix/1`.
+- Code: no file in the repository changes here.
+
+Amended 2026-12-14, result of amendment (4)'s deploy (cut v3, registered in amendment (4) above, merge `fb84082`; read-only checks of the VPS, no story text read):
+
+- Decision 2 met 2026-12-13T10:24Z.
+- Trials A and C read cut v3 (decision 1).
+- No case of amendment (4)'s failure table occurred up to the last check, 2026-12-14T09:49Z.
+- The run notes and every check output named below are kept outside the tree.
+
+| decision 7's step | evidence |
+|---|---|
+| PR #185 merged, CI green on its head | merge `7b1cc38`, 2026-12-12T15:52:28Z; head `941affc`, every check success |
+| amendment (4) merged, CI green on its head | merge `fb84082`, 2026-12-12T15:52:56Z; head `531fe57`, every check success |
+| amendment (4)'s version equal to what `filingvault` built from main prints | not recorded as its own step. The image built from `fb84082`, main at the tag, printed it on the VPS (row "image pulled and checked") |
+| tag `v0.20.0` | on `fb84082` |
+| `image.yml` green | the run on the tag, started 2026-12-12T15:57:28Z: success |
+| image pulled and checked on the VPS | 2026-12-13T09:47:16Z: `v0.20.0@sha256:1d53bc2c6d9b340c508ddf254d3266d351f33411520f859636bed93108bf5d66`; `sections extract` on an empty tmpfs store printed `9e03a3d0…` |
+| switch and hand start in one start window | the 2026-12-13 10:18:00-10:43:30Z window (table below) |
+
+| decision 2's clause | evidence, 2026-12-13 | construction |
+|---|---|---|
+| the VPS image is release v0.20.0 | `NEWSVAULT_IMAGE` = `…:v0.20.0@sha256:1d53bc2c…5d66` from 10:18:01Z | the switch script's `diff` of the env file before and after: 2 lines changed, both the image line, 0 other lines |
+| one extract run on it ended with exit 0 and `left` 0 | hand start 10:18:01Z to 10:23:52Z (351 s), `ExecMainStatus` 0; envelope `planned` 9,075, `written` 9,075, `left` 0, `stopped_by` null | `systemctl --user show filingvault-extract.service`; the last JSON line of the unit's journal since 10:17Z |
+| v3 rows = held primary documents | 9,075 = 9,075 at 10:23:59Z; 0 held primaries without a v3 `business` row | `sqlite3 -readonly` on the live filings store |
+| the 9,075 documents of §12.4's measurement equal its output | 9,075 of 9,075 equal at 10:24:05Z; 0 absent, 0 different | the v3 rows dumped read-only, compared per document with the measurement's output in verdict, refusal, method, start, end, text digest, words and document words |
+
+- The envelope's verdict counts equal §12.4's version 3 column, both cut methods counted together: 7,050 = 2,715 + 4,335.
+- Rows of the earlier versions kept, 2026-12-13T10:23:59Z: 9,075 of version 2 (`d6daabfc…`), 9,038 of version 1 (`bb239011…`); same query as the v3 rows.
+
+| first timer run on v0.20.0, 2026-12-14 | time | result | construction |
+|---|---|---|---|
+| `filingvault-collect` | 06:10:00Z to 06:10:06Z | exit 0, 0 new documents | `systemctl --user show`; the length of the envelope's `documents` |
+| `filingvault-extract` | 08:50:00Z to 08:50:02Z | exit 0, `planned` 0, `left` 0 | as on 2026-12-13 |
+| read-only checks | 09:49:15Z | 9,075 held primaries, 0 without a v3 row | as on 2026-12-13 |
+
+- A held primary with no v3 row makes Trial A's export refuse (decision 5), so a missing cut cannot reach Trial A.
+
+Not exercised yet:
+
+- A timer run's v3 cut of a newly collected document: the 2026-12-14 filingvault collect brought none.
+- `export.py`'s `uncut_under_version` refusal on a real export: Trial A's export of 2026-12-15 counted 0 uncut filings under the version, so the refusal did not fire. Decision 6's binary check ran on that export (Trial A result above).
+
+Amended 2026-12-15, owner (answers 72 to 79 of `OWNER-RULINGS-2026-12-09.md`; answers 72 to 78 at file sha256 `adc5c185d40e5394b896b0f432ec11f50aa2ba0c1e8f4c380de1cfb2d5741db3`; Trial B's labelling run on the test block, A-3's agent, and the open points of amendment 2026-12-09 (5) part 2; written after Trial A's run and Trial B's draw of 2026-12-15 and before any label of the test window; the questions were built from counts and file sizes, no story text was read for them):
+
+| # | decision | settles or replaces |
+|---|---|---|
+| 1 | each of Trial B's two labellers is a series of fresh agents, each reading one chunk of that labeller's batch: at most 60 groups, cut in the batch's `link-batch/1` order and rendered as `work/build.py` renders `batches/*.txt`; the test block's 1,300 groups make 21 chunks of 60 and 1 of 40 | the registered "two blind agents, each labels every drawn group", for a batch one agent cannot read: 8,005,983 B a batch (`draw --block test`, 2026-12-15) against W's whole-read batch of 60 groups (339,861 B as ndjson, 337,880 B as the `.txt` its agents read; 2026-12-09). Answer 72 |
+| 2 | each chunk agent gets rubric `link-pre/6` and the labeller text `instruction-agent-{1,2}-v6b.txt` (sha256 as amendment 2026-12-10 (3) registered) with only the batch path and the group count changed; input and tools as that amendment; no agent sees another chunk, any label or any stratum | answer 72 |
+| 3 | a series counts as one agent in every rule that names an agent: the κ ≥ 0.6 / 70% rule, the agreed negative, the owner queue and R-1's two readings (added here: answer 72 names the κ rule only) | answer 72 |
+| 4 | the reviewer (agent 3, up to 100 agreed negatives) follows rows 1 to 3: chunks of at most 60 in its registered `link-batch/1` order, its template `instruction-agent-3-v6b.template.txt` with `<N>` and the batch path changed | answer 72; replaces, for the batch path only, amendment 2026-12-10 (4)'s "`<N>` is replaced by the batch's group count, and nothing else" |
+| 5 | the F-5 same-event agent is not chunked: one fresh agent reads every group it is registered to read, because it marks pairs and a pair split across chunks would count as two events, raising the count Trial C's ≥ 20-event minimum reads. If those groups exceed 60, F-5's event count is reported as an upper bound and Trial C's minimum is not read on it until a pairing rule across chunks is registered. F-5 has no registered text or order: both are written, hashed and put into the run document before the first labeller starts; order ascending `sha256("link-f5/1:" + group_id)` | the construction "one further agent reads the `category` groups and marks pairs" (F-5 row above). Departs from answer 72's "likewise" for F-5 (added here; owner to confirm) |
+| 6 | A-3's agent is a series of 2 fresh agents of 50 items each, in `a3-draw.ndjson` order (the registered `link-a3/1` digest order), rendered as text like the labellers' chunks (added here: answer 73 names one fresh agent reading 2 chunks of 50; owner to confirm). Text: `instruction-a3-v2.template.txt`, sha256 `f0b19a87f2e74645d67b8d921b94600032d044e44ffa0d9d3f3f1639b239b927`, written 2026-12-15 before any item was read, with `<N>` = 50 and `<BATCH>` = the chunk's path. It replaces v1 (sha256 `b479360f…bfed2`), which also counted a ticker as a name while forbidding any knowledge beyond the name; v1 was never run. Per item the agent sees its position, the company `name` and the story `text`; the key from position to `group_id` and `cik` stays outside its file | the A-3 row's "an agent reads each", which named no text. Answer 73 |
+| 7 | A-3's answers: `yes` becomes `named`; `no` and `unsure` become `not_named` (the 3-field TSV `trial_a.py --a3-labels` reads, joined through the key). Precision = `named` ÷ 100; the bar (≥ 90%) is unchanged. The `unsure` count is reported beside precision | answer 73 |
+| 8 | in a sitting the owner reads the full `text` and, beside it, a Polish summary of that text marked as an aid; the label is by the text. One more fresh agent writes each summary from the text alone: at most 5 sentences of who did what and when, as the text says; no rubric, no category or test vocabulary (`category`, D1, T1-T4, V1-V11), no question about other companies, no agent label, reason or stratum. Its tools follow the labellers' tools row: Read of its own input file only. Its text is written and hashed in the run document before the first labeller starts. The summaries are a second file per sitting; the sitting file stays as registered (added here: answer 74 names the aid, not these limits) | part 2's open point "what the owner reads". Answer 74 |
+| 9 | confirmed as written: (a) reads "agenci się nie zgadzają" on the three labels as written, and (a)'s mixed `link-owner-queue/1` order | part 2's "owner to confirm" mark. Answer 75 |
+| 10 | the spot check stays report only: no void and no other threshold | part 2's open point "a rule on the spot-check rate". Answer 76 |
+| 11 | when only the owner's labels count, R-1 is reported `not_readable`, and the owner chooses E1, E1+ or option (c) at once: the extension cannot make agent labels count, so it is not run for R-1 (added here). R-1g, F-1 and F-6, which read the same per-stratum estimator, are not read either (added here: answer 77 names R-1 only) | part 2's open point "how R-1, R-1g, F-1 and F-6 read when only the owner's labels count". Answer 77 |
+| 12 | a rule answer the owner gives during Trial B changes no label: the agents' and the owner's labels, earlier and later, stay under `link-pre/6` in every block of Trials B and C (the 2026-12-15..21 extension and Trial C's forward block included), because those labels are pooled with or compared against `link-pre/6` labels (R-1's 14-day read; Trial C's L2). The answer goes into the next rubric version, used first after Trials B and C. Each answer is written into the run notes before the next sitting; the owner's labels made after it are reported apart | part 2's open point "rule questions during Trial B". Answer 78; its question named 2026-12-22 as an example of a later block, which this row corrects (added here) |
+
+- Every "owner to confirm" and "added here" in this amendment (rows 3, 5, 6, 8, 11, 12) was confirmed by the owner on 2026-12-15, before any label existed: answer 79 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `60d3f4f91e49912d97a7c3e8c01898d67c76c979c2ce794d55495529a98bd4ef`.
+- A chunk whose output fails the format check (the header line, the chunk's exact positions or group ids, one label each, the end line) is run once more by a fresh agent with the same text. The check runs before any label of that chunk is read for a result. Both outputs are kept and reported. A chunk is never run again for what its labels say. Each chunk's counts per label are reported; none gates anything.
+- Chunk sizes, measured 2026-12-15 by summing the line lengths of each 60-line slice (`awk`, no text read): labeller 1 225,934 to 419,275 B, 19 of 22 chunks over W's 339,861 B; labeller 2 259,792 to 426,972 B, 18 of 22 over; A-3 439,315 and 435,236 B. Chunks of this size are untested on W.
+- Agents: 44 labeller agents (22 a labeller), the reviewer's 2 at most, F-5's 1, A-3's 2, the summary agent's as the sittings need. 0 USD.
+- The run document for the test block (chunk files, their sha256, the exact prompts) is written before the first agent starts; its sha256 goes into the run notes.
+- Unchanged: every bar, cut, seed prefix, stratum, count, budget and window of Trials A-D; rubric `link-pre/6`; the κ ≥ 0.6 / 70% rule; the sitting size of at most 10; Trial A's results of 2026-12-15.
+- Code: none changes here.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
@@ -5218,6 +5594,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
 | FV8 | **a filings unit never holds the news store's lock, and each filings unit that writes the filings store holds its own** (§12.2, "Directory and lock", since §12.8 step 17) | `repo_invariants::unit_locks::tests::no_filingvault_unit_takes_the_news_stores_lock`: a text scan of every `deploy/systemd/filingvault-*` file and of each script one of them starts from `%h/.local/lib/bellwether/` (`newsvault-backup`, `newsvault-unit-result`, `filingvault-coverage`), comment lines skipped, for `bellwether-store.lock`; and of every `ExecStart` of `filingvault-collect.service`, `filingvault-backup.service` and, since owner decision 2026-12-01, `filingvault-extract.service` (the first only until the review of PR #121, 2026-12-01) for `flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock` first. Its control: `…::a_planted_news_lock_or_a_writer_without_its_lock_is_named`. `services/newsvault/tests/deploy.rs::the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock` and `…::the_filings_backup_takes_the_filings_lock_without_waiting_and_records_its_result` hold the same two lines word for word, and since owner decision 2026-12-01 `…::the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root` the extract's | **enforced** since 2026-12-01. Mutations 2026-12-01, each alone, red each: `%t/bellwether-store.lock` given to the collect unit (here and in the deploy test); the filings lock dropped from the backup unit (here and in the deploy test); a `flock` of the news lock written into the filingvault case of `newsvault-backup`; a second `ExecStart` without the filings lock in the collect unit (2026-12-01 review: before it, red only in the deploy test); the filings lock dropped from the extract unit (owner decision 2026-12-01's build)<br>unguarded: a lock taken under another name or through a variable; a filings service outside `unit_locks::WRITERS` is not read for the filings lock, and a new `filingvault-*` file is red only because `scanned`'s exact list changes; the scan reads `newsvault-backup` whole, so a news-lock line written in its news case would read as a filings one |
 | FV9 | **the filings store's daily copy is one consistent snapshot of `filings.sqlite3` plus packs of every blob it names: the newest log archive and the packs restore to a store `filingvault blobs verify` accepts; no log archive holds the live log, its journal or WAL, `LOCK` or a blob** (§12.2, "Backup", since §12.8 step 17) | `services/filingvault/tests/backup.rs::each_night_packs_what_no_pack_holds_and_the_restore_verifies`: the script `deploy/systemd/newsvault-backup filingvault` under `/bin/dash` against a stub `docker` whose `run` execs the real binary, two nights over a store one stub collect run wrote: night 1 packs every blob (`end <rows>`), night 2 writes no pack; the newest archive and the pack unpacked with `tar` hold `filings.sqlite3` and `blobs` only, and `blobs verify` exits 0 with every row's blob present; on night 2 the stub replaces the live log once the snapshot exits 0, and the restored log is the snapshot's (since the review of PR #121 at `f2d7323`)<br>`…::a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing`, `…::a_snapshot_refuses_by_name_and_writes_nothing_to_stdout` (the lease held: 7), `…::blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage` (an undecodable blob, a row's length, a row whose blob is gone), `…::blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version`<br>`services/newsvault/tests/deploy.rs::the_filings_backup_copies_its_own_log_under_its_own_names`: the stub records the container's name, mount and words, and the archive's members | **enforced** since 2026-12-01. Mutations 2026-12-01, each alone, red each: the filingvault case not running `blobs pack` (the restore test); its tar taking the log from `$store` (the restore test since the review of PR #121: green there before it, red only in row B3's `the_backup_writes_through_the_container_renames_scans_then_keeps_the_seven_newest`, through the line both stores share); the skip list naming `commit.sqlite3`, the container named `newsvault-backup`, the packs' gauge named `newsvault_backup_packs_bytes` (the deploy test); a dry run writing the copy; `CopyError::LeaseHeld` read as `io_failed`; `verify` handed no rows; `recorded_length` reading `stored_bytes`; `is_sound` ignoring `indexed.absent` (red here and in two `newsvault` blobs tests); the pack's log version not checked<br>unguarded: `blobs.stored_bytes` (§12.6); the folder's steps (write, rename, scan, retention) are held by row B3's tests of the same script; `shellcheck` and no restore were run on the VPS |
 | FV12 | **the filings reader lists and reads the daily index SEC writes, `company.<day>.idx`, a row's form read from the `Form Type` column; and a business day a held listing names with no such file reads above 0** (§12.3, "The reader since 2026-12-10"; §12.2, `FilingvaultListingDayUnread`) | `services/filingvault/tests/collect.rs::a_day_the_listing_names_only_by_company_and_json_is_asked_and_listed`: a listing of `company.` and `index.` names only, 3 `company.` urls asked, 10 rows listed a day<br>`sec_edgar::tests::a_company_row_reads_its_form_from_the_form_type_column` (10 real lines of `company.20261207.idx`, `SCHEDULE 13G/A`, `NT 10-Q`, `SEC STAFF LETTE` among them), `…::a_form_index_body_is_no_company_index`, `…::a_company_line_off_the_form_column_does_not_read`, `…::a_listing_lists_only_the_days_of_the_index_read`, `…::every_daily_file_names_its_day_and_another_name_none`, `…::each_index_is_asked_under_its_own_file_name`; `filingvault::discover::tests::a_listed_index_row_is_read_whole_or_the_day_fails`; `tests/cli.rs::a_rules_file_listing_a_form_the_index_cannot_carry_is_refused`<br>gauge: `tests/ledger.rs::a_business_day_the_listing_names_without_a_company_index_counts_in_the_gauge`, `…::a_day_whose_company_index_a_later_listing_names_leaves_the_gauge`, `…::a_closure_the_listing_names_without_a_company_index_is_not_counted`, `…::a_listing_naming_no_form_index_covers_no_day`; rule: its `promtool` case (§12.2) | **enforced** (mutations 2026-12-10, each alone over the named crate in the offline sandbox, the file restored after each): `discover::DAILY_INDEX` set to `DailyIndex::Form`: red in the collect test, 198 red of 314 over `-p filingvault`; the form read as the line's first word: red in the row test; as the word before the CIK: red in the row test and in the discover test (`NT 10-K`); the column taken from the `CIK` heading: red in the row and off-column tests; the heading's first column not checked: red in the form-body test; the two column checks dropped: red in the off-column test; the `form` prefix for `company.`: red in the listing and url tests; the dot after the prefix not required (`company20261111.idx` read as a day): red in the listing test, 0 red of 335 before its case (review of 2026-12-10); only `.idx` names counted by `named_days`: red in its test; a line that does not read skipped whatever it holds: red in the discover test; the width check dropped: red in the rules test; every named day counted, the weekend check dropped, the holiday check dropped, the `--at` bound dropped: red in the gauge test each; the closure check dropped: red in the closure test, 0 red of 335 over `-p filingvault -p sec-edgar` before it (review of 2026-12-10); the gauge read from the reader's own names: red in the 3 gauge tests. `promtool`: §12.2<br>**unguarded, the A-F1 gap (review of 2026-12-09)**: a weekday no held listing names by any file, before the newest day a held listing names, reads 0 in `forward_unlisted` and in this gauge (§12.2's `unlisted` row; §12.6, the gap rule, not built). Had SEC left 2026-12-07 to 12-09 out of the listing altogether and listed `form.` again from 12-10, nothing would have fired; a day the listing names by another file only is this row's gauge<br>unguarded: a company name of 62 bytes or more runs into the form column, and its line is skipped unless a listed form is one of its words (0 of 15,110 lines over 60 bytes, 4 files, 2026-12-10; 0 of 1,629,086 lines over 60 bytes in the store's 313 `form.` files of 2025-09-02 to 2026-12-04, its company-name column, read 2026-12-10 from a read-only copy); `edgar-press` still reads `form.` and is run by no unit |
+| FV13 | **a contents cut ends at the first body heading of a `next` item after its start when that comes before the next entry's target, and no other item ends it there; `ltem`/`1tem` read `item` and `la`/`ia` after it `1a`; a `title` of the rules file, a trailing page number dropped, heads its item with no `Item` word, and no other lettered number does** (§12.4, method version 3, since 2026-12-12) | `filing-contract/tests/section.rs::a_contents_cut_ends_at_the_bodys_item_1a_heading_before_the_next_entry`: a linked list with no usable Item 1A entry, the cut ends at the body's `Item 1A.`; `…::a_cross_reference_to_another_item_does_not_end_a_contents_cut`: an `Item 7.` line inside Item 1 ends nothing<br>`…::a_20_f_contents_cut_ends_at_the_bodys_item_4a_heading_before_the_next_entry`: a 20-F's item 4 ends at the body's `Item 4A.`, its next entry Item 5; `…::a_next_entrys_anchor_before_the_item_1a_heading_ends_a_contents_cut`: the next entry's anchor, a block before `Item 1A.`, ends it; `…::a_body_heading_of_a_later_next_item_ends_a_contents_cut`: with no Item 1A, the body's `Item 1B.` ends it<br>`…::item_1a_typed_with_a_letter_for_a_digit_ends_item_1`: `ltem 1A.`, `1tem 1A.`, `Item lA.` and `ITEM IA.` each end item 1<br>`…::only_a_title_of_the_rules_heads_an_item_with_no_item_word`: `1A. Risk Factors` and `1A. Risk Factors 12` end item 1, `1B/2`, `$1B - $2B`, `1C. Cybersecurity to` and `1A. Risk Factors of` end nothing; `…::a_title_directive_needs_a_number_and_a_title`<br>`filing-contract/tests/section_review.rs::a_contents_entry_of_two_words_names_its_item`: since version 3 an `Item 7.` heading stands where version 2's fixture held Item 1A | **enforced** (mutations 2026-12-12, each alone over `-p filing-contract`, the file restored after each; 14 of 14 red): the early end reverted (`a_contents_cut_ends…`, `a_cross_reference…`); the early end at any item (`a_cross_reference…`, `a_contents_entry_of_two_words…`); `ltem` not read, `la`/`ia` not read (`item_1a_typed…`, each); the `title` match removed, the `title 1a risk factors` line removed from the rules file, every lettered `next` number read as its item (`only_a_title…`, each); `1tem` replaced by `ltem`, the title matched without dropping the page number (`item_1a_typed…`, `only_a_title…`; both green before the cases `1tem 1A.` and `1A. Risk Factors 12` were added, review of 2026-12-12); no early end for a `parts lettered` rule (`a_20_f_contents_cut…`), the body heading taken over an earlier next entry (`a_next_entrys_anchor…`), only the first `next` item read (`a_body_heading_of_a_later…`), a title matched as a prefix, a title matched with the block's last word dropped (`only_a_title…`, each); all five green before these tests, the first three changing 27, 154 and 1 of the 9,075 stored cuts (each mutant over the store copy of §12.4's measurement, 2026-12-12 15:14-15:17Z)<br>unguarded: that no stored document is cut worse; that is the measurement of 2026-12-12 in §12.4, run by hand over a copy of the store and tuned on the same documents. `1tem` and the page-number drop have no stored case. Whether a cut is the right section: row FV6 |
 | N1 | **no test build opens a socket to a host that is not the loopback, so a test whose lease, flag or gate is mutated away still sends nothing to a vendor, SEC included** (2026-11-27, §12.8 step 10; on that day a mutated test binary and a reviewer's probe each sent to `www.sec.gov`) | guard: `news_provider::wire::Wire::exchange` refuses, before ureq and before DNS, a url whose host `is_loopback` does not admit: `localhost`, a bracketed IPv6 loopback, a dotted-decimal IPv4 of 2 to 4 parts starting `127`; a hex, octal or one-part loopback is refused too. Compiled under `cfg(any(test, feature = "loopback-only"))`, and every member that reaches `news-provider` (it too, by a dev-dependency on itself) turns the feature on in `[dev-dependencies]` only, so cargo's resolver 2 builds the binary an integration test spawns with the guard and a release build without it (measured 2026-11-27: the guard's text 1 time in `target/debug/filingvault` after `cargo test -p filingvault --no-run`, 0 after `cargo build -p filingvault`)<br>tests: `news_provider::wire::tests::a_test_build_refuses_a_host_beyond_loopback_before_the_socket` (a send to `0.0.0.0`, which the kernel keeps on this host); `…::sec_s_host_is_beyond_loopback_and_every_loopback_spelling_is_not` (SEC's url is never sent); `filingvault` `tests/cli.rs::the_binary_the_tests_spawn_sends_to_loopback_only` and `newsvault` `tests/roster.rs::the_binary_the_tests_spawn_sends_to_loopback_only` read the spawned binary's bytes for the guard's text; `repo_invariants::clients::tests::every_member_that_reaches_the_seam_tests_against_the_loopback_only` over `cargo metadata`<br>mutations 2026-11-27, each alone, inside a macOS `sandbox-exec` profile that kills a process on any connect beyond localhost: the guard's `if` disabled: the first test red, `Connection refused`; `is_loopback` true for every host: both wire tests red; `loopback-only` dropped from `services/filingvault/Cargo.toml`'s dev-dependency: `tests/cli.rs`'s test red under `cargo test -p filingvault` and the manifest test red; the feature moved to the normal dependency: the manifest test red<br>the known case, same profile: `tests/cli.rs::an_error_writes_one_object_to_stderr_and_nothing_to_stdout` with its lease removed runs a real collect, which ends `robots_stopped` exit 7 with the robots attempt `failed` and no status; the binary was not killed. The whole suite in that profile: 1,407 pass | **enforced** for every member that reaches `news-provider`<br>unguarded: `modelgate`'s own `ModelWire` (row MG1), which talks to a model and whose tests use a `127.0.0.1` listener; a socket opened outside the wire (`std::net` connect, a spawned `curl`: none in the tree, `grep` 2026-11-27); a member that names the feature in a normal dependency is red in the manifest test, not refused by cargo |
 
 ---
@@ -5647,12 +6024,120 @@ Q7, grouped daily `adjusted=false&include_otc=false`:
 |---|---|---|
 | daily source | `Nasdaq`+`NYSE` 86.53% (needs 95%); Q3 23 of 23 agree (needs 19) | **not accepted**: the coverage part is missed; the agreement part is met |
 | OTC | 44.72% (needs 80%) | OTC is handled separately and has no source today |
-| Q2 | same row count, 0 changed rows | "no change seen within the run"; bars are not shown final |
+| Q2 | same row count, 0 changed rows | "no change seen within the run"; the settle delay, +3 d, is measured by the revision probe's A (below) |
 | Q3 proxies | 1 agree, 1 disagree | reported only |
-| Q4 | 3 of 6 (needs 5) | bars before 2026-11-23 have no CIK join through Massive: a named gap |
+| Q4 | 3 of 6 (needs 5) | not met for today's tickers. Bars before 2026-11-23 join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`): the as-of reference probe's B decision (below; 8 of 8, 2026-12-07) |
 | Q5 | 2026-12-03 bars in 04:00–09:30 and 16:00–20:00; none in 20:00–04:00 | extended hours are recorded as a separate session; no overnight session is recorded |
 | Q6 | both 200, `execution_date` and `ex_dividend_date` present | splits and dividends come from Massive |
 | Q7 | bracket 2024-11-05 to 2025-01-15 | the backfill starts at 2025-01-15; nothing before it is filled from another source |
+
+**The Massive revision and as-of reference probes: when a grouped daily bar stops changing, and whether Massive's reference data joins a past ticker to its CIK (registered 2026-12-07 before any request; owner approval 2026-12-07).**
+
+- Why (A, revision): the Massive probe's Q2 compared two fetches 4 min 35 s apart. That cannot show whether a bar changes hours or days after it is first served.
+- Why (B, as-of reference): Q4 asked ticker details for today's tickers only (3 of 6 with `cik` and `composite_figi`). The backfill (2025-01-15 onward, Q7) has 466 sessions, 2025-01-15 to 2026-11-20, before the first roster copy (2026-11-23). Construction of 466: weekdays in that range minus 18 NYSE holidays, computed 2026-12-07.
+- Licence rules, credential, `User-Agent`: as in the Massive probe above. Raw bodies go to `~/.local/state/bellwether/marketvault/probe-revisions/raw/` (mode 700, outside the repository and outside any backup copied to the VPS). `state.json` beside it holds times, statuses, row counts and sha256 digests, never a price.
+- Pace: one request at a time, at least 13 s apart, enforced across processes by a file lock. At most 74 requests in total (table below).
+- Stop rule: a second 429, 403, 5xx or transport error ends the probe; the script refuses every later request. A 403 on a stage-0 poll is expected (the session is not served yet) and is not counted.
+- Script: `probe.py` in the same directory, Python 3.14.7, stdlib only, sha256 `4c1d2dac2c5bfc93ffadfbc85f1783177f941c76a5253065ad7c97599e485b12` at registration. Subcommands `cik`, `stage0 <session>`, `refetch <session> <stage>`, `report`; `--dry-run`, `plan` and `selftest` send nothing. It runs for 9 days and then not again, so it is not kept under `probes/` (CONTRIBUTING rule 3).
+
+**A: requests.** Every request is `GET /v2/aggs/grouped/locale/us/market/stocks/{session}?adjusted={false|true}&include_otc=true`.
+
+| stage | when | requests per session |
+|---|---|---|
+| 0, first served | from 19:55 New York on the session day: `adjusted=false` every 5 min until it returns at least one row, at most 12 tries; then `adjusted=true` once, at least 13 s later. The stage-0 time is the receive time (UTC) of the first `adjusted=false` answer with rows | 2 to 13 |
+| +3 h | stage-0 time + 3 h | 2 (`false`, `true`) |
+| +1 d | stage-0 time + 24 h | 2 |
+| +3 d | stage-0 time + 72 h | 2 |
+| +7 d | stage-0 time + 168 h | 2 |
+
+- Sessions: 2026-12-07 and 2026-12-08. A: 20 to 42 requests.
+- Each later stage runs at or after its time; the script refuses to run it earlier. The actual delay from the stage-0 time is recorded per fetch.
+- If 12 tries return no rows: stage 0 is recorded as "not served by about 20:50 New York", the first try's time is the anchor of the later stages, and the first later stage with rows is the baseline for every "vs stage 0" count.
+
+Earliest stage times (UTC), if stage 0 is served on its first try; a later first-served time moves every later stage by the same amount:
+
+| session | stage 0 polls | +3 h | +1 d | +3 d | +7 d |
+|---|---|---|---|---|---|
+| 2026-12-07 | 2026-12-08 00:55 to 01:50 | 2026-12-08 03:55 | 2026-12-09 00:55 | 2026-12-11 00:55 | 2026-12-15 00:55 |
+| 2026-12-08 | 2026-12-09 00:55 to 01:50 | 2026-12-09 03:55 | 2026-12-10 00:55 | 2026-12-12 00:55 | 2026-12-16 00:55 |
+
+**A: what is reported, per session and per `adjusted` value, aggregates only.**
+
+- Per fetch: receive time (UTC), hours after the stage-0 time, HTTP status, row count, tickers with two rows (excluded from every comparison).
+- Each fetch against the previous fetch and against stage 0: rows present, added, removed; tickers in both whose `o`, `h`, `l`, `c` or `v` differs, as a count and a share of the tickers in both; for those tickers, the largest absolute relative change over the five fields in three buckets, `<0.1%`, `0.1-1%` (inclusive), `>1%` (a field that was 0 and is not counts as `>1%`); tickers where only `vw`, `n` or `t` changed, as a count. Relative changes are computed on the development Mac; only bucket counts leave it.
+- The same counts for `adjusted=true` against `adjusted=false` at each stage, and the number of tickers whose adjusted bar changed between two stages while their unadjusted bar did not.
+
+**B: requests.** `GET /v3/reference/tickers?…&limit=10`. Candidates: tickers that changed symbol, or whose symbol changed hands, between 2025-01 and 2026-11. CIKs and current tickers from SEC `company_tickers_exchange.json` and EDGAR submissions, both read 2026-12-07; change dates from SEC's former-name dates where given, otherwise from memory, not checked.
+
+| ticker before | SEC CIK | ticker on SEC's list 2026-12-07 | change | historical date |
+|---|---|---|---|---|
+| `SQ` | 1512673 | `XYZ` | 2025-01, from memory | 2025-01-15 |
+| `TPX` | 1206264 | `SGI` | name change 2025-02-14 (SEC) | 2025-01-15 |
+| `FFIE` | 1805521 | `FFAI` | 2025, from memory | 2025-01-15 |
+| `LGF.A` | 929351 | `STRZ` | name change 2025-05-07 (SEC); Lionsgate Studios is a new CIK | 2025-01-15 |
+| `PARA` | 813828 | none: SEC lists no ticker for Paramount Global; `PARA` belongs to CIK 1826011 | 2025-08, from memory | 2025-06-02 |
+| `FI` | 798354 | `FISV` | 2025-11, from memory | 2025-06-02 |
+| `GCI` | 1579684 | `TDAY` | name change 2025-11-14 (SEC) | 2025-06-02 |
+| `KDLY` | 1946573 | `NAKA` | name change 2025-12-18 (SEC) | 2025-06-02 |
+
+- Per candidate, in this order: `ticker=<before>&date=<historical date>`; only if that answers no row, the same with `active=false`; `ticker=<before>&date=2026-11-20`; `cik=<10-digit CIK>`. B: 24 to 32 requests.
+- Reported per candidate: HTTP statuses; whether the fallback was used; present or absent for `cik`, `composite_figi`, `share_class_figi`, `ticker`, `name`, `active` in the first row at each date; the row count of the `cik=` answer. No value.
+- Reported as `k of 8`: the historical answer carries a `cik`; that `cik` equals the SEC CIK above; the historical answer differs from the 2026-11-20 answer (a row on one date and none on the other, or a different `cik`, `composite_figi`, `share_class_figi` or `name`); the `cik=` answer lists the ticker on SEC's list (`k of 7`, `PARA` has none).
+
+**Total: 44 to 74 requests (A 20 to 42, B 24 to 32).**
+
+**Decision rules, fixed now.**
+
+| rule | outcome |
+|---|---|
+| always | `marketvault` records the first-served bar as the observation and every later change as a correction row; nothing is overwritten |
+| settle delay: the smallest stage `s` after which every later `adjusted=false` fetch has 0 tickers changed, added or removed against `s`, in both sessions | readers use the bar as of stage `s` after the session. `s` = 0: the first-served bar is final in this sample |
+| `adjusted=false` changes between +3 d and +7 d in either session | readers use the +7 d value, and the design names "bars still change after 7 days" as a known limit |
+| any stage missing in either session | no settle delay is decided; the record names the missing stage |
+| `adjusted=true` changes | reported only; they decide nothing (a split after the session changes adjusted bars by design) |
+| B: at least 7 of 8 historical answers carry a `cik` equal to the SEC CIK above | backfill bars join to a CIK through Massive's as-of reference data. Fewer: the join is a named gap. A `cik` that differs from SEC's counts as not returned |
+| B: the other counts | reported only |
+
+**Results.**
+
+- A: run 2026-12-08 00:57:03 to 2026-12-16 09:12:23 UTC by `probe.py stage0` and `probe.py refetch` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 2026-12-16 09:12:26 UTC.
+- A requests: 28 (registered 20 to 42): per session 5 stage-0 polls, 1 stage-0 `adjusted=true`, 8 re-fetches. 8 × 403 (stage-0 polls, expected, not counted), 20 × 200; 0 errors counted; stop rule not fired. A and B together: 53 requests (registered 44 to 74).
+- Stage 0: both sessions served on the 5th poll, 2026-12-08 01:17:13 UTC (20:17 New York) and 2026-12-09 01:17:15 UTC; 16,956 and 16,850 rows. 0 tickers with two rows in any fetch.
+- Late stage: 2026-12-08's +7 d ran at 175.9 h, 7.9 h after its earliest time (the scheduled run started late); every other stage ran within 6.2 h of its time (2026-12-08's +3 d, at 78.2 h).
+
+`adjusted=false`, each fetch against the previous fetch (rows present; tickers in both whose `o`, `h`, `l`, `c` or `v` differs, and their largest relative change):
+
+| session | stage | hours after stage 0 | rows | added | removed | changed (share of tickers in both) | `<0.1%` | `0.1-1%` | `>1%` | only `vw`, `n` or `t` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-07 | +3 h | 4.10 | 16,977 | 21 | 0 | 992 (5.85%) | 909 | 43 | 40 | 0 |
+| 2026-12-07 | +1 d | 24.01 | 16,977 | 0 | 0 | 1,634 (9.62%) | 87 | 241 | 1,306 | 0 |
+| 2026-12-07 | +3 d | 73.17 | 16,956 | 0 | 21 | 1,634 (9.64%) | 87 | 244 | 1,303 | 2 |
+| 2026-12-07 | +7 d | 169.18 | 16,956 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2026-12-08 | +3 h | 4.10 | 16,868 | 18 | 0 | 1,098 (6.52%) | 925 | 114 | 59 | 0 |
+| 2026-12-08 | +1 d | 25.17 | 16,868 | 0 | 0 | 1,637 (9.70%) | 96 | 222 | 1,319 | 0 |
+| 2026-12-08 | +3 d | 78.22 | 16,850 | 0 | 18 | 1,637 (9.72%) | 96 | 225 | 1,316 | 5 |
+| 2026-12-08 | +7 d | 175.92 | 16,850 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Against stage 0, `adjusted=false`: +3 h, +3 d and +7 d each carry the same counts, bucket for bucket: 992 changed (909, 43, 40) for 2026-12-07 and 1,098 (925, 114, 59) for 2026-12-08. +1 d against stage 0: 2,626 (15.49%) and 2,735 (16.23%).
+- Not measured: whether the +3 d bars equal the +3 h bars, or whether the tickers added at +3 h are those removed at +3 d. Only counts leave the Mac.
+- `adjusted=true` (reported only, decides nothing): +7 d against +3 d, 25 and 27 tickers changed, all `>1%`; adjusted against unadjusted at +7 d, 61 and 47; adjusted changed while unadjusted did not, per stage +3 h / +1 d / +3 d / +7 d: 15 / 1 / 19 / 25 (2026-12-07) and 11 / 1 / 7 / 27 (2026-12-08).
+- A decision (settle rule): `s` = +3 d, the smallest stage after which every later `adjusted=false` fetch has 0 tickers changed, added or removed, in both sessions. Readers use the bar as of +3 d after the session; every change before it is a correction row (rule "always"). The +3 d to +7 d rule did not fire (0 changes in both sessions).
+- Limit: 2 sessions. +3 d is checked by one later fetch, +7 d; a change after +7 d is not measured.
+- Limit: no stage lies between +1 d (24.0 and 25.2 h) and +3 d (73.2 and 78.2 h), so the bars may settle anywhere in that span: +3 d is the first stage asked after which nothing changed, and the true delay may be shorter.
+- B: run 2026-12-07 15:12:38 to 15:18:02 UTC by `probe.py cik` (sha256 `4c1d2dac…7e485b12`, unchanged since registration); counts from `probe.py report`, 15:18:07 UTC.
+- B requests: 25 (registered 24 to 32), all HTTP 200; 0 errors counted; stop rule not fired. The `active=false` fallback ran once (`KDLY`: no row at 2025-06-02 without it).
+
+| B count | result |
+|---|---|
+| historical answer carries a `cik` | 8 of 8 |
+| that `cik` equals the SEC CIK | 8 of 8 |
+| historical answer differs from the 2026-11-20 answer | 8 of 8 (7 have no row on 2026-11-20; `PARA` has a row on both dates) |
+| `cik=` answer lists the ticker on SEC's list | 7 of 7 (`PARA`'s `cik=` answer has 0 rows) |
+| `cik`, `composite_figi`, `share_class_figi`, `ticker`, `name`, `active` present in the historical row | 8 of 8 |
+
+- B decision (rule: at least 7 of 8): backfill bars join to a CIK through Massive's as-of reference data (`ticker=<ticker>&date=<session>`). This replaces Q4's "named gap" for bars before 2026-11-23.
+- Limit: 8 hand-picked candidates, change dates partly from memory (table above); the 8 of 8 is not a rate for all 466 sessions.
+- Limit: without `active=false`, 1 of 8 historical tickers returned no row; a join asks with the fallback.
 
 **The vendor's timeouts and body limit, the first an assumption and the second now measured.**
 
@@ -9121,7 +9606,14 @@ Q7, grouped daily `adjusted=false&include_otc=false`:
   - takes the filings lock without waiting (exit 7 while a collect or backup holds it) and then the store's `LOCK` lease, as every writer does; `--network none`, and neither the pace root nor the contact mounted: it sends nothing, so SEC's shared bucket is not touched (`deploy.rs::the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root`);
   - `--deadline-after 780`: no document is cut past 120 s before `TimeoutStartSec`; such a run exits 8, `stopped_by` `deadline`, `left` the rest, which the next day's run cuts (`tests/sections.rs::a_deadline_stops_the_extract_with_exit_8_and_the_next_run_cuts_the_rest`); the option is the command's start plus its seconds (`tests/cli.rs::extract_deadline_after_is_the_commands_start_plus_the_seconds`, since the review of 2026-12-02). Rejected: a fixed `--limit`. Symptom: the time per document is unmeasured, so any limit is chosen before a measurement, and either times out (`FilingvaultExtractFailed`) or leaves documents for no reason;
   - a document collected at 06:10 reads `not_extracted` in `filings show` until the run at 08:50 ends;
-  - its time per document, measured once: 1,798 primaries in about 55 s, 2026-12-02 (§12.8, step 15 as built), about 30.6 ms each. At that rate the 780 s deadline cuts about 25,500, 14 times night 1's 1,798. Unmeasured on a filled store and on documents of the February to April peak.
+  - its time per document, each a hand-started run over every held primary:
+
+    | run | documents | seconds | ms each | documents in 780 s at that rate |
+    |---|---|---|---|---|
+    | first extract, 2026-12-02 (§12.8, step 15 as built) | 1,798 | about 55 | 30.6 | about 25,500 |
+    | version 2, 2026-12-07 (§12.4), journal start to envelope | 9,038 | 322.6 | 35.7 | about 21,900 |
+    | version 3, 2026-12-13 ("Linking trials A-D", "Amended 2026-12-14"), unit start to exit | 9,075 | 351 | 38.7 | about 20,200 |
+  - Unmeasured on documents of the February to April peak.
 - Run accounting is the `runs` table. A start that cannot take the lease writes no row; the unit's result metric and the "missed" alert carry it.
 - A run killed mid-way leaves its `runs` row and at most one attempt open; the next writer's startup closes both as `interrupted`.
 - A run an error ends closes its `runs` row with the error code's exit and `stopped_by` `error`. An answer whose blob write failed closes `failed`, with its status and no blob, so "SEC answered" is kept (review 2026-11-27, PIT-4 and PIT-5).
@@ -9540,7 +10032,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
     | R4 | — | the 22:55 news backup exits 0 |
 
     - Kept: `~/.bellwether/filingvault` and the folder's filings files; nothing is deleted.
-- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
+- Deploy runbook for step 15 (owner decision 2026-12-01: written before the merge). Run with v0.12.0 on 2026-12-02, steps 1 to 4; the first extract: step 15 as built (§12.8). Steps 2 and 3 again with v0.17.0 on 2026-12-07 and v0.20.0 on 2026-12-13 (§12.4). After step 17's runbook through its step 11; the operator's, as for step 17. Readers never meet a store at user_version 3 without the version's rows: the extract is the new image's first writer, started by hand at once.
 
   | step | what | go on when |
   |---|---|---|
@@ -10028,9 +10520,9 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - the span crosses a boundary: `filingvault` writes it and the relation map will read it (§4).
 - Two versions from the one crate, both by `canon::digest::extract_version`, no new `Domain`: `extract_version` over the rules file's sha256 and the files under `src/section/`; `manifest_version` over the files under `src/manifest/`. A manifest-parser fix does not move the version the trust file certifies.
 - The tokenizer is written inside the crate. Rejected: a parsing dependency. A bump in `Cargo.lock` would move spans with no version change.
-- Method, version 2 (steps 1 to 4 are version 1's; 3a and the label reading below since 2026-12-05), over the raw bytes:
+- Method, version 3 (steps 1 to 4 are version 1's; 3a and the label reading below since 2026-12-05; step 2's early end, the mistyped labels and `title` since 2026-12-12), over the raw bytes:
   1. tokenize into text runs, block boundaries and anchors with byte offsets; a malformed document is a refusal;
-  2. find the contents list's links whose text names the item (10-K "Item 1" with "Business"; 20-F "Item 4" with "Information on the Company"; combined headings admitted by the rules file); the start is the link's target and the end is the target of the next entry of the same list;
+  2. find the contents list's links whose text names the item (10-K "Item 1" with "Business"; 20-F "Item 4" with "Information on the Company"; combined headings admitted by the rules file); the start is the link's target and the end is the target of the next entry of the same list, or the first body heading of an item of the rule's `next` list after the start when that comes first (since version 3);
   3. with no linked contents list, the heading rule: a block whose whole text is the item heading; a candidate followed by a page-number block, or inside a run of five or more item headings, is a contents line; a heading inside quotation marks is never a candidate; exactly one candidate must remain;
   3a. only when steps 2 and 3 find no heading: step 3 once more over blocks in which a block that is an item label alone (`Item 1.`, `Items 1 and 2.`) and the block after it are one block when together they are a heading of the rules file; a document steps 2 and 3 place is never read by 3a;
   4. the refusals below.
@@ -10040,6 +10532,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - known limits, not changed: `<title>` text is a block, counted in `document_words` and a possible heading candidate; 10-K Item 5's official title is 17 words, over the 15-word heading limit, so it ends no section (counted by script 2026-12-01; the 10-K rule's `next` list does not name it);
   - a block's words: lowercase letters and digits, every other character a separator; a heading line holds at most 15 words; an item is 1 or 2 digits and at most one letter;
   - an item label reads the same however it is spaced (since 2026-12-05): `Item1A.` is split after `item`, and one letter set apart from the number (`Item 1.A.`, `Item 1 A.`, `Item 1-A`) joins it, so each reads `item 1a`. Before, `1.A` read as item 1 and `Item1A` as no item, and neither ended the section. Measured 2026-12-05 (blocks of at most 15 words in the 4,269 10-K and 10-KT documents of the table below, by script): the separator before an item 1 letter is `.` in 65 blocks, a space in 11 and `-` in 1;
+  - since version 3: a first word `ltem` or `1tem` reads `item`; after an item word, `la` or `ia` reads `1a`; a block whose words, a trailing page number dropped, are a `title` of the rule reads with `item` before it (`1A. Risk Factors`). Stored cases, 2026-12-12 ("Version 3 against version 2" below): `ltem 1A.`, `Item lA.`, `ITEM IA.`, `1A. Risk Factors`. `1tem` and the page-number drop change none of the 9,075 stored outcomes (review of 2026-12-12, each dropped alone); only row FV13's tests produce them;
   - a letter in parentheses stays a word in every form (review of 2026-12-05): `Item 1(a). General Development of Business` reads item 1 and ends nothing. Symptom, a synthetic 10-K with that sub-heading 180 words into the section: 2,589 words cut by version 1, 183 by the label reading without this rule. Measured the same day, the same blocks: 34 labels hold a letter in parentheses, 32 a paragraph (`Item 15(a)`, `15(b)`, `15(c)`, `5(a)`, `5(c)`) and 2 an item (`ITEM 9(A).`, one document); none is of item 1, so no stored cut moves;
   - known limit, not changed: `Item 1. A. Overview of the Company` reads item 1A and ends the section (the same synthetic document: 183 words where version 1 cut 2,590). No stored 10-K holds an item 1 label with a letter set apart before a title that is not item 1A's, 1B's or 1C's (2026-12-05, the count above). Rejected: joining only after a single separator character. Symptom: 2 stored 20-F documents spell the next item `ITEM 4. A. UNRESOLVED STAFF COMMENTS`;
   - in a rule with `parts lettered` (the 20-F) a letter set apart stays a word: `Item 4.A.` reads item 4 and ends nothing, and only the joined `Item 4A` or `ITEM4A` is the next item. Rejected: the letter joined in every form. Symptom (2026-12-05, blocks of at most 15 words in the 1,012 20-F documents of the table below, counted by script): a label with the letter set apart heads "Unresolved Staff Comments" in 48 blocks and "History and Development of the Company" in 16, and stands alone in 24;
@@ -10050,7 +10543,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - a contents link whose target no anchor names is skipped, and with none left the heading rule runs;
   - a run of item lines counts page-number lines between them, and ends before a line naming an item the run already named. Rejected: no repeat rule. Symptom (review 2026-12-01, synthetic): the real heading right after a 6-line contents list with no page and no `PART I` between joined the run, so the document was `heading_not_found`, and on a linked document the heading method placed no span and C5 read `not_applicable`;
   - the start byte is the first byte of the block the contents anchor sits in or precedes (`contents_anchor`), or the heading's first character (`heading`); the end byte is the same byte of what follows. Rejected: the anchor's `<`. Symptom (review 2026-12-01, synthetic): `<p>Item 1. <a name="i1"></a>Business</p>` cut from the prose after that heading and kept the next item's heading, failing C1, C3 and C4;
-  - the rules file `filing-contract/section.rules` holds the 10-K family (`10-K`, `10-KT`, their amendments: item 1, three headings, next `1a 1b 1c 2`) and the 20-F family (item 4, one heading, next `4a 5`, `parts lettered`); a form outside both, the 40-F among them, is `no_rule_for_form`.
+  - the rules file `filing-contract/section.rules` holds the 10-K family (`10-K`, `10-KT`, their amendments: item 1, three headings, next `1a 1b 1c 2`, `title 1a risk factors`) and the 20-F family (item 4, one heading, next `4a 5`, `parts lettered`); a form outside both, the 40-F among them, is `no_rule_for_form`.
 - Rejected: a regex over extracted text. Of probe 1's 40 cuts, 33 start at a contents line, 4 at a cross-reference and 3 at the real heading (§12.10).
 - Recorded per (`raw_blob`, `form`, `extract_version`, section): `verdict` (`cut`, `refused`), `refusal`, `method` (`contents_anchor`, `heading`), `start_byte`, `end_byte`, `text_sha256`, `text_bytes`, `words`; since the build, `document_words` (C6's denominator). No time column: a row is read by its document (owner decision 2026-12-01, §12.5). `form` is in the key because the cut takes it as input. A refusal made after the span keeps its `method`.
 - The text is not stored: it is rendered from the blob and the span on each read and checked against `text_sha256`.
@@ -10122,7 +10615,67 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   |---|---|---|
   | 10-K, runs through Risk Factors | 17: the 13 above and 4 more | 2 headings `1A. Risk Factors` with no "Item" (8,010 and 14,053 words after) and 2 `RISK FACTORS` with no label (3,909 and 17,000); all 4 cut the same by version 1 |
   | 20-F, keeps an Unresolved Staff Comments heading | 48, at most 31 words, median 7; 2 of them newly cut | 48 against the first script's 44: the two constructions differ, the cuts are the same kind |
-- Deploy, not run: an image with version 2 is a later `extract_version`, so §12.2's deploy runbook for step 15 applies, steps 2 and 3 again: one hand start of `filingvault-extract.service` inside a start window writes version 2's row for every held primary. Until it ends, every document reads `not_extracted`. The first extract cut 1,798 documents in about 55 s (§12.8, step 15); the bound is `TimeoutStartSec` 900 s, and exit 8 means start it again.
+- Deployed with v0.17.0 on 2026-12-07, by §12.2's deploy runbook for step 15: step 2's image switch, then step 3. No unit file changed, so none was installed. The deploy record is kept outside the tree.
+  - The switch changed the `NEWSVAULT_IMAGE` line only, at 10:18:00Z.
+  - One hand start of `filingvault-extract.service`, 10:18:01Z to 10:23:23Z: exit 0, `left` 0, 9,038 of 9,038 planned rows written under `d6daabfc…`.
+  - 322.6 s from the journal's start line to the envelope, against the deadline of 780 s.
+  - Rows and verdicts of both versions: Trial A's run of 2026-12-07, row "the two versions".
+- Version 3 against version 2, measured 2026-12-12 (owner answer 64 of 2026-12-12). Bar, written 2026-12-12T13:58:41Z before any version 3 run: version 2's bar, and every changed document listed and read.
+  - Construction: every `sections` row of `extract_version` `d6daabfc…` in a read-only copy of the filings store taken 2026-12-12 (`stat` equal before and after): 9,075 primary documents (7,550 10-K family, 18 10-KT, 1,327 20-F, 180 40-F); each blob's sha256 checked, 0 mismatches. `section()` of main at `e514ad0` (version 2) and of `ca0a9b3` (version 3), one tool linking `filing-contract`, 8 threads, 39 s wall. The tool's version 2 run equals the stored rows, 9,075 of 9,075. The review of 2026-12-12 rebuilt both runs from `git archive` copies: the same output bytes. The tool and its outputs are kept outside the tree.
+  - `extract_version` of version 3: `9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e`.
+  - Deployed with v0.20.0 on 2026-12-13: "Linking trials A-D", "Amended 2026-12-14".
+  - In-sample: the rules were written from a census of these 9,075 documents and judged on the same documents. No held-out set. 37 of the 9,075 were first received from 2026-12-08; 1 of the 77 changed outcomes is among them (`a7e8f3ec72c5`, received 2026-12-12T06:10:30Z, `overrun` → cut of 6,586 words). Over the 9,038 received before 2026-12-08: 0 worse (review of 2026-12-12, sqlite3 over the store copy).
+
+  | family (the form less `/A`) | documents | cut, same span | cut, other span | cut → refused | refused → cut | refused, other refusal | refused, same refusal |
+  |---|---|---|---|---|---|---|---|
+  | 10-K | 7,550 | 5,857 | 47 | 1 | 2 | 0 | 1,643 |
+  | 10-KT | 18 | 15 | 0 | 0 | 0 | 0 | 3 |
+  | 20-F | 1,327 | 1,102 | 27 | 0 | 0 | 0 | 198 |
+  | 40-F | 180 | 0 | 0 | 0 | 0 | 0 | 180 |
+  | all | 9,075 | 6,974 | 74 | 1 | 2 | 0 | 2,024 |
+
+  | outcome | version 2 | version 3 |
+  |---|---|---|
+  | cut, `contents_anchor` | 2,714 | 2,715 |
+  | cut, `heading` | 4,335 | 4,335 |
+  | `heading_not_found` | 1,095 | 1,095 |
+  | `too_short` | 712 | 713 |
+  | `no_rule_for_form` | 180 | 180 |
+  | `ambiguous_start` | 29 | 29 |
+  | `overrun` | 5 | 3 |
+  | `malformed_document` | 2 | 2 |
+  | `end_not_found`, `incorporated_by_reference`, `not_html` | 1 each | 1 each |
+
+  | census, by script, each flagged cut read by its end block | version 2 | version 3 |
+  |---|---|---|
+  | 10-K cuts running through Risk Factors: a block of at most 20 words reading Item 1A (`Item`, `ltem`, `tem`; `1A`, `lA`, `IA`, `1.A`) or `Risk Factors` alone, over 500 words before the span's end; 6 cross-references in both runs excluded | 30 | 2 |
+  | 20-F cuts keeping an "Unresolved Staff Comments" tail | 57, at most 31 words | 30, at most 15 words |
+  | 10-K cuts whose first block after the end reads Item 1A or Risk Factors | 5,706 | 5,746 |
+  | 20-F cuts whose first block after the end reads Item 4A or Unresolved Staff Comments | 1,048 | 1,075 |
+  | 10-K cuts / words / median words | 5,905 / 55,104,420 / 7,091 | 5,906 / 54,697,593 / 7,073.5 |
+
+  - The census is a lower bound: a heading no pattern reads (`TEM 1A.` behind a `Table of Contents` line, 2026-12-07 below) is not seen. Not blind: one reader.
+  - Cut, other span, 74, every end block read. No start moved. 10-K, 47, 2 to 44,600 words shorter (median 4,854, 408,710 in all): 27 lose Risk Factors and later items, over 500 words; 6 lose a short Item 1A part of 11 to 55 words before Item 1B, 1C or 2; 13 lose 2 to 4 words: 12 the next heading's label they kept, and `5bcce37fa998` ends at a page-header `Item 1A`; 1 (`53148f789268`) ends 7 words earlier at Item 1B and still runs through Risk Factors. Every other new end is an Item 1A heading. 20-F, 27: 5 to 31 words shorter, each new end an `Item 4A` heading.
+  - Cut → refused, 1: `f9bf5ab4bafe`, `too_short`. Its version 2 cut started inside a contents list and ran 20,138 words through Risk Factors.
+  - Refused → cut, 2: `67f7682ac9cd` (15,459 words) and `a7e8f3ec72c5` (6,586), both version 2 `overrun`; each runs from `Item 1. Business` to `Item 1A. Risk Factors`.
+  - No document is worse. The first variant made 7 worse and was narrowed (below).
+  - Rejected, each run 2026-12-12 over the same 9,075 documents:
+    - step 2's early end at any item, not only a `next` item (`extract_version` `ba792772…`). Symptom: `665b3a9316bf` ended at an `Item 7. Management's Discussion…` cross-reference, 8,248 words to 740; the 20-F `9776396dae99` ended at the filer's `ITEM 4D: PROPERTY, PLANTS AND EQUIPMENT`, 14,556 to 2,932. Its output was not kept; the review of 2026-12-12 rebuilt it and also found `16fc34fc293e` ending at the filer's `ITEM 4E. UNRESOLVED STAFF COMMENTS` and `e0169597f488` (D8 below) refused `too_short`;
+    - every lettered `next` number with no `Item` word read as that item. Symptom: 5 cuts ended early at `$1B - $2B` (2 documents, a table), `1B/2` (a trial phase), and the wrapped cross-references `1C. Cybersecurity to` and `1A—"Risk`;
+    - `Risk Factors` alone read as Item 1A (it would fix D4). Symptom, from the census list, not a run: `a1a50867c013` and `68f2236227ca` hold it as a sub-heading inside Item 1, 787 and 2,507 words before the real Item 1A;
+    - a 20-F `title` for `4A`: not built. Item 4's parts are spelled `4.A.History and Development…` in stored bodies, so a joined `4A` sub-heading would end Item 4 at its first part.
+  - Open, version 3 (counts 2026-12-12 unless dated):
+
+  | # | defect | count |
+  |---|---|---|
+  | D4 | 10-K `RISK FACTORS` heading with no label: the cut runs through it | 2 (`53148f789268` 16,993 words after it, `0ad82e346646` 3,909) |
+  | D7 | 20-F contents cut whose list gives no Item 4A entry ends at Item 5 and keeps "Item 4A. Unresolved Staff Comments" | 30, at most 15 words |
+  | D8 | 20-F contents cut starting at `PART I` (`e0169597f488`): Items 1 to 3, Risk Factors among them, before Item 4 | 1, 40,799 words after the Item 3 heading |
+  | D9 | heading cut ending at an item label inside a sentence or a cross-reference line | 3 (2026-12-05) and at least 4 more 20-F end blocks read 2026-12-12 |
+  | D10 | contents cut stopping at the top of the page on which the next item starts (`stops_early`) | 26 (2026-12-07) |
+  | D11 | contents cut starting before the heading (`before_heading`) | 31 (2026-12-07) |
+
+  - The mask_worth/2 pairs (§3.5): 5 of their 300 sections change, among them the 3 bad passages that lay after an Item 1A heading (`355d0b6c` 33,340 → 11,205 words, `ad7fcd92` 21,411 → 8,910, `46903403` 16,056 → 3,414). Numbers Trial C cites from those pairs were measured on version 2.
 
 **How the cut is trusted.**
 
