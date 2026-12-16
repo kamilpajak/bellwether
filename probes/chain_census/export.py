@@ -258,7 +258,8 @@ def copy_filings(store: Store, work: pathlib.Path) -> pathlib.Path:
 
 def binary_version(binary: str, root: pathlib.Path) -> tuple[str, int]:
     """The `extract_version` compiled into `filingvault` from the checked-out `filing-contract`,
-    and how many held primary documents have no `sections` row under it, by a dry run."""
+    and how many held primary documents have no `sections` row under it, by a dry run; any such
+    document refuses the export (`uncut_under_version`, architecture §3.5)."""
     argv = [binary, "sections", "extract", "--store", str(root), "--dry-run", "--format", "json"]
     done = subprocess.run(argv, capture_output=True, check=False)
     if done.returncode != 0:
@@ -271,6 +272,9 @@ def binary_version(binary: str, root: pathlib.Path) -> tuple[str, int]:
     version, planned = report.get("extract_version"), report.get("planned")
     if not isinstance(version, str) or len(version) != VERSION_DIGITS or not isinstance(planned, int):
         raise probe.Refused("input_unparseable", f"sections extract --dry-run named no extract_version: {version!r}")
+    if planned > 0:
+        message = f"{planned} held primary documents have no sections row of extract_version {version[:8]}"
+        raise probe.Refused("uncut_under_version", message, EXIT_TRANSIENT)
     return version, planned
 
 
