@@ -158,6 +158,9 @@ enum Reload {
     BeforeSameSecond,
     /// After, but `prometheus_config_last_reload_successful` is 0.
     Failed,
+    /// A failed load of the changed file, as Prometheus 3.3.1 and 3.15.1 print it: successful 0 and
+    /// the success time still at the load before the copy (2026-12-16).
+    FailedBefore,
     /// No `RELOAD_TIME` line.
     TimeMissing,
     /// No `RELOAD_SUCCESS` line.
@@ -394,7 +397,7 @@ fn metrics_text(stack: Stack, changed: i64) -> String {
         Reload::Tie => (changed, MTIME_NANOS),
         Reload::MsAfter => (changed, MTIME_NANOS + MS_NANOS),
         Reload::MsBefore => (changed, MTIME_NANOS - MS_NANOS),
-        Reload::Before => (changed - 1, OTHER_SECOND_NANOS),
+        Reload::Before | Reload::FailedBefore => (changed - 1, OTHER_SECOND_NANOS),
         Reload::BeforeSameSecond => (changed, SAME_SECOND_BEFORE_NANOS),
     };
     // Prometheus sets the gauge to float64(time.UnixNano()) / 1e9.
@@ -414,7 +417,7 @@ fn metrics_text(stack: Stack, changed: i64) -> String {
         text.push_str(&format!(
             "# HELP {RELOAD_SUCCESS} Whether the last configuration reload attempt was successful.\n\
              # TYPE {RELOAD_SUCCESS} gauge\n{RELOAD_SUCCESS} {}\n",
-            u8::from(stack.reload != Reload::Failed)
+            u8::from(!matches!(stack.reload, Reload::Failed | Reload::FailedBefore))
         ));
     }
     text.push_str("# TYPE prometheus_ready gauge\nprometheus_ready 1\n");
@@ -1014,6 +1017,7 @@ fn the_last_reload_is_placed_against_the_mtime_to_the_millisecond() -> TestResul
         (Reload::MsBefore, Some(1), "drift", false),
         (Reload::Before, Some(1), "drift", false),
         (Reload::Failed, Some(1), "drift", true),
+        (Reload::FailedBefore, Some(1), "drift", true),
     ];
     let mut got = Vec::new();
     for (reload, ..) in cases {
