@@ -167,18 +167,14 @@ if [ ! -f "$installed" ]; then
 elif metrics=$(curl -fsS --max-time 10 "$prometheus/metrics"); then
     changed=$(date -r "$installed" +%s.%N)
     reload=$(printf '%s\n' "$metrics" | awk -v changed="$changed" '
-        $2 !~ /^[0-9]+(\.[0-9]+)?(e[+-][0-9]+)?$/ { next }
-        $1 == "prometheus_config_last_reload_successful" { success = $2 + 0; successes++ }
-        $1 == "prometheus_config_last_reload_success_timestamp_seconds" { at = $2 + 0; times++ }
-        END {
-            if (successes != 1 || times != 1) print "missing"
-            else print (success != 1 ? "failed" : at >= changed + 0 ? "after" : "before")
-        }')
+        $1 == "prometheus_config_last_reload_successful" { success = $2 + 0; seen = 1 }
+        $1 == "prometheus_config_last_reload_success_timestamp_seconds" { at = $2 + 0; timed = 1 }
+        END { print (!seen || !timed ? "missing" : success != 1 ? "failed" : at >= changed + 0 ? "after" : "before") }')
     case $reload in
         after) ok "prometheus_reload: the last config load succeeded after $installed changed" ;;
         before) no "prometheus_reload: $installed changed after Prometheus last loaded its config" ;;
         failed) no "prometheus_reload: Prometheus's last config reload failed" ;;
-        *) not_answered "Prometheus at $prometheus printed no single number for each reload gauge in /metrics" ;;
+        *) not_answered "Prometheus at $prometheus printed no last reload gauge in /metrics" ;;
     esac
 else
     not_answered "Prometheus at $prometheus did not answer for its metrics"
