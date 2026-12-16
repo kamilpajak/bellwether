@@ -12,8 +12,10 @@ import io
 import json
 import os
 import pathlib
+import random
 import tempfile
 import unittest
+from unittest import mock
 
 import export
 import probe
@@ -287,7 +289,7 @@ def write_draw(folder: str, name: str, made: dict, block: str, labels: tuple[dic
     """A draw's key, batch and two label files as `run_owner` reads them; unnamed groups get `default`."""
     base = pathlib.Path(folder, name)
     base.mkdir()
-    meta = {"type": "meta", "schema": trial_b.KEY_SCHEMA, "block": block, "calibration": False}
+    meta = {"type": "meta", "schema": trial_b.KEY_SCHEMA, "block": block, "calibration": False, "strata": {"r1_main": made["strata"], "r1_sensitivity": made["strata"]}}
     key = write_lines(str(base), "key.ndjson", [meta] + [trial_b.key_line(g, e) for g, e in made["drawn"].items()])
     batch = write_lines(str(base), "batch.ndjson", trial_b.batch_lines(made["drawn"], "agent-1"))
     paths = []
@@ -472,7 +474,394 @@ def owner_file(folder: str, name: str, labels: dict) -> str:
     return str(path)
 
 
-class Truth(unittest.TestCase):
+TEMPLATE = f"You are a reviewer. Review each of the <N> news groups.\n\nYour input\n{trial_b.REVIEWER_INPUT_LINE}/elsewhere/v6/audit3/batch-agent-3.txt\n- Read all <N> groups.\n- Last line, exactly: `# end: <N> labels`\n"
+
+
+def template_file(folder: str, text: str = TEMPLATE) -> str:
+    path = pathlib.Path(folder, "template", "instruction-agent-3.template.txt")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+    return str(path)
+
+
+def registered(path: str):
+    """The test's own template stands in for the registered reviewer text."""
+    return mock.patch.object(trial_b, "REVIEWER_TEMPLATE_SHA256", hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest())
+
+
+def census(draw: tuple, folder: str, audit3_key: str | None, name: str = "census") -> dict:
+    template = template_file(folder)
+    with registered(template):
+        return trial_b.run_census(draw, audit3_key, template, pathlib.Path(folder, f"{name}-chunks"), pathlib.Path(folder, f"{name}-prompts"), pathlib.Path(folder, f"{name}-key"))
+
+
+def census_key(folder: str, name: str = "census") -> str:
+    return str(pathlib.Path(folder, f"{name}-key", "census-key.ndjson"))
+
+
+def census_lines(folder: str, name: str = "census") -> list[dict]:
+    return [json.loads(x) for x in pathlib.Path(census_key(folder, name)).read_text().splitlines()[1:]]
+
+
+def census_labels(folder: str, given: dict, failed: tuple[int, ...] = (), name: str = "census") -> str:
+    """The joined labels of the passing chunks: `not_category` unless given; a failed chunk has none."""
+    base = pathlib.Path(folder, f"{name}-labels")
+    base.mkdir()
+    path = base / "labels.tsv"
+    path.write_text("".join(f"{line['group_id']}\t{given.get(line['group_id'], 'not_category')}\n" for line in census_lines(folder, name) if line["chunk"] not in failed))
+    return str(path)
+
+
+def audit3_key(folder: str) -> str:
+    return str(pathlib.Path(folder, "plan-a3key", "audit3-key.ndjson"))
+
+
+def labels3(folder: str) -> str:
+    return str(pathlib.Path(folder, "plan-l3", "labels-3.tsv"))
+
+
+class Census(unittest.TestCase):
+    def setUp(self):
+        sizes = dict(SIZES)
+        self.made = trial_b.draw(population(sizes) + [first(f"g2out-{i}", "outside E1, not issuer_own", g2=True) for i in range(3)], "test", week1())
+        self.pool = sorted(g for g, e in self.made["drawn"].items() if set(e["roles"]) & set(trial_b.OWNER_POOL_ROLES))
+        self.stratum = {g: trial_a.stratum_of(e["first"]) for g, e in self.made["drawn"].items()}
+        self.outside = [g for g in self.pool if self.stratum[g] in trial_b.OUTSIDE]
+        self.folder = temporary(self)
+        self.one = {self.outside[0]: "category", self.outside[1]: "unsure", self.outside[2]: "unsure"}
+        self.two = {self.outside[2]: "unsure", self.outside[3]: "category"}
+        self.draw = write_draw(self.folder, "test", self.made, "test", (self.one, self.two))
+        run_audit3([self.draw], self.folder)
+        self.first = audit_sample(self.folder)
+
+    def test_the_census_is_every_outside_agreed_negative_not_in_the_reviewers_first_sample(self):
+        done = census(self.draw, self.folder, audit3_key(self.folder))
+        expected = [g for g in self.outside if g not in self.first and g not in (self.outside[0], self.outside[1], self.outside[3])]
+        self.assertEqual(sorted(line["group_id"] for line in census_lines(self.folder)), sorted(expected))
+        self.assertIn(self.outside[2], expected)
+        self.assertEqual((done["census"], done["first_reviewed"], done["outside_agreed_negatives"]), (len(expected), 100, len(self.outside) - 3))
+
+    def test_g2_not_e1_groups_are_in_the_census_and_no_inside_group_is(self):
+        census(self.draw, self.folder, audit3_key(self.folder))
+        held = {line["group_id"] for line in census_lines(self.folder)}
+        g2_not_e1 = {g for g, e in self.made["drawn"].items() if trial_b.G2_NOT_E1 in e["roles"]}
+        self.assertEqual(len(g2_not_e1), 3)
+        self.assertTrue(g2_not_e1 - set(self.first) <= held)
+        self.assertFalse({g for g in held if self.stratum[g] in trial_b.INSIDE})
+
+    def test_chunks_hold_at_most_60_groups_in_link_batch_1_agent_3_order(self):
+        census(self.draw, self.folder, audit3_key(self.folder))
+        lines = census_lines(self.folder)
+        ids = [g for path in sorted(pathlib.Path(self.folder, "census-chunks").glob("chunk-*.ids")) for g in path.read_text().split()]
+        self.assertEqual(ids, by_seed("link-batch/1:agent-3:", ids))
+        self.assertEqual(ids, [line["group_id"] for line in lines])
+        sizes = [len(path.read_text().split()) for path in sorted(pathlib.Path(self.folder, "census-chunks").glob("chunk-*.ids"))]
+        self.assertEqual(sizes, [60] * (len(ids) // 60) + ([len(ids) % 60] if len(ids) % 60 else []))
+        self.assertEqual([(line["chunk"], line["position"]) for line in lines[58:62]], [(1, 59), (1, 60), (2, 1), (2, 2)])
+
+    def test_a_chunk_file_is_rendered_as_the_reviewers_first_chunks_with_lines_wrapped_at_1000(self):
+        long = "word " * 300
+        self.assertEqual(trial_b.wrap_text(long.strip()).split("\n")[0], ("word " * 200).strip())
+        self.assertEqual(trial_b.wrap_text("x" * 1001).split("\n"), ["x" * 1000, "x"])
+        text = trial_b.chunk_text(3, ["a", "b"], {"a": "first", "b": "second"})
+        self.assertEqual(text, "BATCH agent-3 chunk 03: 2 groups. Each group starts with a line '=== GROUP <n> of 2: <group_id> ===' and ends with '=== END <group_id> ==='.\n\n=== GROUP 1 of 2: a ===\nfirst\n=== END a ===\n\n=== GROUP 2 of 2: b ===\nsecond\n=== END b ===\n")
+
+    def test_a_prompt_is_the_registered_text_with_only_the_chunk_path_and_n_changed(self):
+        census(self.draw, self.folder, audit3_key(self.folder))
+        prompt = pathlib.Path(self.folder, "census-prompts", "chunk-02.prompt.txt").read_text()
+        chunk = pathlib.Path(self.folder, "census-chunks", "chunk-02.txt").resolve()
+        n = len(pathlib.Path(self.folder, "census-chunks", "chunk-02.ids").read_text().split())
+        self.assertEqual(prompt, TEMPLATE.replace("/elsewhere/v6/audit3/batch-agent-3.txt", str(chunk)).replace("<N>", str(n)))
+
+    def test_a_reviewer_text_other_than_the_registered_one_is_refused(self):
+        self.assertEqual(trial_b.REVIEWER_TEMPLATE_SHA256, "91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba")
+        template = template_file(self.folder)
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.run_census(self.draw, audit3_key(self.folder), template, pathlib.Path(self.folder, "c"), pathlib.Path(self.folder, "p"), pathlib.Path(self.folder, "k"))
+        self.assertEqual(raised.exception.code, "template_unregistered")
+        self.assertFalse(pathlib.Path(self.folder, "c").exists())
+
+    def test_a_reviewer_text_without_exactly_one_input_line_is_refused(self):
+        for text in (TEMPLATE.replace(trial_b.REVIEWER_INPUT_LINE, "- Input: "), TEMPLATE + TEMPLATE):
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.reviewer_prompt(text, pathlib.Path("/x"), 3)
+            self.assertEqual(raised.exception.code, "template_unexpected")
+
+    def test_the_test_draw_needs_its_reviewer_sample_key_and_refuses_another(self):
+        with self.assertRaises(probe.Refused) as raised:
+            census(self.draw, self.folder, None)
+        self.assertEqual(raised.exception.code, "audit3_missing")
+        wrong = write_lines(str(pathlib.Path(self.folder, "plan-a3key")), "other.ndjson", [{"type": "meta", "schema": trial_b.PLAN_SCHEMA}] + [{"group_id": g} for g in self.first[1:]])
+        with self.assertRaises(probe.Refused) as raised:
+            census(self.draw, self.folder, wrong, "again")
+        self.assertEqual(raised.exception.code, "audit3_mismatch")
+
+    def test_an_extension_census_reads_every_outside_agreed_negative_and_takes_no_sample_key(self):
+        week2 = week2_draw()
+        draw = write_draw(self.folder, "extension", week2, "extension", ({}, {}))
+        with self.assertRaises(probe.Refused) as raised:
+            census(draw, self.folder, audit3_key(self.folder), "ext")
+        self.assertEqual(raised.exception.code, "audit3_unexpected")
+        done = census(draw, self.folder, None, "ext2")
+        self.assertEqual((done["census"], done["first_reviewed"], done["chunks"]), (300, 0, 5))
+
+    def test_the_census_key_is_written_apart_and_a_second_census_into_it_is_refused(self):
+        census(self.draw, self.folder, audit3_key(self.folder))
+        self.assertEqual(sorted(p.name for p in pathlib.Path(self.folder, "census-key").iterdir()), ["census-key.ndjson"])
+        self.assertFalse(any(p.suffix == ".ndjson" for p in pathlib.Path(self.folder, "census-chunks").iterdir()))
+        with self.assertRaises(probe.Refused) as raised:
+            census(self.draw, self.folder, audit3_key(self.folder))
+        self.assertEqual(raised.exception.code, "output_exists")
+        template = template_file(self.folder)
+        with registered(template), self.assertRaises(probe.Refused) as raised:
+            trial_b.run_census(self.draw, audit3_key(self.folder), template, pathlib.Path(self.folder, "same"), pathlib.Path(self.folder, "p2"), pathlib.Path(self.folder, "same"))
+        self.assertEqual(raised.exception.code, "key_beside_batches")
+
+
+def cells(both: tuple[int, int], not_g2: tuple[int, int], other: tuple[int, int], own: tuple[int, int], g2_out: tuple[int, int] = (0, 0)) -> dict:
+    return dict(zip(trial_b.R1_STRATA, (both, not_g2, other, own, g2_out)))
+
+
+TEST_SIZES = {"E1 and G2": 344, "E1 not G2": 993, "outside E1, not issuer_own": 2144, "outside E1, issuer_own": 6851, "G2 not E1": 0}
+
+
+class Estimator(unittest.TestCase):
+    def test_the_estimator_is_jeffreys_per_stratum_with_20000_draws_seed_20261208(self):
+        given = cells((13, 80), (11, 120), (9, 300), (1, 600), (1, 2))
+        sizes = {**TEST_SIZES, "G2 not E1": 5}
+        rng, r1, r1g, f1 = random.Random(20261208), [], [], []
+        for _ in range(400):
+            w = {s: sizes[s] * rng.betavariate(k + 0.5, n - k + 0.5) for s, (k, n) in given.items()}
+            total = sum(w[s] for s in trial_b.R1_STRATA[:4])
+            r1.append((w["E1 and G2"] + w["E1 not G2"]) / total)
+            r1g.append((w["E1 and G2"] + w["G2 not E1"]) / total)
+            f1.append((w["E1 and G2"] + w["E1 not G2"]) / (344 + 993))
+        got = trial_b.estimate(given, sizes, 400)
+        self.assertEqual((got["r1"]["low"], got["r1"]["high"]), (sorted(r1)[9], sorted(r1)[389]))
+        self.assertEqual((got["r1g"]["low"], got["f1"]["high"]), (sorted(r1g)[9], sorted(f1)[389]))
+        self.assertEqual((trial_b.R1_DRAWS, trial_b.R1_SEED, trial_b.estimate(given, sizes)["draws"]), (20000, 20261208, 20000))
+
+    def test_the_interval_is_the_nearest_rank_2_5_and_97_5_percentiles(self):
+        got = trial_b.interval([float(x) for x in reversed(range(2000))])
+        self.assertEqual((got["low"], got["median"], got["high"]), (49.0, 999.5, 1949.0))
+
+    def test_a_stratum_with_groups_and_no_label_or_no_e1_group_is_refused(self):
+        for given, sizes, code in ((cells((1, 0), (1, 10), (0, 10), (0, 10)), TEST_SIZES, "stratum_unlabelled"), (cells((1, 10), (1, 10), (0, 10), (0, 10), (0, 0)), {**TEST_SIZES, "G2 not E1": 3}, "stratum_unlabelled"), (cells((1, 10), (1, 10), (0, 10), (0, 10)), {**TEST_SIZES, "E1 and G2": 0, "E1 not G2": 0}, "strata_empty")):
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.estimate(given, sizes, 10)
+            self.assertEqual(raised.exception.code, code)
+
+
+def bounds(low: float, high: float) -> dict:
+    return {"low": low, "median": (low + high) / 2, "high": high}
+
+
+def by_reading(r1: dict, r1g: tuple[float, float] = (0.1, 0.3), f1: tuple[float, float] = (0.1, 0.2)) -> dict:
+    return {r: {"r1": bounds(*r1[r]), "r1g": bounds(*r1g), "f1": bounds(*f1)} for r in trial_b.READINGS}
+
+
+class Decision(unittest.TestCase):
+    def test_a_pass_needs_a_lower_bound_of_at_least_0_50_in_all_three_readings(self):
+        self.assertEqual(trial_b.decide(by_reading({"both": (0.5, 0.9), "either": (0.6, 0.9), "flagged": (0.5, 0.8)}), False)["verdict"], "pass")
+        for low in ("both", "either", "flagged"):
+            got = trial_b.decide(by_reading({r: (0.4999 if r == low else 0.6, 0.9) for r in trial_b.READINGS}), False)
+            self.assertEqual(got["verdict"], "in_between", low)
+
+    def test_a_kill_needs_an_upper_bound_below_0_50_in_reading_i_or_ii_and_iii_never_kills(self):
+        for low in ("both", "either"):
+            got = trial_b.decide(by_reading({r: (0.3, 0.4999) if r == low else (0.3, 0.8) for r in trial_b.READINGS}), False)
+            self.assertEqual(got["verdict"], "kill", low)
+        got = trial_b.decide(by_reading({"both": (0.6, 0.9), "either": (0.6, 0.9), "flagged": (0.1, 0.2)}), False)
+        self.assertEqual((got["r1"], got["verdict"]), ("in_between", "in_between"))
+        self.assertEqual(trial_b.decide(by_reading({r: (0.3, 0.5) for r in trial_b.READINGS}), False)["verdict"], "in_between")
+
+    def test_in_between_goes_to_the_extension_then_to_the_owners_choice_and_a_pass_to_the_marker(self):
+        between = by_reading({r: (0.4, 0.7) for r in trial_b.READINGS})
+        self.assertEqual((trial_b.decide(between, False)["next"], trial_b.decide(between, True)["next"]), ("extension", "owner_chooses"))
+        self.assertEqual(trial_b.decide(by_reading({r: (0.6, 0.9) for r in trial_b.READINGS}), True)["next"], "r1_marker")
+        self.assertIsNone(trial_b.decide(by_reading({r: (0.1, 0.2) for r in trial_b.READINGS}), False)["next"])
+
+    def test_g2_is_killed_only_below_0_50_in_both_i_and_ii_else_r1_cannot_discriminate(self):
+        passing = by_reading({r: (0.6, 0.9) for r in trial_b.READINGS})
+        passing["either"]["r1g"] = bounds(0.2, 0.5)
+        got = trial_b.decide(passing, False)
+        self.assertEqual((got["r1"], got["g2_killed"], got["verdict"], got["next"]), ("pass", False, "cannot_discriminate", None))
+        passing["either"]["r1g"], passing["flagged"]["r1g"] = bounds(0.2, 0.49), bounds(0.2, 0.9)
+        self.assertEqual(trial_b.decide(passing, False)["verdict"], "pass")
+
+    def test_f1_is_killed_by_an_upper_bound_below_0_06_in_reading_i_or_ii_only(self):
+        got = by_reading({r: (0.6, 0.9) for r in trial_b.READINGS})
+        got["flagged"]["f1"] = bounds(0.01, 0.05)
+        self.assertEqual(trial_b.decide(got, False)["f1"], "report")
+        got["either"]["f1"] = bounds(0.01, 0.0599)
+        self.assertEqual(trial_b.decide(got, False)["f1"], "kill")
+
+
+READ_GROUPS = {"in": {"stratum": "E1 not G2", "roles": ["registered"]}, "out": {"stratum": "outside E1, issuer_own", "roles": ["registered"]}}
+
+
+class Readings(unittest.TestCase):
+    def read(self, given: tuple[str, str], reviewer: str | None, where: str) -> dict:
+        return trial_b.readings_of([where], READ_GROUPS, {where: given}, {} if reviewer is None else {where: (reviewer, "census")})[where]
+
+    def test_reading_i_is_both_series_category_and_ii_either(self):
+        self.assertEqual(self.read(("category", "unsure"), None, "out"), {"both": False, "either": True, "flagged": True})
+        self.assertEqual(self.read(("category", "category"), None, "in"), {"both": True, "either": True, "flagged": True})
+        self.assertEqual(self.read(("unsure", "unsure"), None, "out"), {"both": False, "either": False, "flagged": False})
+
+    def test_reading_iii_adds_a_reviewer_category_unsure_or_failed_chunk_on_an_outside_group(self):
+        for label, flagged in (("category", True), ("unsure", True), ("failed", True), ("not_category", False)):
+            self.assertEqual(self.read(("not_category", "not_category"), label, "out")["flagged"], flagged, label)
+
+    def test_a_reviewer_flag_inside_e1_is_not_counted(self):
+        self.assertEqual(self.read(("not_category", "not_category"), "category", "in"), {"both": False, "either": False, "flagged": False})
+
+    def test_the_rates_read_the_seeded_draws_and_g2_not_e1_as_its_own_stratum(self):
+        groups = {"r": {"stratum": "outside E1, issuer_own", "roles": ["registered"]}, "x": {"stratum": "outside E1, issuer_own", "roles": ["extension"]}, "g": {"stratum": "outside E1, not issuer_own", "roles": ["g2_not_e1"]}, "t": {"stratum": "E1 and G2", "roles": ["top_up"]}}
+        got = trial_b.cells_of(sorted(groups), groups, {"r": True, "x": False, "g": True, "t": True})
+        self.assertEqual(got, {"E1 and G2": (0, 0), "E1 not G2": (0, 0), "outside E1, not issuer_own": (0, 0), "outside E1, issuer_own": (1, 2), "G2 not E1": (1, 1)})
+
+    def test_the_sizes_are_r1_main_summed_over_the_draws_and_a_key_without_them_is_refused(self):
+        metas = [{"strata": {"r1_main": {"E1 and G2": 3, "G2 not E1": 1}, "r1_sensitivity": {"E1 and G2": 9}}}, {"strata": {"r1_main": {"E1 and G2": 4}, "r1_sensitivity": {}}}]
+        self.assertEqual(trial_b.sizes_of(metas, "r1_main"), {"E1 and G2": 7, "E1 not G2": 0, "outside E1, not issuer_own": 0, "outside E1, issuer_own": 0, "G2 not E1": 1})
+        self.assertEqual(trial_b.sizes_of(metas, "r1_sensitivity")["E1 and G2"], 9)
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.sizes_of([{"block": "test"}], "r1_main")
+        self.assertEqual(raised.exception.code, "input_schema_mismatch")
+
+
+class Panel(unittest.TestCase):
+    """The test draw of SIZES: registered 80 / 120 / 300 / 600. E1 ∩ G2 8 both `category`, E1 ∖ G2
+    60 both, nothing outside: R-1 near 1, G2's share near 0.12."""
+
+    def setUp(self):
+        self.made = trial_b.draw(population(), "test", week1())
+        self.folder = temporary(self)
+        self.stratum = {g: trial_a.stratum_of(e["first"]) for g, e in self.made["drawn"].items()}
+        self.pool = sorted(g for g, e in self.made["drawn"].items() if set(e["roles"]) & set(trial_b.OWNER_POOL_ROLES))
+        by_stratum = roles_by_stratum(self.made, trial_b.REGISTERED)
+        self.positive = sorted(by_stratum["E1 and G2"])[:8] + sorted(by_stratum["E1 not G2"])[:60]
+        both = {g: "category" for g in self.positive}
+        self.top_up = sorted(g for g, e in self.made["drawn"].items() if trial_b.TOP_UP in e["roles"])
+        self.labels = ({**both, self.top_up[0]: "category", self.top_up[1]: "category"}, {**both, self.top_up[0]: "category"})
+        self.draw = write_draw(self.folder, "test", self.made, "test", self.labels)
+
+    def inputs(self, first: dict | None = None):
+        plan([self.draw], self.folder, first)
+        census(self.draw, self.folder, audit3_key(self.folder))
+        return census_lines(self.folder)
+
+    def panel(self, given: dict | None = None, failed: tuple[int, ...] = (), owner: list | None = None, out: str = "panel") -> dict:
+        labels = census_labels(self.folder, given or {}, failed, name="census") if not pathlib.Path(self.folder, "census-labels").exists() else str(pathlib.Path(self.folder, "census-labels", "labels.tsv"))
+        plans = [str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))] if owner is not None else []
+        return trial_b.run_panel([self.draw], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), labels)], [f"test:{n}" for n in failed], plans, owner or [], pathlib.Path(self.folder, out))
+
+    def test_a_clear_e1_with_a_weak_g2_passes_and_names_its_truth(self):
+        self.inputs()
+        done = self.panel()
+        self.assertEqual((done["decision"]["verdict"], done["decision"]["next"], done["exit"]), ("pass", "r1_marker", probe.EXIT_OK))
+        self.assertEqual(done["readings"]["both"]["cells"]["E1 not G2"], [60, 120])
+        self.assertEqual(done["name"], "R-1 (panel truth: link-pre/6 applied by two LLM labeller series and an LLM reviewer; no human validation)")
+        self.assertEqual(done["sizes"]["r1_main"]["outside E1, issuer_own"], 700)
+
+    def test_outside_reviewer_flags_can_block_a_pass_in_reading_iii_and_never_kill(self):
+        lines = self.inputs()
+        flags = {line["group_id"]: "unsure" for line in lines if self.stratum[line["group_id"]] == "outside E1, issuer_own"}
+        done = self.panel(flags)
+        self.assertLess(done["readings"]["flagged"]["r1"]["high"], 0.5)
+        self.assertGreaterEqual(done["readings"]["either"]["r1"]["low"], 0.5)
+        self.assertEqual((done["decision"]["r1"], done["decision"]["verdict"]), ("in_between", "in_between"))
+        self.assertEqual(done["reviewer"]["flags_outside"], len(flags))
+
+    def test_a_flag_in_the_reviewers_first_sample_counts_outside_and_is_reported_only_inside(self):
+        sample = trial_b.audit3_sample(self.pool, {g: (self.labels[0].get(g, "not_category"), self.labels[1].get(g, "not_category")) for g in self.pool})
+        inside = [g for g in sample if self.stratum[g] in trial_b.INSIDE][:2]
+        outside = [g for g in sample if self.stratum[g] == "outside E1, issuer_own"][:3]
+        self.inputs({g: "category" for g in inside + outside})
+        done = self.panel()
+        self.assertEqual((done["reviewer"]["flags_outside"], done["reviewer"]["flags_inside_reported_only"]), (3, 2))
+        self.assertEqual(done["readings"]["flagged"]["cells"]["outside E1, issuer_own"], [3, 600])
+        self.assertEqual(done["readings"]["flagged"]["cells"]["E1 not G2"], done["readings"]["either"]["cells"]["E1 not G2"])
+
+    def test_a_census_chunk_failing_twice_counts_every_one_of_its_groups_as_flagged(self):
+        lines = self.inputs()
+        done = self.panel(failed=(2,))
+        written = {x["group_id"]: x for x in (json.loads(y) for y in pathlib.Path(self.folder, "panel", "panel.ndjson").read_text().splitlines()[1:])}
+        lost = [line["group_id"] for line in lines if line["chunk"] == 2]
+        self.assertEqual(len(lost), 60)
+        self.assertEqual({(written[g]["reviewer"], written[g]["reviewer_source"], written[g]["flagged"]) for g in lost}, {("failed", "census_failed", True)})
+        self.assertEqual((done["reviewer"]["census_failed"], done["reviewer"]["flags_outside"]), (60, 60))
+
+    def test_the_census_labels_must_cover_its_groups_less_the_failed_chunks(self):
+        self.inputs()
+        census_labels(self.folder, {}, ())
+        with self.assertRaises(probe.Refused) as raised:
+            self.panel(failed=(2,))
+        self.assertEqual(raised.exception.code, "labels_mismatch")
+
+    def test_a_census_key_other_than_the_draws_census_a_missing_one_or_an_unknown_chunk_is_refused(self):
+        lines = self.inputs()
+        labels = census_labels(self.folder, {})
+        meta = json.loads(pathlib.Path(census_key(self.folder)).read_text().splitlines()[0])
+        short = write_lines(str(pathlib.Path(self.folder, "census-key")), "short.ndjson", [meta] + lines[1:])
+        audit = (audit3_key(self.folder), labels3(self.folder))
+        for given, failed, code in (([(short, labels)], [], "census_mismatch"), ([], [], "census_missing"), ([(census_key(self.folder), labels)], ["test:99"], "census_mismatch"), ([(census_key(self.folder), labels)] * 2, [], "census_mismatch")):
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_panel([self.draw], audit, given, failed, [], [], pathlib.Path(self.folder, "p"))
+            self.assertEqual(raised.exception.code, code, given)
+
+    def test_the_panel_file_holds_every_drawn_group_and_trial_c_takes_both_series_category(self):
+        self.inputs()
+        self.panel()
+        lines = [json.loads(x) for x in pathlib.Path(self.folder, "panel", "panel.ndjson").read_text().splitlines()]
+        written = {x["group_id"]: x for x in lines[1:]}
+        self.assertEqual((lines[0]["schema"], lines[0]["verdict"], len(written)), (trial_b.PANEL_SCHEMA, "pass", 1300))
+        self.assertEqual((written[self.top_up[0]]["both"], written[self.top_up[1]]["both"], written[self.top_up[0]]["pool"], written[self.top_up[0]]["flagged"]), (True, False, False, None))
+        self.assertEqual(sorted(g for g, x in written.items() if x["pool"] and x["both"]), sorted(self.positive))
+
+    def test_the_extension_joins_for_the_14_day_read_with_its_own_census_and_r1_main_sizes(self):
+        self.inputs()
+        week2 = week2_draw()
+        extension = write_draw(self.folder, "extension", week2, "extension", ({}, {}))
+        census(extension, self.folder, None, "ext")
+        labels = census_labels(self.folder, {}, name="census")
+        done = trial_b.run_panel([self.draw, extension], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), labels), (census_key(self.folder, "ext"), census_labels(self.folder, {}, name="ext"))], [], [], [], pathlib.Path(self.folder, "p14"))
+        self.assertEqual(done["readings"]["both"]["cells"]["outside E1, issuer_own"], [0, 900])
+        self.assertEqual(done["sizes"]["r1_main"]["outside E1, issuer_own"], 1400)
+        self.assertEqual((done["decision"]["verdict"], done["decision"]["next"]), ("pass", "r1_marker"))
+        ext_flags = pathlib.Path(self.folder, "ext-unsure.tsv")
+        ext_flags.write_text("".join(f"{line['group_id']}\tunsure\n" for line in census_lines(self.folder, "ext")))
+        between = trial_b.run_panel([self.draw, extension], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), labels), (census_key(self.folder, "ext"), str(ext_flags))], [], [], [], pathlib.Path(self.folder, "p16"))
+        self.assertEqual((between["decision"]["verdict"], between["decision"]["next"]), ("in_between", "owner_chooses"))
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.run_panel([self.draw, extension], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), labels)], [], [], [], pathlib.Path(self.folder, "p15"))
+        self.assertEqual(raised.exception.code, "census_missing")
+
+    def test_the_decision_reads_r1_main_sizes_and_reports_the_sensitivity_sizes(self):
+        self.inputs()
+        key = pathlib.Path(self.draw[0])
+        lines = key.read_text().splitlines()
+        meta = json.loads(lines[0])
+        meta["strata"]["r1_sensitivity"] = {**meta["strata"]["r1_main"], "outside E1, issuer_own": 70000}
+        key.write_text("\n".join([json.dumps(meta), *lines[1:]]) + "\n")
+        done = self.panel()
+        main, sensitivity = meta["strata"]["r1_main"], meta["strata"]["r1_sensitivity"]
+        cells = {s: tuple(c) for s, c in done["readings"]["both"]["cells"].items()}
+        self.assertEqual(done["readings"]["both"]["r1"], trial_b.estimate(cells, {s: main.get(s, 0) for s in trial_b.R1_STRATA})["r1"])
+        self.assertEqual(done["r1_sensitivity"]["both"], trial_b.estimate(cells, {s: sensitivity.get(s, 0) for s in trial_b.R1_STRATA})["r1"])
+        self.assertLess(done["r1_sensitivity"]["both"]["median"], done["readings"]["both"]["r1"]["median"])
+
+    def test_a_panel_file_already_written_is_refused(self):
+        self.inputs()
+        self.panel()
+        with self.assertRaises(probe.Refused) as raised:
+            self.panel()
+        self.assertEqual(raised.exception.code, "output_exists")
+
+
+class PanelOwner(unittest.TestCase):
+    """The owner's labels of the closed queue: report only."""
+
     def setUp(self):
         self.made = small_draw({"E1 and G2": 20, "E1 not G2": 20, "outside E1, not issuer_own": 20, "outside E1, issuer_own": 20})
         self.pool = sorted(self.made["drawn"])
@@ -481,96 +870,89 @@ class Truth(unittest.TestCase):
         one = {**both, self.pool[3]: "category"}
         agents = {g: (one.get(g, "not_category"), both.get(g, "not_category")) for g in self.pool}
         self.flag = trial_b.audit3_sample(self.pool, agents)[0]
-        self.lines = labelled_plan(self.folder, self.made, (one, both), {self.flag: "unsure"})
+        self.draw = write_draw(self.folder, "test", self.made, "test", (one, both))
+        plan([self.draw], self.folder, {self.flag: "unsure"})
+        census(self.draw, self.folder, audit3_key(self.folder))
+        self.census = census_labels(self.folder, {})
+        self.lines = plan_lines(self.folder)
         self.served = {g: line for g, line in self.lines.items() if line["sitting"]}
         self.spot = sorted(g for g, line in self.served.items() if "spot" in line["sets"])
 
-    def truth(self, labels: dict, *more: dict) -> dict:
-        paths = [owner_file(self.folder, f"owner-{n}.tsv", one) for n, one in enumerate((labels, *more))]
-        return trial_b.run_truth([str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))], paths, pathlib.Path(self.folder, f"truth-{len(list(pathlib.Path(self.folder).glob('truth-*')))}"))
+    def panel(self, labels: dict | None, *more: dict, plans: list | None = None) -> dict:
+        paths = [owner_file(self.folder, f"owner-{n}.tsv", one) for n, one in enumerate((labels, *more))] if labels is not None else []
+        plans = [str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))] if plans is None else plans
+        out = pathlib.Path(self.folder, f"panel-{len(list(pathlib.Path(self.folder).glob('panel-*')))}")
+        return trial_b.run_panel([self.draw], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), self.census)], [], plans, paths, out)
 
     def agreeing(self, overrides: dict | None = None) -> dict:
         """The owner labels every served group as the agents' binary reading, then `overrides`."""
         base = {g: "category" if "category" in line["agents"] else "not_category" for g, line in self.served.items()}
         return {**base, **(overrides or {})}
 
-    def test_the_owners_label_replaces_the_agents_agreed_one(self):
-        merged = trial_b.merge_truth(self.lines, {self.pool[0]: "not_category", self.spot[0]: "category"}, True)
-        self.assertEqual(merged[self.pool[0]], {"truth": "not_category", "source": "owner"})
-        self.assertEqual(merged[self.spot[0]], {"truth": "category", "source": "owner"})
+    def test_the_owners_labels_change_no_reading_and_no_verdict(self):
+        without = self.panel(None, plans=[])
+        disagreeing = self.panel({g: "category" for g in self.served})
+        self.assertIsNone(without["owner"])
+        self.assertEqual((without["readings"], without["decision"]), (disagreeing["readings"], disagreeing["decision"]))
+        self.assertEqual(disagreeing["owner"]["selection"], "queue-selected, not random")
 
-    def test_without_an_owner_label_the_agents_agreed_label_is_the_truth_and_a_split_has_none(self):
-        merged = trial_b.merge_truth(self.lines, {}, True)
-        self.assertEqual(merged[self.pool[0]], {"truth": "category", "source": "agents"})
-        self.assertEqual(merged[self.pool[10]], {"truth": "not_category", "source": "agents"})
-        self.assertNotIn(self.pool[3], merged)
+    def test_the_report_reads_the_owners_label_in_place_of_the_panels_on_the_groups_labelled(self):
+        done = self.panel({self.pool[0]: "not_category", self.pool[1]: "unsure"})
+        replaced = done["owner"]["owner_replaces"]
+        self.assertEqual([done["readings"][r]["cells"]["E1 and G2"][0] for r in ("both", "either")], [3, 4])
+        self.assertEqual([replaced[r]["cells"]["E1 and G2"] for r in ("both", "either")], [(1, 20), (2, 20)])
+        self.assertEqual(sorted(done["owner"]["owner_replaces_decision"]), ["f1", "g2_killed", "next", "r1", "verdict"])
+
+    def test_each_series_agreement_and_kappa_against_the_owner_are_reported_with_wilson(self):
+        done = self.panel(self.agreeing())
+        one, two = done["owner"]["series"]["agent-1"], done["owner"]["series"]["agent-2"]
+        self.assertEqual((one["agreement"]["k"], one["agreement"]["n"], one["kappa"], one["hit"]), (10, 10, 1.0, 1.0))
+        self.assertEqual((two["agreement"]["k"], two["agreement"]["n"], two["owner_category"], two["hit"]), (9, 10, 4, 0.75))
+        self.assertAlmostEqual(two["kappa"], 18 / 23)
+        self.assertAlmostEqual(two["agreement"]["low"], trial_b.wilson(9, 10)["low"])
 
     def test_an_owner_unsure_is_not_category(self):
-        self.assertEqual(trial_b.merge_truth(self.lines, {self.pool[3]: "unsure"}, True)[self.pool[3]], {"truth": "not_category", "source": "owner"})
-
-    def test_a_complete_reading_writes_the_truth_of_every_pool_group(self):
-        done = self.truth(self.agreeing({self.pool[3]: "category"}))
-        written = [json.loads(x) for x in pathlib.Path(self.folder, "truth-0", "truth.ndjson").read_text().splitlines()[1:]]
-        self.assertEqual((done["verdict"], done["exit"], done["agents_count"]), ("truth", probe.EXIT_OK, True))
-        self.assertEqual(len(written), 80)
-        self.assertEqual(done["truth"], {"category": 4, "not_category": 76})
+        done = self.panel(self.agreeing({self.pool[3]: "unsure"}))
+        self.assertEqual(done["owner"]["series"]["agent-2"]["agreement"]["k"], 10)
 
     def test_a_later_owner_label_replaces_an_earlier_one_and_is_counted(self):
-        done = self.truth(self.agreeing(), {self.pool[3]: "not_category"})
-        written = {x["group_id"]: x for x in (json.loads(y) for y in pathlib.Path(self.folder, "truth-0", "truth.ndjson").read_text().splitlines()[1:])}
-        self.assertEqual(written[self.pool[3]], {"group_id": self.pool[3], "stratum": self.lines[self.pool[3]]["stratum"], "roles": ["registered"], "truth": "not_category", "source": "owner"})
-        self.assertEqual(done["owner_replaced"], 1)
+        done = self.panel(self.agreeing(), {self.pool[3]: "not_category"})
+        self.assertEqual((done["owner"]["replaced"], done["owner"]["series"]["agent-1"]["agreement"]["k"]), (1, 9))
 
-    def test_an_owner_label_for_a_group_in_no_sitting_is_refused(self):
+    def test_an_owner_label_for_a_group_in_no_sitting_or_named_twice_is_refused(self):
         unserved = next(g for g, line in self.lines.items() if not line["sitting"])
         with self.assertRaises(probe.Refused) as raised:
-            self.truth({**self.agreeing(), unserved: "category"})
+            self.panel({**self.agreeing(), unserved: "category"})
         self.assertEqual(raised.exception.code, "owner_label_unplanned")
-
-    def test_a_served_group_without_an_owner_label_gives_incomplete_and_no_truth_file(self):
-        labels = self.agreeing()
-        del labels[self.spot[0]]
-        done = self.truth(labels)
-        self.assertEqual((done["verdict"], done["exit"], done["unlabelled"], done["files"]), ("incomplete", probe.EXIT_CONTROL, 1, {}))
-        self.assertFalse(pathlib.Path(self.folder, "truth-0", "truth.ndjson").exists())
-
-    def test_spot_overturns_are_reported_and_gate_nothing(self):
-        done = self.truth(self.agreeing({self.spot[0]: "category", self.spot[1]: "category"}))
-        self.assertEqual((done["verdict"], done["exit"], list(done["files"])), ("truth", probe.EXIT_OK, ["truth.ndjson"]))
-        self.assertEqual((done["rates"]["spot_overturn"]["k"], done["rates"]["spot_overturn"]["n"]), (2, 5))
-
-    def test_each_agent_is_read_against_the_owner_on_every_owner_labelled_group(self):
-        done = self.truth(self.agreeing())
-        one, two = done["agents"]["agent-1"], done["agents"]["agent-2"]
-        self.assertEqual((one["n"], one["kappa"], one["hit"], one["pass"]), (10, 1.0, 1.0, True))
-        self.assertEqual((two["n"], two["owner_category"], two["hit"], two["pass"]), (10, 4, 0.75, True))
-        self.assertAlmostEqual(two["kappa"], 18 / 23)
-
-    def test_an_agent_failing_the_rule_leaves_only_the_owners_labels_as_truth(self):
-        done = self.truth(self.agreeing({g: "not_category" for g in self.pool[:3]}))
-        written = [json.loads(x) for x in pathlib.Path(self.folder, "truth-0", "truth.ndjson").read_text().splitlines()]
-        self.assertEqual((done["verdict"], done["exit"], done["agents_count"]), ("truth", probe.EXIT_OK, False))
-        self.assertEqual((done["agents"]["agent-1"]["pass"], done["agents"]["agent-2"]["pass"]), (False, False))
-        self.assertEqual(written[0]["agents_count"], False)
-        self.assertEqual({x["group_id"] for x in written[1:]}, set(self.served))
-        self.assertEqual({x["source"] for x in written[1:]}, {"owner"})
-
-    def test_one_agent_failing_the_rule_is_enough_to_leave_only_the_owners_labels(self):
-        done = self.truth(self.agreeing({self.flag: "category"}))
-        self.assertEqual((done["agents"]["agent-1"]["pass"], done["agents"]["agent-2"]["pass"], done["agents_count"]), (True, False, False))
-        self.assertEqual(done["agents"]["agent-2"]["kappa"], 0.6)
-
-    def test_an_owner_unsure_on_a_spot_or_split_group_is_not_category_in_every_rate(self):
-        done = self.truth(self.agreeing({self.spot[0]: "unsure", self.spot[1]: "unsure", self.pool[3]: "unsure"}))
-        spot, split = done["rates"]["spot_overturn"], done["rates"]["owner_category_on_split"]
-        self.assertEqual(((spot["k"], spot["n"]), (split["k"], split["n"])), ((0, 5), (0, 1)))
-
-    def test_an_owner_file_naming_one_group_twice_is_refused(self):
         twice = owner_file(self.folder, "twice.tsv", self.agreeing())
         pathlib.Path(twice).write_text(pathlib.Path(twice).read_text() + f"{self.spot[0]}\tnot_category\n")
         with self.assertRaises(probe.Refused) as raised:
-            trial_b.run_truth([str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))], [twice], pathlib.Path(self.folder, "t"))
+            trial_b.read_owner([str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))], [twice], self.pool)
         self.assertEqual(raised.exception.code, "input_unparseable")
+
+    def test_owner_labels_need_their_plan_and_a_plan_of_other_groups_or_two_plans_of_one_group_are_refused(self):
+        key = str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))
+        with self.assertRaises(probe.Refused) as raised:
+            self.panel(self.agreeing(), plans=[])
+        self.assertEqual(raised.exception.code, "owner_plan_missing")
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.read_owner([key], [], self.pool[1:])
+        self.assertEqual(raised.exception.code, "owner_plan_mismatch")
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.read_owner([key, key], [], self.pool)
+        self.assertEqual(raised.exception.code, "groups_overlap")
+
+    def test_the_rates_count_owner_overturns_third_agent_flags_and_spot_checks(self):
+        done = self.panel(self.agreeing({self.pool[0]: "not_category", self.pool[3]: "category", self.spot[0]: "category", self.flag: "category"}))
+        rates = done["owner"]["rates"]
+        counted = {name: (one["k"], one["n"]) for name, one in rates.items() if one is not None}
+        self.assertEqual(counted["owner_overturn"], (3, 9))
+        self.assertEqual(counted["owner_overturn_agreed_positive"], (1, 3))
+        self.assertEqual(counted["owner_overturn_audit3_flag"], (1, 1))
+        self.assertIsNone(rates["owner_overturn_agent_disagree"])
+        self.assertEqual(counted["spot_overturn"], (1, 5))
+        self.assertEqual(counted["owner_category_on_split"], (1, 1))
+        self.assertEqual(counted["audit3_flag_rate"], (1, 76))
 
     def test_wilson_gives_the_score_interval_at_95_percent(self):
         for (k, n), (low, high) in (((2, 5), (0.117621, 0.769276)), ((3, 10), (0.107791, 0.603222)), ((0, 5), (0.0, 0.434482))):
@@ -579,30 +961,31 @@ class Truth(unittest.TestCase):
             self.assertAlmostEqual(got["high"], high, places=5)
         self.assertIsNone(trial_b.wilson(0, 0))
 
-    def test_the_rates_count_owner_overturns_third_agent_flags_and_spot_checks(self):
-        done = self.truth(self.agreeing({self.pool[0]: "not_category", self.pool[3]: "category", self.spot[0]: "category", self.flag: "category"}))
-        counted = {name: (one["k"], one["n"]) for name, one in done["rates"].items() if one is not None}
-        self.assertEqual(counted["owner_overturn"], (3, 9))
-        self.assertEqual(counted["owner_overturn_agreed_positive"], (1, 3))
-        self.assertEqual(counted["owner_overturn_audit3_flag"], (1, 1))
-        self.assertIsNone(done["rates"]["owner_overturn_agent_disagree"])
-        self.assertEqual(counted["spot_overturn"], (1, 5))
-        self.assertEqual(counted["owner_category_on_split"], (1, 1))
-        self.assertEqual(counted["audit3_flag_rate"], (1, 76))
 
-    def test_a_plan_with_no_spot_group_still_gives_a_truth_with_no_spot_rate(self):
-        made = small_draw({"E1 and G2": 6, "E1 not G2": 0, "outside E1, not issuer_own": 0, "outside E1, issuer_own": 0})
+class CommandLine(unittest.TestCase):
+    def test_census_then_panel_run_from_the_command_line_with_one_json_value_each(self):
         folder = temporary(self)
-        labelled_plan(folder, made, ({g: "category" for g in made["drawn"]}, {}))
-        done = trial_b.run_truth([str(pathlib.Path(folder, "plan-key", "owner-key.ndjson"))], [owner_file(folder, "o.tsv", {g: "category" for g in made["drawn"]})], pathlib.Path(folder, "t"))
-        self.assertEqual((done["verdict"], done["exit"], done["rates"]["spot_overturn"]), ("truth", probe.EXIT_OK, None))
-
-
-    def test_two_plans_holding_one_group_are_refused(self):
-        key = str(pathlib.Path(self.folder, "plan-key", "owner-key.ndjson"))
-        with self.assertRaises(probe.Refused) as raised:
-            trial_b.run_truth([key, key], [], pathlib.Path(self.folder, "t"))
-        self.assertEqual(raised.exception.code, "groups_overlap")
+        made = small_draw({"E1 and G2": 20, "E1 not G2": 20, "outside E1, not issuer_own": 80, "outside E1, issuer_own": 80})
+        draw = write_draw(folder, "test", made, "test", ({g: "category" for g in sorted(made["drawn"])[:12]}, {g: "category" for g in sorted(made["drawn"])[:12]}))
+        plan([draw], folder)
+        template = template_file(folder)
+        key, batch, labels = draw
+        outputs = []
+        with registered(template):
+            for argv in (
+                ["census", key, batch, *labels, "--audit3", audit3_key(folder), "--template", template, "--out", f"{folder}/c", "--prompts-out", f"{folder}/p", "--key-out", f"{folder}/k", "--json"],
+                ["panel", key, batch, *labels, "--audit3", audit3_key(folder), labels3(folder), "--census", f"{folder}/k/census-key.ndjson", "LABELS", "--out", f"{folder}/panel", "--json"],
+            ):
+                if argv[0] == "panel":
+                    argv[argv.index("LABELS")] = owner_file(folder, "census.tsv", {line["group_id"]: "not_category" for line in (json.loads(x) for x in pathlib.Path(folder, "k", "census-key.ndjson").read_text().splitlines()[1:])})
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    status = trial_b.main(argv)
+                outputs.append((status, json.loads(stdout.getvalue())))
+        self.assertEqual([(status, out["command"]) for status, out in outputs], [(0, "census"), (0, "panel")])
+        self.assertEqual((outputs[0][1]["census"], outputs[0][1]["chunks"]), (76, 2))
+        self.assertEqual(outputs[1][1]["estimator"], {"draws": 20000, "seed": 20261208})
+        self.assertTrue(trial_b.render_human(outputs[1][1]).startswith("chain_census.trial_b/1 panel"))
 
 
 class AgentCheck(unittest.TestCase):
