@@ -802,7 +802,8 @@ def decide(by_reading: dict[str, dict], last: bool) -> dict:
     """Pass: R-1's lower bound ≥ 0.50 in (i), (ii) and (iii). Kill: its upper bound < 0.50 in (i) or
     (ii); (iii) never kills. G2 is killed only when its upper bound < 0.50 in (i) and (ii); G2 not
     killed: R-1 is `cannot_discriminate`. F-1 kills on an upper bound < 0.06 in (i) or (ii). In between
-    after the last block (the joined 14-day read, or B2) goes to the owner's choice."""
+    after the test block alone goes to B2, which stands where the closed extension stood; after the last
+    block (the joined 14-day read, or B2) to the owner's choice."""
     r1 = {r: by_reading[r]["r1"] for r in READINGS}
     if any(r1[r]["high"] < R1_BAR for r in KILL_READINGS):
         r1_verdict = "kill"
@@ -812,7 +813,7 @@ def decide(by_reading: dict[str, dict], last: bool) -> dict:
         r1_verdict = "in_between"
     g2_killed = all(by_reading[r]["r1g"]["high"] < R1_BAR for r in KILL_READINGS)
     verdict = r1_verdict if g2_killed else "cannot_discriminate"
-    following = {"pass": "r1_marker", "in_between": "owner_chooses" if last else "extension"}.get(verdict)
+    following = {"pass": "r1_marker", "in_between": "owner_chooses" if last else B2}.get(verdict)
     f1_killed = any(by_reading[r]["f1"]["high"] < F1_KILL for r in KILL_READINGS)
     return {"r1": r1_verdict, "g2_killed": g2_killed, "verdict": verdict, "next": following, "f1": "kill" if f1_killed else "report"}
 

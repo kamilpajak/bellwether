@@ -693,9 +693,12 @@ class Decision(unittest.TestCase):
         self.assertEqual((got["r1"], got["verdict"]), ("in_between", "in_between"))
         self.assertEqual(trial_b.decide(by_reading({r: (0.3, 0.5) for r in trial_b.READINGS}), False)["verdict"], "in_between")
 
-    def test_in_between_goes_to_the_extension_then_to_the_owners_choice_and_a_pass_to_the_marker(self):
+    def test_in_between_goes_to_b2_then_to_the_owners_choice_and_a_pass_to_the_marker(self):
         between = by_reading({r: (0.4, 0.7) for r in trial_b.READINGS})
-        self.assertEqual((trial_b.decide(between, False)["next"], trial_b.decide(between, True)["next"]), ("extension", "owner_chooses"))
+        self.assertEqual((trial_b.decide(between, False)["next"], trial_b.decide(between, True)["next"]), ("b2", "owner_chooses"))
+        named = {trial_b.decide(by_reading({r: one for r in trial_b.READINGS}), last)["next"] for one in ((0.4, 0.7), (0.6, 0.9), (0.1, 0.2)) for last in (False, True)}
+        self.assertFalse(named & set(trial_b.CLOSED_BLOCKS), named)
+        self.assertTrue(named - {None, "r1_marker", "owner_chooses"} <= set(trial_b.DRAWABLE) - set(trial_b.CLOSED_BLOCKS), named)
         self.assertEqual(trial_b.decide(by_reading({r: (0.6, 0.9) for r in trial_b.READINGS}), True)["next"], "r1_marker")
         self.assertIsNone(trial_b.decide(by_reading({r: (0.1, 0.2) for r in trial_b.READINGS}), False)["next"])
 
@@ -1388,6 +1391,13 @@ class B2Draw(unittest.TestCase):
         made = b2_draw([late, edge])
         self.assertEqual((set(made["drawn"]), made["excluded_earlier_story"], made["strata"].get("outside E1, issuer_own")), ({"edge"}, 1, 1))
 
+    def test_the_earlier_story_rule_is_b2s_alone_and_trial_c_forward_still_draws_such_a_group(self):
+        late = first("late", "E1 and G2", WEEK2_AT)
+        late["earliest"] = probe.micros("2026-12-14T23:59:59Z")
+        forward = trial_b.draw([late], "trial-c-forward", week2_span())
+        self.assertEqual((set(forward["drawn"]), "excluded_earlier_story" in forward), ({"late"}, False))
+        self.assertEqual((set(b2_draw([late])["drawn"]), b2_draw([late])["excluded_earlier_story"]), (set(), 1))
+
     def test_b2_run_leaves_out_a_week_2_first_sighting_whose_copy_was_observed_in_week_1(self):
         copied = "a story copied with a later seq but an earlier time " * 6
         stories = [
@@ -1412,7 +1422,7 @@ class B2Draw(unittest.TestCase):
         self.assertEqual(raised.exception.code, "window_open")
 
     def test_a_read_reaching_2026_12_15_to_21_before_2026_12_22_is_refused_before_any_store_is_read(self):
-        before, after = dt.datetime(2026, 12, 21, 23, 59, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+        before, after = dt.datetime(2026, 12, 21, 23, 59, 59, 999999, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
         for now, code in ((before, "window_blind"), (after, "input_missing")):
             with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
                 window.write_window("2026-12-14T00:00:00Z", "2026-12-15T00:00:00.000001Z", pathlib.Path("unused"), now)
