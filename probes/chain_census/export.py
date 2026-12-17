@@ -49,6 +49,8 @@ RULES = REPO / "services/filingvault/rules/filingvault.rules.json"
 # The linking trials' test window (architecture §3.5, "Linking trials A-D") is unread until it closes.
 BLIND_FROM = "2026-12-08T00:00:00Z"
 BLIND_UNTIL = "2026-12-15T00:00:00Z"
+# Amendment 2026-12-17: Trial B2's week stays unread until it closes.
+B2_BLIND_FROM, B2_BLIND_UNTIL = "2026-12-15T00:00:00Z", "2026-12-22T00:00:00Z"
 LAG_POLICY = REPO / "services/filingvault/policy/observation-lag.json"
 
 LABELS_SQL = """
@@ -383,10 +385,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def refuse_blind(start: int, end: int, now: dt.datetime) -> None:
-    """Refuses a read of stories observed in [start, end) that reaches the test window before it closes."""
-    lower, upper = probe.micros(BLIND_FROM), probe.micros(BLIND_UNTIL)
-    if start < upper and end > lower and probe.micros(now.isoformat()) < upper:
-        raise probe.Refused("window_blind", f"the read reaches stories observed from {BLIND_FROM}, unread until {BLIND_UNTIL}")
+    """Refuses a read of stories observed in [start, end) that reaches the test window or Trial B2's
+    week before that span closes."""
+    for first, until in ((BLIND_FROM, BLIND_UNTIL), (B2_BLIND_FROM, B2_BLIND_UNTIL)):
+        lower, upper = probe.micros(first), probe.micros(until)
+        if start < upper and end > lower and probe.micros(now.isoformat()) < upper:
+            raise probe.Refused("window_blind", f"the read reaches stories observed from {first}, unread until {until}")
 
 
 def export(at: str, out_path: pathlib.Path, now: dt.datetime) -> int:

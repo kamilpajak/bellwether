@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -43,6 +43,15 @@ const SECRETS: [&str; 2] = ["-1009876543210", "/run/secrets/bot-token-for-test"]
 const RUN_DATE_ROUTE: &str = "max without(days_ago)";
 /// A rule name that extends a routed one, appended to the copied rules by `Repo::ExtraAlert`.
 const EXTRA_ALERT: &str = "NewsvaultHostHeldLong";
+/// The installed rule file's mtime within its second; a last load in that second is placed before
+/// or after it, as whole seconds cannot tell apart.
+const MTIME_NANOS: u32 = 500_000_000;
+const SAME_SECOND_BEFORE_NANOS: u32 = 100_000_000;
+const SAME_SECOND_AFTER_NANOS: u32 = 900_000_000;
+const OTHER_SECOND_NANOS: u32 = 123_456_789;
+const MS_NANOS: u32 = 1_000_000;
+const RELOAD_TIME: &str = "prometheus_config_last_reload_success_timestamp_seconds";
+const RELOAD_SUCCESS: &str = "prometheus_config_last_reload_successful";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -132,17 +141,30 @@ enum Entry {
     UnderLaterKey,
 }
 
-/// Prometheus's last config load against the installed rule file's mtime.
+/// Prometheus's last config load against the installed rule file's mtime, as `/metrics` prints it.
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Reload {
+    /// After, in the second of the file's mtime.
     #[default]
     After,
-    /// After, written with a `-05:00` offset.
-    AfterWest,
+    /// At the file's mtime exactly.
+    Tie,
+    /// 1 ms after the file's mtime.
+    MsAfter,
+    /// 1 ms before the file's mtime.
+    MsBefore,
     Before,
-    /// Before, written with a `+05:30` offset.
-    BeforeEast,
+    /// Before, in the second of the file's mtime.
+    BeforeSameSecond,
+    /// After, but `prometheus_config_last_reload_successful` is 0.
     Failed,
+    /// A failed load of the changed file, as Prometheus 3.3.1 and 3.15.1 print it: successful 0 and
+    /// the success time still at the load before the copy (2026-12-16).
+    FailedBefore,
+    /// No `RELOAD_TIME` line.
+    TimeMissing,
+    /// No `RELOAD_SUCCESS` line.
+    SuccessMissing,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -198,7 +220,7 @@ struct Stack {
     /// `config show` with each sequence indented under its key, as yaml.v3 writes it.
     indented: bool,
     curl_fails: bool,
-    runtime_fails: bool,
+    metrics_fails: bool,
     container: Container,
     routes_fail: bool,
     show_fails: bool,
@@ -234,9 +256,9 @@ impl Checked {
 const CURL_STUB: &str = r#"#!/bin/sh
 [ "${STUB_CURL_FAILS:-no}" = yes ] && exit 7
 case "$*" in
-    */api/v1/status/runtimeinfo)
-        [ "${STUB_RUNTIME_FAILS:-no}" = yes ] && exit 22
-        exec cat "$STUB_DIR/runtimeinfo.json" ;;
+    */metrics)
+        [ "${STUB_METRICS_FAILS:-no}" = yes ] && exit 22
+        exec cat "$STUB_DIR/metrics" ;;
     *'rule_group[]=newsvault'*'type=alert'*/api/v1/rules) exec cat "$STUB_DIR/rules.json" ;;
     */api/v1/rules) exec cat "$STUB_DIR/rules-unfiltered.json" ;;
 esac
@@ -346,54 +368,60 @@ fn rules_json(stack: Stack, names: &[String]) -> (String, String) {
     (filtered, unfiltered)
 }
 
-/// RFC 3339 of `secs`, with a fraction, written in the zone `offset_s` east of UTC.
-fn rfc3339(secs: i64, offset_s: i64) -> String {
-    let local = secs + offset_s;
-    let (days, of_day) = (local.div_euclid(DAY_S), local.rem_euclid(DAY_S));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let zone = match offset_s {
-        0 => "Z".to_owned(),
-        _ => format!(
-            "{}{:02}:{:02}",
-            if offset_s < 0 { '-' } else { '+' },
-            offset_s.abs() / HOUR_S,
-            offset_s.abs() % HOUR_S / 60
-        ),
-    };
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.123456789{zone}",
-        of_day / HOUR_S,
-        of_day % HOUR_S / 60,
-        of_day % 60
-    )
+/// `value` as Go's `strconv.FormatFloat(value, 'g', -1, 64)`, which Prometheus's text format
+/// prints a sample with: `1.79690442743034e+09` on the VPS, 2026-12-16.
+fn go_float(value: f64) -> String {
+    let shortest = format!("{value:e}");
+    match shortest.split_once('e') {
+        Some((mantissa, exp)) => match exp.parse::<i32>() {
+            Ok(exp) if !(-4..6).contains(&exp) => {
+                format!(
+                    "{mantissa}e{}{:02}",
+                    if exp < 0 { '-' } else { '+' },
+                    exp.abs()
+                )
+            }
+            _ => format!("{value}"),
+        },
+        None => shortest,
+    }
 }
 
-/// `/api/v1/status/runtimeinfo`, its last config load placed against `changed`.
-fn runtime_json(stack: Stack, changed: i64) -> String {
-    let (at, offset) = match stack.reload {
-        Reload::After | Reload::Failed => (changed, 0),
-        Reload::AfterWest => (changed + 1, -5 * HOUR_S),
-        Reload::Before => (changed - 1, 0),
-        Reload::BeforeEast => (changed - 1, 5 * HOUR_S + HOUR_S / 2),
+/// `/metrics` with the last config load placed against `changed`, the whole seconds of the file's
+/// mtime, among gauges of the same shape.
+fn metrics_text(stack: Stack, changed: i64) -> String {
+    let (at, nanos) = match stack.reload {
+        Reload::After | Reload::Failed | Reload::TimeMissing | Reload::SuccessMissing => {
+            (changed, SAME_SECOND_AFTER_NANOS)
+        }
+        Reload::Tie => (changed, MTIME_NANOS),
+        Reload::MsAfter => (changed, MTIME_NANOS + MS_NANOS),
+        Reload::MsBefore => (changed, MTIME_NANOS - MS_NANOS),
+        Reload::Before | Reload::FailedBefore => (changed - 1, OTHER_SECOND_NANOS),
+        Reload::BeforeSameSecond => (changed, SAME_SECOND_BEFORE_NANOS),
     };
-    json!({"status": "success", "data": {
-        "startTime": "2026-11-01T00:00:00Z",
-        "CWD": "/prometheus",
-        "reloadConfigSuccess": stack.reload != Reload::Failed,
-        "lastConfigTime": rfc3339(at, offset),
-        "corruptionCount": 0,
-        "goroutineCount": 40,
-        "storageRetention": "90d"
-    }})
-    .to_string()
+    // Prometheus sets the gauge to float64(time.UnixNano()) / 1e9.
+    let seconds = (at * 1_000_000_000 + i64::from(nanos)) as f64 / 1e9;
+    let mut text = format!(
+        "# TYPE process_start_time_seconds gauge\nprocess_start_time_seconds {}\n",
+        go_float((changed + DAY_S) as f64 + 0.25)
+    );
+    if stack.reload != Reload::TimeMissing {
+        text.push_str(&format!(
+            "# HELP {RELOAD_TIME} Timestamp of the last successful configuration reload.\n\
+             # TYPE {RELOAD_TIME} gauge\n{RELOAD_TIME} {}\n",
+            go_float(seconds)
+        ));
+    }
+    if stack.reload != Reload::SuccessMissing {
+        text.push_str(&format!(
+            "# HELP {RELOAD_SUCCESS} Whether the last configuration reload attempt was successful.\n\
+             # TYPE {RELOAD_SUCCESS} gauge\n{RELOAD_SUCCESS} {}\n",
+            u8::from(!matches!(stack.reload, Reload::Failed | Reload::FailedBefore))
+        ));
+    }
+    text.push_str("# TYPE prometheus_ready gauge\nprometheus_ready 1\n");
+    text
 }
 
 enum Yaml {
@@ -586,8 +614,13 @@ fn write_monitoring(stack: Stack, root: &Path, prometheus: &Path) -> Result<i64,
     std::fs::write(&installed, text)?;
     let changed = std::fs::metadata(&installed)?
         .modified()?
-        .duration_since(UNIX_EPOCH)?;
-    Ok(i64::try_from(changed.as_secs())?)
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+    std::fs::File::options()
+        .write(true)
+        .open(&installed)?
+        .set_modified(UNIX_EPOCH + Duration::new(changed, MTIME_NANOS))?;
+    Ok(i64::try_from(changed)?)
 }
 
 fn check(stack: Stack) -> Result<Checked, Box<dyn Error>> {
@@ -623,7 +656,7 @@ fn check(stack: Stack) -> Result<Checked, Box<dyn Error>> {
     let (filtered, unfiltered) = rules_json(stack, &names);
     std::fs::write(stub.join("rules.json"), filtered)?;
     std::fs::write(stub.join("rules-unfiltered.json"), unfiltered)?;
-    std::fs::write(stub.join("runtimeinfo.json"), runtime_json(stack, changed))?;
+    std::fs::write(stub.join("metrics"), metrics_text(stack, changed))?;
     std::fs::write(stub.join("shown"), shown(stack, &regex))?;
     executable(&stub.join("bin/curl"), CURL_STUB)?;
     executable(&stub.join("bin/docker"), DOCKER_STUB)?;
@@ -659,7 +692,7 @@ fn check(stack: Stack) -> Result<Checked, Box<dyn Error>> {
         .env("STUB_AM_URL", ALERTMANAGER_URL)
         .env("STUB_CONTAINER", container)
         .env("STUB_CURL_FAILS", yes(stack.curl_fails))
-        .env("STUB_RUNTIME_FAILS", yes(stack.runtime_fails))
+        .env("STUB_METRICS_FAILS", yes(stack.metrics_fails))
         .env("STUB_ROUTES_FAIL", yes(stack.routes_fail))
         .env("STUB_SHOW_FAILS", yes(stack.show_fails))
         .stdin(Stdio::null())
@@ -673,8 +706,8 @@ fn check(stack: Stack) -> Result<Checked, Box<dyn Error>> {
 }
 
 /// A stack equal to the repository: every check `ok`, one line per rule's route, exit 0; the
-/// interval read as 2d1h, as 49h or under indented sequences; the entry with a trailing comment;
-/// the last load written in another zone; a rule whose name extends a routed one.
+/// interval read as 2d1h, as 49h or under indented sequences; the entry with a trailing comment; a
+/// rule whose name extends a routed one.
 #[test]
 fn a_stack_equal_to_the_repository_passes_every_check() -> TestResult {
     let stacks = [
@@ -689,10 +722,6 @@ fn a_stack_equal_to_the_repository_passes_every_check() -> TestResult {
         },
         Stack {
             entry: Entry::Commented,
-            ..Stack::default()
-        },
-        Stack {
-            reload: Reload::AfterWest,
             ..Stack::default()
         },
         Stack {
@@ -724,7 +753,7 @@ fn a_stack_equal_to_the_repository_passes_every_check() -> TestResult {
 /// Each drift is found alone, by its own check, and the run exits 1 after every check ran.
 #[test]
 fn each_drift_exits_1_and_is_named_by_its_own_check() -> TestResult {
-    let cases: [(Stack, &str); 26] = [
+    let cases: [(Stack, &str); 24] = [
         (
             Stack {
                 rules_edited: true,
@@ -791,20 +820,6 @@ fn each_drift_exits_1_and_is_named_by_its_own_check() -> TestResult {
         (
             Stack {
                 reload: Reload::Before,
-                ..Stack::default()
-            },
-            "drift prometheus_reload",
-        ),
-        (
-            Stack {
-                reload: Reload::BeforeEast,
-                ..Stack::default()
-            },
-            "drift prometheus_reload",
-        ),
-        (
-            Stack {
-                reload: Reload::Failed,
                 ..Stack::default()
             },
             "drift prometheus_reload",
@@ -990,6 +1005,46 @@ fn an_absent_rule_file_has_no_reload_verdict() -> TestResult {
     Ok(())
 }
 
+/// The last load against the file's mtime at X.5 s: a tie and anything later is no drift, anything
+/// earlier is, and a failed load is named as failed whenever it came.
+#[test]
+fn the_last_reload_is_placed_against_the_mtime_to_the_millisecond() -> TestResult {
+    let cases = [
+        (Reload::After, Some(0), "ok", false),
+        (Reload::Tie, Some(0), "ok", false),
+        (Reload::MsAfter, Some(0), "ok", false),
+        (Reload::BeforeSameSecond, Some(1), "drift", false),
+        (Reload::MsBefore, Some(1), "drift", false),
+        (Reload::Before, Some(1), "drift", false),
+        (Reload::Failed, Some(1), "drift", true),
+        (Reload::FailedBefore, Some(1), "drift", true),
+    ];
+    let mut got = Vec::new();
+    for (reload, ..) in cases {
+        let checked = check(Stack {
+            reload,
+            ..Stack::default()
+        })?;
+        let line = checked
+            .stdout
+            .lines()
+            .find(|line| line.contains(" prometheus_reload: "))
+            .unwrap_or_default()
+            .to_owned();
+        got.push((
+            checked.exit,
+            line.split(' ').next().unwrap_or_default().to_owned(),
+            line.ends_with("last config reload failed"),
+        ));
+    }
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(_, exit, verdict, failed)| (*exit, (*verdict).to_owned(), *failed))
+        .collect();
+    assert_eq!(got, expected);
+    Ok(())
+}
+
 /// A rule not healthy is named with its health, never its error.
 #[test]
 fn a_drift_in_health_names_each_rule_and_its_health() -> TestResult {
@@ -1008,7 +1063,7 @@ fn a_drift_in_health_names_each_rule_and_its_health() -> TestResult {
 /// setting or repository file 2; each before a verdict.
 #[test]
 fn an_unanswered_stack_exits_7_an_absent_input_4_and_a_bad_setting_2() -> TestResult {
-    let cases: [(Stack, i32); 17] = [
+    let cases: [(Stack, i32); 19] = [
         (
             Stack {
                 curl_fails: true,
@@ -1018,7 +1073,21 @@ fn an_unanswered_stack_exits_7_an_absent_input_4_and_a_bad_setting_2() -> TestRe
         ),
         (
             Stack {
-                runtime_fails: true,
+                metrics_fails: true,
+                ..Stack::default()
+            },
+            7,
+        ),
+        (
+            Stack {
+                reload: Reload::TimeMissing,
+                ..Stack::default()
+            },
+            7,
+        ),
+        (
+            Stack {
+                reload: Reload::SuccessMissing,
                 ..Stack::default()
             },
             7,
