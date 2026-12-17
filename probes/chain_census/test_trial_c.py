@@ -2044,5 +2044,71 @@ class SmallSample(unittest.TestCase):
         self.assertEqual(outcomes, {"19": (0, small, [small, small], small, 19), "20": (0, [], [[], []], [], 20)})
 
 
+HASH = "a" * 64
+OLDER = {"period": "2024-12-31", "text": None, "text_sha256": HASH}
+
+
+def lost_story(name: str, seq: int, at: str = T) -> dict:
+    return base.story(name, seq, f"{name} notes a plant. " + " ".join(f"{name}w{n}" for n in range(60)), at=at, major=0.5)
+
+
+class LostFilers(unittest.TestCase):
+    """`trial_c.py lost-filers`: per group, the filers whose newer description was held in (T, A]."""
+
+    def lost(self, filings: list[dict], stories: list[dict] | None = None, at: str = base.END) -> tuple[int, dict | None, str]:
+        stories = stories or [lost_story("g1", 1)]
+        scenario = Scenario(self, stories=stories, filings=filings, groups={s["story_id"]: "category" for s in stories})
+        census(scenario.folder, filings, at=at)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = trial_c.main(["lost-filers", "--window", scenario.window, "--census", scenario.census, "--groups", scenario.groups])
+        return status, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue()
+
+    def test_a_filer_whose_newer_description_was_held_between_t_and_a_is_lost(self):
+        filings = [base.filing("old-3001", 3001, **OLDER), base.filing("new-3001", 3001, held_at=base.LATER), base.filing("x-3002", 3002)]
+        status, done, _err = self.lost(filings)
+        row = done["groups"][0]
+        self.assertEqual((status, row["lost"], row["lost_ciks"], row["lost_accessions"], row["other_textless"]), (0, 1, ["3001"], ["old-3001"], 0))
+        self.assertEqual((row["corpus_size"], done["printed_is_description_at_a"], done["rung"]), (1, True, "held"))
+
+    def test_a_newer_filing_naming_the_filer_beside_a_lower_cik_counts_as_its_description(self):
+        cofiled = base.filing("co-2999", 2999, held_at=base.LATER, ciks=["2999", "3001"])
+        status, done, _err = self.lost([base.filing("old-3001", 3001, **OLDER), cofiled])
+        self.assertEqual((status, done["groups"][0]["lost_ciks"]), (0, ["3001"]))
+
+    def test_a_textless_best_whose_newer_description_was_held_by_t_unhashed_or_named_only_by_an_older_filing_is_no_loss(self):
+        older_cofiling = base.filing("co-2999", 2999, period="2023-12-31", held_at=base.LATER, ciks=["2999", "3005"])
+        filings = [base.filing("old-3001", 3001, **OLDER), base.filing("new-3001", 3001, valid_at=base.LATER),
+                   base.filing("old-3002", 3002, **{**OLDER, "text_sha256": None}), base.filing("new-3002", 3002, held_at=base.LATER),
+                   base.filing("old-3004", 3004, **OLDER), base.filing("new-3004", 3004, held_at=T, valid_at=base.LATER),
+                   base.filing("old-3005", 3005, **OLDER), base.filing("new-3005", 3005, valid_at=base.LATER), older_cofiling]
+        status, done, _err = self.lost(filings)
+        row = done["groups"][0]
+        self.assertEqual((status, row["lost"], row["other_textless"], done["printed_is_description_at_a"]), (0, 0, 4, True))
+
+    def test_a_printed_filing_held_after_a_is_no_loss_and_breaks_the_export_rule(self):
+        filings = [base.filing("old-3001", 3001, **OLDER), base.filing("new-3001", 3001, held_at="2026-06-09T00:00:00.000000Z")]
+        status, done, _err = self.lost(filings)
+        self.assertEqual((status, done["groups"][0]["lost"], done["printed_is_description_at_a"]), (0, 0, False))
+
+    def test_each_group_is_read_at_its_own_t_and_the_summary_counts_groups_and_distinct_filers(self):
+        stories = [lost_story("g1", 1), lost_story("g2", 2, at=base.shifted(86_400)), lost_story("g3", 3, at=base.shifted(3 * 86_400))]
+        filings = [base.filing("old-3001", 3001, **OLDER), base.filing("new-3001", 3001, held_at=base.LATER)]
+        status, done, _err = self.lost(filings, stories)
+        rows = [(row["group_id"], row["lost"], row["days_t_to_a"]) for row in done["groups"]]
+        self.assertEqual((status, rows), (0, [("g1", 1, 6.5), ("g2", 1, 5.5), ("g3", 0, 3.5)]))
+        self.assertEqual(done["summary"], {"groups": 3, "groups_with_lost": 2, "lost": 2, "lost_max": 1, "distinct_lost_filers": 1, "groups_issuer_lost": 0})
+
+    def test_the_storys_own_issuer_among_the_lost_filers_is_reported(self):
+        story = base.story("g1", 1, STORY, major=0.5)
+        filings = [base.filing("old-1001", 1001, **OLDER), base.filing("new-1001", 1001, held_at=base.LATER)]
+        status, done, _err = self.lost(filings, [story])
+        self.assertEqual((status, done["groups"][0]["issuer_lost"], done["summary"]["groups_issuer_lost"]), (0, True, 1))
+
+    def test_an_export_cut_before_a_listed_group_is_refused(self):
+        status, done, err = self.lost([base.filing("x-3002", 3002)], at=base.EARLY)
+        self.assertEqual((status, done, error_code(err)), (2, None, "census_before_groups"))
+
+
 if __name__ == "__main__":
     unittest.main()

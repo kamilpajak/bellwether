@@ -4,7 +4,8 @@ Rules: docs/design/architecture.md section 3.5, "Linking trials A-D", Trial C, a
 it registers (`ripple-category/3`; checks 0-8). Built before R-1 under the owner's answer 13 of
 2026-12-10: not merged, and no paid call before R-1 passes or the owner's E1 is chosen (answers 85.5,
 88.6), which `trial_c_store.authorise` holds. Without `--send` nothing leaves the machine and no store
-is opened. `trial_c.py groups` writes the group list from Trial B2's panel. Stdlib only.
+is opened. `trial_c.py groups` writes the group list from Trial B2's panel; `trial_c.py lost-filers`
+counts per group the filers a late export lost (offline, 0 USD). Stdlib only.
 """
 
 from __future__ import annotations
@@ -424,6 +425,7 @@ def read_register(path: str) -> dict:
             elif kind == "filing":
                 filing = probe.Filing(record)
                 filing.offset = offset
+                filing.hashed = bool(record.get("text_sha256"))
                 filings.append(filing)
                 if filing.candidate and record.get("text") is not None:
                     index.add(filing, record["text"])
@@ -840,6 +842,78 @@ def run_groups(panel_path: str, result_path: str, phrase_pairs: list[tuple[str, 
     return {"schema": SCHEMA, "command": "groups", "block": GROUPS_BLOCK, "rubric": GROUPS_RUBRIC, "trial_c": counts, **chosen["counts"], "files": files, "exit": status}
 
 
+# ---- filers a late export lost, per group (answers 88.3 and 89.4) -------------------------------
+
+LOST_SCHEMA = "chain_census.trial_c.lost_filers/1"
+LOST_RUNG = "held"
+DAY_US = 86_400 * 1_000_000
+LOST_RULE = ("on stage 3's `held` corpus at the group's T, a filer (lowest CIK) whose best filing has no printed text "
+             "but a text_sha256, and a printed candidate filing naming it (CIK among its filers) with a greater "
+             "(period, valid, accession) held in (T, A]; the construction measured on Trial A's export 2026-12-16")
+
+
+def lost_filers(window_path: str, census_path: str, groups_path: str) -> dict:
+    """Per listed group, the filers whose section the export left out because a newer description of
+    theirs was held between the group's T and the export's A."""
+    _meta, groups = read_groups(groups_path)
+    firsts = chosen_firsts(window_path, groups)
+    register = read_register(census_path)
+    at, filings = register["at"], register["filings"]
+    if at < max(f["t"] for f in firsts):
+        raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
+    printed_naming: dict[str, list[probe.Filing]] = collections.defaultdict(list)
+    by_filer: dict[str, list[probe.Filing]] = collections.defaultdict(list)
+    for filing in filings:
+        for cik in filing.ciks:
+            by_filer[cik].append(filing)
+            if filing.doc is not None:
+                printed_naming[cik].append(filing)
+    described = {d.accession for d in (probe.description(fs, LOST_RUNG, at) for fs in by_filer.values()) if d is not None}
+    corpus = probe.Corpus(register["index"], filings, LOST_RUNG)
+    rows, distinct = [], set()
+    for first in firsts:
+        t = first["t"]
+        corpus.advance(t)
+        issuer = set(exclusions(first["text"], probe.roster_at(register["rosters"], t), False)["is_issuer"])
+        lost, other = [], 0
+        for low, best in sorted(corpus.best.items(), key=lambda item: int(item[0])):
+            if best.doc is not None:
+                continue
+            later = [g for g in printed_naming.get(low, ()) if g.order() > best.order() and t < g.held <= at]
+            if best.hashed and later:
+                lost.append((low, best))
+            else:
+                other += 1
+        distinct.update(low for low, _best in lost)
+        rows.append({
+            "group_id": first["group_id"], "label": groups[first["group_id"]], "observed_at": first["observed_at"],
+            "days_t_to_a": (at - t) / DAY_US, "corpus_size": corpus.size, "lost": len(lost), "other_textless": other,
+            "lost_ciks": [low for low, _best in lost], "lost_accessions": [best.accession for _low, best in lost],
+            "issuer_lost": bool(issuer & {cik for _low, best in lost for cik in best.ciks}),
+        })
+    counts = [row["lost"] for row in rows]
+    summary = {"groups": len(rows), "groups_with_lost": sum(1 for n in counts if n), "lost": sum(counts), "lost_max": max(counts),
+               "distinct_lost_filers": len(distinct), "groups_issuer_lost": sum(1 for row in rows if row["issuer_lost"])}
+    printed = {filing.accession for filing in filings if filing.doc is not None}
+    inputs = {name: digest(pathlib.Path(path).read_bytes()) for name, path in (("window", window_path), ("census", census_path), ("groups", groups_path))}
+    return {"schema": LOST_SCHEMA, "command": "lost-filers", "rung": LOST_RUNG, "rule": LOST_RULE, "census_at": register["meta"]["at"],
+            "inputs_sha256": inputs, "printed_is_description_at_a": printed == described, "summary": summary, "groups": rows, "exit": probe.EXIT_OK}
+
+
+def lost_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="trial_c.py lost-filers", description="Per Trial C group, the filers a late export lost (answer 88.3)")
+    parser.add_argument("--window", required=True, help="the window file window.py wrote")
+    parser.add_argument("--census", required=True, help="the export.py file of Trial C's A")
+    parser.add_argument("--groups", required=True, help=f"the group list, a {GROUPS_SCHEMA} file")
+    args = parser.parse_args(argv)
+    try:
+        result = lost_filers(args.window, args.census, args.groups)
+    except probe.Refused as why:
+        return refusal(why)
+    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+    return result["exit"]
+
+
 # ---- one group, group-atomic ------------------------------------------------------------------
 
 
@@ -1105,6 +1179,8 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["groups"]:
         return groups_main(argv[1:])
+    if argv[:1] == ["lost-filers"]:
+        return lost_main(argv[1:])
     parser = argparse.ArgumentParser(prog="trial_c.py", description=__doc__.splitlines()[0])
     parser.add_argument("--window", required=True, help="the window file window.py wrote")
     parser.add_argument("--census", required=True, help="the export.py file of Trial C's A")
