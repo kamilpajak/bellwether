@@ -1,9 +1,10 @@
-"""Trial C's own store, its send gate and its one socket (architecture section 3.5, Trial C).
+"""Trial C's own store, its send gate and its one keyed socket (architecture section 3.5, Trial C).
 
 The store follows modelgate's ledger: every table refuses UPDATE and DELETE, one writer holds the
 LOCK file, a request's blob is on disk before its row, an attempt is `opened` before the socket and
 `answered` and `finalised` in one transaction after it. A send needs a `SendAuthority`, which only
-`authorise` returns, and only for `--send` with the R-1 pass marker whose sha256 is registered here.
+`authorise` returns, and only for `--send` with the R-1 marker whose sha256 is registered here.
+`ListingTransport` reads the route list and robots.txt with no key (answer 89.1).
 """
 
 from __future__ import annotations
@@ -18,12 +19,14 @@ import json
 import math
 import os
 import pathlib
+import re
 import sqlite3
 import stat
 import urllib.error
 import urllib.request
 
 import probe
+import trial_b
 
 USER_VERSION = 2
 EXIT_TRANSIENT = 7
@@ -47,11 +50,24 @@ CREATE TABLE attempt_events (attempt_id TEXT NOT NULL, event TEXT NOT NULL
 APPEND_ONLY = "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'append only'); END;"
 TABLES = ("run_events", "requests", "attempt_events")
 
-# The R-1 pass marker this trial sends under. None until the commit that registers R-1's pass in
-# docs/design/architecture.md section 3.5 writes the marker's sha256 here (owner answer 13).
+# The R-1 marker this trial sends under. None until the commit that registers R-1's pass, or the
+# owner's E1 after B2 (answer 88.6), in docs/design/architecture.md section 3.5 writes its sha256 here.
 R1_MARKER_SHA256: str | None = None
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
-R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed"}
+# Answer 85.9 (d): a pass marker records "pass (Trial B2, link-pre/7)".
+R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed", "block": "b2", "rubric": "link-pre/7"}
+# Answers 80.2, 85.5 and 88.6: after B2's in between or `cannot_discriminate` the owner's E1 opens the
+# gate, R-1g not read; `not_readable`, a kill or the test block's verdict does not.
+R1_FALLBACK = "fallback_E1"
+R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
+R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
+# Answer 88.11: a kill of R-1 or F-1 in B2's decision stops Trial C, under a pass or a fallback marker;
+# either marker names the panel command's JSON result that holds that decision.
+PASS_DECISION = {"verdict": "pass", "r1": "pass"}
+DECISION_READS = {"r1": ("pass", "in_between", "kill"), "f1": ("report", "kill")}
+KILL = "kill"
+E1_CAVEAT = "E1 recall not established"
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 # Public vendor addresses, as modelgate's `wire::ENDPOINT`; no argument names another.
 STAGE2_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -75,24 +91,60 @@ def sha256(data: bytes) -> str:
 
 
 class SendAuthority:
-    """Proof that `authorise` read a registered R-1 pass marker. Nothing else constructs one."""
+    """Proof that `authorise` read a registered R-1 marker. Nothing else constructs one. `caveat` is the
+    label every record of a fallback run carries; `panel_sha256` and `verdict` name the B2 panel the
+    marker was written from, which the sent group list must come from."""
 
     _seal = object()
 
-    def __init__(self, seal: object, marker_sha256: str):
+    def __init__(self, seal: object, marker_sha256: str, panel_sha256: str, verdict: str, caveat: str | None = None):
         if seal is not SendAuthority._seal:
             raise probe.Refused("send_unauthorised", "a send authority is made only by authorise()")
-        self.marker_sha256 = marker_sha256
+        self.marker_sha256, self.panel_sha256, self.verdict = marker_sha256, panel_sha256, verdict
+        self.caveat = caveat
 
 
-def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
-    """None for a dry run. For `--send`: the marker file, its registered sha256 and its verdicts."""
+def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: str) -> dict:
+    """The decision of the `trial_b.py panel` result an R-1 marker names by sha256: B2's, of the panel
+    file the marker names, holding `expected`, and killing neither R-1 nor F-1 (else `refusal`)."""
+    named = marker.get("panel_result_sha256")
+    if not isinstance(named, str) or not SHA256_HEX.fullmatch(named):
+        raise probe.Refused("r1_marker_no_panel_result", "the R-1 marker names no sha256 of the B2 panel result it was written from")
+    if not result_path:
+        raise probe.Refused("send_needs_panel_result", "--send needs --panel-result: B2's decision decides whether the R-1 marker opens the gate")
+    path = pathlib.Path(result_path)
+    if not path.is_file():
+        raise probe.Refused("input_absent", f"{result_path} does not exist", probe.EXIT_ABSENT)
+    raw = path.read_bytes()
+    if sha256(raw) != named:
+        raise probe.Refused("panel_result_mismatch", f"{result_path} has sha256 {sha256(raw)[:12]}…, not the one the marker names")
+    try:
+        result = json.loads(raw)
+    except ValueError as why:
+        raise probe.Refused("input_unparseable", f"{result_path} is not one JSON value") from why
+    result = result if isinstance(result, dict) else {}
+    decision = result.get("decision") if isinstance(result.get("decision"), dict) else {}
+    found = (result.get("schema"), result.get("command"), result.get("block"), (result.get("files") or {}).get("panel.ndjson"))
+    held = {key: decision.get(key) for key in expected}
+    if found != (trial_b.SCHEMA, "panel", trial_b.B2, marker.get("panel_sha256")) or held != expected:
+        raise probe.Refused("panel_result_mismatch", f"{result_path} is not the B2 panel result of the panel and decision the marker names: {found}, {held}")
+    if any(decision.get(key) not in values for key, values in DECISION_READS.items()):
+        raise probe.Refused("panel_result_mismatch", f"{result_path} holds no R-1 and F-1 decision: {decision}")
+    killed = sorted(key for key in DECISION_READS if decision[key] == KILL)
+    if killed:
+        raise probe.Refused(refusal, f"B2's decision kills {' and '.join(killed)}: the R-1 marker does not open the gate (answer 88.11)")
+    return decision
+
+
+def authorise(send: bool, marker_path: str | None, panel_result_path: str | None = None) -> SendAuthority | None:
+    """None for a dry run. For `--send`: the marker file, its registered sha256, its verdicts and B2's
+    decision from the panel result it names."""
     if not send:
         return None
     if not marker_path:
-        raise probe.Refused("send_needs_r1_marker", "--send needs --r1-marker: no paid call before R-1 passes")
+        raise probe.Refused("send_needs_r1_marker", "--send needs --r1-marker: no paid call before R-1 passes or the owner's E1 is registered")
     if R1_MARKER_SHA256 is None:
-        raise probe.Refused("r1_marker_unregistered", "no R-1 pass marker is registered: R-1 has not passed")
+        raise probe.Refused("r1_marker_unregistered", "no R-1 marker is registered: neither R-1's pass nor the owner's E1 after B2")
     path = pathlib.Path(marker_path)
     if not path.is_file():
         raise probe.Refused("r1_marker_absent", f"{marker_path} does not exist", probe.EXIT_ABSENT)
@@ -106,10 +158,20 @@ def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path}: {why}") from why
     if not isinstance(marker, dict) or marker.get("schema") != R1_MARKER_SCHEMA:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path} is not a {R1_MARKER_SCHEMA} object")
+    panel = marker.get("panel_sha256")
+    if not isinstance(panel, str) or not SHA256_HEX.fullmatch(panel):
+        raise probe.Refused("r1_marker_no_panel", f"{marker_path} names no sha256 of the B2 panel.ndjson it was written from")
+    if marker.get("r1") == R1_FALLBACK:
+        missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
+        if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
+            raise probe.Refused("r1_fallback_refused", f"E1 opens the gate only after B2's {' or '.join(R1_FALLBACK_VERDICTS)}: {missed or marker.get('b2_verdict')}")
+        b2_decision(panel_result_path, marker, {"verdict": marker["b2_verdict"]}, "r1_fallback_refused")
+        return SendAuthority(SendAuthority._seal, digest, panel, marker["b2_verdict"], E1_CAVEAT)
     missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
     if missed:
-        raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass: {missed}")
-    return SendAuthority(SendAuthority._seal, digest)
+        raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass of B2 under link-pre/7: {missed}")
+    b2_decision(panel_result_path, marker, PASS_DECISION, "r1_pass_refused")
+    return SendAuthority(SendAuthority._seal, digest, panel, "pass")
 
 
 # ---- the key and the socket ------------------------------------------------------------------
@@ -154,7 +216,7 @@ class Answer:
 
 
 class UrllibTransport:
-    """The only socket of Trial C. Made only from a SendAuthority and the key file."""
+    """The only socket of Trial C that carries the key. Made only from a SendAuthority and the key file."""
 
     def __init__(self, authority: SendAuthority, env):
         if not isinstance(authority, SendAuthority):
@@ -171,6 +233,54 @@ class UrllibTransport:
         request.add_header("Authorization", f"Bearer {self._key}")
         if not listing:
             request.add_header("Content-Type", "application/json")
+        try:
+            with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
+                return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
+        except urllib.error.HTTPError as answered:
+            try:
+                return Answer(answered.code, answered.read(RESPONSE_LIMIT_BYTES), None)
+            except (OSError, http.client.HTTPException):
+                return Answer(answered.code, b"", None)
+        except TimeoutError:
+            return Answer(None, b"", "timeout")
+        except urllib.error.URLError:
+            return Answer(None, b"", "connection_failed")
+        except OSError:
+            return Answer(None, b"", "io")
+        except http.client.HTTPException:
+            return Answer(None, b"", "protocol")
+
+
+# ---- the public route list, read with no key (answer 89.1) -----------------------------------
+
+ROBOTS_ENDPOINT = "https://openrouter.ai/robots.txt"
+CONTACT_VARIABLE = "BELLWETHER_FEED_CONTACT"
+# open-web-feed's per-host floor (architecture section 8, row R19), as the 2026-12-10 probes paced it.
+LISTING_PACE_S = 7
+
+
+def read_contact(env) -> str:
+    """The User-Agent's contact: observation_lag's check, one token holding local@domain.tld."""
+    value = (env(CONTACT_VARIABLE) or "").strip()
+    if not any("@" in t and t.split("@", 1)[0] and "." in t.split("@", 1)[1] for t in value.split()):
+        raise probe.Refused("credential_contact_missing", f"{CONTACT_VARIABLE} is unset or carries no e-mail address")
+    if any(not c.isprintable() for c in value):
+        raise probe.Refused("input_unparseable", f"{CONTACT_VARIABLE} holds a control character")
+    return value
+
+
+class ListingTransport:
+    """A GET of robots.txt or the route list: no key, no body, no redirect, the contact as User-Agent."""
+
+    def __init__(self, env):
+        self._contact = read_contact(env)
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def get(self, endpoint: str) -> Answer:
+        if endpoint not in (ROBOTS_ENDPOINT, ROUTE_LIST_ENDPOINT):
+            raise probe.Refused("invalid_argument", "an endpoint this file does not name")
+        request = urllib.request.Request(endpoint, method="GET")
+        request.add_header("User-Agent", self._contact)
         try:
             with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
                 return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
@@ -401,11 +511,11 @@ def same_provider(pinned: str, answered: str) -> bool:
 
 
 class Route:
-    """Stage 2's registered route: the model the body names, the one pinned provider, the price in µUSD
-    per million input and output tokens, and stage 4's input price."""
+    """Stage 2's registered endpoint (answer 89.5): the model build, the provider and the endpoint's tag,
+    its price in µUSD per million input and output tokens, and stage 4's input price."""
 
-    def __init__(self, model: str, provider: str, price_input: int, price_output: int, stage4_price: int):
-        self.model, self.provider = model, provider
+    def __init__(self, model: str, provider: str, tag: str, price_input: int, price_output: int, stage4_price: int):
+        self.model, self.provider, self.tag = model, provider, tag
         self.price_input, self.price_output, self.stage4_price = price_input, price_output, stage4_price
 
 
@@ -420,10 +530,19 @@ def price_of(value) -> int | None:
         return None
 
 
+BUILD_SEPARATOR = " | "
+
+
+def endpoint_build(endpoint: dict) -> str | None:
+    """The build an endpoint's `name` holds after " | "; the listing read 2026-12-17 has no `canonical_slug`."""
+    name = endpoint.get("name")
+    return name.split(BUILD_SEPARATOR, 1)[1] if isinstance(name, str) and BUILD_SEPARATOR in name else None
+
+
 def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
-    """The route list against the registration: a stop code or None, why, and the provider it lists.
-    OpenRouter's spellings (`data.id`, `canonical_slug`, `endpoints[].provider_name`, `pricing`) are
-    not verified at 0 USD; a misspelling stops the run before its first stage-2 send."""
+    """The route list against the registered endpoint (answer 89.5): a stop code or None, why, the provider.
+    Read: the slug, then only the one endpoint tagged `route.tag`: provider, build in `name`, price and each
+    `pricing.overrides` price, all equal to the registration. Spellings as listed 2026-12-17T15:17:32Z."""
     try:
         parsed = json.loads(body)
     except (ValueError, RecursionError):
@@ -433,16 +552,30 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
         return "route_unread", "the route list holds no endpoint list", None
     if data.get("id") != STAGE2_ROUTE or data.get("canonical_slug", route.model) != route.model:
         return "route_changed", f"the route list names {data.get('id')!r} / {data.get('canonical_slug')!r}", None
-    listed = [e for e in data["endpoints"] if isinstance(e, dict) and isinstance(e.get("provider_name"), str)]
-    listed = [e for e in listed if same_provider(route.provider, e["provider_name"])]
-    if not listed:
-        return "route_changed", f"the route list does not list the pinned provider {route.provider!r}", None
-    for endpoint in listed:
-        pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
-        price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
-        if price != (route.price_input, route.price_output):
-            return "price_changed", f"the pinned provider is listed at {price} µUSD per million tokens", endpoint["provider_name"]
-    return None, "the registered route, provider and price", listed[0]["provider_name"]
+    tagged = [e for e in data["endpoints"] if isinstance(e, dict) and e.get("tag") == route.tag]
+    if len(tagged) != 1:
+        return "route_changed", f"the route list lists the pinned endpoint {route.tag!r} {len(tagged)} times", None
+    endpoint = tagged[0]
+    provider = endpoint.get("provider_name")
+    if not isinstance(provider, str) or not same_provider(route.provider, provider):
+        return "route_changed", f"the pinned endpoint {route.tag!r} is listed for provider {provider!r}", None
+    build = endpoint_build(endpoint)
+    if build != route.model:
+        return "route_changed", f"the pinned endpoint {route.tag!r} names build {build!r}", provider
+    registered = (route.price_input, route.price_output)
+    pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
+    price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
+    if price != registered:
+        return "price_changed", f"the pinned endpoint is listed at {price} µUSD per million tokens", provider
+    overrides = pricing.get("overrides")
+    if overrides is not None and not isinstance(overrides, list):
+        return "price_changed", "the pinned endpoint's time-of-day prices are not a list", provider
+    for override in overrides or []:
+        hours = (override.get("utc_start"), override.get("utc_end")) if isinstance(override, dict) else None
+        timed = (price_of(override.get("prompt")), price_of(override.get("completion"))) if isinstance(override, dict) else None
+        if timed != registered:
+            return "price_changed", f"the pinned endpoint is listed at {timed} µUSD per million tokens for UTC {hours}", provider
+    return None, "the registered route, endpoint, build and price", provider
 
 
 class Sender:
@@ -487,8 +620,8 @@ class Sender:
                 return route_read
 
     def check_route(self, group_id: str) -> str:
-        """Read the route list inside its own attempt row; stop unless it lists the registered route
-        with the pinned provider at the registered price. The read's attempt id."""
+        """Read the route list inside its own attempt row; stop unless `route_verdict` passes it. The
+        read's attempt id."""
         attempt_id = self.next_attempt()
         key = sha256(f"trial-c/1:route:{attempt_id}".encode())
         self.store.open_attempt(key, "route", group_id, b"", 0, attempt_id, self.clock())
@@ -527,7 +660,7 @@ class Sender:
                 raise Stopped("cost_cap_reached", f"a call of worst case {worst} µUSD does not fit under the cap")
             route_read = self.clear_to_send(stage, group_id)
             if stage == "stage2":
-                pins = (self.route.provider, self.route.price_input, self.route.price_output, route_read)
+                pins = (self.route.tag, self.route.price_input, self.route.price_output, route_read)
             else:
                 pins = (None, self.route.stage4_price, None, None)
             attempt_id = self.next_attempt()
