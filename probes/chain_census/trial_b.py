@@ -9,7 +9,8 @@ first 100 agreed negatives and `queue` the owner's sittings (amendment (5) of 20
 (agreed negatives and `unsure` against `not_category`, answer 81) and `panel` reads
 R-1, R-1g and F-1 on the two labeller series and the reviewer (amendment 2026-12-16). Block `b2`
 is Trial B2, the last block of Trial B, read alone under rubric `link-pre/7` (amendment
-2026-12-17). Stdlib only, offline; the clock is read only to refuse a window.
+2026-12-17); block `b2-more` holds Trial C's further groups of B2's week (answer 86), which `panel`
+reads beside B2 for Trial C only. Stdlib only, offline; the clock is read only to refuse a window.
 """
 
 from __future__ import annotations
@@ -37,8 +38,11 @@ KEY_SCHEMA = "chain_census.trial_b.key/1"
 FORWARD_FROM, FORWARD_TO = "2026-12-15T00:00:00Z", "2026-12-22T00:00:00Z"
 # Owner decision (1) of 2026-12-09, section 3.5 "amended 2026-12-09 (2), owner".
 TRIAL_C_FORWARD = {"E1 and G2": 80, "E1 not G2": 120}
+# Answer 86 (2026-12-17), owner: 200 more inside-E1 groups of B2's week when B2 gives Trial C fewer
+# than 20 events; the 80 / 120 split of the dropped forward block (amendment 2026-12-17, row 20).
+B2_MORE_DRAW = {"E1 and G2": 80, "E1 not G2": 120}
 
-REGISTERED, TOP_UP, G2_NOT_E1, EXTENSION, FORWARD = "registered", "top_up", "g2_not_e1", "extension", "trial_c_forward"
+REGISTERED, TOP_UP, G2_NOT_E1, EXTENSION, FORWARD, MORE = "registered", "top_up", "g2_not_e1", "extension", "trial_c_forward", "b2_more"
 INSIDE = ("E1 and G2", "E1 not G2")
 OUTSIDE = ("outside E1, not issuer_own", "outside E1, issuer_own")
 # Per block: the registered window, the first-sighting block inside it, and the draws in the order
@@ -48,6 +52,7 @@ BLOCKS = {
     "extension": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((EXTENSION, trial_a.TRIAL_B_EXTENSION),)),
     "trial-c-forward": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((FORWARD, TRIAL_C_FORWARD),)),
     "b2": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((REGISTERED, trial_a.TRIAL_B_DRAW), (TOP_UP, trial_a.TRIAL_B_TOP_UP))),
+    "b2-more": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((MORE, B2_MORE_DRAW),)),
 }
 # Amendment (3) of 2026-12-09, owner: the two week-2 blocks may be drawn as one, so neither
 # batch is one kind of group. They share a window and draw from different strata.
@@ -57,7 +62,10 @@ DRAWABLE = (*sorted(BLOCKS), WEEK_2)
 # the groups first sighted 2026-12-15..21, by a seed of its own; the extension is never drawn, and
 # Trial C's forward block is dropped because Trial C takes its events from B2 (answer 85.6).
 B2, B2_SEED = "b2", "link-b2/1:"
-DRAW_SEEDS = {B2: B2_SEED}
+# Answer 86: block `b2-more` leaves out every group B2's key holds and keeps rule 4(b).
+B2_MORE, B2_MORE_SEED = "b2-more", "link-b2-more/1:"
+DRAW_SEEDS = {B2: B2_SEED, B2_MORE: B2_MORE_SEED}
+EARLIER_STORY_BLOCKS = (B2, B2_MORE)
 CLOSED_BLOCKS = ("extension", "trial-c-forward", WEEK_2)
 # Blocks whose G2 not E1 groups are drawn whole and whose reviewer reads a first sample of 100.
 SAMPLED_BLOCKS = ("test", B2)
@@ -176,14 +184,21 @@ def block_range(meta: dict, block: str, calibration: bool, now: dt.datetime) -> 
 # ---- the draw --------------------------------------------------------------------------------
 
 
-def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int]) -> dict:
-    """Each stratum in the block's digest order (`link-entry/2`, B2's `link-b2/1`); each draw of the
-    block takes the next groups. B2 also leaves out a group holding a story observed before its range."""
+def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int], drawn_for_b2: set[str] | None = None) -> dict:
+    """Each stratum in the block's digest order (`link-entry/2`, B2's `link-b2/1`, `link-b2-more/1`);
+    each draw of the block takes the next groups. B2 and `b2-more` also leave out a group holding a
+    story observed before their range; `b2-more` every group `drawn_for_b2` names."""
+    if (block == B2_MORE) != (drawn_for_b2 is not None):
+        code = "b2_draw_missing" if block == B2_MORE else "b2_key_unexpected"
+        raise probe.Refused(code, f"B2's drawn groups are read by block {B2_MORE} alone, which leaves every one of them out (answer 86); block {block}")
     seed = DRAW_SEEDS.get(block, trial_a.TRIAL_B_SEED)
     in_range = [f for f in firsts if first_sighted[0] <= f["t"] < first_sighted[1]]
-    inside_block = [f for f in in_range if block != B2 or f.get("earliest", f["t"]) >= first_sighted[0]]
+    inside_block = [f for f in in_range if block not in EARLIER_STORY_BLOCKS or f.get("earliest", f["t"]) >= first_sighted[0]]
+    left_out = drawn_for_b2 or set()
+    if left_out - {f["group_id"] for f in inside_block}:
+        raise probe.Refused("b2_key_mismatch", f"{len(left_out - {f['group_id'] for f in inside_block})} groups of B2's key are not groups of this window's block")
     ordered: dict[str, list[dict]] = collections.defaultdict(list)
-    for first in sorted(inside_block, key=lambda f: digest(seed, f["group_id"])):
+    for first in sorted((f for f in inside_block if f["group_id"] not in left_out), key=lambda f: digest(seed, f["group_id"])):
         ordered[trial_a.stratum_of(first)].append(first)
     drawn: dict[str, dict] = {}
     counts: dict[str, dict[str, int]] = {}
@@ -210,7 +225,9 @@ def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int]) -> dict
         for first in sorted(every, key=lambda f: digest(seed, f["group_id"])):
             add(first, G2_NOT_E1)
     made = {"drawn": drawn, "counts": counts, "shortfall": shortfall, "strata": trial_a.strata(inside_block)}
-    return made | ({"excluded_earlier_story": len(in_range) - len(inside_block)} if block == B2 else {})
+    if block == B2_MORE:
+        made["excluded_b2"] = len(left_out)
+    return made | ({"excluded_earlier_story": len(in_range) - len(inside_block)} if block in EARLIER_STORY_BLOCKS else {})
 
 
 def r1_strata(window: dict, first_sighted: tuple[int, int], firsts: list[dict], drawn_from: dict) -> dict:
@@ -254,12 +271,31 @@ def write_new(path: pathlib.Path, lines: list[dict]) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.Path, calibration: bool, now: dt.datetime) -> dict:
+def read_b2_key(path: str | None, block: str, out: pathlib.Path, calibration: bool) -> tuple[set[str] | None, dict | None]:
+    """B2's draw key, which block `b2-more` needs and no other block reads: its groups and sha256."""
+    if block != B2_MORE:
+        if path is not None:
+            raise probe.Refused("b2_key_unexpected", f"block {block} reads no B2 key; only {B2_MORE} does")
+        return None, None
+    if path is None:
+        raise probe.Refused("b2_draw_missing", f"block {B2_MORE} leaves out every group drawn for B2: pass B2's key.ndjson (answer 86)")
+    if not os.path.exists(path):
+        raise probe.Refused("b2_draw_missing", f"B2's key {path} does not exist", probe.EXIT_ABSENT)
+    if nested(out, pathlib.Path(path).parent):
+        raise probe.Refused("key_beside_batches", f"the batch folder {out} and the folder of B2's key {path} must not contain one another")
+    meta, groups = read_key(path)
+    if meta.get("block") != B2 or meta.get("calibration") != calibration:
+        raise probe.Refused("b2_key_mismatch", f"{path} is the key of block {meta.get('block')!r} (calibration {meta.get('calibration')}), not of B2 (calibration {calibration})")
+    return set(groups), {"sha256": hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest(), "groups": len(groups)}
+
+
+def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.Path, calibration: bool, now: dt.datetime, b2_key: str | None = None) -> dict:
     if block not in DRAWABLE:
         raise probe.Refused("block_unknown", f"a block is one of {', '.join(DRAWABLE)}, not {block!r}")
     if block in CLOSED_BLOCKS:
         raise probe.Refused("block_closed", f"block {block} is never drawn: Trial B has no extension, B2 is its last block, and Trial C takes its events from B2 (amendment 2026-12-17, answer 85.6)")
     refuse_key_beside(out, key_out)
+    drawn_for_b2, b2_key_seen = read_b2_key(b2_key, block, out, calibration)
     meta = read_meta(window_path)
     first_sighted = block_range(meta, block, calibration, now)
     names = [f"batch-{labeller}.ndjson" for labeller in LABELLERS]
@@ -270,7 +306,7 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     firsts = prepared["firsts"]
     for group, first in zip(prepared["groups"], firsts):
         first["earliest"] = min(story["t"] for story in group)
-    made = draw(firsts, block, first_sighted)
+    made = draw(firsts, block, first_sighted, drawn_for_b2)
     made["strata"] = r1_strata(window, first_sighted, firsts, made["strata"])
     head = {
         "schema": SCHEMA,
@@ -281,6 +317,8 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
         "first_sighted": [probe.stamp(first_sighted[0]), probe.stamp(first_sighted[1])],
         "strata": made["strata"],
     }
+    if b2_key_seen is not None:
+        head["b2_key"] = b2_key_seen
     out.mkdir(parents=True, exist_ok=True)
     key_out.mkdir(parents=True, exist_ok=True)
     files = {}
@@ -289,8 +327,9 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     key = [{"type": "meta", **head, "schema": KEY_SCHEMA}] + [key_line(g, e, DRAW_SEEDS.get(block, trial_a.TRIAL_B_SEED)) for g, e in sorted(made["drawn"].items())]
     files["key.ndjson"] = write_new(key_out / "key.ndjson", key)
     result = {**head, "drawn": made["counts"], "groups": len(made["drawn"]), "shortfall": made["shortfall"], "files": files}
-    if "excluded_earlier_story" in made:
-        result["excluded_earlier_story"] = made["excluded_earlier_story"]
+    for name in ("excluded_earlier_story", "excluded_b2"):
+        if name in made:
+            result[name] = made[name]
     result["exit"] = probe.EXIT_CONTROL if made["shortfall"] else probe.EXIT_OK
     return result
 
@@ -340,11 +379,11 @@ def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
     return labels
 
 
-def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[dict, dict[str, dict], dict[str, str], dict[str, tuple[str, ...]]]:
+def read_draw(key_path: str, batch_path: str, label_paths: list[str], blocks: tuple[str, ...] = READ_BLOCKS) -> tuple[dict, dict[str, dict], dict[str, str], dict[str, tuple[str, ...]]]:
     """One draw's key, texts and both agents' labels."""
     meta, groups = read_key(key_path)
-    if not set(parts(str(meta.get("block")))) & set(READ_BLOCKS):
-        raise probe.Refused("block_not_owned", f"{key_path}: the panel reads the blocks {', '.join(READ_BLOCKS)}, not {meta.get('block')!r}")
+    if not set(parts(str(meta.get("block")))) & set(blocks):
+        raise probe.Refused("block_not_owned", f"{key_path}: this command reads the blocks {', '.join(blocks)}, not {meta.get('block')!r}")
     if not os.path.exists(batch_path):
         raise probe.Refused("input_absent", f"{batch_path} does not exist", probe.EXIT_ABSENT)
     texts: dict[str, str] = {}
@@ -851,11 +890,38 @@ def owner_report(plan_paths: list[str], owner_paths: list[str], found: dict, rea
     }
 
 
-def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] | None, census: list[tuple[str, str]], failed: list[str], owner_plans: list[str], owner_labels: list[str], out: pathlib.Path) -> dict:
+def read_more(more: tuple[str, str, list[str]], found: dict, b2_key_path: str) -> dict:
+    """Answer 86's further groups, beside the B2 draw whose key their draw left out; Trial C only."""
+    if found["blocks"] != [B2]:
+        raise probe.Refused("more_without_b2", f"the further groups are read beside B2's draw alone, not beside {found['blocks']}")
+    meta, groups, _, labels = read_draw(*more, blocks=(B2_MORE,))
+    b2_sha256 = hashlib.sha256(pathlib.Path(b2_key_path).read_bytes()).hexdigest()
+    if (meta.get("b2_key") or {}).get("sha256") != b2_sha256 or meta.get("calibration") != found["calibration"]:
+        raise probe.Refused("more_mismatch", f"{more[0]} was not drawn beside the B2 key {b2_key_path} (sha256 {b2_sha256})")
+    if set(groups) & set(found["groups"]):
+        raise probe.Refused("groups_overlap", "a group is in B2's draw and in the further groups")
+    return {"groups": groups, "labels": labels}
+
+
+def trial_c_groups(found: dict, readings: dict[str, dict[str, bool]], more: dict | None) -> dict:
+    """Trial C's groups (amendment 2026-12-17, row 18, and answer 86): reading (i) of the pool, and
+    the top-up and further groups both series label `category`. Its events are F-5's count, not this."""
+    both = lambda given: all(map(is_positive, given))
+    counts = {
+        "reading_i": sum(1 for one in readings.values() if one["both"]),
+        "top_up_both": sum(1 for g, line in found["groups"].items() if TOP_UP in line["roles"] and both(found["labels"][g])),
+        "b2_more_drawn": None if more is None else len(more["groups"]),
+        "b2_more_both": None if more is None else sum(1 for g in more["groups"] if both(more["labels"][g])),
+    }
+    return counts | {"groups": counts["reading_i"] + counts["top_up_both"] + (counts["b2_more_both"] or 0)}
+
+
+def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] | None, census: list[tuple[str, str]], failed: list[str], owner_plans: list[str], owner_labels: list[str], out: pathlib.Path, more: tuple[str, str, list[str]] | None = None) -> dict:
     """R-1, R-1g and F-1 on the panel, read three ways, and the panel file Trial C and F-5 read."""
     if owner_labels and not owner_plans:
         raise probe.Refused("owner_plan_missing", "owner labels are read only against their owner plan")
     found = read_draws(draws)
+    further = read_more(more, found, draws[0][0]) if more else None
     pool, groups, labels = found["pool"], found["groups"], found["labels"]
     first = first_reviewed(found, audit3[0] if audit3 else None)
     reviewer = {g: (label, "audit3") for g, label in (read_labels(audit3[1], set(first)) if first else {}).items()}
@@ -877,6 +943,9 @@ def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] |
         line = {"group_id": g, "stratum": groups[g]["stratum"], "roles": groups[g]["roles"], "agents": list(labels[g]), "pool": g in readings, "reviewer": reviewer.get(g, (None, None))[0], "reviewer_source": reviewer.get(g, (None, None))[1]}
         line |= readings.get(g) or {"both": all(map(is_positive, labels[g])), "either": None, "flagged": None}
         lines.append(line)
+    for g, line in sorted((further or {"groups": {}})["groups"].items()):
+        given = further["labels"][g]
+        lines.append({"group_id": g, "stratum": line["stratum"], "roles": line["roles"], "agents": list(given), "pool": False, "reviewer": None, "reviewer_source": None, "both": all(map(is_positive, given)), "either": None, "flagged": None})
     out.mkdir(parents=True, exist_ok=True)
     files = {"panel.ndjson": write_new(out / "panel.ndjson", lines)}
     return {
@@ -893,6 +962,7 @@ def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] |
         "r1_sensitivity": sensitivity,
         "estimator": {"draws": by_reading["both"]["draws"], "seed": R1_SEED},
         "decision": decision,
+        "trial_c": trial_c_groups(found, readings, further),
         "owner": owner,
         "files": files,
         "exit": probe.EXIT_OK,
@@ -914,6 +984,8 @@ def render_human(result: dict) -> str:
         out.append(f"shortfall: {result['shortfall'] or 'none'}\n")
         if "excluded_earlier_story" in result:
             out.append(f"left out, holding a story observed before the block: {result['excluded_earlier_story']}\n")
+        if "excluded_b2" in result:
+            out.append(f"left out, drawn for B2: {result['excluded_b2']}\n")
     elif result["command"] == "audit3":
         out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}; audit sample {result['sample']}\n")
     elif result["command"] == "queue":
@@ -930,6 +1002,7 @@ def render_human(result: dict) -> str:
         rows = [[r, s, f"{k} / {n}"] for r, one in result["readings"].items() for s, (k, n) in one["cells"].items()]
         out.append(probe.table("cells: category / labelled", ["reading", "stratum", "k / n"], rows))
         out.append(probe.table("reviewer", ["item", "groups"], [[k, v] for k, v in result["reviewer"].items()]))
+        out.append(probe.table("Trial C's groups (its events are F-5's count)", ["item", "groups"], [[k, "-" if v is None else v] for k, v in result["trial_c"].items()]))
         if result["owner"]:
             owner = result["owner"]
             rows = [[name, "-" if one["agreement"] is None else f"{one['agreement']['k']} / {one['agreement']['n']}", "-" if one["kappa"] is None else f"{one['kappa']:.3f}"] for name, one in owner["series"].items()]
@@ -947,6 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
     drawing.add_argument("--out", required=True, help="a local folder for the batches, never committed")
     drawing.add_argument("--key-out", required=True, help="a local folder for the key, outside --out and not holding it")
     drawing.add_argument("--calibration", action="store_true", help="any closed window, its whole span as the block (W)")
+    drawing.add_argument("--b2-key", help="for --block b2-more only: B2's key.ndjson, whose groups are left out")
     auditing = commands.add_parser("audit3", help="the third agent's batch of 100 agreed negatives")
     queueing = commands.add_parser("queue", help="the owner's sittings from both agents' and the third agent's labels")
     for sub in (auditing, queueing):
@@ -971,6 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
     paneling.add_argument("batch", help="a batch file of the same draw")
     paneling.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then a label")
     paneling.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw, joined for the 14-day read")
+    paneling.add_argument("--more", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the b2-more draw beside the b2 draw: Trial C's groups only, never R-1")
     paneling.add_argument("--audit3", nargs=2, metavar=("AUDIT3_KEY", "LABELS_3"), help="the reviewer's first sample and its labels")
     paneling.add_argument("--census", nargs=2, action="append", default=[], required=True, metavar=("CENSUS_KEY", "LABELS"), help="per draw, census-key.ndjson and the joined labels of its passing chunks")
     paneling.add_argument("--census-failed", action="append", default=[], metavar="BLOCK:N", help="a census chunk that failed the format check twice")
@@ -983,12 +1058,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "draw":
-            result = run_draw(args.window, args.block, pathlib.Path(args.out), pathlib.Path(args.key_out), args.calibration, dt.datetime.now(dt.timezone.utc))
+            result = run_draw(args.window, args.block, pathlib.Path(args.out), pathlib.Path(args.key_out), args.calibration, dt.datetime.now(dt.timezone.utc), args.b2_key)
         elif args.command == "census":
             result = run_census((args.key, args.batch, args.labels), args.audit3, args.template, pathlib.Path(args.out), pathlib.Path(args.prompts_out), pathlib.Path(args.key_out))
         elif args.command == "panel":
             draws = [(args.key, args.batch, args.labels)] + ([(args.extension[0], args.extension[1], args.extension[2:])] if args.extension else [])
-            result = run_panel(draws, tuple(args.audit3) if args.audit3 else None, [tuple(one) for one in args.census], args.census_failed, args.owner_plan, args.owner, pathlib.Path(args.out))
+            more = (args.more[0], args.more[1], args.more[2:]) if args.more else None
+            result = run_panel(draws, tuple(args.audit3) if args.audit3 else None, [tuple(one) for one in args.census], args.census_failed, args.owner_plan, args.owner, pathlib.Path(args.out), more)
         else:
             draws = [(args.key, args.batch, args.labels)]
             if args.extension:
