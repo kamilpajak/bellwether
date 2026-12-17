@@ -2110,5 +2110,147 @@ class LostFilers(unittest.TestCase):
         self.assertEqual((status, done, error_code(err)), (2, None, "census_before_groups"))
 
 
+CONTACT = "Example Research desk@example.test"
+ROBOTS_OPEN = b"User-agent: *\nDisallow: /private/\n"
+
+
+class FakeListing:
+    """Scripted GET answers by endpoint; records each endpoint and the attempt log as it stood then."""
+
+    def __init__(self, folder: str, answers: dict[str, store_mod.Answer]):
+        self.folder, self.answers, self.calls, self.log_at_call = folder, answers, [], []
+
+    def __call__(self, env):
+        store_mod.read_contact(env)
+        return self
+
+    def get(self, endpoint: str) -> store_mod.Answer:
+        self.calls.append(endpoint)
+        log = pathlib.Path(self.folder, trial_c.ATTEMPTS_FILE)
+        self.log_at_call.append([json.loads(line)["event"] for line in log.read_text().splitlines()] if log.exists() else [])
+        return self.answers[endpoint]
+
+
+def listing_body(*endpoints: tuple[str, str, str], build: str = trial_c.STAGE2_MODEL) -> bytes:
+    """The route list as read 2026-12-17: no `canonical_slug`; each endpoint names the build after " | "."""
+    rows = [{"provider_name": name, "name": f"{name} | {build}", "tag": name.lower(), "pricing": {"prompt": prompt, "completion": completion},
+             "supported_parameters": ["response_format", "structured_outputs", "max_tokens"]} for name, prompt, completion in endpoints]
+    return json.dumps({"data": {"id": store_mod.STAGE2_ROUTE, "endpoints": rows}}).encode()
+
+
+class RoutePrice(unittest.TestCase):
+    """`trial_c.py route-price`: robots.txt, a pause, then the route list, with no key (answer 89.1)."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(self.folder, ignore_errors=True))
+        self.record = os.path.join(self.folder, "record")
+
+    def read(self, listing: store_mod.Answer, robots: store_mod.Answer | None = None, contact: str | None = CONTACT) -> tuple[int, dict | None, str, FakeListing, list]:
+        fake = FakeListing(self.record, {store_mod.ROBOTS_ENDPOINT: robots or store_mod.Answer(200, ROBOTS_OPEN, None), store_mod.ROUTE_LIST_ENDPOINT: listing})
+        slept, out, err = [], io.StringIO(), io.StringIO()
+        env = {store_mod.CONTACT_VARIABLE: contact}.get
+        with redirect_stdout(out), redirect_stderr(err):
+            status = trial_c.main(["route-price", "--record", self.record], env=env, clock=lambda: CLOCK, sleep=slept.append, transport_factory=fake)
+        return status, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue(), fake, slept
+
+    def test_robots_then_after_7_seconds_the_route_list_and_every_listed_price_in_micro_usd_per_mtok(self):
+        body = listing_body(("Pinned Host", "0.0000000505", "0.00000048"), ("Cheap", "0.0000000498", "0.0000001992"), ("Dear", "0.0000001", "0.0000005"),
+                            ("Odd", "0.00000004", "0.000001"), ("Flat", "0.00000005", "0.0000001"))
+        status, done, _err, fake, slept = self.read(store_mod.Answer(200, body, None))
+        prices = {e["provider"]: (e["micro_usd_per_mtok"], e["at_registered_price"], e["at_or_below_registered"]) for e in done["endpoints"]}
+        self.assertEqual((status, fake.calls, slept), (0, [store_mod.ROBOTS_ENDPOINT, store_mod.ROUTE_LIST_ENDPOINT], [7]))
+        self.assertEqual(prices, {"Cheap": ([49_800, 199_200], False, True), "Dear": ([100_000, 500_000], False, False), "Flat": ([50_000, 100_000], False, True),
+                                  "Odd": ([40_000, 1_000_000], False, False), "Pinned Host": ([50_500, 480_000], True, True)})
+        self.assertEqual((done["lowest_at_or_below_registered"], done["slug_matches"], done["registered_micro_usd_per_mtok"]),
+                         ({"provider": "Cheap", "tag": "cheap"}, True, [50_500, 480_000]))
+        self.assertEqual((done["read_at"], done["listing_sha256"]), ("2026-06-09T12:10:00.000000Z", hashlib.sha256(body).hexdigest()))
+
+    def test_each_get_is_opened_in_the_record_before_the_socket_and_closed_after_with_its_body(self):
+        body = listing_body(("Cheap", "0.0000000498", "0.0000001992"))
+        _status, _done, _err, fake, _slept = self.read(store_mod.Answer(200, body, None))
+        lines = [json.loads(line) for line in pathlib.Path(self.record, trial_c.ATTEMPTS_FILE).read_text().splitlines()]
+        self.assertEqual(fake.log_at_call, [["opened"], ["opened", "closed", "opened"]])
+        self.assertEqual([(line["event"], line["endpoint"], line.get("status")) for line in lines],
+                         [("opened", store_mod.ROBOTS_ENDPOINT, None), ("closed", store_mod.ROBOTS_ENDPOINT, 200),
+                          ("opened", store_mod.ROUTE_LIST_ENDPOINT, None), ("closed", store_mod.ROUTE_LIST_ENDPOINT, 200)])
+        self.assertEqual(pathlib.Path(self.record, f"{hashlib.sha256(body).hexdigest()}.body").read_bytes(), body)
+
+    def test_a_robots_txt_disallowing_the_path_for_every_agent_stops_before_the_route_list(self):
+        robots = store_mod.Answer(200, b"User-agent: *\nDisallow: /api/\n", None)
+        status, done, err, fake, _slept = self.read(store_mod.Answer(200, listing_body(), None), robots)
+        self.assertEqual((status, done, error_code(err), fake.calls), (8, None, "robots_disallowed", [store_mod.ROBOTS_ENDPOINT]))
+
+    def test_no_robots_txt_allows_the_route_list_and_an_unread_one_stops_transient(self):
+        absent = self.read(store_mod.Answer(200, listing_body(), None), store_mod.Answer(404, b"", None))
+        failed = self.read(store_mod.Answer(200, listing_body(), None), store_mod.Answer(None, b"", "timeout"))
+        self.assertEqual([(s, f.calls[-1]) for s, _d, _e, f, _sl in (absent, failed)], [(0, store_mod.ROUTE_LIST_ENDPOINT), (7, store_mod.ROBOTS_ENDPOINT)])
+        self.assertEqual(error_code(failed[2]), "robots_unread")
+
+    def test_a_route_list_asking_for_a_key_or_payment_is_reported_key_needed(self):
+        codes = [self.read(store_mod.Answer(status, b"{}", None))[:3:2] for status in (401, 402, 403)]
+        self.assertEqual([(s, error_code(e)) for s, e in codes], [(8, "key_needed")] * 3)
+
+    def test_a_route_list_unanswered_or_without_endpoints_is_unread(self):
+        cases = {"busy": store_mod.Answer(503, b"", None), "gone": store_mod.Answer(404, b"", None), "no_list": store_mod.Answer(200, b'{"data": {}}', None)}
+        codes = {name: self.read(answer)[:3:2] for name, answer in cases.items()}
+        self.assertEqual({k: (s, error_code(e)) for k, (s, e) in codes.items()},
+                         {"busy": (7, "route_unread"), "gone": (8, "route_unread"), "no_list": (8, "route_unread")})
+
+    def test_another_build_or_a_missing_parameter_is_reported_not_hidden(self):
+        newer = "deepseek/deepseek-v4.1-flash-20261201"
+        body = json.loads(listing_body(("Cheap", "0.0000000498", "0.0000001992"), build=newer))
+        body["data"]["endpoints"][0]["supported_parameters"] = ["response_format"]
+        listed = self.read(store_mod.Answer(200, json.dumps(body).encode(), None))[1]
+        registered = json.loads(listing_body(("Cheap", "0.0000000498", "0.0000001992")))["data"]
+        slug = self.read(store_mod.Answer(200, json.dumps({"data": {**registered, "canonical_slug": newer}}).encode(), None))[1]
+        self.assertEqual((listed["slug_matches"], listed["listed_builds"], listed["endpoints"][0]["parameters_missing"]), (False, [newer], ["structured_outputs"]))
+        self.assertEqual((slug["slug_matches"], slug["listed_canonical_slug"]), (False, newer))
+
+    def test_one_provider_listed_twice_is_told_apart_by_tag_and_a_time_of_day_price_is_flagged(self):
+        body = json.loads(listing_body(("Wafer", "0.00000005", "0.00000048"), ("Wafer", "0.00000019", "0.00000065"), ("Wafer", "0.00000005", "0.00000048")))
+        for endpoint, tag in zip(body["data"]["endpoints"], ("wafer/us", "wafer/mxfp4", "wafer/eu")):
+            endpoint["tag"] = tag
+        body["data"]["endpoints"][0]["pricing"]["overrides"] = [{"utc_start": 0, "utc_end": 1400, "prompt": "0.0000001", "completion": "0.000001"}]
+        done = self.read(store_mod.Answer(200, json.dumps(body).encode(), None))[1]
+        rows = [(e["tag"], e["micro_usd_per_mtok"], e["price_overrides"], e["build"]) for e in done["endpoints"]]
+        self.assertEqual(rows, [("wafer/eu", [50_000, 480_000], False, trial_c.STAGE2_MODEL), ("wafer/mxfp4", [190_000, 650_000], False, trial_c.STAGE2_MODEL),
+                                ("wafer/us", [50_000, 480_000], True, trial_c.STAGE2_MODEL)])
+        self.assertEqual(done["lowest_at_or_below_registered"], {"provider": "Wafer", "tag": "wafer/eu"})
+
+    def test_no_contact_stops_before_any_request(self):
+        status, _done, err, fake, _slept = self.read(store_mod.Answer(200, listing_body(), None), contact=None)
+        unaddressed = self.read(store_mod.Answer(200, listing_body(), None), contact="Example Research")
+        bell = self.read(store_mod.Answer(200, listing_body(), None), contact="Example\x07Research desk@example.test")
+        self.assertEqual((status, error_code(err), fake.calls, error_code(unaddressed[2]), unaddressed[3].calls), (2, "credential_contact_missing", [], "credential_contact_missing", []))
+        self.assertEqual((bell[0], error_code(bell[2]), bell[3].calls), (2, "input_unparseable", []))
+
+    def test_the_listing_socket_sends_a_get_with_the_contact_and_no_key_to_the_two_named_addresses_only(self):
+        sent = []
+
+        class Opened:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit):
+                return b"{}"
+
+        def opener_open(request, timeout):
+            sent.append((request.get_method(), request.full_url, request.data, dict(request.header_items())))
+            return Opened()
+
+        transport = store_mod.ListingTransport({store_mod.CONTACT_VARIABLE: CONTACT, store_mod.KEY_FILE_VARIABLE: "/no/key"}.get)
+        with mock.patch.object(transport._opener, "open", opener_open):
+            transport.get(store_mod.ROUTE_LIST_ENDPOINT)
+            with self.assertRaises(probe.Refused):
+                transport.get(store_mod.STAGE2_ENDPOINT)
+        self.assertEqual(sent, [("GET", store_mod.ROUTE_LIST_ENDPOINT, None, {"User-agent": CONTACT})])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,8 @@ it registers (`ripple-category/3`; checks 0-8). Built before R-1 under the owner
 2026-12-10: not merged, and no paid call before R-1 passes or the owner's E1 is chosen (answers 85.5,
 88.6), which `trial_c_store.authorise` holds. Without `--send` nothing leaves the machine and no store
 is opened. `trial_c.py groups` writes the group list from Trial B2's panel; `trial_c.py lost-filers`
-counts per group the filers a late export lost (offline, 0 USD). Stdlib only.
+counts per group the filers a late export lost (offline, 0 USD); `trial_c.py route-price` reads the
+stage-2 route's listed prices with no key (answer 89.1). Stdlib only.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import stat
 import sys
 import time
 import unicodedata
+import urllib.robotparser
 
 import probe
 import trial_a
@@ -914,6 +916,126 @@ def lost_main(argv: list[str]) -> int:
     return result["exit"]
 
 
+# ---- the route list's price now, read with no key (answer 89.1) --------------------------------
+
+ROUTE_PRICE_SCHEMA = "chain_census.trial_c.route_price/1"
+ATTEMPTS_FILE = "attempts.ndjson"
+NEEDS_PARAMETERS = ("response_format", "structured_outputs")
+KEY_STATUSES = (401, 402, 403)
+ROBOTS_ABSENT = 404
+
+
+def at_stamp(clock) -> str:
+    return f"{clock():%Y-%m-%dT%H:%M:%S.%fZ}"
+
+
+def append_line(path: pathlib.Path, line: dict) -> None:
+    with open(path, "a", encoding="utf-8") as log:
+        log.write(json.dumps(line, sort_keys=True) + "\n")
+        log.flush()
+        os.fsync(log.fileno())
+
+
+def logged_get(transport, endpoint: str, folder: pathlib.Path, clock) -> store_mod.Answer:
+    """One GET between an `opened` line written before the socket and a `closed` line after it, the
+    body kept beside them under its sha256."""
+    log = folder / ATTEMPTS_FILE
+    append_line(log, {"event": "opened", "endpoint": endpoint, "at": at_stamp(clock)})
+    answer = transport.get(endpoint)
+    body_sha256 = digest(answer.body)
+    kept = folder / f"{body_sha256}.body"
+    if not kept.exists():
+        kept.write_bytes(answer.body)
+    append_line(log, {"event": "closed", "endpoint": endpoint, "at": at_stamp(clock), "status": answer.status,
+                      "failure": answer.failure, "response_sha256": body_sha256, "bytes": len(answer.body)})
+    return answer
+
+
+def unread(code: str, endpoint: str, answer: store_mod.Answer) -> probe.Refused:
+    transient = answer.status is None or answer.status == 429 or answer.status >= 500
+    return probe.Refused(code, f"{endpoint}: status {answer.status}, {answer.failure}", store_mod.EXIT_TRANSIENT if transient else EXIT_STOPPED)
+
+
+def robots_allow(answer: store_mod.Answer) -> bool:
+    """robots.txt read for `*` on the route list's path; no robots.txt allows it."""
+    if answer.status == ROBOTS_ABSENT:
+        return True
+    if answer.status is None or not 200 <= answer.status < 300:
+        raise unread("robots_unread", store_mod.ROBOTS_ENDPOINT, answer)
+    rules = urllib.robotparser.RobotFileParser()
+    rules.parse(answer.body.decode("utf-8", "replace").splitlines())
+    return rules.can_fetch("*", store_mod.ROUTE_LIST_ENDPOINT)
+
+
+def listed_endpoints(body: bytes) -> tuple[dict, list[dict]]:
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        parsed = None
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("endpoints"), list):
+        raise probe.Refused("route_unread", "the route list holds no endpoint list", EXIT_STOPPED)
+    registered = (STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE)
+    endpoints = []
+    for endpoint in data["endpoints"]:
+        if not isinstance(endpoint, dict) or not isinstance(endpoint.get("provider_name"), str):
+            continue
+        pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
+        price = (store_mod.price_of(pricing.get("prompt")), store_mod.price_of(pricing.get("completion")))
+        parameters = endpoint.get("supported_parameters") if isinstance(endpoint.get("supported_parameters"), list) else []
+        name = endpoint.get("name") if isinstance(endpoint.get("name"), str) else ""
+        endpoints.append({
+            "provider": endpoint["provider_name"], "tag": endpoint.get("tag"), "build": name.split(" | ", 1)[1] if " | " in name else None,
+            "prompt": pricing.get("prompt"), "completion": pricing.get("completion"), "price_overrides": bool(pricing.get("overrides")),
+            "micro_usd_per_mtok": list(price), "at_registered_price": price == registered,
+            "at_or_below_registered": None not in price and all(p <= r for p, r in zip(price, registered)),
+            "parameters_missing": [name for name in NEEDS_PARAMETERS if name not in parameters],
+        })
+    # Sorted by provider and tag: the first of equal prices is the pin rule's "then name".
+    return data, sorted(endpoints, key=lambda e: (e["provider"], str(e["tag"])))
+
+
+def route_price(env, clock, sleep, folder: pathlib.Path, transport_factory=store_mod.ListingTransport) -> dict:
+    """The registered route's listing now, for the owner to register the price (answer 89.1). No key,
+    no send, no store: robots.txt, then the route list, each between attempt lines in `folder`."""
+    transport = transport_factory(env)
+    folder.mkdir(parents=True, exist_ok=True)
+    robots = logged_get(transport, store_mod.ROBOTS_ENDPOINT, folder, clock)
+    if not robots_allow(robots):
+        raise probe.Refused("robots_disallowed", f"robots.txt disallows {store_mod.ROUTE_LIST_ENDPOINT} for *", EXIT_STOPPED)
+    sleep(store_mod.LISTING_PACE_S)
+    read_at = at_stamp(clock)
+    answer = logged_get(transport, store_mod.ROUTE_LIST_ENDPOINT, folder, clock)
+    if answer.status in KEY_STATUSES:
+        raise probe.Refused("key_needed", f"the route list answered {answer.status}: it is not read with no key", EXIT_STOPPED)
+    if answer.status is None or not 200 <= answer.status < 300:
+        raise unread("route_unread", store_mod.ROUTE_LIST_ENDPOINT, answer)
+    data, endpoints = listed_endpoints(answer.body)
+    eligible = [e for e in endpoints if e["at_or_below_registered"]]
+    lowest = min(eligible, key=lambda e: e["micro_usd_per_mtok"]) if eligible else None
+    builds = sorted({str(e["build"]) for e in endpoints})
+    return {
+        "schema": ROUTE_PRICE_SCHEMA, "command": "route-price", "read_at": read_at, "endpoint": store_mod.ROUTE_LIST_ENDPOINT,
+        "route": store_mod.STAGE2_ROUTE, "model": STAGE2_MODEL, "listed_id": data.get("id"), "listed_canonical_slug": data.get("canonical_slug"),
+        "listed_builds": builds, "slug_matches": data.get("id") == store_mod.STAGE2_ROUTE and data.get("canonical_slug", STAGE2_MODEL) == STAGE2_MODEL and builds == [STAGE2_MODEL],
+        "registered_micro_usd_per_mtok": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "endpoints": endpoints,
+        "lowest_at_or_below_registered": {"provider": lowest["provider"], "tag": lowest["tag"]} if lowest else None,
+        "listing_sha256": digest(answer.body), "robots_status": robots.status, "exit": probe.EXIT_OK,
+    }
+
+
+def route_price_main(argv: list[str], env, clock, sleep, transport_factory) -> int:
+    parser = argparse.ArgumentParser(prog="trial_c.py route-price", description="The registered stage-2 route's listed prices now, read with no key (answer 89.1)")
+    parser.add_argument("--record", required=True, help="a folder for the attempt lines and the bodies read")
+    args = parser.parse_args(argv)
+    try:
+        result = route_price(env, clock, sleep, pathlib.Path(args.record), transport_factory)
+    except probe.Refused as why:
+        return refusal(why)
+    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+    return result["exit"]
+
+
 # ---- one group, group-atomic ------------------------------------------------------------------
 
 
@@ -1181,6 +1303,9 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
         return groups_main(argv[1:])
     if argv[:1] == ["lost-filers"]:
         return lost_main(argv[1:])
+    if argv[:1] == ["route-price"]:
+        listing_factory = store_mod.ListingTransport if transport_factory is store_mod.UrllibTransport else transport_factory
+        return route_price_main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, listing_factory)
     parser = argparse.ArgumentParser(prog="trial_c.py", description=__doc__.splitlines()[0])
     parser.add_argument("--window", required=True, help="the window file window.py wrote")
     parser.add_argument("--census", required=True, help="the export.py file of Trial C's A")

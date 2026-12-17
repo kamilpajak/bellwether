@@ -1,9 +1,10 @@
-"""Trial C's own store, its send gate and its one socket (architecture section 3.5, Trial C).
+"""Trial C's own store, its send gate and its one keyed socket (architecture section 3.5, Trial C).
 
 The store follows modelgate's ledger: every table refuses UPDATE and DELETE, one writer holds the
 LOCK file, a request's blob is on disk before its row, an attempt is `opened` before the socket and
 `answered` and `finalised` in one transaction after it. A send needs a `SendAuthority`, which only
 `authorise` returns, and only for `--send` with the R-1 marker whose sha256 is registered here.
+`ListingTransport` reads the route list and robots.txt with no key (answer 89.1).
 """
 
 from __future__ import annotations
@@ -215,7 +216,7 @@ class Answer:
 
 
 class UrllibTransport:
-    """The only socket of Trial C. Made only from a SendAuthority and the key file."""
+    """The only socket of Trial C that carries the key. Made only from a SendAuthority and the key file."""
 
     def __init__(self, authority: SendAuthority, env):
         if not isinstance(authority, SendAuthority):
@@ -232,6 +233,54 @@ class UrllibTransport:
         request.add_header("Authorization", f"Bearer {self._key}")
         if not listing:
             request.add_header("Content-Type", "application/json")
+        try:
+            with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
+                return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
+        except urllib.error.HTTPError as answered:
+            try:
+                return Answer(answered.code, answered.read(RESPONSE_LIMIT_BYTES), None)
+            except (OSError, http.client.HTTPException):
+                return Answer(answered.code, b"", None)
+        except TimeoutError:
+            return Answer(None, b"", "timeout")
+        except urllib.error.URLError:
+            return Answer(None, b"", "connection_failed")
+        except OSError:
+            return Answer(None, b"", "io")
+        except http.client.HTTPException:
+            return Answer(None, b"", "protocol")
+
+
+# ---- the public route list, read with no key (answer 89.1) -----------------------------------
+
+ROBOTS_ENDPOINT = "https://openrouter.ai/robots.txt"
+CONTACT_VARIABLE = "BELLWETHER_FEED_CONTACT"
+# open-web-feed's per-host floor (architecture section 8, row R19), as the 2026-12-10 probes paced it.
+LISTING_PACE_S = 7
+
+
+def read_contact(env) -> str:
+    """The User-Agent's contact: observation_lag's check, one token holding local@domain.tld."""
+    value = (env(CONTACT_VARIABLE) or "").strip()
+    if not any("@" in t and t.split("@", 1)[0] and "." in t.split("@", 1)[1] for t in value.split()):
+        raise probe.Refused("credential_contact_missing", f"{CONTACT_VARIABLE} is unset or carries no e-mail address")
+    if any(not c.isprintable() for c in value):
+        raise probe.Refused("input_unparseable", f"{CONTACT_VARIABLE} holds a control character")
+    return value
+
+
+class ListingTransport:
+    """A GET of robots.txt or the route list: no key, no body, no redirect, the contact as User-Agent."""
+
+    def __init__(self, env):
+        self._contact = read_contact(env)
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def get(self, endpoint: str) -> Answer:
+        if endpoint not in (ROBOTS_ENDPOINT, ROUTE_LIST_ENDPOINT):
+            raise probe.Refused("invalid_argument", "an endpoint this file does not name")
+        request = urllib.request.Request(endpoint, method="GET")
+        request.add_header("User-Agent", self._contact)
         try:
             with self._opener.open(request, timeout=CALL_TIMEOUT_S) as response:
                 return Answer(response.status, response.read(RESPONSE_LIMIT_BYTES), None)
