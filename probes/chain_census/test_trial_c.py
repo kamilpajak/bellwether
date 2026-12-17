@@ -761,7 +761,8 @@ class SendGate(unittest.TestCase):
     def test_a_marker_is_refused_while_none_is_registered_or_when_its_sha256_differs(self):
         scenario = Scenario(self)
         argv = scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", scenario.marker())
-        unregistered = scenario.main(argv)
+        with mock.patch.object(store_mod, "R1_MARKER_SHA256", None):
+            unregistered = scenario.main(argv)
         with mock.patch.object(store_mod, "R1_MARKER_SHA256", "0" * 64):
             mismatch = scenario.main(argv)
         codes = [json.loads(err)["error"]["code"] for _s, _r, err in (unregistered, mismatch)]
@@ -1823,7 +1824,8 @@ class FallbackE1(unittest.TestCase):
         scenario = Scenario(self)
         path = self.fallback(scenario)
         argv = scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path)
-        unregistered = scenario.main(argv)
+        with mock.patch.object(store_mod, "R1_MARKER_SHA256", None):
+            unregistered = scenario.main(argv)
         with mock.patch.object(store_mod, "R1_MARKER_SHA256", "0" * 64):
             mismatch = scenario.main(argv)
         other_schema = self.send(scenario, self.fallback(scenario, schema="chain_census.trial_c.r1_marker/0"))
