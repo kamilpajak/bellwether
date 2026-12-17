@@ -7,8 +7,9 @@ and, into a folder of its own, a private key for the adjudicator. `audit3` write
 first 100 agreed negatives and `queue` the owner's sittings (amendment (5) of 2026-12-09).
 `census` writes the reviewer's chunks of every other outside group no series calls `category`
 (agreed negatives and `unsure` against `not_category`, answer 81) and `panel` reads
-R-1, R-1g and F-1 on the two labeller series and the reviewer (amendment 2026-12-16). Stdlib
-only, offline; the clock is read only to refuse a window.
+R-1, R-1g and F-1 on the two labeller series and the reviewer (amendment 2026-12-16). Block `b2`
+is Trial B2, the last block of Trial B, read alone under rubric `link-pre/7` (amendment
+2026-12-17). Stdlib only, offline; the clock is read only to refuse a window.
 """
 
 from __future__ import annotations
@@ -46,11 +47,19 @@ BLOCKS = {
     "test": ((export.BLIND_FROM, export.BLIND_UNTIL), (export.BLIND_FROM, export.BLIND_UNTIL), ((REGISTERED, trial_a.TRIAL_B_DRAW), (TOP_UP, trial_a.TRIAL_B_TOP_UP))),
     "extension": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((EXTENSION, trial_a.TRIAL_B_EXTENSION),)),
     "trial-c-forward": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((FORWARD, TRIAL_C_FORWARD),)),
+    "b2": ((export.BLIND_FROM, FORWARD_TO), (FORWARD_FROM, FORWARD_TO), ((REGISTERED, trial_a.TRIAL_B_DRAW), (TOP_UP, trial_a.TRIAL_B_TOP_UP))),
 }
 # Amendment (3) of 2026-12-09, owner: the two week-2 blocks may be drawn as one, so neither
 # batch is one kind of group. They share a window and draw from different strata.
 WEEK_2 = "extension+trial-c-forward"
 DRAWABLE = (*sorted(BLOCKS), WEEK_2)
+# Amendment 2026-12-17, owner: Trial B2 draws the test block's strata, sizes and roles again from
+# the groups first sighted 2026-12-15..21, by a seed of its own; the extension is never drawn.
+B2, B2_SEED = "b2", "link-b2/1:"
+DRAW_SEEDS = {B2: B2_SEED}
+CLOSED_BLOCKS = ("extension", WEEK_2)
+# Blocks whose G2 not E1 groups are drawn whole and whose reviewer reads a first sample of 100.
+SAMPLED_BLOCKS = ("test", B2)
 
 LABELLERS = ("agent-1", "agent-2")
 BATCH_SEED = "link-batch/1:"
@@ -59,6 +68,7 @@ POSITIVE = "category"
 # The groups R-1, F-1 and the owner read: never the top-up or Trial C's forward block.
 OWNER_POOL_ROLES = (REGISTERED, G2_NOT_E1, EXTENSION)
 OWNER_BLOCKS = ("test", "extension")
+READ_BLOCKS = (*OWNER_BLOCKS, B2)
 # Amendment (5) of 2026-12-09, owner answer 11: the owner's role in Trial B.
 AUDITOR, AUDIT3_SEED, AUDIT3_SIZE, AUDIT3_FLAGS = "agent-3", "link-audit3/1:", 100, ("category", "unsure")
 QUEUE_SEED, SPOT_SEED = "link-owner-queue/1:", "link-owner-spot/1:"
@@ -73,9 +83,12 @@ PLAN_SCHEMA = "chain_census.trial_b.owner_plan/1"
 # groups whose two series differ with no `category`.
 CENSUS_SCHEMA, PANEL_SCHEMA = "chain_census.trial_b.census/1", "chain_census.trial_b.panel/1"
 PANEL_NAME = "R-1 (panel truth: link-pre/6 applied by two LLM labeller series and an LLM reviewer; no human validation)"
+PANEL_NAME_B2 = "R-1 of Trial B2 (panel truth: link-pre/7 applied by two LLM labeller series and an LLM reviewer; no human validation)"
 OWNER_SELECTION = "queue-selected, not random"
 CENSUS_CHUNK, CHUNK_WRAP = 60, 1000
 REVIEWER_TEMPLATE_SHA256 = "91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba"
+# instruction-agent-3-v7.template.txt: the v6b text with rubric link-pre/7 in place of link-pre/6.
+REVIEWER_TEMPLATE_SHA256_B2 = "e59c2485fdd8c69f65c5705acd6329f69ce43b98e00b93ed47d7848796ab22c6"
 REVIEWER_INPUT_LINE = "- Your only input is this one file: "
 # A chunk failing the format check twice counts every one of its groups as flagged in reading (iii).
 REVIEWER_FLAGS = (*AUDIT3_FLAGS, "failed")
@@ -162,10 +175,13 @@ def block_range(meta: dict, block: str, calibration: bool, now: dt.datetime) -> 
 
 
 def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int]) -> dict:
-    """Each stratum in `link-entry/2` digest order; each draw of the block takes the next groups."""
-    inside_block = [f for f in firsts if first_sighted[0] <= f["t"] < first_sighted[1]]
+    """Each stratum in the block's digest order (`link-entry/2`, B2's `link-b2/1`); each draw of the
+    block takes the next groups. B2 also leaves out a group holding a story observed before its range."""
+    seed = DRAW_SEEDS.get(block, trial_a.TRIAL_B_SEED)
+    in_range = [f for f in firsts if first_sighted[0] <= f["t"] < first_sighted[1]]
+    inside_block = [f for f in in_range if block != B2 or f.get("earliest", f["t"]) >= first_sighted[0]]
     ordered: dict[str, list[dict]] = collections.defaultdict(list)
-    for first in sorted(inside_block, key=lambda f: digest(trial_a.TRIAL_B_SEED, f["group_id"])):
+    for first in sorted(inside_block, key=lambda f: digest(seed, f["group_id"])):
         ordered[trial_a.stratum_of(first)].append(first)
     drawn: dict[str, dict] = {}
     counts: dict[str, dict[str, int]] = {}
@@ -186,12 +202,13 @@ def draw(firsts: list[dict], block: str, first_sighted: tuple[int, int]) -> dict
                 shortfall[f"{role}: {stratum}"] = n - len(chosen)
             for first in chosen:
                 add(first, role)
-    if block == "test":
+    if block in SAMPLED_BLOCKS:
         every = [f for f in inside_block if f["g2"] and not f["e1"]]
         counts[G2_NOT_E1] = {"G2 not E1": len(every)}
-        for first in sorted(every, key=lambda f: digest(trial_a.TRIAL_B_SEED, f["group_id"])):
+        for first in sorted(every, key=lambda f: digest(seed, f["group_id"])):
             add(first, G2_NOT_E1)
-    return {"drawn": drawn, "counts": counts, "shortfall": shortfall, "strata": trial_a.strata(inside_block)}
+    made = {"drawn": drawn, "counts": counts, "shortfall": shortfall, "strata": trial_a.strata(inside_block)}
+    return made | ({"excluded_earlier_story": len(in_range) - len(inside_block)} if block == B2 else {})
 
 
 def r1_strata(window: dict, first_sighted: tuple[int, int], firsts: list[dict], drawn_from: dict) -> dict:
@@ -205,7 +222,7 @@ def r1_strata(window: dict, first_sighted: tuple[int, int], firsts: list[dict], 
     return {"r1_main": trial_a.strata(alone), "r1_sensitivity": drawn_from}
 
 
-def key_line(group_id: str, entry: dict) -> dict:
+def key_line(group_id: str, entry: dict, seed: str = trial_a.TRIAL_B_SEED) -> dict:
     first = entry["first"]
     return {
         "type": "group",
@@ -215,7 +232,7 @@ def key_line(group_id: str, entry: dict) -> dict:
         "g2": first["g2"],
         "p": None if first["p"] is None else str(first["p"]),
         "e1_025": first["e1_025"],
-        "entry_digest": digest(trial_a.TRIAL_B_SEED, group_id),
+        "entry_digest": digest(seed, group_id),
         "seq": first["seq"],
         "observed_at": first["observed_at"],
         "size": first["size"],
@@ -238,6 +255,8 @@ def write_new(path: pathlib.Path, lines: list[dict]) -> str:
 def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.Path, calibration: bool, now: dt.datetime) -> dict:
     if block not in DRAWABLE:
         raise probe.Refused("block_unknown", f"a block is one of {', '.join(DRAWABLE)}, not {block!r}")
+    if block in CLOSED_BLOCKS:
+        raise probe.Refused("block_closed", f"block {block} is never drawn: Trial B has no extension, B2 is its last block (amendment 2026-12-17)")
     refuse_key_beside(out, key_out)
     meta = read_meta(window_path)
     first_sighted = block_range(meta, block, calibration, now)
@@ -245,7 +264,10 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     if any((out / name).exists() for name in names) or (key_out / "key.ndjson").exists():
         raise probe.Refused("output_exists", f"{out} or {key_out} already holds a draw")
     window = trial_a.read_window(window_path)
-    firsts = trial_a.prepare(window)["firsts"]
+    prepared = trial_a.prepare(window)
+    firsts = prepared["firsts"]
+    for group, first in zip(prepared["groups"], firsts):
+        first["earliest"] = min(story["t"] for story in group)
     made = draw(firsts, block, first_sighted)
     made["strata"] = r1_strata(window, first_sighted, firsts, made["strata"])
     head = {
@@ -262,9 +284,11 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     files = {}
     for labeller in LABELLERS:
         files[f"batch-{labeller}.ndjson"] = write_new(out / f"batch-{labeller}.ndjson", batch_lines(made["drawn"], labeller))
-    key = [{"type": "meta", **head, "schema": KEY_SCHEMA}] + [key_line(g, e) for g, e in sorted(made["drawn"].items())]
+    key = [{"type": "meta", **head, "schema": KEY_SCHEMA}] + [key_line(g, e, DRAW_SEEDS.get(block, trial_a.TRIAL_B_SEED)) for g, e in sorted(made["drawn"].items())]
     files["key.ndjson"] = write_new(key_out / "key.ndjson", key)
     result = {**head, "drawn": made["counts"], "groups": len(made["drawn"]), "shortfall": made["shortfall"], "files": files}
+    if "excluded_earlier_story" in made:
+        result["excluded_earlier_story"] = made["excluded_earlier_story"]
     result["exit"] = probe.EXIT_CONTROL if made["shortfall"] else probe.EXIT_OK
     return result
 
@@ -317,8 +341,8 @@ def read_labels(path: str, wanted: set[str]) -> dict[str, str]:
 def read_draw(key_path: str, batch_path: str, label_paths: list[str]) -> tuple[dict, dict[str, dict], dict[str, str], dict[str, tuple[str, ...]]]:
     """One draw's key, texts and both agents' labels."""
     meta, groups = read_key(key_path)
-    if not set(parts(str(meta.get("block")))) & set(OWNER_BLOCKS):
-        raise probe.Refused("block_not_owned", f"{key_path}: the owner reads the blocks {', '.join(OWNER_BLOCKS)}, not {meta.get('block')!r}")
+    if not set(parts(str(meta.get("block")))) & set(READ_BLOCKS):
+        raise probe.Refused("block_not_owned", f"{key_path}: the panel reads the blocks {', '.join(READ_BLOCKS)}, not {meta.get('block')!r}")
     if not os.path.exists(batch_path):
         raise probe.Refused("input_absent", f"{batch_path} does not exist", probe.EXIT_ABSENT)
     texts: dict[str, str] = {}
@@ -433,6 +457,8 @@ def check_audit3_key(key_path: str, expected: list[str]) -> None:
 def run_queue(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str], out: pathlib.Path, key_out: pathlib.Path) -> dict:
     refuse_list_beside_inputs(draws, out, key_out, audit3)
     found = read_draws(draws)
+    if B2 in found["blocks"]:
+        raise probe.Refused("block_not_owned", "Trial B2 has no owner sittings (amendment 2026-12-17)")
     pool, labels = found["pool"], found["labels"]
     sample = audit3_sample(pool, labels)
     audit = read_audit3(*audit3, sample)
@@ -599,12 +625,14 @@ def chunk_text(number: int, part: list[str], texts: dict[str, str]) -> str:
     return head + "".join(f"\n=== GROUP {j} of {n}: {g} ===\n{wrap_text(texts[g])}\n=== END {g} ===\n" for j, g in enumerate(part, start=1))
 
 
-def read_template(path: str) -> str:
+def read_template(path: str, block: str) -> str:
+    """The reviewer text registered for the block: `link-pre/7`'s for B2, `link-pre/6`'s otherwise."""
     if not os.path.exists(path):
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
     raw = pathlib.Path(path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != REVIEWER_TEMPLATE_SHA256:
-        raise probe.Refused("template_unregistered", f"{path} is not the registered reviewer text (sha256 {REVIEWER_TEMPLATE_SHA256})")
+    wanted = REVIEWER_TEMPLATE_SHA256_B2 if block == B2 else REVIEWER_TEMPLATE_SHA256
+    if hashlib.sha256(raw).hexdigest() != wanted:
+        raise probe.Refused("template_unregistered", f"{path} is not the reviewer text registered for block {block} (sha256 {wanted})")
     return raw.decode("utf-8")
 
 
@@ -625,16 +653,16 @@ def write_text(path: pathlib.Path, text: str) -> str:
 
 
 def first_reviewed(found: dict, audit3_key: str | None) -> list[str]:
-    """The reviewer's first 100: the test draw's sample, read only when the draws hold the test block."""
+    """The reviewer's first 100: the test or B2 draw's sample, read only when the draws hold that block."""
     test_pool = [g for g in found["pool"] if EXTENSION not in found["groups"][g]["roles"]]
-    if "test" in found["blocks"]:
+    if set(found["blocks"]) & set(SAMPLED_BLOCKS):
         if audit3_key is None:
             raise probe.Refused("audit3_missing", "the test draw's reviewer sample key is needed: its groups keep their labels")
         sample = audit3_sample(test_pool, found["labels"])
         check_audit3_key(audit3_key, sample)
         return sample
     if audit3_key is not None:
-        raise probe.Refused("audit3_unexpected", f"the reviewer sample belongs to the test draw, not to {found['blocks']}")
+        raise probe.Refused("audit3_unexpected", f"the reviewer sample belongs to the test or B2 draw, not to {found['blocks']}")
     return []
 
 
@@ -643,8 +671,8 @@ def run_census(draw: tuple[str, str, list[str]], audit3_key: str | None, templat
     more = (audit3_key,) if audit3_key else ()
     for folder in (out, prompts_out):
         refuse_list_beside_inputs([draw], folder, key_out, more)
-    template = read_template(template_path)
     found = read_draws([draw])
+    template = read_template(template_path, found["blocks"][0])
     pool, labels, groups = found["pool"], found["labels"], found["groups"]
     first = first_reviewed(found, audit3_key)
     census = census_groups(pool, groups, labels, set(first))
@@ -677,7 +705,7 @@ def read_census(paths: list[tuple[str, str]], failed: list[str], found: dict, fi
     the format check twice: its groups carry no label and count as flagged."""
     expected: dict[str, list[str]] = {}
     for block in found["blocks"]:
-        block_pool = [g for g in found["pool"] if (EXTENSION in found["groups"][g]["roles"]) == (block != "test")]
+        block_pool = [g for g in found["pool"] if (EXTENSION in found["groups"][g]["roles"]) == ("extension" in parts(block))]
         expected[block] = census_groups(block_pool, found["groups"], found["labels"], set(first))
     keys: dict[str, tuple[dict[str, int], str]] = {}
     for key_path, labels_path in paths:
@@ -770,10 +798,11 @@ def estimate(cells: dict[str, tuple[int, int]], sizes: dict[str, int], draws: in
     return {name: interval(values) for name, values in found.items()} | {"draws": draws, "seed": R1_SEED}
 
 
-def decide(by_reading: dict[str, dict], extended: bool) -> dict:
+def decide(by_reading: dict[str, dict], last: bool) -> dict:
     """Pass: R-1's lower bound ≥ 0.50 in (i), (ii) and (iii). Kill: its upper bound < 0.50 in (i) or
     (ii); (iii) never kills. G2 is killed only when its upper bound < 0.50 in (i) and (ii); G2 not
-    killed: R-1 is `cannot_discriminate`. F-1 kills on an upper bound < 0.06 in (i) or (ii)."""
+    killed: R-1 is `cannot_discriminate`. F-1 kills on an upper bound < 0.06 in (i) or (ii). In between
+    after the last block (the joined 14-day read, or B2) goes to the owner's choice."""
     r1 = {r: by_reading[r]["r1"] for r in READINGS}
     if any(r1[r]["high"] < R1_BAR for r in KILL_READINGS):
         r1_verdict = "kill"
@@ -783,7 +812,7 @@ def decide(by_reading: dict[str, dict], extended: bool) -> dict:
         r1_verdict = "in_between"
     g2_killed = all(by_reading[r]["r1g"]["high"] < R1_BAR for r in KILL_READINGS)
     verdict = r1_verdict if g2_killed else "cannot_discriminate"
-    following = {"pass": "r1_marker", "in_between": "owner_chooses" if extended else "extension"}.get(verdict)
+    following = {"pass": "r1_marker", "in_between": "owner_chooses" if last else "extension"}.get(verdict)
     f1_killed = any(by_reading[r]["f1"]["high"] < F1_KILL for r in KILL_READINGS)
     return {"r1": r1_verdict, "g2_killed": g2_killed, "verdict": verdict, "next": following, "f1": "kill" if f1_killed else "report"}
 
@@ -833,11 +862,12 @@ def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] |
     by_reading = read_panel(found, {r: {g: one[r] for g, one in readings.items()} for r in READINGS})
     sensitivity_sizes = sizes_of(found["metas"], "r1_sensitivity")
     sensitivity = {r: estimate(by_reading[r]["cells"], sensitivity_sizes)["r1"] for r in READINGS}
-    decision = decide(by_reading, len(found["blocks"]) > 1)
+    decision = decide(by_reading, len(found["blocks"]) > 1 or B2 in found["blocks"])
+    name = PANEL_NAME_B2 if B2 in found["blocks"] else PANEL_NAME
     flags = {where: sum(1 for g, (label, _) in reviewer.items() if label in REVIEWER_FLAGS and (groups[g]["stratum"] in OUTSIDE) == (where == "outside")) for where in ("outside", "inside")}
     unsure = {name: dict(sorted(collections.Counter(groups[g]["stratum"] for g in pool if labels[g][n] == "unsure").items())) for n, name in enumerate(LABELLERS)}
     owner = owner_report(owner_plans, owner_labels, found, readings) if owner_plans else None
-    meta = {"type": "meta", "schema": PANEL_SCHEMA, "name": PANEL_NAME, "blocks": found["blocks"], "calibration": found["calibration"], "verdict": decision["verdict"]}
+    meta = {"type": "meta", "schema": PANEL_SCHEMA, "name": name, "blocks": found["blocks"], "calibration": found["calibration"], "verdict": decision["verdict"]}
     lines = [meta]
     for g in sorted(groups):
         line = {"group_id": g, "stratum": groups[g]["stratum"], "roles": groups[g]["roles"], "agents": list(labels[g]), "pool": g in readings, "reviewer": reviewer.get(g, (None, None))[0], "reviewer_source": reviewer.get(g, (None, None))[1]}
@@ -848,7 +878,7 @@ def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] |
     return {
         "schema": SCHEMA,
         "command": "panel",
-        "name": PANEL_NAME,
+        "name": name,
         "block": "+".join(found["blocks"]),
         "calibration": found["calibration"],
         "pool": len(pool),
@@ -878,6 +908,8 @@ def render_human(result: dict) -> str:
         rows = [[role, stratum, n] for role, cells in result["drawn"].items() for stratum, n in cells.items()]
         out.append(probe.table(f"drawn: {result['groups']} groups", ["role", "stratum", "groups"], rows))
         out.append(f"shortfall: {result['shortfall'] or 'none'}\n")
+        if "excluded_earlier_story" in result:
+            out.append(f"left out, holding a story observed before the block: {result['excluded_earlier_story']}\n")
     elif result["command"] == "audit3":
         out.append(f"pool {result['pool']}; agreed negatives {result['agreed_negatives']}; audit sample {result['sample']}\n")
     elif result["command"] == "queue":
@@ -922,16 +954,16 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--key-out", required=True, help="a folder for the key, apart from --out and from the batch's folder")
     queueing.add_argument("--audit3", nargs=2, required=True, metavar=("AUDIT3_KEY", "LABELS_3"), help="audit3-key.ndjson and the third agent's labels")
     censusing = commands.add_parser("census", help="the reviewer's census chunks and prompts: every outside group neither series calls category, not yet reviewed")
-    censusing.add_argument("key", help="key.ndjson of one draw: the test draw, or the extension (merged week-2) draw")
+    censusing.add_argument("key", help="key.ndjson of one draw: the test draw, the extension (merged week-2) draw, or the b2 draw")
     censusing.add_argument("batch", help="a batch file of the same draw, for the texts")
     censusing.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then category|not_category|unsure")
-    censusing.add_argument("--audit3", metavar="AUDIT3_KEY", help="audit3-key.ndjson of the test draw: those groups keep their labels")
-    censusing.add_argument("--template", required=True, help="the registered reviewer text, instruction-agent-3-v6b.template.txt")
+    censusing.add_argument("--audit3", metavar="AUDIT3_KEY", help="audit3-key.ndjson of the test or b2 draw: those groups keep their labels")
+    censusing.add_argument("--template", required=True, help="the reviewer text registered for the block: instruction-agent-3-v6b.template.txt, for b2 instruction-agent-3-v7.template.txt")
     censusing.add_argument("--out", required=True, help="the folder for chunk-NN.txt and chunk-NN.ids")
     censusing.add_argument("--prompts-out", required=True, help="the folder for chunk-NN.prompt.txt")
     censusing.add_argument("--key-out", required=True, help="a folder for census-key.ndjson, apart from --out, --prompts-out and the batch's folder")
     paneling = commands.add_parser("panel", help="R-1, R-1g and F-1 on the panel of both series and the reviewer, read three ways")
-    paneling.add_argument("key", help="key.ndjson of the test draw")
+    paneling.add_argument("key", help="key.ndjson of the test draw, or of the b2 draw, read alone")
     paneling.add_argument("batch", help="a batch file of the same draw")
     paneling.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then a label")
     paneling.add_argument("--extension", nargs=4, metavar=("KEY", "BATCH", "LABELS_1", "LABELS_2"), help="the extension draw, joined for the 14-day read")
