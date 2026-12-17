@@ -54,10 +54,11 @@ BLOCKS = {
 WEEK_2 = "extension+trial-c-forward"
 DRAWABLE = (*sorted(BLOCKS), WEEK_2)
 # Amendment 2026-12-17, owner: Trial B2 draws the test block's strata, sizes and roles again from
-# the groups first sighted 2026-12-15..21, by a seed of its own; the extension is never drawn.
+# the groups first sighted 2026-12-15..21, by a seed of its own; the extension is never drawn, and
+# Trial C's forward block is dropped because Trial C takes its events from B2 (answer 85.6).
 B2, B2_SEED = "b2", "link-b2/1:"
 DRAW_SEEDS = {B2: B2_SEED}
-CLOSED_BLOCKS = ("extension", WEEK_2)
+CLOSED_BLOCKS = ("extension", "trial-c-forward", WEEK_2)
 # Blocks whose G2 not E1 groups are drawn whole and whose reviewer reads a first sample of 100.
 SAMPLED_BLOCKS = ("test", B2)
 
@@ -87,8 +88,9 @@ PANEL_NAME_B2 = "R-1 of Trial B2 (panel truth: link-pre/7 applied by two LLM lab
 OWNER_SELECTION = "queue-selected, not random"
 CENSUS_CHUNK, CHUNK_WRAP = 60, 1000
 REVIEWER_TEMPLATE_SHA256 = "91125cfdfb7c0ef6ae386bd71abefb228803e999fce57087ccd75bbdf91229ba"
-# instruction-agent-3-v7.template.txt: the v6b text with rubric link-pre/7 in place of link-pre/6.
-REVIEWER_TEMPLATE_SHA256_B2 = "e59c2485fdd8c69f65c5705acd6329f69ce43b98e00b93ed47d7848796ab22c6"
+# instruction-agent-3-v7b.template.txt: the v6b text with rubric link-pre/7 in place of link-pre/6 and
+# "V1-V13" on lines 5 and 31 (answer 85.7); the v7 text, e59c2485…22c6, is refused.
+REVIEWER_TEMPLATE_SHA256_B2 = "3e70e231e0235c1e405b750df03aa552bdccda43000346e257b9d868b859e3e4"
 REVIEWER_INPUT_LINE = "- Your only input is this one file: "
 # A chunk failing the format check twice counts every one of its groups as flagged in reading (iii).
 REVIEWER_FLAGS = (*AUDIT3_FLAGS, "failed")
@@ -256,7 +258,7 @@ def run_draw(window_path: str, block: str, out: pathlib.Path, key_out: pathlib.P
     if block not in DRAWABLE:
         raise probe.Refused("block_unknown", f"a block is one of {', '.join(DRAWABLE)}, not {block!r}")
     if block in CLOSED_BLOCKS:
-        raise probe.Refused("block_closed", f"block {block} is never drawn: Trial B has no extension, B2 is its last block (amendment 2026-12-17)")
+        raise probe.Refused("block_closed", f"block {block} is never drawn: Trial B has no extension, B2 is its last block, and Trial C takes its events from B2 (amendment 2026-12-17, answer 85.6)")
     refuse_key_beside(out, key_out)
     meta = read_meta(window_path)
     first_sighted = block_range(meta, block, calibration, now)
@@ -798,12 +800,13 @@ def estimate(cells: dict[str, tuple[int, int]], sizes: dict[str, int], draws: in
     return {name: interval(values) for name, values in found.items()} | {"draws": draws, "seed": R1_SEED}
 
 
-def decide(by_reading: dict[str, dict], last: bool) -> dict:
+def decide(by_reading: dict[str, dict], last: bool, b2: bool = False) -> dict:
     """Pass: R-1's lower bound ≥ 0.50 in (i), (ii) and (iii). Kill: its upper bound < 0.50 in (i) or
     (ii); (iii) never kills. G2 is killed only when its upper bound < 0.50 in (i) and (ii); G2 not
     killed: R-1 is `cannot_discriminate`. F-1 kills on an upper bound < 0.06 in (i) or (ii). In between
     after the test block alone goes to B2, which stands where the closed extension stood; after the last
-    block (the joined 14-day read, or B2) to the owner's choice."""
+    block (the joined 14-day read, or B2) to the owner's choice. B2's `cannot_discriminate` goes to the
+    owner's choice as its in between does (answer 85.5); the test block's goes nowhere."""
     r1 = {r: by_reading[r]["r1"] for r in READINGS}
     if any(r1[r]["high"] < R1_BAR for r in KILL_READINGS):
         r1_verdict = "kill"
@@ -813,7 +816,7 @@ def decide(by_reading: dict[str, dict], last: bool) -> dict:
         r1_verdict = "in_between"
     g2_killed = all(by_reading[r]["r1g"]["high"] < R1_BAR for r in KILL_READINGS)
     verdict = r1_verdict if g2_killed else "cannot_discriminate"
-    following = {"pass": "r1_marker", "in_between": "owner_chooses" if last else B2}.get(verdict)
+    following = {"pass": "r1_marker", "in_between": "owner_chooses" if last else B2, "cannot_discriminate": "owner_chooses" if b2 else None}.get(verdict)
     f1_killed = any(by_reading[r]["f1"]["high"] < F1_KILL for r in KILL_READINGS)
     return {"r1": r1_verdict, "g2_killed": g2_killed, "verdict": verdict, "next": following, "f1": "kill" if f1_killed else "report"}
 
@@ -863,7 +866,7 @@ def run_panel(draws: list[tuple[str, str, list[str]]], audit3: tuple[str, str] |
     by_reading = read_panel(found, {r: {g: one[r] for g, one in readings.items()} for r in READINGS})
     sensitivity_sizes = sizes_of(found["metas"], "r1_sensitivity")
     sensitivity = {r: estimate(by_reading[r]["cells"], sensitivity_sizes)["r1"] for r in READINGS}
-    decision = decide(by_reading, len(found["blocks"]) > 1 or B2 in found["blocks"])
+    decision = decide(by_reading, len(found["blocks"]) > 1 or B2 in found["blocks"], b2=B2 in found["blocks"])
     name = PANEL_NAME_B2 if B2 in found["blocks"] else PANEL_NAME
     flags = {where: sum(1 for g, (label, _) in reviewer.items() if label in REVIEWER_FLAGS and (groups[g]["stratum"] in OUTSIDE) == (where == "outside")) for where in ("outside", "inside")}
     unsure = {name: dict(sorted(collections.Counter(groups[g]["stratum"] for g in pool if labels[g][n] == "unsure").items())) for n, name in enumerate(LABELLERS)}
@@ -959,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     censusing.add_argument("batch", help="a batch file of the same draw, for the texts")
     censusing.add_argument("labels", nargs=2, help="per labeller series, TSV of group_id then category|not_category|unsure")
     censusing.add_argument("--audit3", metavar="AUDIT3_KEY", help="audit3-key.ndjson of the test or b2 draw: those groups keep their labels")
-    censusing.add_argument("--template", required=True, help="the reviewer text registered for the block: instruction-agent-3-v6b.template.txt, for b2 instruction-agent-3-v7.template.txt")
+    censusing.add_argument("--template", required=True, help="the reviewer text registered for the block: instruction-agent-3-v6b.template.txt, for b2 instruction-agent-3-v7b.template.txt")
     censusing.add_argument("--out", required=True, help="the folder for chunk-NN.txt and chunk-NN.ids")
     censusing.add_argument("--prompts-out", required=True, help="the folder for chunk-NN.prompt.txt")
     censusing.add_argument("--key-out", required=True, help="a folder for census-key.ndjson, apart from --out, --prompts-out and the batch's folder")
