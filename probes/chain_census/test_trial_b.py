@@ -1664,6 +1664,20 @@ class B2More(unittest.TestCase):
             status = trial_b.main(["draw", window_path, "--block", trial_b.B2_MORE, "--out", f"{folder}/out", "--key-out", f"{folder}/key"])
         self.assertEqual((status, json.loads(stderr.getvalue())["error"]["code"]), (probe.EXIT_USAGE, "b2_draw_missing"))
 
+    def test_the_command_line_hands_b2s_key_to_a_b2_more_draw(self):
+        stories = [
+            story("w2-a", 1, "the first inside story of week two " * 6, "2026-12-16T00:00:00.000000Z", major=0.5),
+            story("w2-b", 2, "the second inside story of week two " * 6, "2026-12-17T00:00:00.000000Z", major=0.5),
+        ]
+        folder = temporary(self)
+        window_path, b2_key = two_week_window(folder, stories), b2_key_file(folder, ["w2-a"])
+        real, stdout = trial_b.run_draw, io.StringIO()
+        later = lambda window, block, out, key_out, calibration, _now, given=None: real(window, block, out, key_out, calibration, AFTER_ALL, given)
+        with contextlib.redirect_stdout(stdout), mock.patch.object(trial_b, "run_draw", side_effect=later):
+            status = trial_b.main(["draw", window_path, "--block", trial_b.B2_MORE, "--b2-key", b2_key, "--out", f"{folder}/out", "--key-out", f"{folder}/key", "--json"])
+        key = [json.loads(x) for x in pathlib.Path(folder, "key", "key.ndjson").read_text().splitlines()]
+        self.assertEqual((status, json.loads(stdout.getvalue())["excluded_b2"], key[0]["b2_key"]["sha256"], [line["group_id"] for line in key[1:]]), (probe.EXIT_CONTROL, 1, hashlib.sha256(pathlib.Path(b2_key).read_bytes()).hexdigest(), ["w2-b"]))
+
 
 def write_more(folder: str, made: dict, b2_key: str, labels: tuple[dict, dict], calibration: bool = False) -> tuple[str, str, list[str]]:
     """A b2-more draw's key (naming B2's key by sha256), batch and two label files."""
@@ -1687,7 +1701,8 @@ class B2MorePanel(unittest.TestCase):
         self.ids = sorted(self.more["drawn"])
         one = {self.ids[0]: "category", self.ids[1]: "category", self.ids[2]: "category", self.ids[3]: "unsure"}
         two = {self.ids[0]: "category", self.ids[1]: "unsure", self.ids[3]: "category"}
-        self.more_files = write_more(self.folder, self.more, self.draw[0], (one, two))
+        self.more_labels = (one, two)
+        self.more_files = write_more(self.folder, self.more, self.draw[0], self.more_labels)
 
     def panel_with(self, more, out: str) -> dict:
         labels = census_labels(self.folder, {}, name="b2census") if not pathlib.Path(self.folder, "b2census-labels").exists() else str(pathlib.Path(self.folder, "b2census-labels", "labels.tsv"))
@@ -1705,6 +1720,29 @@ class B2MorePanel(unittest.TestCase):
         self.inputs()
         done = self.panel_with(None, "panel")
         self.assertEqual(done["trial_c"], {"reading_i": 68, "top_up_both": 0, "b2_more_drawn": None, "b2_more_both": None, "groups": 68})
+
+    def test_trial_c_counts_a_top_up_or_pool_group_only_when_both_series_say_category(self):
+        top_up = sorted(g for g, e in self.made["drawn"].items() if trial_b.TOP_UP in e["roles"])
+        by_stratum = roles_by_stratum(self.made, trial_b.REGISTERED)
+        both = {g: "category" for g in sorted(by_stratum["E1 and G2"])[:8] + sorted(by_stratum["E1 not G2"])[:60]}
+        split = sorted(by_stratum["E1 not G2"])[60]
+        one, two = {**both, split: "category", top_up[0]: "category", top_up[1]: "category"}, {**both, top_up[0]: "category"}
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "b2", self.made, trial_b.B2, (one, two))
+        self.inputs()
+        done = self.panel_with(write_more(self.folder, self.more, self.draw[0], self.more_labels), "panel")
+        self.assertEqual(done["trial_c"], {"reading_i": 68, "top_up_both": 1, "b2_more_drawn": 100, "b2_more_both": 1, "groups": 70})
+
+    def test_the_command_line_reads_the_further_groups_given_by_more(self):
+        self.inputs()
+        census = census_labels(self.folder, {}, name="b2census")
+        key, batch, labels = self.draw
+        more_key, more_batch, more_labels = self.more_files
+        argv = ["panel", key, batch, *labels, "--more", more_key, more_batch, *more_labels, "--audit3", audit3_key(self.folder), labels3(self.folder), "--census", census_key(self.folder, "b2census"), census, "--out", str(pathlib.Path(self.folder, "cli")), "--json"]
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            status = trial_b.main(argv)
+        self.assertEqual((status, json.loads(stdout.getvalue())["trial_c"]), (probe.EXIT_OK, {"reading_i": 68, "top_up_both": 0, "b2_more_drawn": 100, "b2_more_both": 1, "groups": 69}))
 
     def test_further_groups_change_no_r1_reading_cell_verdict_or_pool(self):
         self.inputs()
