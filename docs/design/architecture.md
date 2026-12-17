@@ -5070,7 +5070,6 @@ Questions put to the owner, answered 2026-12-17 (`OWNER-RULINGS-2026-12-09.md`, 
 | 9 | confirm the constructions added here | 85.9, "Potwierdzam wszystkie (polecam)" | rows 3, 4, 11, 12; rows 18 and 19 then superseded by 85.6 |
 | 10 | B2's week read before merge or before 2026-12-22 | not an owner answer. (1) the operator plans to merge before 2026-12-21T10:18Z: the per-host replay of 2026-12-21 lists story ids and URLs of `attempts` and `deferred` rows only; run after merge it is after registration; run before merge it is a deviation reported with B2's result. (2) the 2026-12-22 task's `grep` revised by the operator, 2026-12-17 | row 17; claims table; deviations |
 | 11 | B2 yields fewer than 20 Trial C events: what follows? | 86, "Dolosować z tygodnia B2 (polecam)" (file sha256 `b13f5123…1ad22`): 200 more inside-E1 groups of B2's week by their own seed, the same two series under `link-pre/7`, 0 USD; still below 20, Trial C runs with what there is, marked as too small a sample | rows 19-21; block `b2-more`, `panel --more` |
-
 | 12 | the further groups split 80 E1 ∩ G2 / 120 E1 ∖ G2 (row 20)? | 87.12, "80 E1∩G2 / 120 E1∖G2 (polecam)" (file sha256 `c021353c…99036`) |
 | 13 | after the further draw, one fresh F-5 agent reads B2's Trial C groups and the further `category` groups together (row 21)? | 87.13, "Tak, razem (polecam)" |
 
