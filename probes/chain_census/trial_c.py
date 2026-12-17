@@ -691,6 +691,9 @@ CATEGORY_SEED = "link-c/1:"
 NEGATIVE_SEED = "link-c-neg/1:"
 PANEL_FILE = "panel.ndjson"
 PHRASE_FIELDS = 5
+# Answer 89.4: an inside agreed negative the reviewer flagged is no `not_category` control.
+REVIEWER_FLAGGED = trial_b.AUDIT3_FLAGS
+REVIEWER_VALUES = (None, *trial_b.LABELS, "failed")
 
 
 def seeded(seed: str, ids) -> list[str]:
@@ -712,6 +715,8 @@ def read_panel_file(path: str) -> tuple[dict, list[dict]]:
             raise probe.Refused("input_unparseable", f"{path}: a panel line lacks its group_id, roles, pool or both")
         if not isinstance(agents, list) or len(agents) != len(trial_b.LABELLERS) or any(a not in trial_b.LABELS for a in agents):
             raise probe.Refused("input_unparseable", f"{path}: a panel line does not hold one label per series")
+        if "reviewer" not in row or row["reviewer"] not in REVIEWER_VALUES:
+            raise probe.Refused("input_unparseable", f"{path}: a panel line lacks the reviewer's label or holds another value")
     if len({row["group_id"] for row in rows}) != len(rows):
         raise probe.Refused("input_unparseable", f"{path}: a group is listed twice")
     return meta, rows
@@ -792,7 +797,8 @@ def oracle_phrase(group_id: str, series: tuple[dict[str, tuple[str, str]], ...])
 def select_groups(rows: list[dict], counts: dict) -> dict:
     """B2's reading (i), top-up and further groups both series call `category`: B2's own first, 45 of
     them by `link-c/1` when more (answer 88.5), then the further groups by `link-c/1` up to 45 (answer
-    88.9); then B2's inside pool agreed negatives by `link-c-neg/1` to 60."""
+    88.9); then B2's inside pool agreed negatives the reviewer did not flag by `link-c-neg/1` to 60
+    (answer 89.4)."""
     source = {}
     for row in rows:
         if row["both"]:
@@ -804,12 +810,14 @@ def select_groups(rows: list[dict], counts: dict) -> dict:
     further = seeded(CATEGORY_SEED, [g for g, s in source.items() if s == "b2_more_both"])
     category = own + further[: CATEGORY_CAP - len(own)]
     stratum = {row["group_id"]: row.get("stratum") for row in rows}
-    pool = [row["group_id"] for row in rows if row["pool"] and row.get("stratum") in trial_b.INSIDE and not trial_b.agents_queue(tuple(row["agents"]))]
+    agreed = [row for row in rows if row["pool"] and row.get("stratum") in trial_b.INSIDE and not trial_b.agents_queue(tuple(row["agents"]))]
+    pool = [row["group_id"] for row in agreed if row["reviewer"] not in REVIEWER_FLAGGED]
     need = MAX_GROUPS - len(category)
     negatives = seeded(NEGATIVE_SEED, pool)[:need]
     lines = [{"group_id": g, "label": "category", "source": source[g], "stratum": stratum[g]} for g in category]
     lines += [{"group_id": g, "label": "not_category", "source": "inside_agreed_negative", "stratum": stratum[g]} for g in negatives]
     found = {"category_available": len(source), "category": len(category), "negatives_available": len(pool), "negatives": len(negatives)}
+    found |= {"negatives_reviewer_flagged": len(agreed) - len(pool)}
     return {"lines": lines, "counts": found | {"shortfall": need - len(negatives)}}
 
 

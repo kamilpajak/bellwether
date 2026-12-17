@@ -1548,6 +1548,24 @@ class GroupsFromB2(unittest.TestCase):
         self.assertEqual((status, negatives), (0, by_digest("link-c-neg/1:", pool)[:50]))
         self.assertEqual(done["negatives_available"], 60)
 
+    def test_an_inside_agreed_negative_the_reviewer_flags_category_or_unsure_is_no_control(self):
+        rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 30, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)),
+                       ("uu-", 30, E1_G2, trial_b.REGISTERED, (UNSURE, UNSURE)))
+        reviewed = {"neg-000": CAT, "neg-001": UNSURE, "uu-000": CAT, "uu-001": UNSURE, "neg-002": NOT, "uu-002": NOT}
+        rows = [{**row, "reviewer": reviewed.get(row["group_id"]), "reviewer_source": "audit3" if row["group_id"] in reviewed else None} for row in rows]
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        negatives = [line["group_id"] for line in lines if line["label"] == "not_category"]
+        pool = [g for g in [f"neg-{n:03d}" for n in range(30)] + [f"uu-{n:03d}" for n in range(30)] if g not in ("neg-000", "neg-001", "uu-000", "uu-001")]
+        self.assertEqual((status, negatives), (0, by_digest("link-c-neg/1:", pool)[:50]))
+        self.assertEqual((done["negatives_available"], done["negatives_reviewer_flagged"]), (56, 4))
+
+    def test_reviewer_flags_that_leave_fewer_than_15_inside_negatives_exit_8(self):
+        rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 16, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        rows = [{**row, "reviewer": UNSURE if row["group_id"] in ("neg-003", "neg-007") else None} for row in rows]
+        status, done, _err = groups_run(self.folder, rows)
+        self.assertEqual((status, done["negatives"], done["negatives_reviewer_flagged"]), (8, 14, 2))
+
     def test_a_shortfall_of_negatives_is_written_whole_and_exits_8(self):
         rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 12, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
         status, done, _err = groups_run(self.folder, rows)
@@ -1677,6 +1695,15 @@ class GroupsFromB2(unittest.TestCase):
         codes = {name: self.edited_panel(rows, edit, name) for name, edit in edits.items()}
         expected = {"schema": "input_schema_mismatch", "type": "input_schema_mismatch"} | {name: "input_unparseable" for name in list(edits)[2:]}
         self.assertEqual(codes, {name: (2, code) for name, code in expected.items()})
+
+    def test_a_panel_line_without_the_reviewers_field_or_with_another_value_is_refused(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 3, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        dropped = lambda lines: [lines[0], lines[1], {k: v for k, v in lines[2].items() if k != "reviewer"}, *lines[3:]]
+        other = lambda lines: [lines[0], lines[1], {**lines[2], "reviewer": "maybe"}, *lines[3:]]
+        failed = lambda lines: [lines[0], lines[1], {**lines[2], "reviewer": "failed"}, *lines[3:]]
+        codes = [self.edited_panel(rows, edit, out) for edit, out in ((dropped, "a"), (other, "b"))]
+        self.assertEqual(codes, [(2, "input_unparseable")] * 2)
+        self.assertEqual(self.edited_panel(rows, failed, "c")[1], "panel_mismatch")
 
     def test_a_b2_panel_named_for_link_pre_6_or_of_two_blocks_is_refused_with_panel_not_b2(self):
         rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
