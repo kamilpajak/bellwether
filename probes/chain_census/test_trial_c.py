@@ -1547,6 +1547,27 @@ class GroupsFromB2(unittest.TestCase):
         _meta, lines = group_lines(self.folder)
         self.assertEqual((status, done["shortfall"], len(lines)), (8, 38, 22))
 
+    def test_below_15_inside_negatives_exits_8_and_fewer_than_60_groups_with_15_or_more_exits_0(self):
+        outcomes = {}
+        for negatives in (14, 15, 20):
+            rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", negatives, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+            status, done, _err = groups_run(self.folder, rows, out=f"n{negatives}")
+            _meta, lines = group_lines(self.folder, f"n{negatives}")
+            outcomes[negatives] = (status, len(lines), done["shortfall"])
+        self.assertEqual(outcomes, {14: (8, 24, 36), 15: (0, 25, 35), 20: (0, 30, 30)})
+
+    def test_every_b2_group_stays_and_further_groups_fill_to_45_in_their_link_c_1_order(self):
+        rows = rows_of(("cat-", 40, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("more-", 10, E1_G2, trial_b.MORE, (CAT, CAT)),
+                       ("neg-", 20, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        taken = [line["group_id"] for line in lines if line["label"] == "category"]
+        own = by_digest("link-c/1:", [f"cat-{n:03d}" for n in range(40)])
+        further = by_digest("link-c/1:", [f"more-{n:03d}" for n in range(10)])[:5]
+        union = set(by_digest("link-c/1:", own + [f"more-{n:03d}" for n in range(10)])[:45])
+        self.assertEqual((status, taken, done["category_available"], done["negatives"]), (0, own + further, 50, 15))
+        self.assertNotEqual(set(taken), union)
+
     def test_the_test_blocks_panel_or_its_result_is_refused_with_panel_not_b2(self):
         rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
         test_panel = groups_run(self.folder, rows, block="test", result={"block": "b2"})
@@ -1739,9 +1760,22 @@ def started_row(scenario: Scenario) -> dict:
     return started
 
 
-def fallback_marker(scenario: Scenario, rewrite: bool = True, **changed) -> str:
-    """The owner's E1 marker; the scenario's group list is rewritten with B2's verdict unless told not to."""
-    marker = {"schema": store_mod.R1_MARKER_SCHEMA, "r1": "fallback_E1", "block": "b2", "b2_verdict": "in_between", "owner_choice": "E1", "panel_sha256": PANEL_SHA, **changed}
+def panel_result(scenario: Scenario, marker: dict, decided: dict | None = None, **changed) -> str:
+    """The `trial_b.py panel` result a fallback marker names: B2's, of its panel and verdict, R-1 in between, F-1 report."""
+    verdict = {"verdict": marker.get("b2_verdict"), "r1": "in_between", "g2_killed": False, "next": "owner_chooses", "f1": "report", **(decided or {})}
+    result = {"schema": trial_b.SCHEMA, "command": "panel", "block": "b2", "files": {"panel.ndjson": marker.get("panel_sha256")}, "decision": verdict, **changed}
+    path = pathlib.Path(scenario.folder, "panel-result.json")
+    path.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
+    return str(path)
+
+
+def fallback_marker(scenario: Scenario, rewrite: bool = True, decision: dict | None = None, result: dict | None = None, **changed) -> str:
+    """The owner's E1 marker naming its panel result (`scenario.panel_result`); the scenario's group
+    list is rewritten with B2's verdict unless told not to."""
+    marker = {"schema": store_mod.R1_MARKER_SCHEMA, "r1": "fallback_E1", "block": "b2", "b2_verdict": "in_between", "owner_choice": "E1", "panel_sha256": PANEL_SHA}
+    marker |= {key: value for key, value in changed.items() if key in marker}
+    scenario.panel_result = panel_result(scenario, marker, decision, **(result or {}))
+    marker |= {"panel_result_sha256": digest_of(scenario.folder, "panel-result.json"), **changed}
     if rewrite:
         _meta, groups = trial_c.read_groups(scenario.groups)
         groups_file(scenario.folder, groups, verdict=marker["b2_verdict"])
@@ -1756,9 +1790,10 @@ class FallbackE1(unittest.TestCase):
     def fallback(self, scenario: Scenario, **changed) -> str:
         return fallback_marker(scenario, **changed)
 
-    def send(self, scenario: Scenario, path: str, transport: FakeTransport | None = None) -> tuple[int, dict | None, str]:
+    def send(self, scenario: Scenario, path: str, transport: FakeTransport | None = None, *more: str) -> tuple[int, dict | None, str]:
+        result = ["--panel-result", scenario.panel_result] if getattr(scenario, "panel_result", None) else []
         with registered_marker(path):
-            return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path), transport or FakeTransport(scenario.store))
+            return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path, *result, *more), transport or FakeTransport(scenario.store))
 
     def test_e1_after_b2s_in_between_or_cannot_discriminate_sends_with_no_r1g_and_every_record_says_e1_recall_not_established(self):
         outcomes = []
@@ -1797,6 +1832,51 @@ class FallbackE1(unittest.TestCase):
             status, _result, err = self.send(scenario, path)
             codes.append((status, error_code(err), scenario.factory_calls))
         self.assertEqual(codes, [(2, "r1_marker_no_panel", [])] * 2)
+
+    def test_a_fallback_whose_b2_decision_kills_r1_or_f1_is_refused_even_under_cannot_discriminate(self):
+        outcomes = {}
+        for verdict, r1, f1 in (("cannot_discriminate", "kill", "report"), ("cannot_discriminate", "in_between", "kill"), ("cannot_discriminate", "kill", "kill"),
+                                ("in_between", "in_between", "kill"), ("cannot_discriminate", "pass", "report"), ("cannot_discriminate", "in_between", "report")):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, self.fallback(scenario, b2_verdict=verdict, decision={"r1": r1, "f1": f1}))
+            outcomes[(verdict, r1, f1)] = (status, error_code(err) if err else None, len(scenario.factory_calls))
+        refused = (2, "r1_fallback_refused", 0)
+        self.assertEqual(list(outcomes.values()), [refused] * 4 + [(0, None, 1)] * 2)
+
+    def test_a_fallback_marker_naming_no_panel_result_or_a_send_without_it_is_refused(self):
+        codes = []
+        unnamed = Scenario(self)
+        codes.append(self.send(unnamed, self.fallback(unnamed, panel_result_sha256=None)))
+        without = Scenario(self)
+        path = self.fallback(without)
+        without.panel_result = None
+        codes.append(self.send(without, path))
+        absent = Scenario(self)
+        path = self.fallback(absent)
+        pathlib.Path(absent.panel_result).unlink()
+        codes.append(self.send(absent, path))
+        other = Scenario(self)
+        path = self.fallback(other)
+        edited = {**json.loads(pathlib.Path(other.panel_result).read_text()), "pool": 1}
+        pathlib.Path(other.panel_result).write_text(json.dumps(edited), encoding="utf-8")
+        codes.append(self.send(other, path))
+        found = [(status, error_code(err)) for status, _r, err in codes]
+        self.assertEqual(found, [(2, "r1_marker_no_panel_result"), (2, "send_needs_panel_result"), (4, "input_absent"), (2, "panel_result_mismatch")])
+
+    def test_a_panel_result_of_another_panel_verdict_command_block_or_schema_or_without_a_decision_is_refused(self):
+        codes = []
+        for result, decision in (({"files": {"panel.ndjson": "0" * 64}}, None), ({}, {"verdict": "cannot_discriminate"}), ({"command": "draw"}, None),
+                                 ({"block": "test"}, None), ({"schema": "chain_census.trial_b/0"}, None), ({}, {"r1": None}), ({}, {"f1": "other"}), ({"decision": None}, None)):
+            scenario = Scenario(self)
+            status, _r, err = self.send(scenario, self.fallback(scenario, decision=decision, result=result))
+            codes.append((status, error_code(err), scenario.factory_calls))
+        unparseable = Scenario(self)
+        path = self.fallback(unparseable)
+        pathlib.Path(unparseable.panel_result).write_text("not json", encoding="utf-8")
+        marker = json.loads(pathlib.Path(path).read_text())
+        pathlib.Path(path).write_text(json.dumps({**marker, "panel_result_sha256": digest_of(unparseable.folder, "panel-result.json")}), encoding="utf-8")
+        status, _r, err = self.send(unparseable, path)
+        self.assertEqual(codes + [(status, error_code(err), unparseable.factory_calls)], [(2, "panel_result_mismatch", [])] * 8 + [(2, "input_unparseable", [])])
 
     def test_a_pass_marker_still_sends_and_carries_no_caveat(self):
         scenario = Scenario(self)
@@ -1853,7 +1933,7 @@ class SentLabels(unittest.TestCase):
         panel = digest_of(scenario.folder, "panel/panel.ndjson")
         marker = fallback_marker(scenario, rewrite=False, panel_sha256=panel)
         with registered_marker(marker):
-            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", marker), FakeTransport(scenario.store))
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", marker, "--panel-result", scenario.panel_result), FakeTransport(scenario.store))
         self.assertEqual((status, result["labels"]), (0, {**B2_LABELS, "panel_sha256": panel, "verdict": "in_between"}))
 
     def test_a_send_records_b2s_link_pre_7_labels_and_a_dry_run_reads_any_list(self):

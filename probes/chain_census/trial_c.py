@@ -685,6 +685,8 @@ def read_oracle(path: str | None) -> dict[str, str]:
 
 GROUPS_BLOCK, GROUPS_RUBRIC = trial_b.B2, "link-pre/7"
 CATEGORY_CAP = 45
+# Answer 88.10: below 15 inside `not_category` controls L2 cannot be read and `groups` exits 8.
+MIN_NEGATIVES = 15
 CATEGORY_SEED = "link-c/1:"
 NEGATIVE_SEED = "link-c-neg/1:"
 PANEL_FILE = "panel.ndjson"
@@ -788,8 +790,9 @@ def oracle_phrase(group_id: str, series: tuple[dict[str, tuple[str, str]], ...])
 
 
 def select_groups(rows: list[dict], counts: dict) -> dict:
-    """B2's reading (i), top-up and further groups both series call `category`, 45 of them by
-    `link-c/1` when more (answer 88.5), then B2's inside pool agreed negatives by `link-c-neg/1` to 60."""
+    """B2's reading (i), top-up and further groups both series call `category`: B2's own first, 45 of
+    them by `link-c/1` when more (answer 88.5), then the further groups by `link-c/1` up to 45 (answer
+    88.9); then B2's inside pool agreed negatives by `link-c-neg/1` to 60."""
     source = {}
     for row in rows:
         if row["both"]:
@@ -797,7 +800,9 @@ def select_groups(rows: list[dict], counts: dict) -> dict:
     source = {g: s for g, s in source.items() if s is not None}
     if counts["b2_more_drawn"] is not None and counts["reading_i"] + counts["top_up_both"] > CATEGORY_CAP:
         raise probe.Refused("more_after_cap", f"B2 alone gives {counts['reading_i'] + counts['top_up_both']} category groups, over {CATEGORY_CAP}: the further draw does not run (answer 88.5)")
-    category = seeded(CATEGORY_SEED, source)[:CATEGORY_CAP]
+    own = seeded(CATEGORY_SEED, [g for g, s in source.items() if s != "b2_more_both"])[:CATEGORY_CAP]
+    further = seeded(CATEGORY_SEED, [g for g, s in source.items() if s == "b2_more_both"])
+    category = own + further[: CATEGORY_CAP - len(own)]
     stratum = {row["group_id"]: row.get("stratum") for row in rows}
     pool = [row["group_id"] for row in rows if row["pool"] and row.get("stratum") in trial_b.INSIDE and not trial_b.agents_queue(tuple(row["agents"]))]
     need = MAX_GROUPS - len(category)
@@ -823,7 +828,7 @@ def run_groups(panel_path: str, result_path: str, phrase_pairs: list[tuple[str, 
     head |= {"panel_sha256": digest(pathlib.Path(panel_path).read_bytes()), "verdict": meta.get("verdict")}
     out.mkdir(parents=True, exist_ok=True)
     files = {targets[0].name: trial_b.write_new(targets[0], [head, *chosen["lines"]]), targets[1].name: trial_b.write_new(targets[1], oracle)}
-    status = EXIT_STOPPED if chosen["counts"]["shortfall"] else probe.EXIT_OK
+    status = EXIT_STOPPED if chosen["counts"]["negatives"] < MIN_NEGATIVES else probe.EXIT_OK
     return {"schema": SCHEMA, "command": "groups", "block": GROUPS_BLOCK, "rubric": GROUPS_RUBRIC, "trial_c": counts, **chosen["counts"], "files": files, "exit": status}
 
 
@@ -994,7 +999,7 @@ def summary(records: list[dict]) -> dict:
 
 
 def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) -> dict:
-    authority = store_mod.authorise(args.send, args.r1_marker)
+    authority = store_mod.authorise(args.send, args.r1_marker, args.panel_result)
     if authority is not None and (not args.provider or args.provider == UNPINNED):
         raise probe.Refused("provider_missing", "--send needs --provider: one pinned provider")
     if args.provider and len(args.provider.encode()) > PROVIDER_MAX_BYTES:
@@ -1105,6 +1110,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
     parser.add_argument("--r1-marker", help="the registered R-1 marker file: a pass, or the owner's E1 after B2's in between (fallback_E1)")
+    parser.add_argument("--panel-result", help="with --send under a fallback_E1 marker: the JSON trial_b.py panel printed for the B2 panel the marker names")
     parser.add_argument("--store", help="Trial C's own store folder (with --send)")
     parser.add_argument("--out", required=True, help="the result JSON file to write")
     args = parser.parse_args(argv)
