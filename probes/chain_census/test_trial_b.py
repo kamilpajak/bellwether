@@ -21,6 +21,7 @@ import export
 import probe
 import trial_a
 import trial_b
+import window
 from test_trial_a import OPTIONS, story, window_file, write_lines
 
 TEST_FROM, TEST_TO, WEEK2_TO = "2026-12-08T00:00:00Z", "2026-12-15T00:00:00Z", "2026-12-22T00:00:00Z"
@@ -692,9 +693,12 @@ class Decision(unittest.TestCase):
         self.assertEqual((got["r1"], got["verdict"]), ("in_between", "in_between"))
         self.assertEqual(trial_b.decide(by_reading({r: (0.3, 0.5) for r in trial_b.READINGS}), False)["verdict"], "in_between")
 
-    def test_in_between_goes_to_the_extension_then_to_the_owners_choice_and_a_pass_to_the_marker(self):
+    def test_in_between_goes_to_b2_then_to_the_owners_choice_and_a_pass_to_the_marker(self):
         between = by_reading({r: (0.4, 0.7) for r in trial_b.READINGS})
-        self.assertEqual((trial_b.decide(between, False)["next"], trial_b.decide(between, True)["next"]), ("extension", "owner_chooses"))
+        self.assertEqual((trial_b.decide(between, False)["next"], trial_b.decide(between, True)["next"]), ("b2", "owner_chooses"))
+        named = {trial_b.decide(by_reading({r: one for r in trial_b.READINGS}), last)["next"] for one in ((0.4, 0.7), (0.6, 0.9), (0.1, 0.2)) for last in (False, True)}
+        self.assertFalse(named & set(trial_b.CLOSED_BLOCKS), named)
+        self.assertTrue(named - {None, "r1_marker", "owner_chooses"} <= set(trial_b.DRAWABLE) - set(trial_b.CLOSED_BLOCKS), named)
         self.assertEqual(trial_b.decide(by_reading({r: (0.6, 0.9) for r in trial_b.READINGS}), True)["next"], "r1_marker")
         self.assertIsNone(trial_b.decide(by_reading({r: (0.1, 0.2) for r in trial_b.READINGS}), False)["next"])
 
@@ -705,6 +709,14 @@ class Decision(unittest.TestCase):
         self.assertEqual((got["r1"], got["g2_killed"], got["verdict"], got["next"]), ("pass", False, "cannot_discriminate", None))
         passing["either"]["r1g"], passing["flagged"]["r1g"] = bounds(0.2, 0.49), bounds(0.2, 0.9)
         self.assertEqual(trial_b.decide(passing, False)["verdict"], "pass")
+
+    def test_b2_cannot_discriminate_goes_to_the_owners_choice_and_the_test_blocks_goes_nowhere(self):
+        for one in ((0.6, 0.9), (0.4, 0.7)):
+            undecided = by_reading({r: one for r in trial_b.READINGS})
+            undecided["both"]["r1g"] = bounds(0.2, 0.5)
+            got = {(last, b2): trial_b.decide(undecided, last, b2=b2) for last, b2 in ((False, False), (True, False), (True, True))}
+            self.assertEqual({k: v["verdict"] for k, v in got.items()}, dict.fromkeys(got, "cannot_discriminate"), one)
+            self.assertEqual({k: v["next"] for k, v in got.items()}, {(False, False): None, (True, False): None, (True, True): "owner_chooses"}, one)
 
     def test_f1_is_killed_by_an_upper_bound_below_0_06_in_reading_i_or_ii_only(self):
         got = by_reading({r: (0.6, 0.9) for r in trial_b.READINGS})
@@ -870,6 +882,18 @@ class Panel(unittest.TestCase):
         with self.assertRaises(probe.Refused) as raised:
             trial_b.run_panel([self.draw, extension], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), labels)], [], [], [], pathlib.Path(self.folder, "p15"))
         self.assertEqual(raised.exception.code, "census_missing")
+
+    def test_the_test_blocks_cannot_discriminate_goes_nowhere_alone_or_joined_with_the_extension(self):
+        g2 = {g: "category" for g in roles_by_stratum(self.made, trial_b.REGISTERED)["E1 and G2"]}
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "test", self.made, "test", (g2, g2))
+        self.inputs()
+        alone = self.panel()
+        extension = write_draw(self.folder, "extension", week2_draw(), "extension", ({}, {}))
+        census(extension, self.folder, None, "ext")
+        joined = trial_b.run_panel([self.draw, extension], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder), str(pathlib.Path(self.folder, "census-labels", "labels.tsv"))), (census_key(self.folder, "ext"), census_labels(self.folder, {}, name="ext"))], [], [], [], pathlib.Path(self.folder, "joined"))
+        for done in (alone, joined):
+            self.assertEqual((done["decision"]["g2_killed"], done["decision"]["verdict"], done["decision"]["next"]), (False, "cannot_discriminate", None), done["block"])
 
     def test_the_decision_reads_r1_main_sizes_and_reports_the_sensitivity_sizes(self):
         self.inputs()
@@ -1237,7 +1261,7 @@ class R1Sizes(unittest.TestCase):
             story("w2-new", 3, "a story only week two holds " * 6, "2026-12-17T00:00:00.000000Z"),
         ]
         with tempfile.TemporaryDirectory() as folder:
-            result = run_draw(two_week_window(folder, stories), "extension", folder, False, AFTER_ALL)
+            result = run_draw(two_week_window(folder, stories), trial_b.B2, folder, False, AFTER_ALL)
             meta = json.loads(pathlib.Path(folder, "key", "key.ndjson").read_text().splitlines()[0])
         self.assertEqual(result["strata"]["r1_main"]["outside E1, issuer_own"], 2)
         self.assertEqual(result["strata"]["r1_sensitivity"]["outside E1, issuer_own"], 1)
@@ -1250,7 +1274,7 @@ class R1Sizes(unittest.TestCase):
             story("w2-first", 2, "a story observed as week two opens " * 6, "2026-12-15T00:00:00.000000Z"),
         ]
         with tempfile.TemporaryDirectory() as folder:
-            result = run_draw(two_week_window(folder, stories), "extension", folder, False, AFTER_ALL)
+            result = run_draw(two_week_window(folder, stories), trial_b.B2, folder, False, AFTER_ALL)
         self.assertEqual(result["strata"]["r1_main"]["outside E1, issuer_own"], 1)
         self.assertEqual(result["strata"]["r1_sensitivity"]["outside E1, issuer_own"], 1)
 
@@ -1318,13 +1342,431 @@ class MergedWeek2(unittest.TestCase):
             done = plan([write_draw(folder, "test", test, "test", ({}, {})), write_draw(folder, "week2", merged, trial_b.WEEK_2, (everyone, {}))], folder)
         self.assertEqual((done["pool"], done["queue"]["agent_positive"]), (1400, 300))
 
-    def test_a_merged_draw_runs_on_the_two_week_window_and_names_both_blocks_in_its_key(self):
+    def test_the_extension_trial_c_forward_and_the_merged_week_2_draw_are_refused_with_block_closed_and_nothing_written(self):
         stories = [story("w2", 1, "a story only week two holds " * 6, "2026-12-17T00:00:00.000000Z")]
         with tempfile.TemporaryDirectory() as folder:
-            result = run_draw(two_week_window(folder, stories), trial_b.WEEK_2, folder, False, AFTER_ALL)
-            meta = json.loads(pathlib.Path(folder, "key", "key.ndjson").read_text().splitlines()[0])
-        self.assertEqual((result["block"], meta["block"]), (trial_b.WEEK_2, trial_b.WEEK_2))
-        self.assertEqual(set(result["drawn"]), {trial_b.EXTENSION, trial_b.FORWARD})
+            path = two_week_window(folder, stories)
+            for block in ("extension", "trial-c-forward", trial_b.WEEK_2):
+                with self.assertRaises(probe.Refused) as raised:
+                    run_draw(path, block, folder, False, AFTER_ALL)
+                self.assertEqual((raised.exception.code, raised.exception.status), ("block_closed", probe.EXIT_USAGE), block)
+            self.assertFalse(pathlib.Path(folder, "out").exists() or pathlib.Path(folder, "key").exists())
+            self.assertEqual(run_draw(path, trial_b.B2, folder, False, AFTER_ALL)["block"], trial_b.B2)
+
+
+WEEK2_AT = "2026-12-16T00:00:00Z"
+
+
+def b2_entry(group_id: str) -> str:
+    return hashlib.sha256(f"link-b2/1:{group_id}".encode()).hexdigest()
+
+
+def b2_draw(firsts: list[dict] | None = None) -> dict:
+    return trial_b.draw(population(at=WEEK2_AT, tag="w2-") if firsts is None else firsts, trial_b.B2, week2_span())
+
+
+def registered_b2(path: str):
+    """The test's own template stands in for the registered link-pre/7 reviewer text."""
+    return mock.patch.object(trial_b, "REVIEWER_TEMPLATE_SHA256_B2", hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest())
+
+
+def b2_census(draw: tuple, folder: str, audit3_key: str | None, name: str = "b2census") -> dict:
+    template = template_file(folder)
+    with registered_b2(template):
+        return trial_b.run_census(draw, audit3_key, template, pathlib.Path(folder, f"{name}-chunks"), pathlib.Path(folder, f"{name}-prompts"), pathlib.Path(folder, f"{name}-key"))
+
+
+class B2Draw(unittest.TestCase):
+    """Amendment 2026-12-17: Trial B2 draws the test block's strata, sizes and roles from the groups
+    first sighted 2026-12-15..21, in `link-b2/1` digest order."""
+
+    def test_b2_draws_the_test_blocks_strata_sizes_and_roles_from_groups_first_sighted_2026_12_15_to_21(self):
+        made = b2_draw(population(tag="w1-") + population(at=WEEK2_AT, tag="w2-"))
+        self.assertEqual(made["counts"], {trial_b.REGISTERED: trial_a.TRIAL_B_DRAW, trial_b.TOP_UP: trial_a.TRIAL_B_TOP_UP, trial_b.G2_NOT_E1: {"G2 not E1": 0}})
+        self.assertEqual((len(made["drawn"]), made["shortfall"]), (1300, {}))
+        self.assertTrue(all(g.startswith("w2-") for g in made["drawn"]))
+
+    def test_b2_orders_each_stratum_by_link_b2_1_digests_and_not_by_link_entry_2(self):
+        firsts = population(at=WEEK2_AT)
+        made = b2_draw(firsts)
+        registered, top_up = roles_by_stratum(made, trial_b.REGISTERED), roles_by_stratum(made, trial_b.TOP_UP)
+        for stratum, n in trial_a.TRIAL_B_DRAW.items():
+            members = sorted((f["group_id"] for f in firsts if trial_a.stratum_of(f) == stratum), key=b2_entry)
+            self.assertEqual(sorted(registered[stratum], key=b2_entry), members[:n], stratum)
+            if stratum in top_up:
+                self.assertEqual(sorted(top_up[stratum], key=b2_entry), members[n : n + trial_a.TRIAL_B_TOP_UP[stratum]], stratum)
+        by_entry = sorted((f["group_id"] for f in firsts if trial_a.stratum_of(f) == "E1 and G2"), key=entry)[:80]
+        self.assertNotEqual(set(registered["E1 and G2"]), set(by_entry))
+        self.assertEqual((trial_b.B2_SEED, trial_a.TRIAL_B_SEED), ("link-b2/1:", "link-entry/2:"))
+
+    def test_b2_draws_every_g2_not_e1_group_of_its_block_and_none_of_the_test_window(self):
+        extra = [first(f"g2-{i}", "outside E1, issuer_own", WEEK2_AT, g2=True) for i in range(3)] + [first("g2-week1", "outside E1, issuer_own", g2=True)]
+        made = b2_draw(population(at=WEEK2_AT) + extra)
+        self.assertEqual(made["counts"][trial_b.G2_NOT_E1], {"G2 not E1": 3})
+        self.assertEqual({g for g, e in made["drawn"].items() if trial_b.G2_NOT_E1 in e["roles"]}, {"g2-0", "g2-1", "g2-2"})
+
+    def test_b2_leaves_out_a_group_holding_a_story_observed_before_2026_12_15(self):
+        late, edge = first("late", "outside E1, issuer_own", WEEK2_AT), first("edge", "outside E1, issuer_own", WEEK2_AT)
+        late["earliest"], edge["earliest"] = probe.micros("2026-12-14T23:59:59Z"), probe.micros(trial_b.FORWARD_FROM)
+        made = b2_draw([late, edge])
+        self.assertEqual((set(made["drawn"]), made["excluded_earlier_story"], made["strata"].get("outside E1, issuer_own")), ({"edge"}, 1, 1))
+
+    def test_the_earlier_story_rule_is_b2s_alone_and_trial_c_forward_still_draws_such_a_group(self):
+        late = first("late", "E1 and G2", WEEK2_AT)
+        late["earliest"] = probe.micros("2026-12-14T23:59:59Z")
+        forward = trial_b.draw([late], "trial-c-forward", week2_span())
+        self.assertEqual((set(forward["drawn"]), "excluded_earlier_story" in forward), ({"late"}, False))
+        self.assertEqual((set(b2_draw([late])["drawn"]), b2_draw([late])["excluded_earlier_story"]), (set(), 1))
+
+    def test_b2_run_leaves_out_a_week_2_first_sighting_whose_copy_was_observed_in_week_1(self):
+        copied = "a story copied with a later seq but an earlier time " * 6
+        stories = [
+            story("w2-first", 1, copied, "2026-12-16T00:00:00.000000Z"),
+            story("w1-copy", 5, copied, "2026-12-14T00:00:00.000000Z"),
+            story("w2-new", 2, "a story only week two holds " * 6, "2026-12-17T00:00:00.000000Z"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            result = run_draw(two_week_window(folder, stories), trial_b.B2, folder, False, AFTER_ALL)
+            key = [json.loads(x) for x in pathlib.Path(folder, "key", "key.ndjson").read_text().splitlines()]
+        self.assertEqual((result["groups"], result["excluded_earlier_story"], [line["group_id"] for line in key[1:]]), (1, 1, ["w2-new"]))
+        self.assertEqual((key[0]["block"], key[1]["entry_digest"]), ("b2", b2_entry("w2-new")))
+
+    def test_b2_reads_only_the_two_week_window_and_first_sightings_from_2026_12_15(self):
+        meta = {"from": TEST_FROM, "to": WEEK2_TO}
+        self.assertEqual(trial_b.block_range(meta, trial_b.B2, False, AFTER_ALL), week2_span())
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.block_range({"from": trial_b.FORWARD_FROM, "to": WEEK2_TO}, trial_b.B2, False, AFTER_ALL)
+        self.assertEqual(raised.exception.code, "window_not_registered")
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.block_range(meta, trial_b.B2, False, dt.datetime(2026, 12, 21, 23, 59, tzinfo=dt.timezone.utc))
+        self.assertEqual(raised.exception.code, "window_open")
+
+    def test_a_read_reaching_2026_12_15_to_21_before_2026_12_22_is_refused_before_any_store_is_read(self):
+        before, after = dt.datetime(2026, 12, 21, 23, 59, 59, 999999, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+        for now, code in ((before, "window_blind"), (after, "input_missing")):
+            with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
+                window.write_window("2026-12-14T00:00:00Z", "2026-12-15T00:00:00.000001Z", pathlib.Path("unused"), now)
+            self.assertEqual(raised.exception.code, code, now)
+        for at, code in (("2026-12-15T00:00:00.000001Z", "window_blind"), ("2026-12-15T00:00:00Z", "input_missing")):
+            with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(probe.Refused) as raised:
+                export.export(at, pathlib.Path("unused"), before)
+            self.assertEqual(raised.exception.code, code, at)
+        self.assertEqual((export.B2_BLIND_FROM, export.B2_BLIND_UNTIL), (trial_b.FORWARD_FROM, trial_b.FORWARD_TO))
+
+
+class B2Panel(unittest.TestCase):
+    """B2 read alone: E1 inside groups `category` from both series, nothing outside."""
+
+    def setUp(self):
+        self.made = b2_draw()
+        self.folder = temporary(self)
+        self.stratum = {g: trial_a.stratum_of(e["first"]) for g, e in self.made["drawn"].items()}
+        self.pool = sorted(g for g, e in self.made["drawn"].items() if set(e["roles"]) & set(trial_b.OWNER_POOL_ROLES))
+        by_stratum = roles_by_stratum(self.made, trial_b.REGISTERED)
+        both = {g: "category" for g in sorted(by_stratum["E1 and G2"])[:8] + sorted(by_stratum["E1 not G2"])[:60]}
+        self.draw = write_draw(self.folder, "b2", self.made, trial_b.B2, (both, both))
+
+    def inputs(self) -> list[dict]:
+        run_audit3([self.draw], self.folder)
+        write_labels3(self.folder, audit_sample(self.folder), {})
+        b2_census(self.draw, self.folder, audit3_key(self.folder))
+        return census_lines(self.folder, "b2census")
+
+    def panel(self, given: dict, failed: tuple[int, ...] = (), out: str = "panel") -> dict:
+        labels = census_labels(self.folder, given, failed, name="b2census")
+        return trial_b.run_panel([self.draw], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder, "b2census"), labels)], [f"b2:{n}" for n in failed], [], [], pathlib.Path(self.folder, out))
+
+    def test_a_b2_census_takes_its_first_sample_and_only_the_link_pre_7_reviewer_text(self):
+        self.assertEqual(trial_b.REVIEWER_TEMPLATE_SHA256_B2, "3e70e231e0235c1e405b750df03aa552bdccda43000346e257b9d868b859e3e4")
+        run_audit3([self.draw], self.folder)
+        template = template_file(self.folder)
+        with registered(template), self.assertRaises(probe.Refused) as raised:
+            trial_b.run_census(self.draw, audit3_key(self.folder), template, pathlib.Path(self.folder, "c"), pathlib.Path(self.folder, "p"), pathlib.Path(self.folder, "k"))
+        self.assertEqual(raised.exception.code, "template_unregistered")
+        self.assertFalse(pathlib.Path(self.folder, "c").exists())
+        with self.assertRaises(probe.Refused) as raised:
+            b2_census(self.draw, self.folder, None)
+        self.assertEqual(raised.exception.code, "audit3_missing")
+        test = write_draw(self.folder, "test", small_draw({"E1 and G2": 5, "E1 not G2": 5, "outside E1, not issuer_own": 5, "outside E1, issuer_own": 5}), "test", ({}, {}))
+        with registered_b2(template), self.assertRaises(probe.Refused) as raised:
+            trial_b.run_census(test, None, template, pathlib.Path(self.folder, "c2"), pathlib.Path(self.folder, "p2"), pathlib.Path(self.folder, "k2"))
+        self.assertEqual(raised.exception.code, "template_unregistered")
+
+    def test_a_b2_census_is_every_outside_group_no_series_calls_category_less_its_first_sample(self):
+        lines = self.inputs()
+        first = set(audit_sample(self.folder))
+        expected = [g for g in self.pool if self.stratum[g] in trial_b.OUTSIDE and g not in first]
+        self.assertEqual(sorted(line["group_id"] for line in lines), sorted(expected))
+        self.assertEqual(len(first), 100)
+
+    def test_b2_names_link_pre_7_and_in_between_goes_to_the_owners_choice_not_an_extension(self):
+        lines = self.inputs()
+        done = self.panel({})
+        self.assertEqual((done["decision"]["verdict"], done["decision"]["next"], done["name"]), ("pass", "r1_marker", trial_b.PANEL_NAME_B2))
+        self.assertIn("link-pre/7", done["name"])
+        flags = {line["group_id"]: "unsure" for line in lines if self.stratum[line["group_id"]] == "outside E1, issuer_own"}
+        pathlib.Path(self.folder, "b2census-labels", "labels.tsv").unlink()
+        pathlib.Path(self.folder, "b2census-labels").rmdir()
+        between = self.panel(flags, out="between")
+        self.assertEqual((between["decision"]["verdict"], between["decision"]["next"]), ("in_between", "owner_chooses"))
+        meta = json.loads(pathlib.Path(self.folder, "between", "panel.ndjson").read_text().splitlines()[0])
+        self.assertEqual((meta["name"], meta["blocks"]), (trial_b.PANEL_NAME_B2, ["b2"]))
+
+    def test_b2_cannot_discriminate_goes_to_the_owners_choice_as_in_between_does(self):
+        g2 = {g: "category" for g in roles_by_stratum(self.made, trial_b.REGISTERED)["E1 and G2"]}
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "b2", self.made, trial_b.B2, (g2, g2))
+        self.inputs()
+        done = self.panel({})
+        self.assertEqual((done["decision"]["r1"], done["decision"]["g2_killed"], done["decision"]["verdict"], done["decision"]["next"]), ("pass", False, "cannot_discriminate", "owner_chooses"))
+
+    def test_b2s_panel_file_holds_trial_cs_groups_reading_i_and_top_up_both_series_category(self):
+        top_up = sorted(g for g, e in self.made["drawn"].items() if trial_b.TOP_UP in e["roles"])
+        inside = sorted(roles_by_stratum(self.made, trial_b.REGISTERED)["E1 not G2"])
+        one, two = {inside[0]: "category", top_up[0]: "category", top_up[1]: "category"}, {inside[0]: "category", top_up[0]: "category"}
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "b2", self.made, trial_b.B2, (one, two))
+        self.inputs()
+        self.panel({})
+        written = {line["group_id"]: line for line in map(json.loads, pathlib.Path(self.folder, "panel", "panel.ndjson").read_text().splitlines()[1:])}
+        self.assertEqual([(written[g]["pool"], written[g]["both"]) for g in (inside[0], inside[1], top_up[0], top_up[1])], [(True, True), (True, False), (False, True), (False, False)])
+
+    def test_a_b2_census_chunk_failing_twice_counts_its_groups_as_flagged(self):
+        lines = self.inputs()
+        done = self.panel({}, failed=(1,))
+        self.assertEqual((done["reviewer"]["census_failed"], done["reviewer"]["flags_outside"]), (sum(1 for line in lines if line["chunk"] == 1), 60))
+
+    def test_b2_is_read_alone_never_joined_with_the_test_draw(self):
+        test = write_draw(self.folder, "test", small_draw({"E1 and G2": 5, "E1 not G2": 5, "outside E1, not issuer_own": 5, "outside E1, issuer_own": 5}, tag="t-"), "test", ({}, {}))
+        for draws in ([test, self.draw], [self.draw, test]):
+            with self.assertRaises(probe.Refused) as raised:
+                run_audit3(draws, self.folder, "joined")
+            self.assertEqual(raised.exception.code, "blocks_mismatch")
+
+    def test_b2_has_no_owner_sittings(self):
+        with self.assertRaises(probe.Refused) as raised:
+            plan([self.draw], self.folder)
+        self.assertEqual(raised.exception.code, "block_not_owned")
+        self.assertFalse(pathlib.Path(self.folder, "plan-sit").exists() or pathlib.Path(self.folder, "plan-key").exists())
+
+
+MORE_SIZES = {"E1 and G2": 300, "E1 not G2": 400, "outside E1, not issuer_own": 20, "outside E1, issuer_own": 20}
+
+
+def more_entry(group_id: str) -> str:
+    return hashlib.sha256(f"link-b2-more/1:{group_id}".encode()).hexdigest()
+
+
+def more_draw(firsts: list[dict], b2: dict) -> dict:
+    return trial_b.draw(firsts, trial_b.B2_MORE, week2_span(), set(b2["drawn"]))
+
+
+def b2_key_file(folder: str, group_ids, block: str = trial_b.B2, calibration: bool = False) -> str:
+    """A draw key holding only a meta line and group ids, as `draw --block b2-more` reads B2's."""
+    base = pathlib.Path(folder, "b2key")
+    base.mkdir()
+    meta = {"type": "meta", "schema": trial_b.KEY_SCHEMA, "block": block, "calibration": calibration}
+    return write_lines(str(base), "key.ndjson", [meta] + [{"type": "group", "group_id": g, "roles": [trial_b.REGISTERED]} for g in sorted(group_ids)])
+
+
+class B2More(unittest.TestCase):
+    """Answer 86: 200 more inside-E1 groups first sighted in B2's week, in `link-b2-more/1` digest
+    order, none drawn for B2, rule 4(b) kept."""
+
+    def setUp(self):
+        self.firsts = population(MORE_SIZES, at=WEEK2_AT, tag="w2-")
+        self.b2 = b2_draw(self.firsts)
+
+    def test_b2_more_draws_80_e1_and_g2_and_120_e1_not_g2_groups_200_in_all(self):
+        made = more_draw(self.firsts, self.b2)
+        self.assertEqual((made["counts"], made["shortfall"], len(made["drawn"])), ({trial_b.MORE: {"E1 and G2": 80, "E1 not G2": 120}}, {}, 200))
+        self.assertEqual(sum(trial_b.B2_MORE_DRAW.values()), 200)
+        self.assertTrue(all(e["roles"] == [trial_b.MORE] for e in made["drawn"].values()))
+
+    def test_b2_more_orders_each_stratum_by_link_b2_more_1_digests_after_leaving_out_b2s_groups(self):
+        made = more_draw(self.firsts, self.b2)
+        drawn = roles_by_stratum(made, trial_b.MORE)
+        for stratum, n in trial_b.B2_MORE_DRAW.items():
+            rest = [f["group_id"] for f in self.firsts if trial_a.stratum_of(f) == stratum and f["group_id"] not in self.b2["drawn"]]
+            self.assertEqual(sorted(drawn[stratum], key=more_entry), sorted(rest, key=more_entry)[:n], stratum)
+            self.assertNotEqual(set(drawn[stratum]), set(sorted(rest, key=b2_entry)[:n]), stratum)
+        self.assertEqual(trial_b.B2_MORE_SEED, "link-b2-more/1:")
+        self.assertEqual({line["entry_digest"] for line in (trial_b.key_line(g, e, trial_b.DRAW_SEEDS[trial_b.B2_MORE]) for g, e in made["drawn"].items())}, {more_entry(g) for g in made["drawn"]})
+
+    def test_b2_more_draws_inside_e1_only_and_no_g2_not_e1_group(self):
+        extra = [first(f"g2out-{i}", "outside E1, issuer_own", WEEK2_AT, g2=True) for i in range(3)]
+        made = more_draw(self.firsts + extra, b2_draw(self.firsts + extra))
+        self.assertEqual(set(made["counts"]), {trial_b.MORE})
+        self.assertEqual({trial_a.stratum_of(e["first"]) for e in made["drawn"].values()}, set(trial_b.INSIDE))
+
+    def test_b2_more_leaves_out_every_group_drawn_for_b2_and_counts_them(self):
+        made = more_draw(self.firsts, self.b2)
+        self.assertEqual(set(made["drawn"]) & set(self.b2["drawn"]), set())
+        self.assertEqual(made["excluded_b2"], len(self.b2["drawn"]))
+        short = population({"E1 and G2": 170, "E1 not G2": 250}, at=WEEK2_AT)
+        made = more_draw(short, b2_draw(short))
+        self.assertEqual((made["shortfall"], len(made["drawn"])), ({"b2_more: E1 and G2": 70, "b2_more: E1 not G2": 110}, 20))
+
+    def test_b2_more_leaves_out_a_group_holding_a_story_observed_before_2026_12_15(self):
+        late, edge = first("late", "E1 and G2", WEEK2_AT), first("edge", "E1 and G2", WEEK2_AT)
+        late["earliest"], edge["earliest"] = probe.micros("2026-12-14T23:59:59Z"), probe.micros(trial_b.FORWARD_FROM)
+        made = trial_b.draw([late, edge], trial_b.B2_MORE, week2_span(), set())
+        self.assertEqual(set(made["drawn"]), {"edge"})
+        self.assertEqual(made.get("excluded_earlier_story"), 1)
+
+    def test_b2_more_is_refused_without_b2s_draw_and_no_other_block_takes_b2s_groups(self):
+        for block, given, code in ((trial_b.B2_MORE, None, "b2_draw_missing"), (trial_b.B2, set(), "b2_key_unexpected"), ("test", set(), "b2_key_unexpected")):
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.draw(self.firsts, block, week2_span(), given)
+            self.assertEqual(raised.exception.code, code, block)
+
+    def test_a_b2_key_of_another_block_calibration_or_window_is_refused(self):
+        folder = temporary(self)
+        for name, (ids, block, calibration) in {"test": (["w2-0-0"], "test", False), "calibration": (["w2-0-0"], trial_b.B2, True)}.items():
+            sub = pathlib.Path(folder, name)
+            sub.mkdir()
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.read_b2_key(b2_key_file(str(sub), ids, block, calibration), trial_b.B2_MORE, pathlib.Path(folder, "out"), False)
+            self.assertEqual(raised.exception.code, "b2_key_mismatch", name)
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.draw(self.firsts, trial_b.B2_MORE, week2_span(), {"w2-0-0", "not-in-this-window"})
+        self.assertEqual(raised.exception.code, "b2_key_mismatch")
+
+    def test_b2_more_run_reads_b2s_key_writes_its_sha256_and_refuses_without_it_writing_nothing(self):
+        stories = [
+            story("w2-a", 1, "the first inside story of week two " * 6, "2026-12-16T00:00:00.000000Z", major=0.5),
+            story("w2-b", 2, "the second inside story of week two " * 6, "2026-12-17T00:00:00.000000Z", major=0.5),
+            story("w2-c", 3, "a story copied from week one " * 6, "2026-12-18T00:00:00.000000Z", major=0.5),
+            story("w1-c", 9, "a story copied from week one " * 6, "2026-12-14T00:00:00.000000Z", major=0.5),
+        ]
+        folder = temporary(self)
+        window_path = two_week_window(folder, stories)
+        out, key_out = pathlib.Path(folder, "out"), pathlib.Path(folder, "key")
+        for given, code, status in ((None, "b2_draw_missing", probe.EXIT_USAGE), (str(pathlib.Path(folder, "absent.ndjson")), "b2_draw_missing", probe.EXIT_ABSENT)):
+            with self.assertRaises(probe.Refused) as raised:
+                trial_b.run_draw(window_path, trial_b.B2_MORE, out, key_out, False, AFTER_ALL, given)
+            self.assertEqual((raised.exception.code, raised.exception.status), (code, status))
+        self.assertFalse(out.exists() or key_out.exists())
+        b2_key = b2_key_file(folder, ["w2-a"])
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.run_draw(window_path, trial_b.B2, out, key_out, False, AFTER_ALL, b2_key)
+        self.assertEqual(raised.exception.code, "b2_key_unexpected")
+        result = trial_b.run_draw(window_path, trial_b.B2_MORE, out, key_out, False, AFTER_ALL, b2_key)
+        key = [json.loads(x) for x in pathlib.Path(key_out, "key.ndjson").read_text().splitlines()]
+        self.assertEqual((result["groups"], result["excluded_b2"], result["excluded_earlier_story"], [line["group_id"] for line in key[1:]]), (1, 1, 1, ["w2-b"]))
+        self.assertEqual((key[0]["block"], key[0]["b2_key"], key[1]["entry_digest"]), (trial_b.B2_MORE, {"sha256": hashlib.sha256(pathlib.Path(b2_key).read_bytes()).hexdigest(), "groups": 1}, more_entry("w2-b")))
+
+    def test_the_command_line_refuses_b2_more_without_b2s_key_with_exit_2(self):
+        folder = temporary(self)
+        window_path = two_week_window(folder, [])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = trial_b.main(["draw", window_path, "--block", trial_b.B2_MORE, "--out", f"{folder}/out", "--key-out", f"{folder}/key"])
+        self.assertEqual((status, json.loads(stderr.getvalue())["error"]["code"]), (probe.EXIT_USAGE, "b2_draw_missing"))
+
+    def test_the_command_line_hands_b2s_key_to_a_b2_more_draw(self):
+        stories = [
+            story("w2-a", 1, "the first inside story of week two " * 6, "2026-12-16T00:00:00.000000Z", major=0.5),
+            story("w2-b", 2, "the second inside story of week two " * 6, "2026-12-17T00:00:00.000000Z", major=0.5),
+        ]
+        folder = temporary(self)
+        window_path, b2_key = two_week_window(folder, stories), b2_key_file(folder, ["w2-a"])
+        real, stdout = trial_b.run_draw, io.StringIO()
+        later = lambda window, block, out, key_out, calibration, _now, given=None: real(window, block, out, key_out, calibration, AFTER_ALL, given)
+        with contextlib.redirect_stdout(stdout), mock.patch.object(trial_b, "run_draw", side_effect=later):
+            status = trial_b.main(["draw", window_path, "--block", trial_b.B2_MORE, "--b2-key", b2_key, "--out", f"{folder}/out", "--key-out", f"{folder}/key", "--json"])
+        key = [json.loads(x) for x in pathlib.Path(folder, "key", "key.ndjson").read_text().splitlines()]
+        self.assertEqual((status, json.loads(stdout.getvalue())["excluded_b2"], key[0]["b2_key"]["sha256"], [line["group_id"] for line in key[1:]]), (probe.EXIT_CONTROL, 1, hashlib.sha256(pathlib.Path(b2_key).read_bytes()).hexdigest(), ["w2-b"]))
+
+
+def write_more(folder: str, made: dict, b2_key: str, labels: tuple[dict, dict], calibration: bool = False) -> tuple[str, str, list[str]]:
+    """A b2-more draw's key (naming B2's key by sha256), batch and two label files."""
+    key, batch, paths = write_draw(folder, "more", made, trial_b.B2_MORE, labels)
+    lines = pathlib.Path(key).read_text().splitlines()
+    meta = json.loads(lines[0]) | {"calibration": calibration, "b2_key": {"sha256": hashlib.sha256(pathlib.Path(b2_key).read_bytes()).hexdigest(), "groups": 0}}
+    pathlib.Path(key).write_text("\n".join([json.dumps(meta), *lines[1:]]) + "\n")
+    return key, batch, paths
+
+
+class B2MorePanel(unittest.TestCase):
+    """The further groups enter Trial C only when both series say `category` and never R-1; B2's
+    draw and inputs as `B2Panel`'s."""
+
+    inputs = B2Panel.inputs
+
+    def setUp(self):
+        B2Panel.setUp(self)
+        firsts = population(at=WEEK2_AT, tag="w2-")
+        self.more = more_draw(firsts, self.made)
+        self.ids = sorted(self.more["drawn"])
+        one = {self.ids[0]: "category", self.ids[1]: "category", self.ids[2]: "category", self.ids[3]: "unsure"}
+        two = {self.ids[0]: "category", self.ids[1]: "unsure", self.ids[3]: "category"}
+        self.more_labels = (one, two)
+        self.more_files = write_more(self.folder, self.more, self.draw[0], self.more_labels)
+
+    def panel_with(self, more, out: str) -> dict:
+        labels = census_labels(self.folder, {}, name="b2census") if not pathlib.Path(self.folder, "b2census-labels").exists() else str(pathlib.Path(self.folder, "b2census-labels", "labels.tsv"))
+        return trial_b.run_panel([self.draw], (audit3_key(self.folder), labels3(self.folder)), [(census_key(self.folder, "b2census"), labels)], [], [], [], pathlib.Path(self.folder, out), more)
+
+    def test_a_further_group_counts_for_trial_c_only_when_both_series_say_category(self):
+        self.inputs()
+        done = self.panel_with(self.more_files, "panel")
+        written = {line["group_id"]: line for line in map(json.loads, pathlib.Path(self.folder, "panel", "panel.ndjson").read_text().splitlines()[1:])}
+        self.assertEqual([(written[g]["pool"], written[g]["both"], written[g]["roles"]) for g in self.ids[:5]], [(False, True, [trial_b.MORE])] + [(False, False, [trial_b.MORE])] * 4)
+        self.assertEqual(done["trial_c"], {"reading_i": 68, "top_up_both": 0, "b2_more_drawn": 100, "b2_more_both": 1, "groups": 69})
+        self.assertEqual(len(self.more["drawn"]), 100)
+
+    def test_trial_cs_groups_are_reading_i_and_the_top_up_both_series_category_without_further_groups(self):
+        self.inputs()
+        done = self.panel_with(None, "panel")
+        self.assertEqual(done["trial_c"], {"reading_i": 68, "top_up_both": 0, "b2_more_drawn": None, "b2_more_both": None, "groups": 68})
+
+    def test_trial_c_counts_a_top_up_or_pool_group_only_when_both_series_say_category(self):
+        top_up = sorted(g for g, e in self.made["drawn"].items() if trial_b.TOP_UP in e["roles"])
+        by_stratum = roles_by_stratum(self.made, trial_b.REGISTERED)
+        both = {g: "category" for g in sorted(by_stratum["E1 and G2"])[:8] + sorted(by_stratum["E1 not G2"])[:60]}
+        split = sorted(by_stratum["E1 not G2"])[60]
+        one, two = {**both, split: "category", top_up[0]: "category", top_up[1]: "category"}, {**both, top_up[0]: "category"}
+        self.folder = temporary(self)
+        self.draw = write_draw(self.folder, "b2", self.made, trial_b.B2, (one, two))
+        self.inputs()
+        done = self.panel_with(write_more(self.folder, self.more, self.draw[0], self.more_labels), "panel")
+        self.assertEqual(done["trial_c"], {"reading_i": 68, "top_up_both": 1, "b2_more_drawn": 100, "b2_more_both": 1, "groups": 70})
+
+    def test_the_command_line_reads_the_further_groups_given_by_more(self):
+        self.inputs()
+        census = census_labels(self.folder, {}, name="b2census")
+        key, batch, labels = self.draw
+        more_key, more_batch, more_labels = self.more_files
+        argv = ["panel", key, batch, *labels, "--more", more_key, more_batch, *more_labels, "--audit3", audit3_key(self.folder), labels3(self.folder), "--census", census_key(self.folder, "b2census"), census, "--out", str(pathlib.Path(self.folder, "cli")), "--json"]
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            status = trial_b.main(argv)
+        self.assertEqual((status, json.loads(stdout.getvalue())["trial_c"]), (probe.EXIT_OK, {"reading_i": 68, "top_up_both": 0, "b2_more_drawn": 100, "b2_more_both": 1, "groups": 69}))
+
+    def test_further_groups_change_no_r1_reading_cell_verdict_or_pool(self):
+        self.inputs()
+        alone, beside = self.panel_with(None, "alone"), self.panel_with(self.more_files, "beside")
+        for item in ("pool", "readings", "r1_sensitivity", "decision", "sizes", "reviewer"):
+            self.assertEqual(alone[item], beside[item], item)
+
+    def test_further_groups_are_read_only_beside_the_b2_draw_their_key_names(self):
+        self.inputs()
+        other = b2_key_file(self.folder, [])
+        wrong = write_more(temporary(self), self.more, other, ({}, {}))
+        with self.assertRaises(probe.Refused) as raised:
+            self.panel_with(wrong, "wrong")
+        self.assertEqual(raised.exception.code, "more_mismatch")
+        test = write_draw(self.folder, "test", small_draw({"E1 and G2": 5, "E1 not G2": 5, "outside E1, not issuer_own": 5, "outside E1, issuer_own": 5}, tag="t-"), "test", ({}, {}))
+        with self.assertRaises(probe.Refused) as raised:
+            trial_b.read_more(self.more_files, trial_b.read_draws([test]), test[0])
+        self.assertEqual(raised.exception.code, "more_without_b2")
+        self.assertFalse(pathlib.Path(self.folder, "wrong").exists())
+
+    def test_a_b2_more_draw_is_never_read_as_a_panel_reviewer_or_owner_draw(self):
+        with self.assertRaises(probe.Refused) as raised:
+            run_audit3([self.more_files], self.folder, "more")
+        self.assertEqual(raised.exception.code, "block_not_owned")
 
 
 if __name__ == "__main__":
