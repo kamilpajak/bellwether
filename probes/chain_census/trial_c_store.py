@@ -18,6 +18,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import sqlite3
 import stat
 import urllib.error
@@ -51,13 +52,15 @@ TABLES = ("run_events", "requests", "attempt_events")
 # owner's E1 after B2 (answer 88.6), in docs/design/architecture.md section 3.5 writes its sha256 here.
 R1_MARKER_SHA256: str | None = None
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
-R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed"}
+# Answer 85.9 (d): a pass marker records "pass (Trial B2, link-pre/7)".
+R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed", "block": "b2", "rubric": "link-pre/7"}
 # Answers 80.2, 85.5 and 88.6: after B2's in between or `cannot_discriminate` the owner's E1 opens the
 # gate, R-1g not read; `not_readable`, a kill or the test block's verdict does not.
 R1_FALLBACK = "fallback_E1"
 R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
 R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
 E1_CAVEAT = "E1 recall not established"
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 # Public vendor addresses, as modelgate's `wire::ENDPOINT`; no argument names another.
 STAGE2_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -82,14 +85,15 @@ def sha256(data: bytes) -> str:
 
 class SendAuthority:
     """Proof that `authorise` read a registered R-1 marker. Nothing else constructs one. `caveat` is the
-    label every record of a fallback run carries."""
+    label every record of a fallback run carries; `panel_sha256` and `verdict` name the B2 panel the
+    marker was written from, which the sent group list must come from."""
 
     _seal = object()
 
-    def __init__(self, seal: object, marker_sha256: str, caveat: str | None = None):
+    def __init__(self, seal: object, marker_sha256: str, panel_sha256: str, verdict: str, caveat: str | None = None):
         if seal is not SendAuthority._seal:
             raise probe.Refused("send_unauthorised", "a send authority is made only by authorise()")
-        self.marker_sha256 = marker_sha256
+        self.marker_sha256, self.panel_sha256, self.verdict = marker_sha256, panel_sha256, verdict
         self.caveat = caveat
 
 
@@ -98,9 +102,9 @@ def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
     if not send:
         return None
     if not marker_path:
-        raise probe.Refused("send_needs_r1_marker", "--send needs --r1-marker: no paid call before R-1 passes")
+        raise probe.Refused("send_needs_r1_marker", "--send needs --r1-marker: no paid call before R-1 passes or the owner's E1 is registered")
     if R1_MARKER_SHA256 is None:
-        raise probe.Refused("r1_marker_unregistered", "no R-1 pass marker is registered: R-1 has not passed")
+        raise probe.Refused("r1_marker_unregistered", "no R-1 marker is registered: neither R-1's pass nor the owner's E1 after B2")
     path = pathlib.Path(marker_path)
     if not path.is_file():
         raise probe.Refused("r1_marker_absent", f"{marker_path} does not exist", probe.EXIT_ABSENT)
@@ -114,15 +118,18 @@ def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path}: {why}") from why
     if not isinstance(marker, dict) or marker.get("schema") != R1_MARKER_SCHEMA:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path} is not a {R1_MARKER_SCHEMA} object")
+    panel = marker.get("panel_sha256")
+    if not isinstance(panel, str) or not SHA256_HEX.fullmatch(panel):
+        raise probe.Refused("r1_marker_no_panel", f"{marker_path} names no sha256 of the B2 panel.ndjson it was written from")
     if marker.get("r1") == R1_FALLBACK:
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
         if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
             raise probe.Refused("r1_fallback_refused", f"E1 opens the gate only after B2's {' or '.join(R1_FALLBACK_VERDICTS)}: {missed or marker.get('b2_verdict')}")
-        return SendAuthority(SendAuthority._seal, digest, E1_CAVEAT)
+        return SendAuthority(SendAuthority._seal, digest, panel, marker["b2_verdict"], E1_CAVEAT)
     missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
     if missed:
-        raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass: {missed}")
-    return SendAuthority(SendAuthority._seal, digest)
+        raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass of B2 under link-pre/7: {missed}")
+    return SendAuthority(SendAuthority._seal, digest, panel, "pass")
 
 
 # ---- the key and the socket ------------------------------------------------------------------

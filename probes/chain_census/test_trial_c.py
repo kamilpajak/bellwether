@@ -64,6 +64,8 @@ CUT_V2 = "d6daabfc59033d7f29f389c76d27b9b1ec57f732383fc8509d4001a6ce1f9db8"
 CUT_V3 = "9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd51e"
 CLOCK = dt.datetime(2026, 6, 9, 12, 10, tzinfo=dt.timezone.utc)
 GROUP_BOUND_FITS = 10_000_000
+HEADING = {trial_c.HEADING_FILE: trial_c.STATE_HEADINGS[1].encode()}
+PANEL_SHA = hashlib.sha256(b"b2 panel").hexdigest()
 
 
 def write_sealed(folder: pathlib.Path, name: str, files: dict[str, bytes], pair: bool) -> str:
@@ -87,7 +89,7 @@ def sealed_prompt(folder: str, system: str = SYSTEM) -> tuple[str, dict]:
 
 
 def sealed_questions(folder: str) -> tuple[str, dict]:
-    seal = write_sealed(pathlib.Path(folder, "questions"), "ripple-link/test", {"ripple-link-test.json": json.dumps(QUESTIONS).encode()}, False)
+    seal = write_sealed(pathlib.Path(folder, "questions"), "ripple-link/test", {"ripple-link-test.json": json.dumps(QUESTIONS).encode(), **HEADING}, False)
     return seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()}
 
 
@@ -112,7 +114,7 @@ B2_LABELS = {"block": "b2", "rubric": "link-pre/7", "calibration": False}
 
 
 def groups_file(folder: str, groups: dict[str, str], **meta) -> str:
-    head = {"schema": trial_c.GROUPS_SCHEMA, **B2_LABELS, **meta}
+    head = {"schema": trial_c.GROUPS_SCHEMA, **B2_LABELS, "panel_sha256": PANEL_SHA, "verdict": "pass", **meta}
     lines = [head, *({"group_id": g, "label": label} for g, label in groups.items())]
     return base.write_lines(folder, "groups.ndjson", lines)
 
@@ -186,17 +188,19 @@ class Scenario:
             case.addCleanup(patch.stop)
         self.store = os.path.join(self.folder, "store")
         self.out = os.path.join(self.folder, "result.json")
+        self.f5_events: str | None = "25"
 
     def argv(self, *more: str) -> list[str]:
+        events = ["--f5-events", self.f5_events] if self.f5_events is not None else []
         return ["--window", self.window, "--census", self.census, "--groups", self.groups, "--prompt-seal", self.prompt,
-                "--question-seal", self.questions, "--out", self.out, *more]
+                "--question-seal", self.questions, "--out", self.out, *events, *more]
 
     def replay(self, answers: dict[tuple[str, int], dict]) -> str:
         lines = [{"group_id": g, "draw": d, "content": json.dumps(a)} for (g, d), a in answers.items()]
         return base.write_lines(self.folder, "replay.ndjson", lines)
 
     def marker(self, **changed) -> str:
-        marker = {"schema": store_mod.R1_MARKER_SCHEMA, **store_mod.R1_MARKER_NEEDS, **changed}
+        marker = {"schema": store_mod.R1_MARKER_SCHEMA, **store_mod.R1_MARKER_NEEDS, "panel_sha256": PANEL_SHA, **changed}
         path = pathlib.Path(self.folder, "r1-pass.json")
         path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
         return str(path)
@@ -208,11 +212,11 @@ class Scenario:
             made.append(authority)
             return transport or FakeTransport(self.store)
 
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
             status = trial_c.main(argv, env=lambda name: None, clock=lambda: CLOCK, sleep=lambda s: None, transport_factory=factory)
         result = json.loads(pathlib.Path(self.out).read_text()) if os.path.exists(self.out) else None
-        self.factory_calls = made
+        self.factory_calls, self.stdout = made, out.getvalue()
         return status, result, err.getvalue()
 
 
@@ -239,6 +243,23 @@ class PromptSeal(unittest.TestCase):
                     trial_c.load_questions(seal)
                 codes.append(refused.exception.code)
         self.assertEqual(codes, ["questions_mismatch", "questions_unregistered"])
+
+    def test_a_question_seal_naming_another_heading_or_none_is_refused(self):
+        codes = []
+        with tempfile.TemporaryDirectory() as folder:
+            for sub, heading in (("other", {trial_c.HEADING_FILE: b"\n\nPassage:\n"}), ("none", {})):
+                seal = write_sealed(pathlib.Path(folder, sub), "ripple-link/test", {"q.json": json.dumps(QUESTIONS).encode(), **heading}, False)
+                with self.assertRaises(probe.Refused) as refused:
+                    trial_c.load_questions(seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()})
+                codes.append(refused.exception.code)
+        self.assertEqual(codes, ["questions_mismatch", "questions_mismatch"])
+
+    def test_a_question_document_named_other_than_its_seal_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seal = write_sealed(pathlib.Path(folder), "ripple-link/test", {"q.json": json.dumps({**QUESTIONS, "name": "ripple-link/other"}).encode(), **HEADING}, False)
+            with self.assertRaises(probe.Refused) as refused:
+                trial_c.load_questions(seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()})
+        self.assertEqual(refused.exception.code, "questions_mismatch")
 
     def test_a_registered_name_with_no_recorded_seal_is_unsealed(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -317,15 +338,17 @@ class PromptSeal(unittest.TestCase):
     def test_a_question_seal_naming_its_document_in_a_folder_below_it_loads(self):
         with tempfile.TemporaryDirectory() as folder:
             write_sealed(pathlib.Path(folder, "stage4"), "ripple-link/test", {"q.json": json.dumps(QUESTIONS).encode()}, False)
+            write_sealed(pathlib.Path(folder), "heading", HEADING, False)
             data = pathlib.Path(folder, "stage4", "q.json").read_bytes()
             seal = pathlib.Path(folder, "SEAL-loader.txt")
-            seal.write_text(f"ripple-link/test seal\nsealed_at_utc 2026-06-01T00:00:00Z\n{hashlib.sha256(data).hexdigest()}  stage4/q.json\n", encoding="utf-8")
+            lines = [f"{hashlib.sha256(data).hexdigest()}  stage4/q.json", f"{hashlib.sha256(HEADING[trial_c.HEADING_FILE]).hexdigest()}  {trial_c.HEADING_FILE}"]
+            seal.write_text("ripple-link/test seal\nsealed_at_utc 2026-06-01T00:00:00Z\n" + "\n".join(lines) + "\n", encoding="utf-8")
             doc = trial_c.load_questions(str(seal), {"ripple-link/test": hashlib.sha256(seal.read_bytes()).hexdigest()})
         self.assertEqual(doc["name"], "ripple-link/test")
 
     def test_a_seal_over_a_whole_folder_reads_the_one_json_beside_it_and_not_the_desk_files_below(self):
         desk = json.dumps({"pairs": []}).encode()
-        files = {"q.json": json.dumps(QUESTIONS).encode(), "notes.md": b"labels", "desk/pairs.json": desk, "desk-a29/pairs.json": desk}
+        files = {"q.json": json.dumps(QUESTIONS).encode(), "notes.md": b"labels", "desk/pairs.json": desk, "desk-a29/pairs.json": desk, **HEADING}
         codes = []
         with tempfile.TemporaryDirectory() as folder:
             for sub, more in (("one", {}), ("two", {"other.json": json.dumps(QUESTIONS).encode()})):
@@ -348,7 +371,7 @@ class PromptSeal(unittest.TestCase):
         short = json.loads(json.dumps(QUESTIONS))
         short["questions"][1]["options"] = short["questions"][1]["options"][1:]
         with tempfile.TemporaryDirectory() as folder:
-            seal = write_sealed(pathlib.Path(folder), "ripple-link/test", {"q.json": json.dumps(short).encode()}, False)
+            seal = write_sealed(pathlib.Path(folder), "ripple-link/test", {"q.json": json.dumps(short).encode(), **HEADING}, False)
             with self.assertRaises(probe.Refused) as lacking:
                 trial_c.load_questions(seal, {"ripple-link/test": hashlib.sha256(pathlib.Path(seal).read_bytes()).hexdigest()})
         self.assertEqual(lacking.exception.code, "questions_mismatch")
@@ -995,14 +1018,18 @@ class Run(unittest.TestCase):
         self.assertEqual(result["ceilings_micro_usd"], {"stage2": ceiling, "stage4": 1_504, "group": trial_c.group_bound(ceiling)})
 
 
-def send_run(scenario: Scenario, transport: FakeTransport, *more: str) -> tuple[int, dict | None, str]:
-    path = scenario.marker()
+def send_run(scenario: Scenario, transport: FakeTransport, *more: str, marker: dict | None = None) -> tuple[int, dict | None, str]:
+    path = scenario.marker(**(marker or {}))
     with registered_marker(path):
         return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path, *more), transport)
 
 
 def error_code(err: str) -> str:
     return json.loads(err)["error"]["code"]
+
+
+def digest_of(folder: str, name: str) -> str:
+    return hashlib.sha256(pathlib.Path(folder, name).read_bytes()).hexdigest()
 
 
 class Robustness(unittest.TestCase):
@@ -1374,7 +1401,7 @@ class Transport(unittest.TestCase):
         key = pathlib.Path(folder, "key")
         key.write_text("sk-test\n", encoding="utf-8")
         key.chmod(0o600)
-        transport = store_mod.UrllibTransport(store_mod.SendAuthority(store_mod.SendAuthority._seal, "0" * 64), lambda name: str(key))
+        transport = store_mod.UrllibTransport(store_mod.SendAuthority(store_mod.SendAuthority._seal, "0" * 64, PANEL_SHA, "pass"), lambda name: str(key))
         transport._opener = mock.Mock()
         transport._opener.open.side_effect = opened
         return transport
@@ -1448,10 +1475,17 @@ def write_phrases(folder: str, rows: list[dict], name: str = "lines", phrase=lam
     return paths[0], paths[1]
 
 
+def draw_phrases(folder: str, rows: list[dict]) -> list[tuple[str, str]]:
+    """One pair for B2's draw, then one for the further draw when the panel holds it."""
+    more = [r for r in rows if trial_b.MORE in r["roles"]]
+    pairs = [write_phrases(folder, [r for r in rows if trial_b.MORE not in r["roles"]], name="b2-lines")]
+    return pairs + ([write_phrases(folder, more, name="more-lines")] if more else [])
+
+
 def groups_run(folder: str, rows: list[dict], pairs: list[tuple[str, str]] | None = None, out: str = "groups", **panel) -> tuple[int, dict | None, str]:
     panel_path, result_path = write_panel(folder, rows, **panel)
     argv = ["groups", "--panel", panel_path, "--panel-result", result_path, "--out", os.path.join(folder, out)]
-    for pair in pairs or [write_phrases(folder, rows)]:
+    for pair in pairs or draw_phrases(folder, rows):
         argv += ["--phrases", *pair]
     stdout, stderr = io.StringIO(), io.StringIO()
     with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -1572,6 +1606,99 @@ class GroupsFromB2(unittest.TestCase):
         status, _done, err = groups_run(self.folder, rows)
         self.assertEqual((status, error_code(err), pathlib.Path(self.folder, "groups", "groups.ndjson").read_bytes()), (2, "output_exists", before))
 
+    def test_an_oracle_file_alone_in_the_output_is_refused_and_no_group_list_is_written(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 59, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        pathlib.Path(self.folder, "groups").mkdir()
+        pathlib.Path(self.folder, "groups", "oracle.ndjson").write_text("", encoding="utf-8")
+        status, _done, err = groups_run(self.folder, rows)
+        self.assertEqual((status, error_code(err), pathlib.Path(self.folder, "groups", "groups.ndjson").exists()), (2, "output_exists", False))
+
+    def test_the_group_lists_meta_names_the_panels_sha256_and_verdict(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 59, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        groups_run(self.folder, rows)
+        meta, _lines = group_lines(self.folder)
+        self.assertEqual((meta["panel_sha256"], meta["verdict"]), (digest_of(self.folder, "panel/panel.ndjson"), "in_between"))
+
+    def edited_panel(self, rows: list[dict], edit, out: str, **panel) -> tuple[int, str]:
+        """`groups` on a panel file whose lines `edit` changed after the result was written."""
+        panel_path, result_path = write_panel(self.folder, rows, **panel)
+        lines = [json.loads(line) for line in pathlib.Path(panel_path).read_text().splitlines()]
+        pathlib.Path(panel_path).write_text("".join(json.dumps(line) + "\n" for line in edit(lines)), encoding="utf-8")
+        argv = ["groups", "--panel", panel_path, "--panel-result", result_path, "--out", os.path.join(self.folder, out)]
+        for pair in draw_phrases(self.folder, rows):
+            argv += ["--phrases", *pair]
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            status = trial_c.main(argv)
+        return status, error_code(err.getvalue())
+
+    def test_a_panel_file_of_another_schema_a_malformed_line_or_a_group_twice_is_refused(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 3, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        line = lambda lines, **changed: [lines[0], {**lines[1], **changed}, *lines[2:]]
+        edits = {
+            "schema": lambda lines: [{**lines[0], "schema": "chain_census.trial_b.panel/0"}, *lines[1:]],
+            "type": lambda lines: [{**lines[0], "type": "row"}, *lines[1:]],
+            "roles": lambda lines: line(lines, roles=None),
+            "pool": lambda lines: line(lines, pool="yes"),
+            "both": lambda lines: line(lines, both=None),
+            "group_id": lambda lines: line(lines, group_id=7),
+            "one_agent": lambda lines: line(lines, agents=[CAT]),
+            "agent_label": lambda lines: line(lines, agents=[CAT, "maybe"]),
+            "twice": lambda lines: [*lines, lines[1]],
+        }
+        codes = {name: self.edited_panel(rows, edit, name) for name, edit in edits.items()}
+        expected = {"schema": "input_schema_mismatch", "type": "input_schema_mismatch"} | {name: "input_unparseable" for name in list(edits)[2:]}
+        self.assertEqual(codes, {name: (2, code) for name, code in expected.items()})
+
+    def test_a_b2_panel_named_for_link_pre_6_or_of_two_blocks_is_refused_with_panel_not_b2(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        named_6 = self.edited_panel(rows, lambda lines: [{**lines[0], "name": trial_b.PANEL_NAME}, *lines[1:]], "a")
+        two_blocks = self.edited_panel(rows, lambda lines: [{**lines[0], "blocks": ["test", "b2"]}, *lines[1:]], "b")
+        self.assertEqual([named_6, two_blocks], [(2, "panel_not_b2")] * 2)
+
+    def test_a_panel_result_of_another_command_is_refused(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        status, _done, err = groups_run(self.folder, rows, result={"command": "draw"})
+        self.assertEqual((status, error_code(err)), (2, "input_schema_mismatch"))
+
+    def test_a_phrase_file_absent_malformed_labelling_a_group_twice_or_with_a_blank_phrase_is_refused(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 2, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        one, two = write_phrases(self.folder, rows)
+        text = pathlib.Path(two).read_text()
+        cases = {
+            "absent": None,
+            "four_fields": text.replace("\ta reason.\n", "\n", 1),
+            "no_label": text.replace("\tnot_category\t", "\tmaybe\t", 1),
+            "twice": text + text.splitlines()[1] + "\n",
+            "blank": text.replace("\tmakers of cat-000\t", "\t  \t"),
+        }
+        codes = {}
+        for name, changed in cases.items():
+            path = pathlib.Path(self.folder, f"{name}.tsv")
+            if changed is not None:
+                path.write_text(changed, encoding="utf-8")
+            status, _done, err = groups_run(self.folder, rows, [(one, str(path))], out=name)
+            codes[name] = (status, error_code(err))
+        expected = {"absent": (4, "input_absent"), "four_fields": (2, "input_unparseable"), "no_label": (2, "input_unparseable"),
+                    "twice": (2, "input_unparseable"), "blank": (2, "phrases_mismatch")}
+        self.assertEqual(codes, expected)
+
+    def test_phrase_files_hold_the_panels_groups_of_their_draw_with_the_panels_labels(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("one-", 1, E1_G2, trial_b.REGISTERED, (CAT, NOT)),
+                       ("neg-", 58, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        one, two = write_phrases(self.folder, rows)
+        relabelled = pathlib.Path(self.folder, "relabelled.tsv")
+        relabelled.write_text(pathlib.Path(one).read_text().replace("neg-000\tnot_category\tT1\t\t", "neg-000\tcategory\tmakers\tan event\t"), encoding="utf-8")
+        short = write_phrases(self.folder, rows[:2], name="short")
+        cases = {"relabelled": [(str(relabelled), two)], "two_of_61": [short], "series_swapped": [(two, one)], "extra_pair": [(one, two), (one, two)]}
+        codes = {name: error_code(groups_run(self.folder, rows, pairs, out=name)[2]) for name, pairs in cases.items()}
+        self.assertEqual(codes, dict.fromkeys(cases, "phrases_mismatch"))
+
+    def test_a_phrase_is_read_without_its_surrounding_spaces(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 59, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        groups_run(self.folder, rows, [write_phrases(self.folder, rows, phrase=lambda g, n: "  makers of helium " if n else "makers of helium")])
+        self.assertEqual(trial_c.read_oracle(os.path.join(self.folder, "groups", "oracle.ndjson")), {"cat-000": "makers of helium"})
+
 
 class GroupsFromTrialBsPanel(unittest.TestCase):
     """`trial_b.py panel`'s own output on `test_trial_b`'s synthetic B2 draw: 68 groups both series
@@ -1605,14 +1732,29 @@ class GroupsFromTrialBsPanel(unittest.TestCase):
         self.assertEqual((status, error_code(err)), (2, "more_after_cap"))
 
 
+def started_row(scenario: Scenario) -> dict:
+    db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+    started = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'started'").fetchone()[0])
+    db.close()
+    return started
+
+
+def fallback_marker(scenario: Scenario, rewrite: bool = True, **changed) -> str:
+    """The owner's E1 marker; the scenario's group list is rewritten with B2's verdict unless told not to."""
+    marker = {"schema": store_mod.R1_MARKER_SCHEMA, "r1": "fallback_E1", "block": "b2", "b2_verdict": "in_between", "owner_choice": "E1", "panel_sha256": PANEL_SHA, **changed}
+    if rewrite:
+        _meta, groups = trial_c.read_groups(scenario.groups)
+        groups_file(scenario.folder, groups, verdict=marker["b2_verdict"])
+    path = pathlib.Path(scenario.folder, "r1-fallback.json")
+    path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
+    return str(path)
+
+
 class FallbackE1(unittest.TestCase):
     """Answers 80.2, 85.5 and 88.6: the owner's E1 after B2's in between or `cannot_discriminate`."""
 
     def fallback(self, scenario: Scenario, **changed) -> str:
-        marker = {"schema": store_mod.R1_MARKER_SCHEMA, "r1": "fallback_E1", "block": "b2", "b2_verdict": "in_between", "owner_choice": "E1", **changed}
-        path = pathlib.Path(scenario.folder, "r1-fallback.json")
-        path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
-        return str(path)
+        return fallback_marker(scenario, **changed)
 
     def send(self, scenario: Scenario, path: str, transport: FakeTransport | None = None) -> tuple[int, dict | None, str]:
         with registered_marker(path):
@@ -1621,13 +1763,12 @@ class FallbackE1(unittest.TestCase):
     def test_e1_after_b2s_in_between_or_cannot_discriminate_sends_with_no_r1g_and_every_record_says_e1_recall_not_established(self):
         outcomes = []
         for verdict in ("in_between", "cannot_discriminate"):
-            scenario = Scenario(self)
+            scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
             status, result, _err = self.send(scenario, self.fallback(scenario, b2_verdict=verdict))
-            db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
-            started = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'started'").fetchone()[0])
-            db.close()
-            outcomes.append((status, result["caveat"], [r.get("caveat") for r in result["groups"]], started["caveat"]))
-        self.assertEqual(outcomes, [(0, "E1 recall not established", ["E1 recall not established"], "E1 recall not established")] * 2)
+            records = [r.get("caveats") for r in result["groups"]]
+            outcomes.append((status, result["caveats"], records, started_row(scenario)["caveats"], json.loads(scenario.stdout)["caveats"]))
+        caveat = ["E1 recall not established"]
+        self.assertEqual(outcomes, [(0, caveat, [caveat, caveat], caveat, caveat)] * 2)
 
     def test_a_fallback_on_not_readable_a_kill_a_pass_the_test_block_or_another_choice_is_refused(self):
         codes = []
@@ -1638,14 +1779,45 @@ class FallbackE1(unittest.TestCase):
             codes.append((status, error_code(err), scenario.factory_calls))
         self.assertEqual(codes, [(2, "r1_fallback_refused", [])] * 7)
 
+    def test_a_fallback_marker_unregistered_of_another_sha256_or_another_schema_is_refused(self):
+        scenario = Scenario(self)
+        path = self.fallback(scenario)
+        argv = scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path)
+        unregistered = scenario.main(argv)
+        with mock.patch.object(store_mod, "R1_MARKER_SHA256", "0" * 64):
+            mismatch = scenario.main(argv)
+        other_schema = self.send(scenario, self.fallback(scenario, schema="chain_census.trial_c.r1_marker/0"))
+        codes = [error_code(err) for _s, _r, err in (unregistered, mismatch, other_schema)]
+        self.assertEqual((codes, scenario.factory_calls), (["r1_marker_unregistered", "r1_marker_mismatch", "r1_marker_unparseable"], []))
+
+    def test_a_marker_of_either_kind_naming_no_b2_panel_sha256_is_refused(self):
+        fallback, passed = Scenario(self), Scenario(self)
+        codes = []
+        for scenario, path in ((fallback, self.fallback(fallback, panel_sha256=None)), (passed, passed.marker(panel_sha256="b2"))):
+            status, _result, err = self.send(scenario, path)
+            codes.append((status, error_code(err), scenario.factory_calls))
+        self.assertEqual(codes, [(2, "r1_marker_no_panel", [])] * 2)
+
     def test_a_pass_marker_still_sends_and_carries_no_caveat(self):
         scenario = Scenario(self)
         status, result, _err = send_run(scenario, FakeTransport(scenario.store))
-        self.assertEqual((status, result["caveat"], ["caveat" in r for r in result["groups"]]), (0, None, [False]))
+        self.assertEqual((status, result["caveats"], ["caveats" in r for r in result["groups"]]), (0, [], [False]))
+
+
+class PassMarker(unittest.TestCase):
+    """Answer 85.9 (d): the pass marker records "pass (Trial B2, link-pre/7)"."""
+
+    def test_a_pass_marker_lacking_any_one_pass_field_or_of_another_block_or_rubric_is_refused(self):
+        codes = {}
+        for key in store_mod.R1_MARKER_NEEDS:
+            scenario = Scenario(self)
+            status, _result, err = send_run(scenario, FakeTransport(scenario.store), marker={key: "other"})
+            codes[key] = (status, error_code(err), scenario.factory_calls)
+        self.assertEqual(codes, {key: (2, "r1_not_passed", []) for key in ("r1", "r1_both_agents", "r1_either_agent", "r1g", "block", "rubric")})
 
 
 class SentLabels(unittest.TestCase):
-    """Answer 85.6: L2 compares stage 2 with B2's labels under `link-pre/7`."""
+    """Answer 85.6: L2 compares stage 2 with B2's labels under `link-pre/7`, from the panel the R-1 marker names."""
 
     def test_send_refuses_a_group_list_not_written_from_b2s_panel_under_link_pre_7(self):
         codes = []
@@ -1656,6 +1828,34 @@ class SentLabels(unittest.TestCase):
             codes.append((status, error_code(err), scenario.factory_calls))
         self.assertEqual(codes, [(2, "groups_not_b2", [])] * 5)
 
+    def test_send_refuses_a_group_list_of_another_panel_or_verdict_than_the_r1_marker_names(self):
+        codes = []
+        for meta in ({"panel_sha256": None}, {"panel_sha256": "0" * 64}, {"verdict": None}, {"verdict": "in_between"}):
+            scenario = Scenario(self)
+            groups_file(scenario.folder, {"g1": "category"}, **meta)
+            status, _result, err = send_run(scenario, FakeTransport(scenario.store))
+            codes.append((status, error_code(err), scenario.factory_calls))
+        self.assertEqual(codes, [(2, "groups_marker_mismatch", [])] * 4)
+
+    def test_a_list_groups_wrote_from_a_calibration_panel_is_refused_at_send(self):
+        scenario = Scenario(self)
+        rows = rows_of(("g", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        status, _done, _err = groups_run(scenario.folder, [{**rows[0], "group_id": "g1"}], calibration=True)
+        scenario.groups = os.path.join(scenario.folder, "groups", "groups.ndjson")
+        sent, _result, err = send_run(scenario, FakeTransport(scenario.store), marker={"panel_sha256": digest_of(scenario.folder, "panel/panel.ndjson")})
+        self.assertEqual((status, trial_c.read_groups(scenario.groups)[0]["calibration"], sent, error_code(err)), (8, True, 2, "groups_not_b2"))
+
+    def test_a_list_groups_wrote_from_b2s_panel_sends_under_the_marker_naming_that_panel_and_records_its_sha256(self):
+        scenario = Scenario(self)
+        rows = rows_of(("g", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        groups_run(scenario.folder, [{**rows[0], "group_id": "g1"}])
+        scenario.groups = os.path.join(scenario.folder, "groups", "groups.ndjson")
+        panel = digest_of(scenario.folder, "panel/panel.ndjson")
+        marker = fallback_marker(scenario, rewrite=False, panel_sha256=panel)
+        with registered_marker(marker):
+            status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", marker), FakeTransport(scenario.store))
+        self.assertEqual((status, result["labels"]), (0, {**B2_LABELS, "panel_sha256": panel, "verdict": "in_between"}))
+
     def test_a_send_records_b2s_link_pre_7_labels_and_a_dry_run_reads_any_list(self):
         scenario = Scenario(self)
         _status, sent, _err = send_run(scenario, FakeTransport(scenario.store))
@@ -1663,6 +1863,30 @@ class SentLabels(unittest.TestCase):
         status, dry, _err = scenario.main(scenario.argv())
         self.assertEqual({k: sent["labels"][k] for k in ("block", "rubric", "calibration")}, B2_LABELS)
         self.assertEqual((status, dry["labels"]["rubric"]), (0, "link-pre/6"))
+
+
+class SmallSample(unittest.TestCase):
+    """Amendment 2026-12-17 row 21 (4), answer 86: below 20 F-5 events every result is marked."""
+
+    def test_send_needs_f5_events_and_refuses_a_negative_count(self):
+        codes = []
+        for events in (None, "-1"):
+            scenario = Scenario(self)
+            scenario.f5_events = events
+            status, _result, err = send_run(scenario, FakeTransport(scenario.store))
+            codes.append((status, error_code(err), scenario.factory_calls))
+        self.assertEqual(codes, [(2, "invalid_argument", [])] * 2)
+
+    def test_19_f5_events_mark_the_result_every_record_and_the_store_too_small_a_sample_and_20_do_not(self):
+        outcomes = {}
+        for events in ("19", "20"):
+            scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+            scenario.f5_events = events
+            status, result, _err = send_run(scenario, FakeTransport(scenario.store))
+            started = started_row(scenario)
+            outcomes[events] = (status, result["caveats"], [r.get("caveats", []) for r in result["groups"]], started["caveats"], started["f5_events"])
+        small = ["too small a sample"]
+        self.assertEqual(outcomes, {"19": (0, small, [small, small], small, 19), "20": (0, [], [[], []], [], 20)})
 
 
 if __name__ == "__main__":

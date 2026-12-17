@@ -35,6 +35,9 @@ EXTRACT_VERSION = "9e03a3d0c4a3da6340b895b844044c2ebef10eb8cd90779753df9ba8f35fd
 MAX_GROUPS = 60
 LABELS = ("category", "not_category")
 EXIT_STOPPED = 8
+# Amendment 2026-12-17 row 21 (4), answer 86: below 20 F-5 events every result is marked.
+MIN_EVENTS = 20
+SMALL_SAMPLE = "too small a sample"
 
 # Sealed files this trial may read: the seal file's own sha256, as the registration records it.
 REGISTERED_PROMPTS = {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"}
@@ -88,6 +91,8 @@ STATE_HEADINGS = (
     "\n\nPassage of one company's annual report (its names written as \"[COMPANY]\" and every web or mail address as \"https://example.com\"):\n",
     "\n\nNews story (its first 6,000 bytes):\n",
 )
+# The seal of a question document names the passage heading it is sent under.
+HEADING_FILE = "heading-a-as-measured.txt"
 VERDICT_READS = {
     "passage_kind": ("business_description",),
     "company_in_category": ("sells_it_today", "develops_not_yet_sold", "buys_or_uses_it"),
@@ -181,6 +186,8 @@ def load_questions(seal_path: str, registry: dict[str, str | None] | None = None
     doc = json.loads(sealed_bytes(folder, files[0], hashes, "questions"))
     if doc.get("schema") != QUESTIONS_SCHEMA or doc.get("name") != name:
         raise probe.Refused("questions_mismatch", f"the document is not a {QUESTIONS_SCHEMA} file named {name}")
+    if sealed_bytes(folder, HEADING_FILE, hashes, "questions") != STATE_HEADINGS[1].encode():
+        raise probe.Refused("questions_mismatch", f"{HEADING_FILE} is not the passage heading this code sends")
     orders = {q["id"]: [o["id"] for o in q["options"]] for q in doc["questions"]}
     for question, needed in VERDICT_READS.items():
         if question not in orders or not set(needed) <= set(orders[question]):
@@ -640,11 +647,15 @@ def read_groups(path: str) -> tuple[dict, dict[str, str]]:
     return lines[0], groups
 
 
-def check_sent_labels(meta: dict) -> None:
-    """A paid run's labels, which L2 reads, are B2's under `link-pre/7` from a real draw (answer 85.6)."""
+def check_sent_labels(meta: dict, authority: store_mod.SendAuthority) -> None:
+    """A paid run's labels, which L2 reads, are B2's under `link-pre/7` from a real draw (answer 85.6),
+    from the panel and verdict the R-1 marker names."""
     if meta.get("block") != GROUPS_BLOCK or meta.get("rubric") != GROUPS_RUBRIC or meta.get("calibration") is not False:
         found = {key: meta.get(key) for key in ("block", "rubric", "calibration")}
         raise probe.Refused("groups_not_b2", f"--send reads a group list `trial_c.py groups` wrote from B2's panel, not {found}")
+    if (meta.get("panel_sha256"), meta.get("verdict")) != (authority.panel_sha256, authority.verdict):
+        found = {key: meta.get(key) for key in ("panel_sha256", "verdict")}
+        raise probe.Refused("groups_marker_mismatch", f"the group list comes from {found}, the R-1 marker from panel {authority.panel_sha256[:12]}… ({authority.verdict})")
 
 
 def chosen_firsts(window_path: str, groups: dict[str, str]) -> list[dict]:
@@ -716,7 +727,7 @@ def panel_counts(rows: list[dict]) -> dict:
     return counts | {"groups": counts["reading_i"] + counts["top_up_both"] + (counts["b2_more_both"] or 0)}
 
 
-def check_panel_result(path: str, panel_path: str, meta: dict, counts: dict) -> dict:
+def check_panel_result(path: str, panel_path: str, meta: dict, counts: dict) -> None:
     """The panel command's JSON result must be the one that wrote this panel file, and count what it holds."""
     try:
         result = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
@@ -733,15 +744,20 @@ def check_panel_result(path: str, panel_path: str, meta: dict, counts: dict) -> 
         raise probe.Refused("panel_mismatch", f"{path} did not write {panel_path} (sha256 {panel_sha256[:12]}…)")
     if result.get("trial_c") != counts:
         raise probe.Refused("panel_mismatch", f"{path} counts Trial C's groups {result.get('trial_c')}, the panel file {counts}")
-    return result
 
 
-def read_phrase_lines(pairs: list[tuple[str, str]]) -> tuple[dict[str, tuple[str, str]], ...]:
+def read_phrase_lines(pairs: list[tuple[str, str]], rows: list[dict]) -> tuple[dict[str, tuple[str, str]], ...]:
     """Per series, each group's label and field 3 (the category's noun phrase) from the labellers'
-    returned lines: 5 TAB-separated fields, `#` lines skipped."""
+    returned lines: 5 TAB-separated fields, `#` lines skipped. Pair 1 holds B2's draw, pair 2 the
+    further draw; each holds its draw's groups with the labels the panel read."""
+    draws = [[row for row in rows if trial_b.MORE not in row["roles"]], [row for row in rows if trial_b.MORE in row["roles"]]]
+    draws = [draw for draw in draws if draw]
+    if len(pairs) != len(draws):
+        raise probe.Refused("phrases_mismatch", f"{len(pairs)} --phrases pairs for {len(draws)} draws in the panel (B2, then the further draw)")
     series: tuple[dict[str, tuple[str, str]], ...] = tuple({} for _ in trial_b.LABELLERS)
-    for pair in pairs:
-        for found, path in zip(series, pair):
+    for pair, draw in zip(pairs, draws):
+        for n, (merged, path) in enumerate(zip(series, pair)):
+            found: dict[str, tuple[str, str]] = {}
             if not pathlib.Path(path).is_file():
                 raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
             for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
@@ -753,6 +769,9 @@ def read_phrase_lines(pairs: list[tuple[str, str]]) -> tuple[dict[str, tuple[str
                 if fields[0] in found:
                     raise probe.Refused("input_unparseable", f"{path}: {fields[0]} is labelled twice in one series")
                 found[fields[0]] = (fields[1], fields[2].strip())
+            if {g: label for g, (label, _phrase) in found.items()} != {row["group_id"]: row["agents"][n] for row in draw}:
+                raise probe.Refused("phrases_mismatch", f"{path} does not hold the panel's groups of its draw with series {n + 1}'s labels")
+            merged.update(found)
     return series
 
 
@@ -760,9 +779,9 @@ def oracle_phrase(group_id: str, series: tuple[dict[str, tuple[str, str]], ...])
     """Both series' phrases; one when they read alike, else both, so the query is their tokens' union."""
     phrases = []
     for found in series:
-        label, phrase = found.get(group_id, (None, ""))
-        if label != trial_b.POSITIVE or not phrase:
-            raise probe.Refused("phrases_mismatch", f"{group_id}: a series gives no `category` phrase for a group the panel reads as both `category`")
+        _label, phrase = found[group_id]
+        if not phrase:
+            raise probe.Refused("phrases_mismatch", f"{group_id}: a series gives an empty phrase for a group the panel reads as both `category`")
         phrases.append(phrase)
     alike = len({p.casefold() for p in phrases}) == 1
     return {"group_id": group_id, "phrase": phrases[0] if alike else "; ".join(phrases), "phrases": phrases}
@@ -796,13 +815,12 @@ def run_groups(panel_path: str, result_path: str, phrase_pairs: list[tuple[str, 
         raise probe.Refused("output_exists", f"{out} already holds a group list or an oracle file")
     meta, rows = read_panel_file(panel_path)
     counts = panel_counts(rows)
-    result = check_panel_result(result_path, panel_path, meta, counts)
+    check_panel_result(result_path, panel_path, meta, counts)
     chosen = select_groups(rows, counts)
-    series = read_phrase_lines(phrase_pairs)
+    series = read_phrase_lines(phrase_pairs, rows)
     oracle = [oracle_phrase(line["group_id"], series) for line in chosen["lines"] if line["label"] == "category"]
     head = {"type": "meta", "schema": GROUPS_SCHEMA, "block": GROUPS_BLOCK, "rubric": GROUPS_RUBRIC, "calibration": meta.get("calibration")}
-    head |= {"panel_sha256": digest(pathlib.Path(panel_path).read_bytes()), "verdict": (result.get("decision") or {}).get("verdict")}
-    head |= {"seeds": {"category": CATEGORY_SEED, "not_category": NEGATIVE_SEED}, "trial_c": counts, "counts": chosen["counts"]}
+    head |= {"panel_sha256": digest(pathlib.Path(panel_path).read_bytes()), "verdict": meta.get("verdict")}
     out.mkdir(parents=True, exist_ok=True)
     files = {targets[0].name: trial_b.write_new(targets[0], [head, *chosen["lines"]]), targets[1].name: trial_b.write_new(targets[1], oracle)}
     status = EXIT_STOPPED if chosen["counts"]["shortfall"] else probe.EXIT_OK
@@ -985,9 +1003,13 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", "--stage2-replay is for a dry run only")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
+    if authority is not None and args.f5_events is None:
+        raise probe.Refused("invalid_argument", "--send needs --f5-events: F-5's count of distinct events over Trial C's groups")
+    if args.f5_events is not None and args.f5_events < 0:
+        raise probe.Refused("invalid_argument", "--f5-events is a count, 0 or more")
     labels, groups = read_groups(args.groups)
     if authority is not None:
-        check_sent_labels(labels)
+        check_sent_labels(labels, authority)
     transport = transport_factory(authority, env) if authority is not None else None
     prompt = load_prompt(args.prompt_seal)
     questions = load_questions(args.question_seal) if args.question_seal else None
@@ -1001,9 +1023,10 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result.update({"provider": chain.provider, "extract_version": EXTRACT_VERSION, "census_at": register["meta"]["at"]})
     result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": STAGE4_CEILING, "group": group_bound(chain.stage2_ceiling)}
-    result["labels"] = {key: labels.get(key) for key in ("block", "rubric", "calibration", "panel_sha256")}
-    caveat = authority.caveat if authority is not None else None
-    result["caveat"] = caveat
+    result["labels"] = {key: labels.get(key) for key in ("block", "rubric", "calibration", "panel_sha256", "verdict")}
+    caveats = [authority.caveat] if authority is not None and authority.caveat else []
+    caveats += [SMALL_SAMPLE] if args.f5_events is not None and args.f5_events < MIN_EVENTS else []
+    result.update({"f5_events": args.f5_events, "caveats": caveats})
     sender, records, stop, reason = None, [], None, "crashed"
     if authority is not None:
         store = store_mod.Store(args.store)
@@ -1012,7 +1035,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         sender = store_mod.Sender(store, transport, run_id, route, clock, sleep, store_mod.CAP_MICROS)
         pins = {"stage2_model": STAGE2_MODEL, "stage2_route": store_mod.STAGE2_ROUTE, "stage4_model": STAGE4_MODEL, "provider": chain.provider}
         pins.update({"stage2_price": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "stage4_price": STAGE4_INPUT_PRICE})
-        pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256, "caveat": caveat})
+        pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256})
+        pins.update({"f5_events": args.f5_events, "caveats": caveats})
         try:
             sender.start(pins)
         except store_mod.Stopped:
@@ -1022,8 +1046,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     try:
         for first in firsts:
             record = chain.group(first, groups[first["group_id"]], sender, replay, oracle)
-            if caveat:
-                record["caveat"] = caveat
+            if caveats:
+                record["caveats"] = caveats
             records.append(record)
         reason = "completed"
     except store_mod.Stopped as why:
@@ -1077,6 +1101,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--provider", help="the one provider stage 2 is pinned to")
     parser.add_argument("--a3-excludes", action="store_true", help="A-3 passed: the named flag excludes")
     parser.add_argument("--stage2-replay", help="dry run: stage-2 answers as message contents, one per group and draw")
+    parser.add_argument("--f5-events", type=int, help="F-5's count of distinct events over Trial C's groups (needed with --send); below 20 every result is marked")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
     parser.add_argument("--r1-marker", help="the registered R-1 marker file: a pass, or the owner's E1 after B2's in between (fallback_E1)")
@@ -1093,7 +1118,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     except (probe.Refused, store_mod.Stopped) as why:
         return refusal(why)
     pathlib.Path(args.out).write_text(json.dumps(result, sort_keys=True) + "\n", encoding="utf-8")
-    sys.stdout.write(json.dumps({"schema": SCHEMA, "mode": result["mode"], "stopped": result["stopped"], **result["summary"]}, sort_keys=True) + "\n")
+    sys.stdout.write(json.dumps({"schema": SCHEMA, "mode": result["mode"], "stopped": result["stopped"], "caveats": result["caveats"], **result["summary"]}, sort_keys=True) + "\n")
     return EXIT_STOPPED if result["stopped"] else probe.EXIT_OK
 
 
