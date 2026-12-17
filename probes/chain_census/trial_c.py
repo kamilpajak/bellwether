@@ -55,7 +55,11 @@ SEAL_LINE = re.compile(r"^([0-9a-f]{64})  (\S+)")
 # ---- stage 2 (STAGE2-FINAL sections 1, 2.4, 2.5) ----------------------------------------------
 
 STAGE2_MODEL = "deepseek/deepseek-v4.1-flash-20260910"
-STAGE2_INPUT_PRICE = 50_500
+# Answer 89.5: the endpoint the route list read 2026-12-17T15:17:32Z lists under this tag, at this price.
+# `provider.order` naming a tag is not verified at 0 USD; a refused body fails and stops on `three_failed`.
+STAGE2_PROVIDER = "Wafer"
+STAGE2_TAG = "wafer/us"
+STAGE2_INPUT_PRICE = 50_000
 STAGE2_OUTPUT_PRICE = 480_000
 STAGE2_TEMPERATURE = 0.7
 STAGE2_MAX_TOKENS = 1_000
@@ -983,9 +987,8 @@ def listed_endpoints(body: bytes) -> tuple[dict, list[dict]]:
         pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
         price = (store_mod.price_of(pricing.get("prompt")), store_mod.price_of(pricing.get("completion")))
         parameters = endpoint.get("supported_parameters") if isinstance(endpoint.get("supported_parameters"), list) else []
-        name = endpoint.get("name") if isinstance(endpoint.get("name"), str) else ""
         endpoints.append({
-            "provider": endpoint["provider_name"], "tag": endpoint.get("tag"), "build": name.split(" | ", 1)[1] if " | " in name else None,
+            "provider": endpoint["provider_name"], "tag": endpoint.get("tag"), "build": store_mod.endpoint_build(endpoint),
             "prompt": pricing.get("prompt"), "completion": pricing.get("completion"), "price_overrides": bool(pricing.get("overrides")),
             "micro_usd_per_mtok": list(price), "at_registered_price": price == registered,
             "at_or_below_registered": None not in price and all(p <= r for p, r in zip(price, registered)),
@@ -995,9 +998,14 @@ def listed_endpoints(body: bytes) -> tuple[dict, list[dict]]:
     return data, sorted(endpoints, key=lambda e: (e["provider"], str(e["tag"])))
 
 
+def registered_route() -> store_mod.Route:
+    return store_mod.Route(STAGE2_MODEL, STAGE2_PROVIDER, STAGE2_TAG, STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE, STAGE4_INPUT_PRICE)
+
+
 def route_price(env, clock, sleep, folder: pathlib.Path, transport_factory=store_mod.ListingTransport) -> dict:
-    """The registered route's listing now, for the owner to register the price (answer 89.1). No key,
-    no send, no store: robots.txt, then the route list, each between attempt lines in `folder`."""
+    """The registered route's listing now (answers 89.1 and 89.7). No key, no send, no store: robots.txt,
+    then the route list, each between attempt lines in `folder`; `verdict` is the send's own check of
+    the registered endpoint, and a stop in it exits 8."""
     transport = transport_factory(env)
     folder.mkdir(parents=True, exist_ok=True)
     robots = logged_get(transport, store_mod.ROBOTS_ENDPOINT, folder, clock)
@@ -1014,13 +1022,15 @@ def route_price(env, clock, sleep, folder: pathlib.Path, transport_factory=store
     eligible = [e for e in endpoints if e["at_or_below_registered"]]
     lowest = min(eligible, key=lambda e: e["micro_usd_per_mtok"]) if eligible else None
     builds = sorted({str(e["build"]) for e in endpoints})
+    stop, why, _provider = store_mod.route_verdict(answer.body, registered_route())
     return {
         "schema": ROUTE_PRICE_SCHEMA, "command": "route-price", "read_at": read_at, "endpoint": store_mod.ROUTE_LIST_ENDPOINT,
         "route": store_mod.STAGE2_ROUTE, "model": STAGE2_MODEL, "listed_id": data.get("id"), "listed_canonical_slug": data.get("canonical_slug"),
         "listed_builds": builds, "slug_matches": data.get("id") == store_mod.STAGE2_ROUTE and data.get("canonical_slug", STAGE2_MODEL) == STAGE2_MODEL and builds == [STAGE2_MODEL],
         "registered_micro_usd_per_mtok": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "endpoints": endpoints,
         "lowest_at_or_below_registered": {"provider": lowest["provider"], "tag": lowest["tag"]} if lowest else None,
-        "listing_sha256": digest(answer.body), "robots_status": robots.status, "exit": probe.EXIT_OK,
+        "registered_endpoint": {"provider": STAGE2_PROVIDER, "tag": STAGE2_TAG}, "verdict": {"stop": stop, "why": why},
+        "listing_sha256": digest(answer.body), "robots_status": robots.status, "exit": EXIT_STOPPED if stop else probe.EXIT_OK,
     }
 
 
@@ -1216,6 +1226,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", "--send needs --f5-events: F-5's count of distinct events over Trial C's groups")
     if args.f5_events is not None and args.f5_events < 0:
         raise probe.Refused("invalid_argument", "--f5-events is a count, 0 or more")
+    if authority is not None and args.provider != STAGE2_TAG:
+        raise probe.Refused("provider_unregistered", f"--provider is not the registered endpoint {STAGE2_TAG!r} (answer 89.5)")
     labels, groups = read_groups(args.groups)
     if authority is not None:
         check_sent_labels(labels, authority)
@@ -1240,9 +1252,9 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     if authority is not None:
         store = store_mod.Store(args.store)
         run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
-        route = store_mod.Route(STAGE2_MODEL, chain.provider, STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE, STAGE4_INPUT_PRICE)
-        sender = store_mod.Sender(store, transport, run_id, route, clock, sleep, store_mod.CAP_MICROS)
+        sender = store_mod.Sender(store, transport, run_id, registered_route(), clock, sleep, store_mod.CAP_MICROS)
         pins = {"stage2_model": STAGE2_MODEL, "stage2_route": store_mod.STAGE2_ROUTE, "stage4_model": STAGE4_MODEL, "provider": chain.provider}
+        pins["stage2_provider"] = STAGE2_PROVIDER
         pins.update({"stage2_price": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "stage4_price": STAGE4_INPUT_PRICE})
         pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256})
         pins.update({"f5_events": args.f5_events, "caveats": caveats})

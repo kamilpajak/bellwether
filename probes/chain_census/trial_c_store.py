@@ -511,11 +511,11 @@ def same_provider(pinned: str, answered: str) -> bool:
 
 
 class Route:
-    """Stage 2's registered route: the model the body names, the one pinned provider, the price in µUSD
-    per million input and output tokens, and stage 4's input price."""
+    """Stage 2's registered endpoint (answer 89.5): the model build, the provider and the endpoint's tag,
+    its price in µUSD per million input and output tokens, and stage 4's input price."""
 
-    def __init__(self, model: str, provider: str, price_input: int, price_output: int, stage4_price: int):
-        self.model, self.provider = model, provider
+    def __init__(self, model: str, provider: str, tag: str, price_input: int, price_output: int, stage4_price: int):
+        self.model, self.provider, self.tag = model, provider, tag
         self.price_input, self.price_output, self.stage4_price = price_input, price_output, stage4_price
 
 
@@ -530,10 +530,19 @@ def price_of(value) -> int | None:
         return None
 
 
+BUILD_SEPARATOR = " | "
+
+
+def endpoint_build(endpoint: dict) -> str | None:
+    """The build an endpoint's `name` holds after " | "; the listing read 2026-12-17 has no `canonical_slug`."""
+    name = endpoint.get("name")
+    return name.split(BUILD_SEPARATOR, 1)[1] if isinstance(name, str) and BUILD_SEPARATOR in name else None
+
+
 def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
-    """The route list against the registration: a stop code or None, why, and the provider it lists.
-    OpenRouter's spellings (`data.id`, `canonical_slug`, `endpoints[].provider_name`, `pricing`) are
-    not verified at 0 USD; a misspelling stops the run before its first stage-2 send."""
+    """The route list against the registered endpoint (answer 89.5): a stop code or None, why, the provider.
+    Read: the slug, then only the one endpoint tagged `route.tag`: provider, build in `name`, price and each
+    `pricing.overrides` price, all equal to the registration. Spellings as listed 2026-12-17T15:17:32Z."""
     try:
         parsed = json.loads(body)
     except (ValueError, RecursionError):
@@ -543,16 +552,30 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
         return "route_unread", "the route list holds no endpoint list", None
     if data.get("id") != STAGE2_ROUTE or data.get("canonical_slug", route.model) != route.model:
         return "route_changed", f"the route list names {data.get('id')!r} / {data.get('canonical_slug')!r}", None
-    listed = [e for e in data["endpoints"] if isinstance(e, dict) and isinstance(e.get("provider_name"), str)]
-    listed = [e for e in listed if same_provider(route.provider, e["provider_name"])]
-    if not listed:
-        return "route_changed", f"the route list does not list the pinned provider {route.provider!r}", None
-    for endpoint in listed:
-        pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
-        price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
-        if price != (route.price_input, route.price_output):
-            return "price_changed", f"the pinned provider is listed at {price} µUSD per million tokens", endpoint["provider_name"]
-    return None, "the registered route, provider and price", listed[0]["provider_name"]
+    tagged = [e for e in data["endpoints"] if isinstance(e, dict) and e.get("tag") == route.tag]
+    if len(tagged) != 1:
+        return "route_changed", f"the route list lists the pinned endpoint {route.tag!r} {len(tagged)} times", None
+    endpoint = tagged[0]
+    provider = endpoint.get("provider_name")
+    if not isinstance(provider, str) or not same_provider(route.provider, provider):
+        return "route_changed", f"the pinned endpoint {route.tag!r} is listed for provider {provider!r}", None
+    build = endpoint_build(endpoint)
+    if build != route.model:
+        return "route_changed", f"the pinned endpoint {route.tag!r} names build {build!r}", provider
+    registered = (route.price_input, route.price_output)
+    pricing = endpoint.get("pricing") if isinstance(endpoint.get("pricing"), dict) else {}
+    price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
+    if price != registered:
+        return "price_changed", f"the pinned endpoint is listed at {price} µUSD per million tokens", provider
+    overrides = pricing.get("overrides")
+    if overrides is not None and not isinstance(overrides, list):
+        return "price_changed", "the pinned endpoint's time-of-day prices are not a list", provider
+    for override in overrides or []:
+        hours = (override.get("utc_start"), override.get("utc_end")) if isinstance(override, dict) else None
+        timed = (price_of(override.get("prompt")), price_of(override.get("completion"))) if isinstance(override, dict) else None
+        if timed != registered:
+            return "price_changed", f"the pinned endpoint is listed at {timed} µUSD per million tokens for UTC {hours}", provider
+    return None, "the registered route, endpoint, build and price", provider
 
 
 class Sender:
@@ -597,8 +620,8 @@ class Sender:
                 return route_read
 
     def check_route(self, group_id: str) -> str:
-        """Read the route list inside its own attempt row; stop unless it lists the registered route
-        with the pinned provider at the registered price. The read's attempt id."""
+        """Read the route list inside its own attempt row; stop unless `route_verdict` passes it. The
+        read's attempt id."""
         attempt_id = self.next_attempt()
         key = sha256(f"trial-c/1:route:{attempt_id}".encode())
         self.store.open_attempt(key, "route", group_id, b"", 0, attempt_id, self.clock())
@@ -637,7 +660,7 @@ class Sender:
                 raise Stopped("cost_cap_reached", f"a call of worst case {worst} µUSD does not fit under the cap")
             route_read = self.clear_to_send(stage, group_id)
             if stage == "stage2":
-                pins = (self.route.provider, self.route.price_input, self.route.price_output, route_read)
+                pins = (self.route.tag, self.route.price_input, self.route.price_output, route_read)
             else:
                 pins = (None, self.route.stage4_price, None, None)
             attempt_id = self.next_attempt()
