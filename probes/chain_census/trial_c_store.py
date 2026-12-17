@@ -3,7 +3,7 @@
 The store follows modelgate's ledger: every table refuses UPDATE and DELETE, one writer holds the
 LOCK file, a request's blob is on disk before its row, an attempt is `opened` before the socket and
 `answered` and `finalised` in one transaction after it. A send needs a `SendAuthority`, which only
-`authorise` returns, and only for `--send` with the R-1 pass marker whose sha256 is registered here.
+`authorise` returns, and only for `--send` with the R-1 marker whose sha256 is registered here.
 """
 
 from __future__ import annotations
@@ -47,11 +47,17 @@ CREATE TABLE attempt_events (attempt_id TEXT NOT NULL, event TEXT NOT NULL
 APPEND_ONLY = "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'append only'); END;"
 TABLES = ("run_events", "requests", "attempt_events")
 
-# The R-1 pass marker this trial sends under. None until the commit that registers R-1's pass in
-# docs/design/architecture.md section 3.5 writes the marker's sha256 here (owner answer 13).
+# The R-1 marker this trial sends under. None until the commit that registers R-1's pass, or the
+# owner's E1 after B2 (answer 88.6), in docs/design/architecture.md section 3.5 writes its sha256 here.
 R1_MARKER_SHA256: str | None = None
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
 R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed"}
+# Answers 80.2, 85.5 and 88.6: after B2's in between or `cannot_discriminate` the owner's E1 opens the
+# gate, R-1g not read; `not_readable`, a kill or the test block's verdict does not.
+R1_FALLBACK = "fallback_E1"
+R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
+R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
+E1_CAVEAT = "E1 recall not established"
 
 # Public vendor addresses, as modelgate's `wire::ENDPOINT`; no argument names another.
 STAGE2_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -75,14 +81,16 @@ def sha256(data: bytes) -> str:
 
 
 class SendAuthority:
-    """Proof that `authorise` read a registered R-1 pass marker. Nothing else constructs one."""
+    """Proof that `authorise` read a registered R-1 marker. Nothing else constructs one. `caveat` is the
+    label every record of a fallback run carries."""
 
     _seal = object()
 
-    def __init__(self, seal: object, marker_sha256: str):
+    def __init__(self, seal: object, marker_sha256: str, caveat: str | None = None):
         if seal is not SendAuthority._seal:
             raise probe.Refused("send_unauthorised", "a send authority is made only by authorise()")
         self.marker_sha256 = marker_sha256
+        self.caveat = caveat
 
 
 def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
@@ -106,6 +114,11 @@ def authorise(send: bool, marker_path: str | None) -> SendAuthority | None:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path}: {why}") from why
     if not isinstance(marker, dict) or marker.get("schema") != R1_MARKER_SCHEMA:
         raise probe.Refused("r1_marker_unparseable", f"{marker_path} is not a {R1_MARKER_SCHEMA} object")
+    if marker.get("r1") == R1_FALLBACK:
+        missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
+        if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
+            raise probe.Refused("r1_fallback_refused", f"E1 opens the gate only after B2's {' or '.join(R1_FALLBACK_VERDICTS)}: {missed or marker.get('b2_verdict')}")
+        return SendAuthority(SendAuthority._seal, digest, E1_CAVEAT)
     missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
     if missed:
         raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass: {missed}")

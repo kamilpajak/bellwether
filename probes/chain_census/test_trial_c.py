@@ -5,6 +5,7 @@ Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them
 
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import hashlib
 import http.client
@@ -21,7 +22,9 @@ from unittest import mock
 
 import probe
 import test_trial_a as base
+import test_trial_b as tb
 import trial_a
+import trial_b
 import trial_c
 import trial_c_store as store_mod
 
@@ -105,8 +108,12 @@ def census(folder: str, filings: list[dict], rows: list | None = None, at: str =
     return base.write_lines(folder, "census.ndjson", [meta, *rosters, *filings, {"type": "summary", "lines": lines}])
 
 
-def groups_file(folder: str, groups: dict[str, str]) -> str:
-    lines = [{"schema": trial_c.GROUPS_SCHEMA}, *({"group_id": g, "label": label} for g, label in groups.items())]
+B2_LABELS = {"block": "b2", "rubric": "link-pre/7", "calibration": False}
+
+
+def groups_file(folder: str, groups: dict[str, str], **meta) -> str:
+    head = {"schema": trial_c.GROUPS_SCHEMA, **B2_LABELS, **meta}
+    lines = [head, *({"group_id": g, "label": label} for g, label in groups.items())]
     return base.write_lines(folder, "groups.ndjson", lines)
 
 
@@ -218,13 +225,13 @@ class PromptSeal(unittest.TestCase):
     def test_the_registry_holds_ripple_category_3s_seal_alone_as_the_registration_records_it(self):
         self.assertEqual(trial_c.REGISTERED_PROMPTS, {"ripple-category/3": "537333ee5e804c8d3a64eb0eb31e3d37c6ac0dcb75b5c2f6249b04776d92bd73"})
 
-    def test_the_registry_holds_ripple_link_4s_seal_of_2026_12_11_alone_owner_answer_34(self):
-        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/4": "a1addc0bf831bb5cde2951906835c6262ce5f808c05cde0dab334993410d266f"})
+    def test_the_registry_holds_ripple_link_5s_seal_of_2026_12_17_alone_owner_answer_88_2(self):
+        self.assertEqual(trial_c.REGISTERED_QUESTIONS, {"ripple-link/5": "8936860d023505bf7ca4f97e77a7dacaa360260dc36bd32e7a346827c3ea37e8"})
 
-    def test_another_seal_named_ripple_link_4_is_refused_and_ripple_link_3_is_unregistered(self):
+    def test_another_seal_named_ripple_link_5_is_refused_and_ripple_link_4_is_unregistered(self):
         with tempfile.TemporaryDirectory() as folder:
             seals = {}
-            for name in ("ripple-link/4", "ripple-link/3"):
+            for name in ("ripple-link/5", "ripple-link/4"):
                 seals[name] = write_sealed(pathlib.Path(folder, name.replace("/", "-")), name, {"q.json": json.dumps({**QUESTIONS, "name": name}).encode()}, False)
             codes = []
             for name, seal in seals.items():
@@ -1390,6 +1397,272 @@ class Transport(unittest.TestCase):
         transport._opener.open.side_effect = None
         transport._opener.open.return_value = response
         self.assertEqual(len(transport.send(store_mod.STAGE2_ENDPOINT, b"{}").body), store_mod.RESPONSE_LIMIT_BYTES)
+
+
+# ---- the group list from B2's panel (amendment 2026-12-17 rows 18 and 20; answers 85.6, 86, 88.5) ----
+
+E1_G2, E1_NOT_G2 = trial_b.INSIDE
+OUTSIDE_ONE = trial_b.OUTSIDE[0]
+CAT, NOT, UNSURE = "category", "not_category", "unsure"
+
+
+def panel_row(group_id: str, stratum: str, roles: list[str], agents: tuple[str, str], pool: bool) -> dict:
+    both = all(a == CAT for a in agents)
+    return {"group_id": group_id, "stratum": stratum, "roles": roles, "agents": list(agents), "pool": pool, "reviewer": None, "reviewer_source": None, "both": both, "either": None, "flagged": None}
+
+
+def rows_of(*spec: tuple[str, int, str, str, tuple[str, str]]) -> list[dict]:
+    """(prefix, count, stratum, role, agents): pool groups are `registered` or `g2_not_e1`."""
+    return [panel_row(f"{prefix}{n:03d}", stratum, [role], agents, role in trial_b.OWNER_POOL_ROLES) for prefix, count, stratum, role, agents in spec for n in range(count)]
+
+
+def counted(rows: list[dict]) -> dict:
+    more = [r for r in rows if trial_b.MORE in r["roles"]]
+    counts = {"reading_i": sum(1 for r in rows if r["pool"] and r["both"]), "top_up_both": sum(1 for r in rows if trial_b.TOP_UP in r["roles"] and r["both"]),
+              "b2_more_drawn": len(more) if more else None, "b2_more_both": sum(1 for r in more if r["both"]) if more else None}
+    return counts | {"groups": counts["reading_i"] + counts["top_up_both"] + (counts["b2_more_both"] or 0)}
+
+
+def write_panel(folder: str, rows: list[dict], block: str = "b2", result: dict | None = None, calibration: bool = False) -> tuple[str, str]:
+    out = pathlib.Path(folder, "panel")
+    out.mkdir(exist_ok=True)
+    name = trial_b.PANEL_NAME_B2 if block == "b2" else trial_b.PANEL_NAME
+    meta = {"type": "meta", "schema": trial_b.PANEL_SCHEMA, "name": name, "blocks": [block], "calibration": calibration, "verdict": "in_between"}
+    path = out / "panel.ndjson"
+    path.write_text("".join(json.dumps(line) + "\n" for line in [meta, *rows]), encoding="utf-8")
+    done = {"schema": trial_b.SCHEMA, "command": "panel", "name": name, "block": block, "calibration": calibration, "decision": {"verdict": "in_between"},
+            "trial_c": counted(rows), "files": {"panel.ndjson": hashlib.sha256(path.read_bytes()).hexdigest()}, **(result or {})}
+    result_path = pathlib.Path(folder, "panel-result.json")
+    result_path.write_text(json.dumps(done), encoding="utf-8")
+    return str(path), str(result_path)
+
+
+def write_phrases(folder: str, rows: list[dict], name: str = "lines", phrase=lambda g, n: f"makers of {g}") -> tuple[str, str]:
+    paths = []
+    for n in range(2):
+        lines = ["# rubric link-pre/7"]
+        lines += [f"{r['group_id']}\t{r['agents'][n]}\t{phrase(r['group_id'], n) if r['agents'][n] == CAT else 'T1'}\t{'an event' if r['agents'][n] == CAT else ''}\ta reason." for r in rows]
+        path = pathlib.Path(folder, f"{name}-{n + 1}.tsv")
+        path.write_text("\n".join(lines + ["# end"]) + "\n", encoding="utf-8")
+        paths.append(str(path))
+    return paths[0], paths[1]
+
+
+def groups_run(folder: str, rows: list[dict], pairs: list[tuple[str, str]] | None = None, out: str = "groups", **panel) -> tuple[int, dict | None, str]:
+    panel_path, result_path = write_panel(folder, rows, **panel)
+    argv = ["groups", "--panel", panel_path, "--panel-result", result_path, "--out", os.path.join(folder, out)]
+    for pair in pairs or [write_phrases(folder, rows)]:
+        argv += ["--phrases", *pair]
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        status = trial_c.main(argv)
+    return status, json.loads(stdout.getvalue()) if stdout.getvalue() else None, stderr.getvalue()
+
+
+def group_lines(folder: str, out: str = "groups") -> tuple[dict, list[dict]]:
+    lines = [json.loads(line) for line in pathlib.Path(folder, out, "groups.ndjson").read_text().splitlines()]
+    return lines[0], lines[1:]
+
+
+def by_digest(seed: str, ids) -> list[str]:
+    return sorted(ids, key=lambda g: hashlib.sha256(f"{seed}{g}".encode()).hexdigest())
+
+
+class GroupsFromB2(unittest.TestCase):
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(self.folder, ignore_errors=True))
+
+    def test_trial_cs_groups_are_b2s_reading_i_top_up_and_further_groups_both_series_call_category(self):
+        rows = rows_of(("in-cat-", 3, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("out-cat-", 2, OUTSIDE_ONE, trial_b.REGISTERED, (CAT, CAT)),
+                       ("in-one-", 2, E1_NOT_G2, trial_b.REGISTERED, (CAT, NOT)), ("top-cat-", 2, E1_NOT_G2, trial_b.TOP_UP, (CAT, CAT)),
+                       ("top-one-", 2, E1_NOT_G2, trial_b.TOP_UP, (NOT, CAT)), ("more-cat-", 1, E1_G2, trial_b.MORE, (CAT, CAT)),
+                       ("more-one-", 3, E1_G2, trial_b.MORE, (CAT, UNSURE)), ("in-neg-", 70, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        category = {line["group_id"]: line["source"] for line in lines if line["label"] == "category"}
+        expected = {**{f"in-cat-{n:03d}": "reading_i" for n in range(3)}, **{f"out-cat-{n:03d}": "reading_i" for n in range(2)},
+                    **{f"top-cat-{n:03d}": "top_up_both" for n in range(2)}, "more-cat-000": "b2_more_both"}
+        self.assertEqual((status, category), (0, expected))
+        self.assertEqual((done["category"], done["negatives"], len(lines)), (8, 52, 60))
+
+    def test_over_45_category_groups_take_45_by_link_c_1_digests_and_fill_15_negatives(self):
+        rows = rows_of(("cat-", 50, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 30, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        taken = [line["group_id"] for line in lines if line["label"] == "category"]
+        self.assertEqual((status, taken), (0, by_digest("link-c/1:", [f"cat-{n:03d}" for n in range(50)])[:45]))
+        self.assertEqual((done["category_available"], done["category"], done["negatives"]), (50, 45, 15))
+
+    def test_negatives_are_b2s_inside_pool_agreed_negatives_in_link_c_neg_1_digest_order(self):
+        rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 30, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)),
+                       ("uu-", 30, E1_G2, trial_b.REGISTERED, (UNSURE, UNSURE)), ("differ-", 5, E1_G2, trial_b.REGISTERED, (UNSURE, NOT)),
+                       ("out-neg-", 5, OUTSIDE_ONE, trial_b.REGISTERED, (NOT, NOT)), ("g2-neg-", 5, OUTSIDE_ONE, trial_b.G2_NOT_E1, (NOT, NOT)),
+                       ("top-neg-", 5, E1_G2, trial_b.TOP_UP, (NOT, NOT)), ("more-neg-", 5, E1_G2, trial_b.MORE, (NOT, NOT)))
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        negatives = [line["group_id"] for line in lines if line["label"] == "not_category"]
+        pool = [f"neg-{n:03d}" for n in range(30)] + [f"uu-{n:03d}" for n in range(30)]
+        self.assertEqual((status, negatives), (0, by_digest("link-c-neg/1:", pool)[:50]))
+        self.assertEqual(done["negatives_available"], 60)
+
+    def test_a_shortfall_of_negatives_is_written_whole_and_exits_8(self):
+        rows = rows_of(("cat-", 10, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 12, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        status, done, _err = groups_run(self.folder, rows)
+        _meta, lines = group_lines(self.folder)
+        self.assertEqual((status, done["shortfall"], len(lines)), (8, 38, 22))
+
+    def test_the_test_blocks_panel_or_its_result_is_refused_with_panel_not_b2(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        test_panel = groups_run(self.folder, rows, block="test", result={"block": "b2"})
+        test_result = groups_run(self.folder, rows, out="other", result={"block": "test"})
+        self.assertEqual([(s, error_code(e)) for s, _d, e in (test_panel, test_result)], [(2, "panel_not_b2"), (2, "panel_not_b2")])
+        self.assertFalse(pathlib.Path(self.folder, "groups").exists() or pathlib.Path(self.folder, "other").exists())
+
+    def test_a_panel_result_of_another_panel_file_or_other_counts_is_refused(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("top-", 1, E1_G2, trial_b.TOP_UP, (CAT, CAT)))
+        other_file = groups_run(self.folder, rows, out="a", result={"files": {"panel.ndjson": "0" * 64}})
+        other_counts = groups_run(self.folder, rows, out="b", result={"trial_c": {**counted(rows), "top_up_both": 0, "groups": 2}})
+        other_kind = groups_run(self.folder, rows, out="c", result={"calibration": True})
+        self.assertEqual([error_code(e) for _s, _d, e in (other_file, other_counts, other_kind)], ["panel_mismatch"] * 3)
+
+    def test_further_groups_beside_b2s_over_45_category_groups_are_refused(self):
+        rows = rows_of(("cat-", 40, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("top-", 6, E1_G2, trial_b.TOP_UP, (CAT, CAT)),
+                       ("more-", 1, E1_G2, trial_b.MORE, (NOT, NOT)), ("neg-", 20, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        refused = groups_run(self.folder, rows, out="a")
+        at_cap = groups_run(self.folder, rows[:39] + rows[40:], out="b")
+        self.assertEqual((refused[0], error_code(refused[2]), at_cap[0]), (2, "more_after_cap", 0))
+
+    def test_the_oracle_file_holds_each_category_groups_two_phrases_and_the_run_reads_it(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 60, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        phrases = {("cat-000", 0): "makers of helium", ("cat-000", 1): "Makers of Helium", ("cat-001", 0): "buyers of ammonia", ("cat-001", 1): "fertiliser makers"}
+        status, _done, _err = groups_run(self.folder, rows, [write_phrases(self.folder, rows, phrase=lambda g, n: phrases[(g, n)])])
+        oracle = trial_c.read_oracle(os.path.join(self.folder, "groups", "oracle.ndjson"))
+        self.assertEqual((status, oracle), (0, {"cat-000": "makers of helium", "cat-001": "buyers of ammonia; fertiliser makers"}))
+
+    def test_a_category_group_a_series_gives_no_category_phrase_is_refused(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 5, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        one, two = write_phrases(self.folder, rows)
+        lines = pathlib.Path(two).read_text().splitlines()
+        pathlib.Path(two).write_text("\n".join(line.replace("cat-001\tcategory", "cat-001\tunsure") for line in lines) + "\n")
+        missing = write_phrases(self.folder, rows[1:], name="short")
+        codes = [error_code(groups_run(self.folder, rows, [pair], out=out)[2]) for pair, out in (((one, two), "a"), (missing, "b"))]
+        self.assertEqual(codes, ["phrases_mismatch", "phrases_mismatch"])
+
+    def test_the_further_draws_phrases_are_read_from_a_second_pair(self):
+        b2 = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 60, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        more = rows_of(("more-", 1, E1_G2, trial_b.MORE, (CAT, CAT)))
+        pairs = [write_phrases(self.folder, b2, name="b2"), write_phrases(self.folder, more, name="more")]
+        alone = groups_run(self.folder, b2 + more, pairs[:1], out="a")
+        both = groups_run(self.folder, b2 + more, pairs, out="b")
+        self.assertEqual((error_code(alone[2]), both[0], both[1]["category"]), ("phrases_mismatch", 0, 3))
+
+    def test_the_group_file_names_b2_and_link_pre_7_and_the_run_reads_it(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 59, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        groups_run(self.folder, rows)
+        meta, groups = trial_c.read_groups(os.path.join(self.folder, "groups", "groups.ndjson"))
+        self.assertEqual({k: meta[k] for k in ("block", "rubric", "calibration")}, B2_LABELS)
+        self.assertEqual(collections.Counter(groups.values()), {"category": 1, "not_category": 59})
+
+    def test_an_existing_output_is_refused_and_nothing_is_written_again(self):
+        rows = rows_of(("cat-", 1, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("neg-", 59, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
+        groups_run(self.folder, rows)
+        before = pathlib.Path(self.folder, "groups", "groups.ndjson").read_bytes()
+        status, _done, err = groups_run(self.folder, rows)
+        self.assertEqual((status, error_code(err), pathlib.Path(self.folder, "groups", "groups.ndjson").read_bytes()), (2, "output_exists", before))
+
+
+class GroupsFromTrialBsPanel(unittest.TestCase):
+    """`trial_b.py panel`'s own output on `test_trial_b`'s synthetic B2 draw: 68 groups both series
+    call `category` inside E1, the rest `not_category`."""
+
+    inputs = tb.B2Panel.inputs
+    panel_with = tb.B2MorePanel.panel_with
+
+    def setUp(self):
+        tb.B2MorePanel.setUp(self)
+
+    def read(self, more, out: str) -> tuple[int, dict | None, str]:
+        self.inputs()
+        done = self.panel_with(more, out)
+        result = pathlib.Path(self.folder, f"{out}.json")
+        result.write_text(json.dumps(done), encoding="utf-8")
+        rows = [json.loads(line) for line in pathlib.Path(self.folder, out, "panel.ndjson").read_text().splitlines()[1:]]
+        argv = ["groups", "--panel", str(pathlib.Path(self.folder, out, "panel.ndjson")), "--panel-result", str(result), "--out", str(pathlib.Path(self.folder, f"{out}-groups"))]
+        argv += ["--phrases", *write_phrases(self.folder, rows, name=out)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = trial_c.main(argv)
+        return status, json.loads(stdout.getvalue()) if stdout.getvalue() else None, stderr.getvalue()
+
+    def test_b2s_panel_gives_45_of_its_68_category_groups_and_15_inside_agreed_negatives(self):
+        status, done, _err = self.read(None, "panel")
+        self.assertEqual((status, done["trial_c"]["groups"], done["category"], done["negatives"], done["negatives_available"]), (0, 68, 45, 15, 132))
+
+    def test_further_groups_read_beside_b2s_68_category_groups_are_refused(self):
+        status, _done, err = self.read(self.more_files, "panel-more")
+        self.assertEqual((status, error_code(err)), (2, "more_after_cap"))
+
+
+class FallbackE1(unittest.TestCase):
+    """Answers 80.2, 85.5 and 88.6: the owner's E1 after B2's in between or `cannot_discriminate`."""
+
+    def fallback(self, scenario: Scenario, **changed) -> str:
+        marker = {"schema": store_mod.R1_MARKER_SCHEMA, "r1": "fallback_E1", "block": "b2", "b2_verdict": "in_between", "owner_choice": "E1", **changed}
+        path = pathlib.Path(scenario.folder, "r1-fallback.json")
+        path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
+        return str(path)
+
+    def send(self, scenario: Scenario, path: str, transport: FakeTransport | None = None) -> tuple[int, dict | None, str]:
+        with registered_marker(path):
+            return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path), transport or FakeTransport(scenario.store))
+
+    def test_e1_after_b2s_in_between_or_cannot_discriminate_sends_with_no_r1g_and_every_record_says_e1_recall_not_established(self):
+        outcomes = []
+        for verdict in ("in_between", "cannot_discriminate"):
+            scenario = Scenario(self)
+            status, result, _err = self.send(scenario, self.fallback(scenario, b2_verdict=verdict))
+            db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+            started = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'started'").fetchone()[0])
+            db.close()
+            outcomes.append((status, result["caveat"], [r.get("caveat") for r in result["groups"]], started["caveat"]))
+        self.assertEqual(outcomes, [(0, "E1 recall not established", ["E1 recall not established"], "E1 recall not established")] * 2)
+
+    def test_a_fallback_on_not_readable_a_kill_a_pass_the_test_block_or_another_choice_is_refused(self):
+        codes = []
+        for changed in ({"b2_verdict": "not_readable"}, {"b2_verdict": "kill"}, {"b2_verdict": "pass"}, {"b2_verdict": None},
+                        {"block": "test"}, {"owner_choice": "E1+"}, {"owner_choice": "c"}):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, self.fallback(scenario, **changed))
+            codes.append((status, error_code(err), scenario.factory_calls))
+        self.assertEqual(codes, [(2, "r1_fallback_refused", [])] * 7)
+
+    def test_a_pass_marker_still_sends_and_carries_no_caveat(self):
+        scenario = Scenario(self)
+        status, result, _err = send_run(scenario, FakeTransport(scenario.store))
+        self.assertEqual((status, result["caveat"], ["caveat" in r for r in result["groups"]]), (0, None, [False]))
+
+
+class SentLabels(unittest.TestCase):
+    """Answer 85.6: L2 compares stage 2 with B2's labels under `link-pre/7`."""
+
+    def test_send_refuses_a_group_list_not_written_from_b2s_panel_under_link_pre_7(self):
+        codes = []
+        for meta in ({"block": "test"}, {"rubric": "link-pre/6"}, {"calibration": True}, {"calibration": None}, {"block": None, "rubric": None, "calibration": None}):
+            scenario = Scenario(self)
+            groups_file(scenario.folder, {"g1": "category"}, **meta)
+            status, _result, err = send_run(scenario, FakeTransport(scenario.store))
+            codes.append((status, error_code(err), scenario.factory_calls))
+        self.assertEqual(codes, [(2, "groups_not_b2", [])] * 5)
+
+    def test_a_send_records_b2s_link_pre_7_labels_and_a_dry_run_reads_any_list(self):
+        scenario = Scenario(self)
+        _status, sent, _err = send_run(scenario, FakeTransport(scenario.store))
+        groups_file(scenario.folder, {"g1": "category"}, block="test", rubric="link-pre/6", calibration=True)
+        status, dry, _err = scenario.main(scenario.argv())
+        self.assertEqual({k: sent["labels"][k] for k in ("block", "rubric", "calibration")}, B2_LABELS)
+        self.assertEqual((status, dry["labels"]["rubric"]), (0, "link-pre/6"))
 
 
 if __name__ == "__main__":
