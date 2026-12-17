@@ -60,8 +60,9 @@ R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "p
 R1_FALLBACK = "fallback_E1"
 R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
 R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
-# Answer 88.11: a kill of R-1 or F-1 in B2's decision stops Trial C even under `cannot_discriminate`;
-# the fallback marker names the panel command's JSON result that holds that decision.
+# Answer 88.11: a kill of R-1 or F-1 in B2's decision stops Trial C, under a pass or a fallback marker;
+# either marker names the panel command's JSON result that holds that decision.
+PASS_DECISION = {"verdict": "pass", "r1": "pass"}
 DECISION_READS = {"r1": ("pass", "in_between", "kill"), "f1": ("report", "kill")}
 KILL = "kill"
 E1_CAVEAT = "E1 recall not established"
@@ -102,14 +103,14 @@ class SendAuthority:
         self.caveat = caveat
 
 
-def b2_decision(result_path: str | None, marker: dict) -> dict:
-    """The decision of the `trial_b.py panel` result a fallback marker names by sha256: B2's, of the
-    panel file and verdict the marker names."""
+def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: str) -> dict:
+    """The decision of the `trial_b.py panel` result an R-1 marker names by sha256: B2's, of the panel
+    file the marker names, holding `expected`, and killing neither R-1 nor F-1 (else `refusal`)."""
     named = marker.get("panel_result_sha256")
     if not isinstance(named, str) or not SHA256_HEX.fullmatch(named):
-        raise probe.Refused("r1_marker_no_panel_result", "a fallback_E1 marker names no sha256 of the B2 panel result it was written from")
+        raise probe.Refused("r1_marker_no_panel_result", "the R-1 marker names no sha256 of the B2 panel result it was written from")
     if not result_path:
-        raise probe.Refused("send_needs_panel_result", "--send under a fallback_E1 marker needs --panel-result: B2's decision decides whether E1 opens the gate")
+        raise probe.Refused("send_needs_panel_result", "--send needs --panel-result: B2's decision decides whether the R-1 marker opens the gate")
     path = pathlib.Path(result_path)
     if not path.is_file():
         raise probe.Refused("input_absent", f"{result_path} does not exist", probe.EXIT_ABSENT)
@@ -122,17 +123,21 @@ def b2_decision(result_path: str | None, marker: dict) -> dict:
         raise probe.Refused("input_unparseable", f"{result_path} is not one JSON value") from why
     result = result if isinstance(result, dict) else {}
     decision = result.get("decision") if isinstance(result.get("decision"), dict) else {}
-    found = (result.get("schema"), result.get("command"), result.get("block"), (result.get("files") or {}).get("panel.ndjson"), decision.get("verdict"))
-    if found != (trial_b.SCHEMA, "panel", trial_b.B2, marker.get("panel_sha256"), marker.get("b2_verdict")):
-        raise probe.Refused("panel_result_mismatch", f"{result_path} is not the B2 panel result of the panel and verdict the marker names: {found}")
+    found = (result.get("schema"), result.get("command"), result.get("block"), (result.get("files") or {}).get("panel.ndjson"))
+    held = {key: decision.get(key) for key in expected}
+    if found != (trial_b.SCHEMA, "panel", trial_b.B2, marker.get("panel_sha256")) or held != expected:
+        raise probe.Refused("panel_result_mismatch", f"{result_path} is not the B2 panel result of the panel and decision the marker names: {found}, {held}")
     if any(decision.get(key) not in values for key, values in DECISION_READS.items()):
         raise probe.Refused("panel_result_mismatch", f"{result_path} holds no R-1 and F-1 decision: {decision}")
+    killed = sorted(key for key in DECISION_READS if decision[key] == KILL)
+    if killed:
+        raise probe.Refused(refusal, f"B2's decision kills {' and '.join(killed)}: the R-1 marker does not open the gate (answer 88.11)")
     return decision
 
 
 def authorise(send: bool, marker_path: str | None, panel_result_path: str | None = None) -> SendAuthority | None:
-    """None for a dry run. For `--send`: the marker file, its registered sha256 and its verdicts; for
-    a fallback also B2's decision from the panel result it names."""
+    """None for a dry run. For `--send`: the marker file, its registered sha256, its verdicts and B2's
+    decision from the panel result it names."""
     if not send:
         return None
     if not marker_path:
@@ -159,14 +164,12 @@ def authorise(send: bool, marker_path: str | None, panel_result_path: str | None
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
         if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
             raise probe.Refused("r1_fallback_refused", f"E1 opens the gate only after B2's {' or '.join(R1_FALLBACK_VERDICTS)}: {missed or marker.get('b2_verdict')}")
-        decision = b2_decision(panel_result_path, marker)
-        killed = sorted(key for key in DECISION_READS if decision[key] == KILL)
-        if killed:
-            raise probe.Refused("r1_fallback_refused", f"B2's decision kills {' and '.join(killed)}: E1 does not open the gate (answer 88.11)")
+        b2_decision(panel_result_path, marker, {"verdict": marker["b2_verdict"]}, "r1_fallback_refused")
         return SendAuthority(SendAuthority._seal, digest, panel, marker["b2_verdict"], E1_CAVEAT)
     missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
     if missed:
         raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass of B2 under link-pre/7: {missed}")
+    b2_decision(panel_result_path, marker, PASS_DECISION, "r1_pass_refused")
     return SendAuthority(SendAuthority._seal, digest, panel, "pass")
 
 

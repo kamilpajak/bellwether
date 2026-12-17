@@ -1110,7 +1110,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
     parser.add_argument("--r1-marker", help="the registered R-1 marker file: a pass, or the owner's E1 after B2's in between (fallback_E1)")
-    parser.add_argument("--panel-result", help="with --send under a fallback_E1 marker: the JSON trial_b.py panel printed for the B2 panel the marker names")
+    parser.add_argument("--panel-result", help="with --send: the JSON trial_b.py panel printed for the B2 panel the R-1 marker names")
     parser.add_argument("--store", help="Trial C's own store folder (with --send)")
     parser.add_argument("--out", required=True, help="the result JSON file to write")
     args = parser.parse_args(argv)

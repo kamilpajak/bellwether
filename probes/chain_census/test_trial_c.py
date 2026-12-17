@@ -189,18 +189,24 @@ class Scenario:
         self.store = os.path.join(self.folder, "store")
         self.out = os.path.join(self.folder, "result.json")
         self.f5_events: str | None = "25"
+        self.panel_result: str | None = None
 
     def argv(self, *more: str) -> list[str]:
         events = ["--f5-events", self.f5_events] if self.f5_events is not None else []
+        result = ["--panel-result", self.panel_result] if self.panel_result and "--panel-result" not in more else []
         return ["--window", self.window, "--census", self.census, "--groups", self.groups, "--prompt-seal", self.prompt,
-                "--question-seal", self.questions, "--out", self.out, *events, *more]
+                "--question-seal", self.questions, "--out", self.out, *events, *result, *more]
 
     def replay(self, answers: dict[tuple[str, int], dict]) -> str:
         lines = [{"group_id": g, "draw": d, "content": json.dumps(a)} for (g, d), a in answers.items()]
         return base.write_lines(self.folder, "replay.ndjson", lines)
 
-    def marker(self, **changed) -> str:
+    def marker(self, decision: dict | None = None, result: dict | None = None, **changed) -> str:
+        """The pass marker naming its panel result (`self.panel_result`): R-1 pass, F-1 report."""
         marker = {"schema": store_mod.R1_MARKER_SCHEMA, **store_mod.R1_MARKER_NEEDS, "panel_sha256": PANEL_SHA, **changed}
+        passed = {"verdict": "pass", "r1": "pass", "g2_killed": True, "next": "r1_marker", **(decision or {})}
+        self.panel_result = panel_result(self, marker, passed, **(result or {}))
+        marker = {"panel_result_sha256": digest_of(self.folder, "panel-result.json"), **marker}
         path = pathlib.Path(self.folder, "r1-pass.json")
         path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
         return str(path)
@@ -1791,9 +1797,8 @@ class FallbackE1(unittest.TestCase):
         return fallback_marker(scenario, **changed)
 
     def send(self, scenario: Scenario, path: str, transport: FakeTransport | None = None, *more: str) -> tuple[int, dict | None, str]:
-        result = ["--panel-result", scenario.panel_result] if getattr(scenario, "panel_result", None) else []
         with registered_marker(path):
-            return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path, *result, *more), transport or FakeTransport(scenario.store))
+            return scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path, *more), transport or FakeTransport(scenario.store))
 
     def test_e1_after_b2s_in_between_or_cannot_discriminate_sends_with_no_r1g_and_every_record_says_e1_recall_not_established(self):
         outcomes = []
@@ -1894,6 +1899,47 @@ class PassMarker(unittest.TestCase):
             status, _result, err = send_run(scenario, FakeTransport(scenario.store), marker={key: "other"})
             codes[key] = (status, error_code(err), scenario.factory_calls)
         self.assertEqual(codes, {key: (2, "r1_not_passed", []) for key in ("r1", "r1_both_agents", "r1_either_agent", "r1g", "block", "rubric")})
+
+    def send(self, scenario: Scenario, path: str) -> tuple[int, str | None, list]:
+        with registered_marker(path):
+            status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", "pinned-host", "--r1-marker", path))
+        return status, error_code(err) if err else None, scenario.factory_calls
+
+    def test_a_pass_whose_b2_decision_kills_f1_is_refused_r1_pass_refused_and_one_reporting_f1_sends(self):
+        outcomes = {}
+        for f1 in ("kill", "report"):
+            scenario = Scenario(self)
+            status, code, calls = self.send(scenario, scenario.marker(decision={"f1": f1}))
+            outcomes[f1] = (status, code, len(calls))
+        self.assertEqual(outcomes, {"kill": (2, "r1_pass_refused", 0), "report": (0, None, 1)})
+
+    def test_a_pass_marker_naming_no_panel_result_or_a_send_without_it_is_refused(self):
+        found = []
+        unnamed = Scenario(self)
+        found.append(self.send(unnamed, unnamed.marker(panel_result_sha256=None)))
+        without = Scenario(self)
+        path = without.marker()
+        without.panel_result = None
+        found.append(self.send(without, path))
+        absent = Scenario(self)
+        path = absent.marker()
+        pathlib.Path(absent.panel_result).unlink()
+        found.append(self.send(absent, path))
+        other = Scenario(self)
+        path = other.marker()
+        edited = {**json.loads(pathlib.Path(other.panel_result).read_text()), "pool": 1}
+        pathlib.Path(other.panel_result).write_text(json.dumps(edited), encoding="utf-8")
+        found.append(self.send(other, path))
+        self.assertEqual(found, [(2, "r1_marker_no_panel_result", []), (2, "send_needs_panel_result", []), (4, "input_absent", []), (2, "panel_result_mismatch", [])])
+
+    def test_a_pass_panel_result_of_another_panel_command_block_or_schema_or_without_r1s_pass_is_refused(self):
+        codes = []
+        for result, decision in (({"files": {"panel.ndjson": "0" * 64}}, None), ({"command": "draw"}, None), ({"block": "test"}, None),
+                                 ({"schema": "chain_census.trial_b/0"}, None), ({}, {"r1": "in_between"}), ({}, {"verdict": "cannot_discriminate"}),
+                                 ({}, {"f1": None}), ({"decision": None}, None)):
+            scenario = Scenario(self)
+            codes.append(self.send(scenario, scenario.marker(decision=decision, result=result)))
+        self.assertEqual(codes, [(2, "panel_result_mismatch", [])] * 8)
 
 
 class SentLabels(unittest.TestCase):
