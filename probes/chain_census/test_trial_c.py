@@ -930,6 +930,14 @@ class Caps(unittest.TestCase):
             dear.call("stage4", "g", "k49", b"{}", 300)
         self.assertEqual(stopped.exception.code, "l9_cost_over")
 
+    def test_l9_reads_the_first_50_stage_4_requests_and_not_later_ones(self):
+        sender = self.sender(FakeTransport(None, stage4=jev(cost=0.0002)))
+        for n in range(store_mod.L9_AFTER):
+            sender.call("stage4", "g", f"k{n}", b"{}", 300)
+        sender.transport.stage4 = jev(cost=0.001)
+        outcomes = [sender.call("stage4", "g", f"late{n}", b"{}", 2_000)[0] for n in range(store_mod.L9_AFTER)]
+        self.assertEqual(outcomes, ["ok"] * store_mod.L9_AFTER)
+
     def test_rows_refuse_update_and_delete(self):
         sender = self.sender()
         sender.call("stage4", "g", "k1", b"{}", 10)
