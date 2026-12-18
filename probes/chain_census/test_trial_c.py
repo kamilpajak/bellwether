@@ -54,6 +54,7 @@ QUESTIONS = {
 }
 ISSUER = [1001, "Acme Widgets Inc", "ACME", "Nasdaq"]
 NAMED = [1002, "Borealis Mining Corp", "BORE", "NYSE"]
+HELIOS = [3200, "Helios Inc", "HLS", "NYSE"]
 KEYWORDS = ["helium", "liquid helium", "cryogenics", "superconducting magnet", "industrial gases"]
 CATEGORY = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": KEYWORDS}]}
 NO_CATEGORY = {"answer": "no_category", "categories": []}
@@ -557,13 +558,37 @@ class Stage3(unittest.TestCase):
         self.assertNotIn("3001", category["top10"])
         self.assertEqual(category["tokens"], sorted(probe.tokens_of(" ".join(KEYWORDS))))
 
-    def test_the_tagged_issuer_never_enters_a_new_link_arm_and_the_named_one_only_when_a3_passes(self):
-        filings = [base.filing("issuer", 1001, helium_text(60)), base.filing("named", 1002, helium_text(59)), *helium_filings(12)]
-        open_ = self.group(self.chain_for(filings))["draws"][0]["categories"][0]
-        closed = self.group(self.chain_for(filings, named=True))["draws"][0]["categories"][0]
-        self.assertEqual(open_["top10"][:2], ["1001", "1002"])
-        self.assertEqual((open_["category"][0], closed["category"][0]), ("1002", "2000"))
+    def test_the_tagged_issuer_never_enters_a_new_link_arm_and_a_bare_one_run_name_only_when_a3_passes(self):
+        rows = [ISSUER, NAMED, HELIOS]
+        text = "Acme Widgets Inc (Nasdaq: ACME) says a helium plant stopped. Helios agreed. " + base.FILLER
+        filings = [base.filing("issuer", 1001, helium_text(60)), base.filing("named", 3200, helium_text(59)), *helium_filings(12)]
+        open_ = self.group(self.chain_for(filings, rows=rows), text=text)["draws"][0]["categories"][0]
+        closed = self.group(self.chain_for(filings, named=True, rows=rows), text=text)["draws"][0]["categories"][0]
+        self.assertEqual(open_["top10"][:2], ["1001", "3200"])
+        self.assertEqual((open_["category"][0], closed["category"][0]), ("3200", "2000"))
         self.assertNotIn("1001", open_["category"] + open_["near_negative"] + open_["random_control"])
+
+    def test_a_company_the_story_names_in_full_is_in_no_arm_without_the_a3_flag_and_is_recorded(self):
+        chain = self.chain_for([base.filing("named", 1002, helium_text(59)), *helium_filings(50)])
+        first = {"group_id": "g1", "t": probe.micros(T), "observed_at": T, "text": STORY}
+        replay = {("g1", draw): chat(CATEGORY) for draw in range(trial_c.STAGE2_DRAWS)}
+        record = chain.group(first, "category", None, replay, {"g1": "helium"})
+        category = record["draws"][0]["categories"][0]
+        arms = category["category"] + category["near_negative"] + category["random_control"] + record["story_text"] + record["oracle"]
+        found = (record["excluded"]["story_names"], record["excluded"]["named_in_story"], "1002" in arms, category["top10"][0])
+        self.assertEqual(found, (["1002"], [], False, "1002"))
+
+    def test_a_one_run_name_counts_as_named_only_with_a_corporate_form_after_it(self):
+        filings = [base.filing("helios", 3200, helium_text(59)), *helium_filings(12)]
+        texts = {"bare": "A helium plant stopped; helios rose. ", "formal": "A helium plant stopped, said Helios, Inc. today. ", "other_form": "Helios Group said so. "}
+        found = {name: self.group(self.chain_for(filings, rows=[ISSUER, NAMED, HELIOS]), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
+        self.assertEqual(found, {"bare": [], "formal": ["3200"], "other_form": []})
+
+    def test_a_category_naming_a_company_the_story_names_is_read_as_before_and_only_the_ranking_drops_it(self):
+        answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "borealis mining"]}]}
+        read = self.group(self.chain_for([base.filing("named", 1002, helium_text(59)), *helium_filings(12)]), answer=answer)["draws"][0]
+        found = (read["outcome"], read["removed_keywords"], read["categories"][0]["roster_name_hits"], "1002" in read["categories"][0]["category"])
+        self.assertEqual(found, ("ok", [], ["borealis mining"], False))
 
     def test_the_run_path_reads_the_roster_held_at_t_not_one_observed_after_it(self):
         folder = tempfile.mkdtemp()
@@ -608,10 +633,10 @@ class Stage3(unittest.TestCase):
 class Stage4(unittest.TestCase):
 
     def test_the_body_is_model_state_and_questions_and_the_heading_is_the_one_mask_worth_2_measured(self):
-        scenario = Scenario(self, filings=[base.filing("named", 1002, "Borealis Mining Corp sells liquid helium. " * 3)])
+        scenario = Scenario(self, filings=[base.filing("gas", 2000, "Gasco0 Holdings sells liquid helium. " * 3)])
         replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
         status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
-        planned = [one for one in result["groups"][0]["stage4"] if one["cik"] == "1002"]
+        planned = [one for one in result["groups"][0]["stage4"] if one["cik"] == "2000"]
         self.assertEqual((status, planned[0]["outcome"]), (0, "not_sent"))
         state = trial_c.stage4_state("Users of liquid helium.", "Borealis Mining Corp sells helium.", "s" * 7_000)
         self.assertIn('\n\nPassage of one company\'s annual report (its names written as "[COMPANY]" and every web or mail address as "https://example.com"):\nBorealis Mining Corp sells helium.', state)

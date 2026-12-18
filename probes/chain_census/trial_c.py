@@ -84,6 +84,10 @@ SIGN_WORDS = re.compile(
 TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
+# `story_names` (answer 93.1): A-3's flag read 0.36 precision, 59 of its 63 `no` a common word or phrase
+# equal to the key (2026-12-15), so a one-run name needs one of these forms after it; `co`, `group`, `the` do not count.
+STORY_NAME_RUNS = 2
+CORPORATE_FORMS = ("inc", "incorporated", "corp", "corporation", "ltd", "limited", "plc", "llc")
 # ---- stage 4 (FINAL section 4.4, v1 section 4.3) ----------------------------------------------
 
 STAGE4_MODEL = "typesafe/jev-1.13-20260917"
@@ -469,11 +473,24 @@ def by_cik(ciks: set[str]) -> list[str]:
     return sorted(ciks, key=int)
 
 
+def story_name_keys(roster: probe.Roster) -> dict[str, dict[tuple[str, ...], set[str]]]:
+    """First run → name key → CIKs, for `story_names`: a roster name's runs with legal words dropped
+    when 2 or more remain; one remaining run counts only followed by a corporate form (`Helios Inc`)."""
+    keys: dict = collections.defaultdict(lambda: collections.defaultdict(set))
+    for cik, name, _ticker, _exchange in roster.rows:
+        runs = tuple(run for run in runs_of(name or "") if run not in probe.LEGAL)
+        forms = [runs] if len(runs) >= STORY_NAME_RUNS else [(*runs, form) for form in CORPORATE_FORMS] if runs else []
+        for key in forms:
+            keys[key[0]][key].add(str(int(cik)))
+    return keys
+
+
 def exclusions(text: str, roster: probe.Roster | None, named_may_exclude: bool) -> dict[str, list[str]]:
-    """Tagged companies (resolved issuer, or every CIK of a tag's ticker and exchange) and, when A-3
-    lets the flag exclude, the companies the text names. They never enter a new-link arm."""
+    """Tagged companies (resolved issuer, or every CIK of a tag's ticker and exchange), the companies
+    the text names in full (`story_names`, PAIR-LABELS-v5; answer 93.1) and, when A-3 lets its flag
+    exclude, the flag's companies. They never enter a new-link arm."""
     if roster is None:
-        return {"is_issuer": [], "possible_issuer": [], "named_in_story": []}
+        return {"is_issuer": [], "possible_issuer": [], "story_names": [], "named_in_story": []}
     issuer = set(probe.resolve_story(text, roster)["ciks"])
     tagged = {
         cik
@@ -481,8 +498,10 @@ def exclusions(text: str, roster: probe.Roster | None, named_may_exclude: bool) 
         for cik, _key, listed in roster.by_ticker.get(ticker, [])
         if exchange is not None and listed == exchange
     }
+    story = trial_a.named_ciks(text, story_name_keys(roster)) - tagged - issuer
     named = trial_a.named_ciks(text, trial_a.flag_keys(roster)) if named_may_exclude else set()
-    return {"is_issuer": by_cik(issuer), "possible_issuer": by_cik(tagged - issuer), "named_in_story": by_cik(named - tagged - issuer)}
+    return {"is_issuer": by_cik(issuer), "possible_issuer": by_cik(tagged - issuer), "story_names": by_cik(story),
+            "named_in_story": by_cik(named - tagged - issuer)}
 
 
 def excluded_set(excluded: dict) -> set[str]:
@@ -1133,7 +1152,7 @@ class Chain:
         roster = probe.roster_at(self.register["rosters"], t)
         excluded = exclusions(text, roster, self.named_may_exclude)
         named = excluded_set(excluded)
-        protected = keys_by_first(roster_names(roster, named))
+        protected = keys_by_first(roster_names(roster, excluded_set({k: v for k, v in excluded.items() if k != "story_names"})))
         skip = named | {lowest for lowest, filing in self.corpus.best.items() if filing.ciks & named}
         roster_keys = keys_by_first(name for _c, name, _t, _e in (roster.rows if roster else []))
         record = {"group_id": group_id, "observed_at": first["observed_at"], "label": label, "excluded": excluded}
