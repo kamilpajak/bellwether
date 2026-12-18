@@ -578,11 +578,12 @@ class Stage3(unittest.TestCase):
         found = (record["excluded"]["story_names"], record["excluded"]["named_in_story"], "1002" in arms, category["top10"][0])
         self.assertEqual(found, (["1002"], [], False, "1002"))
 
-    def test_a_one_run_name_counts_as_named_only_with_a_corporate_form_after_it(self):
+    def test_a_name_of_two_runs_counts_bare_and_one_run_only_with_a_corporate_form_after_it(self):
         filings = [base.filing("helios", 3200, helium_text(59)), *helium_filings(12)]
-        texts = {"bare": "A helium plant stopped; helios rose. ", "formal": "A helium plant stopped, said Helios, Inc. today. ", "other_form": "Helios Group said so. "}
+        texts = {"bare": "A helium plant stopped; helios rose. ", "formal": "A helium plant stopped, said Helios, Inc. today. ", "other_form": "Helios Group said so. ",
+                 "two_runs_bare": "BOREALIS MINING agreed. "}
         found = {name: self.group(self.chain_for(filings, rows=[ISSUER, NAMED, HELIOS]), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
-        self.assertEqual(found, {"bare": [], "formal": ["3200"], "other_form": []})
+        self.assertEqual(found, {"bare": [], "formal": ["3200"], "other_form": [], "two_runs_bare": ["1002"]})
 
     def test_a_category_naming_a_company_the_story_names_is_read_as_before_and_only_the_ranking_drops_it(self):
         answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "borealis mining"]}]}
