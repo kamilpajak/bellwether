@@ -596,6 +596,17 @@ class Stage3(unittest.TestCase):
         expected = {"holdings_inc": ["3300"], "group_holding_limited": ["3500"], "of_with_form": ["3400"], "of_bare": ["3400"], "holdings_bare": [], "co_alone": []}
         self.assertEqual(found, expected)
 
+    def test_a_name_with_no_corporate_form_after_it_excludes_only_when_its_words_are_written_with_capital_initials(self):
+        rows = [ISSUER, [3700, "Critical Metals Corp", "CRML", "Nasdaq"], [3400, "Bank of America Corp", "BAC", "NYSE"]]
+        filings = [base.filing("helios", 3200, helium_text(59)), *helium_filings(12)]
+        texts = {"phrase": "Prices of critical metals rose. ", "capitals": "Critical Metals said so. ", "upper": "CRITICAL METALS said so. ",
+                 "phrase_then_form": "Shares of critical metals corp. rose. ", "one_word_lower": "Critical metals rose. ",
+                 "legal_word_lower": "Bank of America said. ", "lower_with_of": "The bank of america branch closed. "}
+        found = {name: self.group(self.chain_for(filings, rows=rows), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
+        expected = {"phrase": [], "capitals": ["3700"], "upper": ["3700"], "phrase_then_form": ["3700"], "one_word_lower": [],
+                    "legal_word_lower": ["3400"], "lower_with_of": []}
+        self.assertEqual(found, expected)
+
     def test_a_category_naming_a_company_the_story_names_is_read_as_before_and_only_the_ranking_drops_it(self):
         answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "borealis mining"]}]}
         read = self.group(self.chain_for([base.filing("named", 1002, helium_text(59)), *helium_filings(12)]), answer=answer)["draws"][0]

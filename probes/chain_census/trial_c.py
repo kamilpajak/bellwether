@@ -492,16 +492,33 @@ def story_name_keys(roster: probe.Roster) -> tuple[dict[str, dict[tuple[str, ...
     return keys, one_run
 
 
+def capital_runs(text: str) -> list[tuple[str, bool]]:
+    """`runs_of(text)`, each with whether its first character is not written in lower case in `text`."""
+    origin = [n for n, char in enumerate(text) for _ in char.lower()]
+    return [(m.group(), not text[origin[m.start()]].islower()) for m in probe.RUN.finditer(text.lower())]
+
+
+def form_after(runs: list[str], n: int) -> bool:
+    """From run n on, legal words, if any, and then a corporate form."""
+    return next((run for run in runs[n:] if run in CORPORATE_FORMS or run not in probe.LEGAL), None) in CORPORATE_FORMS
+
+
 def story_named(text: str, roster: probe.Roster) -> set[str]:
-    """CIKs whose name stands in the text as consecutive runs (a `story_name_keys` key), or whose one run
-    is followed by legal words, if any, and then a corporate form (`Booking Holdings Inc`)."""
+    """CIKs whose name stands in the text as consecutive runs (a `story_name_keys` key), each word not a
+    legal word written with a capital initial (operator X under answer 92) or a corporate form after them;
+    or whose one run is followed by legal words, if any, and then a corporate form (`Booking Holdings Inc`)."""
     keys, one_run = story_name_keys(roster)
-    found = trial_a.named_ciks(text, keys)
-    runs = runs_of(text)
+    cased = capital_runs(text)
+    runs = [run for run, _capital in cased]
+    found: set[str] = set()
     for n, run in enumerate(runs):
-        if run in one_run:
-            after = next((word for word in runs[n + 1 :] if word in CORPORATE_FORMS or word not in probe.LEGAL), None)
-            found.update(one_run[run] if after in CORPORATE_FORMS else ())
+        for key, ciks in keys.get(run, {}).items():
+            end = n + len(key)
+            capitals = all(capital or word in probe.LEGAL for word, capital in cased[n:end])
+            if tuple(runs[n:end]) == key and (capitals or form_after(runs, end)):
+                found.update(ciks)
+        if run in one_run and form_after(runs, n + 1):
+            found.update(one_run[run])
     return found
 
 
