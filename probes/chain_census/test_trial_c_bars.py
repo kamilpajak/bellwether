@@ -198,16 +198,59 @@ class Bars(unittest.TestCase):
         self.assertEqual((found["L7"]["status"], hits["k"], hits["n"], found["L5c"]["precision"]["rate"]), ("pass", 8, 20, 0.4))
         self.assertEqual(found["L5e"]["status"], bars.NOT_READABLE)
 
-    def test_under_the_rank_rule_l5c_reads_precision_against_40_percent_and_recall_against_60_as_before(self):
+    def test_under_the_rank_rule_l5c_reads_precision_against_40_percent_and_only_reports_the_pooled_recall(self):
         records = [record(f"g{n}", top=[f"g{n}a"]) | {"rank_rule": {"k": 1, "links": [f"g{n}a"], "reported": [f"g{n}a"]}} for n in range(20)]
         asked = [record(f"g{n}", top=[f"g{n}a"], stage4=[ask(f"g{n}a", "linked")]) for n in range(20)]
         pairs = {(f"g{n}", f"g{n}a"): "yes" if n < 18 else "no" for n in range(20)}
         rank = self.read(records, pairs, marks={}, link="rank")["L5c"]
         stage4 = self.read(asked, pairs, marks={})["L5c"]
-        self.assertEqual((rank["status"], rank["pass_line"], stage4["status"], stage4["pass_line"]), ("pass", "≥ 40%; ≥ 60%", "between", "≥ 70%; ≥ 60%"))
-        self.assertTrue(0.40 <= rank["precision"]["low"] < 0.70 and rank["pooled_recall"]["low"] >= 0.60)
-        missed = self.read(records, pairs | {(f"g{n}", other): "yes" for n in range(20) for other in "xy"}, marks={}, link="rank")["L5c"]
-        self.assertEqual((missed["status"], missed["pooled_recall"]["n"]), ("missed", 58))
+        self.assertEqual((rank["status"], rank["pass_line"], stage4["status"], stage4["pass_line"]), ("pass", "≥ 40%; pooled recall reported", "between", "≥ 70%; ≥ 60%"))
+        self.assertTrue(0.40 <= rank["precision"]["low"] < 0.70)
+        more_yes = pairs | {(f"g{n}", other): "yes" for n in range(20) for other in "xy"}
+        low_recall = self.read(records, more_yes, marks={}, link="rank")["L5c"]
+        asked_low = self.read(asked, more_yes, marks={})["L5c"]
+        self.assertEqual((low_recall["status"], low_recall["pooled_recall"]["n"], asked_low["status"]), ("pass", 58, "missed"))
+        self.assertLess(low_recall["pooled_recall"]["high"], bars.L5C_RECALL)
+
+    def test_under_the_rank_rule_l7_kills_only_when_the_wilson_upper_bound_is_under_20_and_reports_the_point(self):
+        def l7(hits: int, link: str) -> dict:
+            if link == "rank":
+                records = [record(f"g{n}", top=["c"]) | {"rank_rule": {"k": 1, "links": ["c"], "reported": ["c"]}} for n in range(20)]
+            else:
+                records = [record(f"g{n}", stage4=[ask("c", "linked")]) for n in range(20)]
+            pairs = {(f"g{n}", "c"): "yes" if n < hits else "no" for n in range(20)}
+            return self.read(records, pairs, marks={}, link=link)["L7"]
+
+        rank = {k: l7(k, "rank") for k in (8, 3, 1, 0)}
+        self.assertEqual([one["status"] for one in rank.values()], ["pass", "between", "between", "missed"])
+        self.assertEqual([l7(k, "stage4")["status"] for k in (8, 3, 1, 0)], ["pass", "missed", "missed", "missed"])
+        self.assertEqual((rank[1]["events_with_a_correct_new_link"]["rate"], rank[1]["pass_line"], rank[1]["if_missed"]),
+                         (0.05, "Wilson lower > 20%", "Wilson upper < 20%: kill"))
+
+    def test_under_the_rank_rule_l5a_and_l5b_read_the_yes_share_of_the_controls_and_near_negatives_top_1_pairs(self):
+        def rank(n: int) -> dict:
+            return {"k": 1, "links": [], "reported": [], "random_control": [f"r{n}"], "near_negative": [f"n{n}"]}
+
+        records = [record(f"g{n}") | {"rank_rule": rank(n)} for n in range(20)] + [record("x0", label="not_category") | {"rank_rule": rank(0)}]
+
+        def read(controls_yes: int, near_yes: int, drop: tuple[str, str] | None = None) -> dict:
+            pairs = {(f"g{n}", f"r{n}"): "yes" if n < controls_yes else "no" for n in range(20)}
+            pairs |= {(f"g{n}", f"n{n}"): "yes" if n < near_yes else "unsure" for n in range(20)}
+            pairs.pop(drop, None)
+            return self.read(records, pairs, link="rank")
+
+        found, more = read(1, 4), read(2, 5)
+        shares = [(one[bar]["status"], one[bar]["top_1_labelled_yes"]["k"], one[bar]["top_1_labelled_yes"]["n"]) for one in (found, more) for bar in ("L5a", "L5b")]
+        self.assertEqual(shares, [("pass", 1, 20), ("pass", 4, 20), ("missed", 2, 20), ("missed", 5, 20)])
+        self.assertEqual((found["L5a"]["pass_line"], found["L5a"]["if_missed"], found["L5b"]["if_missed"]), ("≤ 5% labelled `yes`", "kill", "owner decides"))
+        unlabelled = read(1, 4, drop=("g3", "r3"))
+        self.assertEqual((unlabelled["L5a"]["status"], unlabelled["L5b"]["status"]), (bars.NOT_READABLE, "pass"))
+        self.assertEqual(self.read(records, None, link="rank")["L5b"]["status"], bars.NOT_READABLE)
+
+    def test_under_the_rank_rule_a_result_with_no_top_1_of_the_controls_leaves_l5a_and_l5b_not_readable(self):
+        records = [record(f"g{n}") | {"rank_rule": {"k": 1, "links": [], "reported": []}} for n in range(3)]
+        found = self.read(records, {}, link="rank")
+        self.assertEqual({bar: found[bar]["status"] for bar in ("L5a", "L5b")}, {"L5a": bars.NOT_READABLE, "L5b": bars.NOT_READABLE})
 
     def test_l7_reports_its_share_over_the_events_with_any_yes_pair_and_reads_its_status_as_before(self):
         records = [record(f"g{n}", top=["c"], story=["s"], stage4=[ask("c", "linked")]) for n in range(10)]
