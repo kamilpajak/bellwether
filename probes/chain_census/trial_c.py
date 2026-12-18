@@ -110,7 +110,8 @@ NARROW = ("sells_it_today",)
 REUSABLE = ("linked", "not_linked", "bad_passage")
 ARMS = ("category", "near_negative", "random_control")
 # The link of a run: stage 4's verdict, or the rank rule (no stage 4): the top RANK_K of each category's
-# stage-3 ranking, k fixed before any rerun (chain iteration 1, change 1); the top RANK_REPORTED_K is printed only.
+# stage-3 ranking, k fixed before any rerun (chain iteration 1, change 1; chain v2 of answer 93.1); the top
+# RANK_REPORTED_K is printed only.
 LINK_MODES = ("stage4", "rank")
 RANK_K, RANK_REPORTED_K = 1, 2
 # ---- the verdict memory (D5) ------------------------------------------------------------------
@@ -1080,9 +1081,14 @@ def rank_top(draws: list[dict], k: int) -> list[str]:
     return by_cik({cik for read in draws for category in read["categories"] for cik in category["category"][:k]})
 
 
-def group_bound(stage2_ceiling_micros: int) -> int:
+def stage4_bound(link: str) -> int:
+    """Every stage-4 call of one group at its ceiling; none under the rank rule, which builds no stage 4."""
+    return 0 if link == "rank" else STAGE4_GROUP_CALLS * STAGE4_CEILING
+
+
+def group_bound(stage2_ceiling_micros: int, link: str = "stage4") -> int:
     """The most one group can cost: every stage-2 and stage-4 call at its ceiling, each retried once."""
-    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + STAGE4_GROUP_CALLS * STAGE4_CEILING)
+    return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + stage4_bound(link))
 
 
 class Chain:
@@ -1145,7 +1151,7 @@ class Chain:
                     refused, planned, _body = self.stage2_request(first, draw)
                     unsent += refused is None and not sender.store.is_final(planned["key"])
             if unsent:
-                sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * STAGE4_GROUP_CALLS * STAGE4_CEILING)
+                sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * stage4_bound(self.link))
             for draw in range(STAGE2_DRAWS):
                 read = self.stage2(first, draw, protected, roster_keys, sender, replay)
                 for n, category in enumerate(read["categories"]):
@@ -1257,8 +1263,6 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", f"--provider is over {PROVIDER_MAX_BYTES} bytes")
     if authority is not None and args.stage2_replay:
         raise probe.Refused("invalid_argument", "--stage2-replay is for a dry run only")
-    if authority is not None and args.link != "stage4":
-        raise probe.Refused("invalid_argument", "--link rank is for a dry run only")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
     if authority is not None and args.f5_events is None:
@@ -1287,7 +1291,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
     result["oracle_sha256"] = digest(pathlib.Path(args.oracle).read_bytes()) if args.oracle else None
     result.update({"provider": chain.provider, "extract_version": EXTRACT_VERSION, "census_at": register["meta"]["at"]})
-    result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": STAGE4_CEILING, "group": group_bound(chain.stage2_ceiling)}
+    stage4_ceiling = None if args.link == "rank" else STAGE4_CEILING
+    result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": stage4_ceiling, "group": group_bound(chain.stage2_ceiling, args.link)}
     result["labels"] = {key: labels.get(key) for key in ("block", "rubric", "calibration", "panel_sha256", "verdict")} | {"groups_sha256": groups_sha256}
     caveats = [authority.caveat] if authority is not None and authority.caveat else []
     caveats += [SMALL_SAMPLE] if args.f5_events is not None and args.f5_events < MIN_EVENTS else []
@@ -1303,6 +1308,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256})
         pins["questions_wire_sha256"] = questions["wire_sha256"]
         pins.update({"f5_events": args.f5_events, "caveats": caveats, "groups_sha256": groups_sha256})
+        # Only under the rank rule, so a store a stage-4 run started keeps its pins.
+        pins.update({"link": args.link} if args.link == "rank" else {})
         try:
             sender.start(pins)
         except store_mod.Stopped:
@@ -1379,7 +1386,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--provider", help="the one provider stage 2 is pinned to")
     parser.add_argument("--a3-excludes", action="store_true", help="A-3 passed: the named flag excludes")
     parser.add_argument("--stage2-replay", help="dry run: stage-2 answers as message contents, one per group and draw")
-    parser.add_argument("--link", choices=LINK_MODES, default="stage4", help=f"dry run: `rank` links the top {RANK_K} of each category's ranking and builds no stage-4 request")
+    parser.add_argument("--link", choices=LINK_MODES, default="stage4", help=f"`rank` links the top {RANK_K} of each category's ranking and builds no stage-4 request (answer 93.1)")
     parser.add_argument("--f5-events", type=int, help="F-5's count of distinct events over Trial C's groups (needed with --send); below 20 every result is marked")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")

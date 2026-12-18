@@ -1212,12 +1212,41 @@ class RankRule(unittest.TestCase):
         record = result["groups"][0]
         self.assertEqual((result["link"], "rank_rule" in record, bool(record["stage4"])), ("stage4", False, True))
 
-    def test_a_send_under_the_rank_rule_is_refused_before_any_transport_or_store(self):
+    def test_a_send_under_the_rank_rule_pays_stage_2_alone_and_pins_the_link(self):
         scenario = Scenario(self)
         transport = FakeTransport(scenario.store)
-        status, result, err = send_run(scenario, transport, "--link", "rank")
-        self.assertEqual((status, error_code(err), result, transport.sent, scenario.factory_calls), (2, "invalid_argument", None, [], []))
-        self.assertFalse(os.path.exists(scenario.store))
+        status, result, _err = send_run(scenario, transport, "--link", "rank")
+        record = result["groups"][0]
+        db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+        stages = {row[0] for row in db.execute("SELECT stage FROM requests")}
+        db.close()
+        sent = (status, {endpoint for endpoint, _body in transport.sent}, len(transport.sent), stages, record["stage4"])
+        self.assertEqual(sent, (0, {store_mod.STAGE2_ENDPOINT}, trial_c.STAGE2_DRAWS, {"route", "stage2"}, []))
+        self.assertEqual((record["rank_rule"]["links"], started_row(scenario)["link"]), (record["draws"][0]["categories"][0]["category"][:1], "rank"))
+
+    def test_under_the_rank_rule_a_group_reserves_stage_2_alone_so_a_cap_at_its_bound_sends(self):
+        ceiling = trial_c.stage2_ceiling({"name": "ripple-category/test", "system": SYSTEM, "user": USER})
+        bound = trial_c.group_bound(ceiling, "rank")
+        found = {}
+        for link in ("rank", "stage4"):
+            scenario = Scenario(self)
+            with mock.patch.object(store_mod, "CAP_MICROS", bound):
+                status, result, _err = send_run(scenario, FakeTransport(scenario.store), "--link", link)
+            found[link] = (status, (result["stopped"] or {}).get("code"))
+        self.assertEqual((bound, found), (2 * trial_c.STAGE2_DRAWS * ceiling, {"rank": (0, None), "stage4": (8, "cost_cap_reached")}))
+
+    def test_the_result_states_the_rank_rules_ceilings_with_no_stage_4(self):
+        scenario = Scenario(self)
+        _status, result, _err = scenario.main(scenario.argv("--link", "rank"))
+        ceiling = trial_c.stage2_ceiling(trial_c.load_prompt(scenario.prompt))
+        self.assertEqual(result["ceilings_micro_usd"], {"stage2": ceiling, "stage4": None, "group": 2 * trial_c.STAGE2_DRAWS * ceiling})
+
+    def test_a_store_sent_under_stage_4_refuses_a_rerun_under_the_rank_rule(self):
+        scenario = Scenario(self)
+        send_run(scenario, FakeTransport(scenario.store))
+        again = FakeTransport(scenario.store)
+        status, _result, err = send_run(scenario, again, "--link", "rank")
+        self.assertEqual((status, error_code(err), again.sent), (8, "pins_changed", []))
 
 
 def send_run(scenario: Scenario, transport: FakeTransport, *more: str, marker: dict | None = None) -> tuple[int, dict | None, str]:
