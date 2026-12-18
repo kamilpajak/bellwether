@@ -609,7 +609,7 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
     if terms is not None:
         return *terms, provider
     overrides = pricing.get(OVERRIDES_KEY)
-    if overrides is not None and not isinstance(overrides, list):
+    if OVERRIDES_KEY in pricing and not isinstance(overrides, list):
         return "price_changed", "the pinned endpoint's time-of-day prices are not a list", provider
     for override in overrides or []:
         hours = (override.get("utc_start"), override.get("utc_end")) if isinstance(override, dict) else None

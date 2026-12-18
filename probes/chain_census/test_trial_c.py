@@ -1443,7 +1443,7 @@ class RoutePins(unittest.TestCase):
                 codes[name] = stopped.code
         self.assertEqual(codes, {"dearer_input": "price_changed", "cheaper_output": "price_changed", "output_left_out": "price_changed",
                                  "not_an_object": "price_changed", "not_a_list": "price_changed", "empty_object": "price_changed", "empty_text": "price_changed",
-                                 "number": "price_changed", "equal": "ok", "none_listed": "ok", "null": "ok"})
+                                 "number": "price_changed", "equal": "ok", "none_listed": "ok", "null": "price_changed"})
 
     def sent_or_stopped(self, body: bytes) -> str:
         sender = Caps.sender(self, FakeTransport(None, routes=body))
