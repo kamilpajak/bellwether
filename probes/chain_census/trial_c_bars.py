@@ -321,7 +321,7 @@ def l5c(records: list[dict], grouped: dict | None, labels: dict | None, precisio
     precision = per_event(event_precision(grouped, linked, labels))
     pool = {pair for pair, label in labels.items() if label == "yes" and pair[0] in {r["group_id"] for r in records}}
     recall = trial_b.wilson(len(pool & links), len(pool))
-    if precision is None or recall is None:
+    if precision is None or (recall is None and not rank):
         return unreadable(f"{len(links)} linked pairs in the `category` arm, {len(pool)} pairs labelled `yes`")
     statuses = (interval_status(precision, precision_line),) + (() if rank else (interval_status(recall, L5C_RECALL),))
     status = "pass" if set(statuses) == {"pass"} else "missed" if "missed" in statuses else "between"

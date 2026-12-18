@@ -212,6 +212,14 @@ class Bars(unittest.TestCase):
         self.assertEqual((low_recall["status"], low_recall["pooled_recall"]["n"], asked_low["status"]), ("pass", 58, "missed"))
         self.assertLess(low_recall["pooled_recall"]["high"], bars.L5C_RECALL)
 
+    def test_under_the_rank_rule_l5c_is_missed_not_unreadable_when_no_pair_is_labelled_yes(self):
+        records = [record(f"g{n}", top=[f"g{n}a"]) | {"rank_rule": {"k": 1, "links": [f"g{n}a"], "reported": [f"g{n}a"]}} for n in range(20)]
+        asked = [record(f"g{n}", top=[f"g{n}a"], stage4=[ask(f"g{n}a", "linked")]) for n in range(20)]
+        pairs = {(f"g{n}", f"g{n}a"): "no" for n in range(20)}
+        rank = self.read(records, pairs, marks={}, link="rank")["L5c"]
+        stage4 = self.read(asked, pairs, marks={})["L5c"]
+        self.assertEqual((rank["status"], rank["precision"]["k"], rank["pooled_recall"], stage4["status"]), ("missed", 0, None, bars.NOT_READABLE))
+
     def test_under_the_rank_rule_l7_kills_only_when_the_wilson_upper_bound_is_under_20_and_reports_the_point(self):
         def l7(hits: int, link: str) -> dict:
             if link == "rank":
