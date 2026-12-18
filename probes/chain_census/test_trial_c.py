@@ -607,6 +607,20 @@ class Stage3(unittest.TestCase):
                     "legal_word_lower": ["3400"], "lower_with_of": []}
         self.assertEqual(found, expected)
 
+    def test_a_word_written_with_a_capital_initial_counts_for_every_run_inside_it_and_a_lower_case_brand_stays_out(self):
+        rows = [ISSUER, [3700, "Critical Metals Corp", "CRML", "Nasdaq"], [3710, "Macy's, Inc.", "M", "NYSE"],
+                [3720, "Dave & Buster's Entertainment, Inc.", "PLAY", "Nasdaq"], [3730, "Amazon.com, Inc.", "AMZN", "Nasdaq"],
+                [3740, "monday.com Ltd.", "MNDY", "Nasdaq"], [3750, "3D Systems Corp", "DDD", "NYSE"]]
+        filings = [base.filing("helios", 3200, helium_text(59)), *helium_filings(12)]
+        texts = {"possessive": "Analysts said Macy's reported results. ", "possessive_lower": "Analysts said macy's reported results. ",
+                 "ampersand": "Dave & Buster's Entertainment reported. ", "dot_com": "Amazon.com reported. ", "lower_case_brand": "monday.com reported. ",
+                 "digit_first": "3D Systems reported. ", "longer_lower_case_before": "İstanbul: Critical Metals said so. ",
+                 "parenthesised_phrase": "Prices (critical metals) rose. ", "quoted_name": "\"Critical Metals\" said so. "}
+        found = {name: self.group(self.chain_for(filings, rows=rows), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
+        expected = {"possessive": ["3710"], "possessive_lower": [], "ampersand": ["3720"], "dot_com": ["3730"], "lower_case_brand": [],
+                    "digit_first": ["3750"], "longer_lower_case_before": ["3700"], "parenthesised_phrase": [], "quoted_name": ["3700"]}
+        self.assertEqual(found, expected)
+
     def test_a_category_naming_a_company_the_story_names_is_read_as_before_and_only_the_ranking_drops_it(self):
         answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "borealis mining"]}]}
         read = self.group(self.chain_for([base.filing("named", 1002, helium_text(59)), *helium_filings(12)]), answer=answer)["draws"][0]

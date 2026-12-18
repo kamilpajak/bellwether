@@ -493,9 +493,18 @@ def story_name_keys(roster: probe.Roster) -> tuple[dict[str, dict[tuple[str, ...
 
 
 def capital_runs(text: str) -> list[tuple[str, bool]]:
-    """`runs_of(text)`, each with whether its first character is not written in lower case in `text`."""
+    """`runs_of(text)`, each with whether the first run of its whitespace-separated word starts with a
+    character not written in lower case in `text`: the `s` of `Macy's` follows `Macy`."""
     origin = [n for n, char in enumerate(text) for _ in char.lower()]
-    return [(m.group(), not text[origin[m.start()]].islower()) for m in probe.RUN.finditer(text.lower())]
+    cased: list[tuple[str, bool]] = []
+    capital, after = False, None
+    for m in probe.RUN.finditer(text.lower()):
+        start = origin[m.start()]
+        if after is None or any(char.isspace() for char in text[after:start]):
+            capital = not text[start].islower()
+        cased.append((m.group(), capital))
+        after = origin[m.end() - 1] + 1
+    return cased
 
 
 def form_after(runs: list[str], n: int) -> bool:
@@ -505,7 +514,7 @@ def form_after(runs: list[str], n: int) -> bool:
 
 def story_named(text: str, roster: probe.Roster) -> set[str]:
     """CIKs whose name stands in the text as consecutive runs (a `story_name_keys` key), each word not a
-    legal word written with a capital initial (operator X under answer 92) or a corporate form after them;
+    legal word in a word written with a capital initial (operator X under answer 92) or a corporate form after them;
     or whose one run is followed by legal words, if any, and then a corporate form (`Booking Holdings Inc`)."""
     keys, one_run = story_name_keys(roster)
     cased = capital_runs(text)
