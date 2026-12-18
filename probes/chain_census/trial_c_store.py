@@ -61,6 +61,10 @@ R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "p
 R1_FALLBACK = "fallback_E1"
 R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
 R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
+# Amendment 2026-12-17 (2) rows 2 and 3: a key beyond these is "anything else", refused.
+MARKER_NAMES = ("schema", "panel_sha256", "panel_result_sha256")
+R1_MARKER_KEYS = frozenset((*MARKER_NAMES, *R1_MARKER_NEEDS))
+R1_FALLBACK_KEYS = frozenset((*MARKER_NAMES, *R1_FALLBACK_NEEDS, "b2_verdict"))
 # Answer 88.11: a kill of R-1 or F-1 in B2's decision stops Trial C, under a pass or a fallback marker;
 # either marker names the panel command's JSON result that holds that decision.
 PASS_DECISION = {"verdict": "pass", "r1": "pass"}
@@ -166,11 +170,15 @@ def authorise(send: bool, marker_path: str | None, panel_result_path: str | None
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
         if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
             raise probe.Refused("r1_fallback_refused", f"E1 opens the gate only after B2's {' or '.join(R1_FALLBACK_VERDICTS)}: {missed or marker.get('b2_verdict')}")
+        if set(marker) - R1_FALLBACK_KEYS:
+            raise probe.Refused("r1_fallback_refused", f"a fallback marker holds keys row 3 does not name: {sorted(set(marker) - R1_FALLBACK_KEYS)}")
         b2_decision(panel_result_path, marker, {"verdict": marker["b2_verdict"]}, "r1_fallback_refused")
         return SendAuthority(SendAuthority._seal, digest, panel, marker["b2_verdict"], E1_CAVEAT)
     missed = {key: marker.get(key) for key, value in R1_MARKER_NEEDS.items() if marker.get(key) != value}
     if missed:
         raise probe.Refused("r1_not_passed", f"the marker does not record an R-1 pass of B2 under link-pre/7: {missed}")
+    if set(marker) - R1_MARKER_KEYS:
+        raise probe.Refused("r1_not_passed", f"a pass marker holds keys row 2 does not name: {sorted(set(marker) - R1_MARKER_KEYS)}")
     b2_decision(panel_result_path, marker, PASS_DECISION, "r1_pass_refused")
     return SendAuthority(SendAuthority._seal, digest, panel, "pass")
 

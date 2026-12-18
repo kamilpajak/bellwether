@@ -2085,6 +2085,19 @@ class FallbackE1(unittest.TestCase):
             codes.append((status, error_code(err), scenario.factory_calls))
         self.assertEqual(codes, [(2, "r1_fallback_refused", [])] * 7)
 
+    def test_a_fallback_marker_with_any_key_beyond_its_seven_is_refused_and_the_seven_send(self):
+        found = []
+        for extra in ({"r1g": "g2_killed"}, {"r1g": "g2_not_killed", "rubric": "link-pre/6"}, {"r1_both_agents": "pass"}, {"extra": "anything"}):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, self.fallback(scenario, **extra))
+            found.append((status, error_code(err), scenario.factory_calls))
+        scenario = Scenario(self)
+        path = self.fallback(scenario)
+        keys = set(json.loads(pathlib.Path(path).read_text()))
+        status, _result, _err = self.send(scenario, path)
+        self.assertEqual(found, [(2, "r1_fallback_refused", [])] * 4)
+        self.assertEqual((keys, status), ({"schema", "r1", "block", "owner_choice", "b2_verdict", "panel_sha256", "panel_result_sha256"}, 0))
+
     def test_a_fallback_marker_unregistered_of_another_sha256_or_another_schema_is_refused(self):
         scenario = Scenario(self)
         path = self.fallback(scenario)
@@ -2166,6 +2179,13 @@ class PassMarker(unittest.TestCase):
             status, _result, err = send_run(scenario, FakeTransport(scenario.store), marker={key: "other"})
             codes[key] = (status, error_code(err), scenario.factory_calls)
         self.assertEqual(codes, {key: (2, "r1_not_passed", []) for key in ("r1", "r1_both_agents", "r1_either_agent", "r1g", "block", "rubric")})
+
+    def test_a_pass_marker_with_any_key_beyond_its_nine_is_refused(self):
+        found = []
+        for extra in ({"owner_choice": "E1"}, {"b2_verdict": "pass"}, {"extra": "anything"}):
+            scenario = Scenario(self)
+            found.append(self.send(scenario, scenario.marker(**extra)))
+        self.assertEqual(found, [(2, "r1_not_passed", [])] * 3)
 
     def send(self, scenario: Scenario, path: str) -> tuple[int, str | None, list]:
         with registered_marker(path):
