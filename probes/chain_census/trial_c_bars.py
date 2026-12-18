@@ -179,7 +179,10 @@ def asked(record: dict, arm: str) -> dict[str, list[dict]]:
 
 
 def linked(record: dict, arm: str = "category") -> set[str]:
-    """A pair is linked when any of its answered requests in the arm is `linked`."""
+    """A pair is linked when any of its answered requests in the arm is `linked`; under the rank rule
+    (`trial_c.py --link rank`) the `category` arm's link is the rule's top k."""
+    if arm == "category" and "rank_rule" in record:
+        return set(record["rank_rule"]["links"])
     return {cik for cik, ones in asked(record, arm).items() if any(one["verdict"] == "linked" for one in ones)}
 
 
@@ -302,6 +305,8 @@ def l5c(records: list[dict], grouped: dict | None, labels: dict | None) -> dict:
 def l5e(records: list[dict], labels: dict | None) -> dict:
     if labels is None:
         return unreadable("needs the pair labels")
+    if any("rank_rule" in r for r in records):
+        return unreadable("the run links by the rank rule: no stage 4 to compare with it")
     rank = {}
     for r in records:
         for cik, ones in asked(r, "category").items():

@@ -1190,6 +1190,36 @@ class Run(unittest.TestCase):
         self.assertEqual(result["ceilings_micro_usd"], {"stage2": ceiling, "stage4": 1_504, "group": trial_c.group_bound(ceiling)})
 
 
+class RankRule(unittest.TestCase):
+
+    def test_the_rank_rule_links_the_top_1_reports_the_top_2_and_builds_no_stage_4_request(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay, "--link", "rank"))
+        record = result["groups"][0]
+        top = record["draws"][0]["categories"][0]["category"]
+        self.assertEqual((status, result["link"], record["stage4"], result["summary"]["stage4_outcomes"]), (0, "rank", [], {}))
+        self.assertEqual(record["rank_rule"], {"k": 1, "links": top[:1], "reported": top[:2]})
+
+    def test_the_rank_rule_takes_the_union_over_draws_and_categories(self):
+        draws = [{"categories": [{"category": ["30", "10"]}, {"category": ["20"]}]}, {"categories": []}, {"categories": [{"category": ["30", "4"]}]}]
+        self.assertEqual((trial_c.rank_top(draws, 1), trial_c.rank_top(draws, 2)), (["20", "30"], ["4", "10", "20", "30"]))
+
+    def test_without_the_flag_stage_4_links_as_before(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
+        _status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        record = result["groups"][0]
+        self.assertEqual((result["link"], "rank_rule" in record, bool(record["stage4"])), ("stage4", False, True))
+
+    def test_a_send_under_the_rank_rule_is_refused_before_any_transport_or_store(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        status, result, err = send_run(scenario, transport, "--link", "rank")
+        self.assertEqual((status, error_code(err), result, transport.sent, scenario.factory_calls), (2, "invalid_argument", None, [], []))
+        self.assertFalse(os.path.exists(scenario.store))
+
+
 def send_run(scenario: Scenario, transport: FakeTransport, *more: str, marker: dict | None = None) -> tuple[int, dict | None, str]:
     path = scenario.marker(**(marker or {}))
     with registered_marker(path):

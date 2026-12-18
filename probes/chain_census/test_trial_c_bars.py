@@ -190,6 +190,14 @@ class Bars(unittest.TestCase):
         self.assertEqual([l7(k)["status"] for k in (8, 7, 4, 3)], ["pass", "between", "between", "missed"])
         self.assertEqual(l7(8)["events_with_a_correct_new_link"]["low"] > 0.20, True)
 
+    def test_under_the_rank_rule_l5c_and_l7_read_its_top_k_and_l5e_is_not_readable(self):
+        records = [record(f"g{n}", top=[f"g{n}a", f"g{n}b"]) | {"rank_rule": {"k": 1, "links": [f"g{n}a"], "reported": [f"g{n}a", f"g{n}b"]}} for n in range(20)]
+        pairs = {(f"g{n}", f"g{n}a"): "yes" if n < 8 else "no" for n in range(20)} | {(f"g{n}", f"g{n}b"): "yes" for n in range(20)}
+        found = self.read(records, pairs, marks={})
+        hits = found["L7"]["events_with_a_correct_new_link"]
+        self.assertEqual((found["L7"]["status"], hits["k"], hits["n"], found["L5c"]["precision"]["rate"]), ("pass", 8, 20, 0.4))
+        self.assertEqual(found["L5e"]["status"], bars.NOT_READABLE)
+
     def test_l9_reads_the_first_50_stage_4_costs_from_the_store_read_only(self):
         root = os.path.join(self.folder, "store")
         store = store_mod.Store(root)

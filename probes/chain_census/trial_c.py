@@ -109,6 +109,10 @@ VERDICT_READS = {
 NARROW = ("sells_it_today",)
 REUSABLE = ("linked", "not_linked", "bad_passage")
 ARMS = ("category", "near_negative", "random_control")
+# The link of a run: stage 4's verdict, or the rank rule (no stage 4): the top RANK_K of each category's
+# stage-3 ranking, k fixed before any rerun (chain iteration 1, change 1); the top RANK_REPORTED_K is printed only.
+LINK_MODES = ("stage4", "rank")
+RANK_K, RANK_REPORTED_K = 1, 2
 # ---- the verdict memory (D5) ------------------------------------------------------------------
 
 CACHE_JACCARD = 0.3
@@ -1071,14 +1075,20 @@ def route_price_main(argv: list[str], env, clock, sleep, transport_factory) -> i
 STAGE4_GROUP_CALLS = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
 
 
+def rank_top(draws: list[dict], k: int) -> list[str]:
+    """The union over draws and categories of each category arm's first k CIKs."""
+    return by_cik({cik for read in draws for category in read["categories"] for cik in category["category"][:k]})
+
+
 def group_bound(stage2_ceiling_micros: int) -> int:
     """The most one group can cost: every stage-2 and stage-4 call at its ceiling, each retried once."""
     return 2 * (STAGE2_DRAWS * stage2_ceiling_micros + STAGE4_GROUP_CALLS * STAGE4_CEILING)
 
 
 class Chain:
-    def __init__(self, register: dict, prompt: dict, questions: dict | None, provider: str, named_may_exclude: bool):
+    def __init__(self, register: dict, prompt: dict, questions: dict | None, provider: str, named_may_exclude: bool, link: str = "stage4"):
         self.register, self.prompt, self.questions, self.provider = register, prompt, questions, provider
+        self.link = link
         self.named_may_exclude = named_may_exclude
         self.corpus = probe.Corpus(register["index"], register["filings"], "held")
         self.memory = VerdictMemory()
@@ -1141,7 +1151,10 @@ class Chain:
                 for n, category in enumerate(read["categories"]):
                     category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
                 record["draws"].append(read)
-            self.stage4(first, record["draws"], sender, reserved=bool(unsent), requests=record["stage4"])
+            if self.link == "rank":
+                record["rank_rule"] = {"k": RANK_K, "links": rank_top(record["draws"], RANK_K), "reported": rank_top(record["draws"], RANK_REPORTED_K)}
+            else:
+                self.stage4(first, record["draws"], sender, reserved=bool(unsent), requests=record["stage4"])
         except store_mod.Stopped as why:
             why.record = record
             raise
@@ -1244,6 +1257,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", f"--provider is over {PROVIDER_MAX_BYTES} bytes")
     if authority is not None and args.stage2_replay:
         raise probe.Refused("invalid_argument", "--stage2-replay is for a dry run only")
+    if authority is not None and args.link != "stage4":
+        raise probe.Refused("invalid_argument", "--link rank is for a dry run only")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
     if authority is not None and args.f5_events is None:
@@ -1265,9 +1280,9 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     register = read_register(args.census)
     if register["at"] < max(f["t"] for f in firsts):
         raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
-    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes)
+    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes, args.link)
     replay = read_replay(args.stage2_replay)
-    result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"]}
+    result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"], "link": args.link}
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
     result["oracle_sha256"] = digest(pathlib.Path(args.oracle).read_bytes()) if args.oracle else None
@@ -1364,6 +1379,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--provider", help="the one provider stage 2 is pinned to")
     parser.add_argument("--a3-excludes", action="store_true", help="A-3 passed: the named flag excludes")
     parser.add_argument("--stage2-replay", help="dry run: stage-2 answers as message contents, one per group and draw")
+    parser.add_argument("--link", choices=LINK_MODES, default="stage4", help=f"dry run: `rank` links the top {RANK_K} of each category's ranking and builds no stage-4 request")
     parser.add_argument("--f5-events", type=int, help="F-5's count of distinct events over Trial C's groups (needed with --send); below 20 every result is marked")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
