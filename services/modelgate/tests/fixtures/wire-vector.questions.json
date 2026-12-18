@@ -1,0 +1,36 @@
+{
+  "schema": "modelgate.questions/1",
+  "name": "wire-vector/1",
+  "questions": [
+    {
+      "id": "passage_kind",
+      "type": "choice",
+      "instructions": "Caf\u00e9 \u2019quoted\u2019 \u2014 Za\u017c\u00f3\u0142\u0107 \"g\u0119\u015bl\u0105\" ja\u017a\u0144 \\ tab:\t newline:\n bell:\u0007 delete:\u007f snowflake:\u2744 ice:\ud83e\uddca line separator:\u2028 end",
+      "options": [
+        {
+          "id": "business_description",
+          "description": "Opis dzia\u0142alno\u015bci \u2014 5 \u20ac."
+        },
+        {
+          "id": "other_section_text",
+          "description": "Other \"text\" / not_readable."
+        }
+      ]
+    },
+    {
+      "id": "states_fact",
+      "type": "noul",
+      "instructions": "\u00bf\u00d1and\u00fa?",
+      "options": [
+        {
+          "id": "true",
+          "description": "S\u00ed."
+        },
+        {
+          "id": "false",
+          "description": "Non."
+        }
+      ]
+    }
+  ]
+}

@@ -398,6 +398,17 @@ class PromptSeal(unittest.TestCase):
         wire = trial_c.encode_questions(json.loads(committed.read_text(encoding="utf-8"))["questions"])
         self.assertEqual(len(wire.encode()), 22_573)
 
+    def test_the_question_wire_bytes_equal_modelgates_committed_vectors(self):
+        modelgate = pathlib.Path(__file__).resolve().parents[2] / "services/modelgate"
+        # Asserted by `the_wire_bytes_of_two_committed_documents_are_the_committed_vectors` in question.rs.
+        vectors = {"tests/fixtures/wire-vector.questions.json": "8c9e2b37aa1cbf8db2d19769febc962148724b4ad35ffc8dbd03bb1f7be5e554",
+                   "questions/ripple-shadow-3.json": "45d500b6b21f0386311c36b4026fb0511510a59b8b6ffdcc5c1ce35988739608"}
+        found = {}
+        for name in vectors:
+            questions = json.loads((modelgate / name).read_text(encoding="utf-8"))["questions"]
+            found[name] = hashlib.sha256(trial_c.encode_questions(questions).encode()).hexdigest()
+        self.assertEqual(found, vectors)
+
 
 class Stage2Request(unittest.TestCase):
     def prompt(self) -> dict:
@@ -630,6 +641,16 @@ class Stage4(unittest.TestCase):
         status, result, _err = scenario.main(argv)
         stage4 = result["groups"][0]["stage4"]
         self.assertEqual((status, {one["outcome"] for one in stage4}, any("key" in one for one in stage4)), (0, {"no_question_document"}, False))
+
+    def test_the_stage_4_body_carries_non_ascii_as_utf_8_and_cuts_the_story_at_6000_bytes(self):
+        story = "Café ’quoted’ " * 800
+        state = trial_c.stage4_state("Users of ’liquid’ helium — Zażółć.", "Opis działalności: “helium” in Québec.", story)
+        body = trial_c.stage4_body({"wire": trial_c.encode_questions(QUESTIONS["questions"])}, state)
+        sent = json.loads(body)["state"].split(trial_c.STATE_HEADINGS[2])[1].encode()
+        self.assertNotIn(b"\\u", body)
+        for text in ("’liquid’ helium — Zażółć", "Opis działalności: “helium” in Québec", "Café ’quoted’"):
+            self.assertIn(text.encode(), body)
+        self.assertEqual((len(story.encode()) > 6_000, len(sent), story.encode().startswith(sent)), (True, 6_000, True))
 
     def test_the_three_headings_are_the_bytes_mask_worth_2s_unmasked_arm_sent(self):
         middle = "\n\nPassage of one company's annual report (its names written as \"[COMPANY]\" and every web or mail address as \"https://example.com\"):\n"
