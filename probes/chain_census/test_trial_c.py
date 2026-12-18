@@ -1285,6 +1285,54 @@ class RankRule(unittest.TestCase):
         status, _result, err = send_run(scenario, again, "--link", "rank")
         self.assertEqual((status, error_code(err), again.sent), (8, "pins_changed", []))
 
+    def test_a_stage_4_store_started_with_no_link_pin_resumes_under_stage_4(self):
+        scenario = Scenario(self)
+        send_run(scenario, FakeTransport(scenario.store))
+        detail = {key: value for key, value in started_row(scenario).items() if key != "link"}
+        os.rename(scenario.store, scenario.store + "-first")
+        old = store_mod.Store(scenario.store)
+        old.run_event("before-c6d90e9", "started", CLOCK, detail)
+        old.close()
+        status, result, err = send_run(scenario, FakeTransport(scenario.store))
+        self.assertEqual((status, err, result["link"], "link" in started_row(scenario)), (0, "", "stage4", False))
+
+    def rank_group(self, filings: list[dict], text: str = STORY, rows: list | None = None) -> dict:
+        chain = Stage3.chain_for(self, filings, rows=rows)
+        chain.link = "rank"
+        return Stage3.group(self, chain, text=text)
+
+    def test_the_rank_link_is_read_after_the_exclusions_never_from_the_raw_top_10(self):
+        rows = [ISSUER, NAMED, HELIOS]
+        text = "Acme Widgets Inc (Nasdaq: ACME) says a helium plant stopped. Borealis Mining agreed. " + base.FILLER
+        filings = [base.filing("issuer", 1001, helium_text(60)), base.filing("named", 1002, helium_text(59)), *helium_filings(12)]
+        record = self.rank_group(filings, text, rows)
+        category = record["draws"][0]["categories"][0]
+        excluded = (record["excluded"]["is_issuer"], record["excluded"]["story_names"], category["top10"][:2])
+        self.assertEqual(excluded, (["1001"], ["1002"], ["1001", "1002"]))
+        rule = record["rank_rule"]
+        self.assertEqual((rule["links"], rule["reported"]), (category["category"][:1], category["category"][:2]))
+        self.assertFalse({"1001", "1002"} & set(rule["links"] + rule["reported"]))
+
+    def test_a_section_a_story_named_company_co_files_under_a_lower_cik_is_in_no_arm_and_no_rank_link(self):
+        joint = base.filing("joint", 999, helium_text(60), ciks=["999", "1002"])
+        record = self.rank_group([joint, *helium_filings(12)])
+        category = record["draws"][0]["categories"][0]
+        arms = category["category"] + category["near_negative"] + category["random_control"] + record["story_text"]
+        found = (record["excluded"]["story_names"], record["excluded_co_filers"], category["top10"][0])
+        self.assertEqual(found, (["1002"], ["999"], "999"))
+        self.assertNotIn("999", arms + record["rank_rule"]["links"] + record["rank_rule"]["reported"])
+
+    def test_under_the_rank_rule_a_cap_one_below_a_groups_bound_stops_before_any_send(self):
+        ceiling = trial_c.stage2_ceiling({"name": "ripple-category/test", "system": SYSTEM, "user": USER})
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        with mock.patch.object(store_mod, "CAP_MICROS", trial_c.group_bound(ceiling, "rank") - 1):
+            status, result, _err = send_run(scenario, transport, "--link", "rank")
+        db = sqlite3.connect(pathlib.Path(scenario.store, store_mod.DATABASE))
+        stages = {row[0] for row in db.execute("SELECT stage FROM requests")}
+        db.close()
+        self.assertEqual((status, (result["stopped"] or {}).get("code"), transport.sent, stages - {"route"}), (8, "cost_cap_reached", [], set()))
+
 
 def send_run(scenario: Scenario, transport: FakeTransport, *more: str, marker: dict | None = None) -> tuple[int, dict | None, str]:
     path = scenario.marker(**(marker or {}))
