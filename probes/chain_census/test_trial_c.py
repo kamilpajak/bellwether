@@ -2338,6 +2338,85 @@ class PassMarker(unittest.TestCase):
         self.assertEqual(codes, [(2, "panel_result_mismatch", [])] * 3)
 
 
+def override_marker(scenario: Scenario, decision: dict | None = None, result: dict | None = None, **changed) -> str:
+    """The owner's override marker (answer 92.1) naming its panel result, R-1 and F-1 killed; the group
+    list is rewritten with the panel's verdict."""
+    marker = {"schema": store_mod.R1_MARKER_SCHEMA, **store_mod.R1_OVERRIDE_NEEDS, "panel_verdict": "kill", "panel_sha256": PANEL_SHA}
+    marker |= {key: value for key, value in changed.items() if key in marker}
+    decided = {"verdict": marker["panel_verdict"], "r1": "kill", "g2_killed": True, "next": None, "f1": "kill", **(decision or {})}
+    scenario.panel_result = panel_result(scenario, marker, decided, **(result or {}))
+    marker |= {"panel_result_sha256": digest_of(scenario.folder, "panel-result.json"), **changed}
+    _meta, groups = trial_c.read_groups(scenario.groups)
+    groups_file(scenario.folder, groups, verdict=marker["panel_verdict"])
+    path = pathlib.Path(scenario.folder, "r1-override.json")
+    path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
+    return str(path)
+
+
+class OwnerOverride(unittest.TestCase):
+    """Answer 92.1: Trial C on the rehearsal week whatever its panel decided, 88.11 reversed for that run."""
+
+    def send(self, scenario: Scenario, path: str, panel: str = PANEL_SHA) -> tuple[int, dict | None, str]:
+        with registered_marker(path), mock.patch.object(store_mod, "R1_OVERRIDE_PANEL_SHA256", panel):
+            argv = scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path)
+            return scenario.main(argv, FakeTransport(scenario.store))
+
+    def test_an_override_sends_after_a_kill_of_r1_and_f1_and_every_record_carries_the_verdicts_words(self):
+        outcomes = {}
+        for verdict, r1 in (("kill", "kill"), ("cannot_discriminate", "kill"), ("in_between", "in_between"), ("pass", "pass")):
+            scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+            status, result, _err = self.send(scenario, override_marker(scenario, panel_verdict=verdict, decision={"r1": r1}))
+            outcomes[verdict] = (status, result["caveats"], [r.get("caveats") for r in result["groups"]], started_row(scenario)["caveats"])
+        words = {verdict: [f"E1 R-1 {said} on this week; Trial C run under owner answer 92.1"] for verdict, said in
+                 (("kill", "killed"), ("cannot_discriminate", "could not discriminate"), ("in_between", "in between"), ("pass", "passed"))}
+        self.assertEqual(outcomes, {verdict: (0, said, [said, said], said) for verdict, said in words.items()})
+
+    def test_an_override_on_not_readable_or_of_another_answer_block_or_schema_is_refused_before_any_socket(self):
+        found = []
+        for changed in ({"panel_verdict": "not_readable"}, {"panel_verdict": None}, {"owner_answer": "92.2"}, {"owner_answer": None},
+                        {"block": "test"}, {"r1": "override"}, {"schema": "chain_census.trial_c.r1_marker/0"}):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, override_marker(scenario, **changed))
+            found.append((status, error_code(err), scenario.factory_calls))
+        refused = (2, "r1_override_refused", [])
+        self.assertEqual(found, [refused] * 5 + [(2, "r1_not_passed", []), (2, "r1_marker_unparseable", [])])
+
+    def test_an_override_marker_with_any_key_beyond_its_seven_is_refused_and_the_seven_send(self):
+        found = []
+        for extra in ({"owner_choice": "E1"}, {"b2_verdict": "kill"}, {"rubric": "link-pre/7"}, {"extra": "anything"}):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, override_marker(scenario, **extra))
+            found.append((status, error_code(err), scenario.factory_calls))
+        scenario = Scenario(self)
+        path = override_marker(scenario)
+        status, _result, _err = self.send(scenario, path)
+        keys = {"schema", "r1", "block", "owner_answer", "panel_verdict", "panel_sha256", "panel_result_sha256"}
+        self.assertEqual((found, set(json.loads(pathlib.Path(path).read_text())), status), ([(2, "r1_override_refused", [])] * 4, keys, 0))
+
+    def test_an_override_opens_the_rehearsal_panel_alone_not_b2s_or_any_other(self):
+        scenario = Scenario(self)
+        status, _result, err = self.send(scenario, override_marker(scenario), panel="0" * 64)
+        self.assertEqual((status, error_code(err), scenario.factory_calls), (2, "r1_override_refused", []))
+        self.assertEqual(store_mod.R1_OVERRIDE_PANEL_SHA256, "182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea")
+
+    def test_an_override_whose_panel_result_holds_another_verdict_or_panel_or_none_is_refused(self):
+        found = []
+        for decision, result in (({"verdict": "in_between"}, None), ({"r1": None}, None), (None, {"files": {"panel.ndjson": "0" * 64}}), (None, {"block": "test"})):
+            scenario = Scenario(self)
+            status, _result, err = self.send(scenario, override_marker(scenario, decision=decision, result=result))
+            found.append((status, error_code(err), scenario.factory_calls))
+        unnamed = Scenario(self)
+        status, _result, err = self.send(unnamed, override_marker(unnamed, panel_result_sha256=None))
+        self.assertEqual(found + [(status, error_code(err), unnamed.factory_calls)], [(2, "panel_result_mismatch", [])] * 4 + [(2, "r1_marker_no_panel_result", [])])
+
+    def test_an_override_sends_only_a_group_list_of_its_panel_and_verdict(self):
+        scenario = Scenario(self)
+        path = override_marker(scenario)
+        groups_file(scenario.folder, {"g1": "category"}, verdict="pass")
+        status, _result, err = self.send(scenario, path)
+        self.assertEqual((status, error_code(err), scenario.factory_calls), (2, "groups_marker_mismatch", []))
+
+
 class SentLabels(unittest.TestCase):
     """Answer 85.6: L2 compares stage 2 with B2's labels under `link-pre/7`, from the panel the R-1 marker names."""
 

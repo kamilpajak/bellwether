@@ -50,8 +50,8 @@ CREATE TABLE attempt_events (attempt_id TEXT NOT NULL, event TEXT NOT NULL
 APPEND_ONLY = "CREATE TRIGGER {table}_no_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'append only'); END;"
 TABLES = ("run_events", "requests", "attempt_events")
 
-# The R-1 marker this trial sends under. None until the commit that registers R-1's pass, or the
-# owner's E1 after B2 (answer 88.6), in docs/design/architecture.md section 3.5 writes its sha256 here.
+# The R-1 marker this trial sends under. None until the commit that registers R-1's pass, the owner's
+# E1 after B2 (answer 88.6) or the owner's override (answer 92.1) writes its sha256 here.
 R1_MARKER_SHA256: str | None = None
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
 # Answer 85.9 (d): a pass marker records "pass (Trial B2, link-pre/7)".
@@ -61,10 +61,18 @@ R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "p
 R1_FALLBACK = "fallback_E1"
 R1_FALLBACK_NEEDS = {"r1": R1_FALLBACK, "block": "b2", "owner_choice": "E1"}
 R1_FALLBACK_VERDICTS = ("in_between", "cannot_discriminate")
+# Answer 92.1: Trial C on the B2 rehearsal week whatever its panel decided, reversing 88.11 for that
+# run alone, so the override opens only on the rehearsal panel's file; `not_readable` opens nothing.
+R1_OVERRIDE = "owner_override"
+R1_OVERRIDE_NEEDS = {"r1": R1_OVERRIDE, "block": "b2", "owner_answer": "92.1"}
+R1_OVERRIDE_VERDICTS = {"pass": "passed", "in_between": "in between", "cannot_discriminate": "could not discriminate", "kill": "killed"}
+R1_OVERRIDE_PANEL_SHA256 = "182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea"
+OVERRIDE_CAVEAT = "E1 R-1 {} on this week; Trial C run under owner answer 92.1"
 # Amendment 2026-12-17 (2) rows 2 and 3: a key beyond these is "anything else", refused.
 MARKER_NAMES = ("schema", "panel_sha256", "panel_result_sha256")
 R1_MARKER_KEYS = frozenset((*MARKER_NAMES, *R1_MARKER_NEEDS))
 R1_FALLBACK_KEYS = frozenset((*MARKER_NAMES, *R1_FALLBACK_NEEDS, "b2_verdict"))
+R1_OVERRIDE_KEYS = frozenset((*MARKER_NAMES, *R1_OVERRIDE_NEEDS, "panel_verdict"))
 # Answer 88.11: a kill of R-1 or F-1 in B2's decision stops Trial C, under a pass or a fallback marker;
 # either marker names the panel command's JSON result that holds that decision.
 PASS_DECISION = {"verdict": "pass", "r1": "pass"}
@@ -108,9 +116,10 @@ class SendAuthority:
         self.caveat = caveat
 
 
-def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: str) -> dict:
+def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: str, kill_stops: bool = True) -> dict:
     """The decision of the `trial_b.py panel` result an R-1 marker names by sha256: B2's, of the panel
-    file the marker names, holding `expected`, and killing neither R-1 nor F-1 (else `refusal`)."""
+    file the marker names, holding `expected`, and killing neither R-1 nor F-1 (else `refusal`) unless
+    `kill_stops` is false (answer 92.1)."""
     named = marker.get("panel_result_sha256")
     if not isinstance(named, str) or not SHA256_HEX.fullmatch(named):
         raise probe.Refused("r1_marker_no_panel_result", "the R-1 marker names no sha256 of the B2 panel result it was written from")
@@ -136,14 +145,15 @@ def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: 
     if any(decision.get(key) not in values for key, values in DECISION_READS.items()):
         raise probe.Refused("panel_result_mismatch", f"{result_path} holds no R-1 and F-1 decision: {decision}")
     killed = sorted(key for key in DECISION_READS if decision[key] == KILL)
-    if killed:
+    if killed and kill_stops:
         raise probe.Refused(refusal, f"B2's decision kills {' and '.join(killed)}: the R-1 marker does not open the gate (answer 88.11)")
     return decision
 
 
 def authorise(send: bool, marker_path: str | None, panel_result_path: str | None = None) -> SendAuthority | None:
     """None for a dry run. For `--send`: the marker file, its registered sha256, its verdicts and B2's
-    decision from the panel result it names."""
+    decision from the panel result it names; an override marker (answer 92.1) reads the decision and
+    opens on a kill too."""
     if not send:
         return None
     if not marker_path:
@@ -166,6 +176,17 @@ def authorise(send: bool, marker_path: str | None, panel_result_path: str | None
     panel = marker.get("panel_sha256")
     if not isinstance(panel, str) or not SHA256_HEX.fullmatch(panel):
         raise probe.Refused("r1_marker_no_panel", f"{marker_path} names no sha256 of the B2 panel.ndjson it was written from")
+    if marker.get("r1") == R1_OVERRIDE:
+        missed = {key: marker.get(key) for key, value in R1_OVERRIDE_NEEDS.items() if marker.get(key) != value}
+        if missed or marker.get("panel_verdict") not in R1_OVERRIDE_VERDICTS:
+            raise probe.Refused("r1_override_refused", f"an override records answer 92.1 and a verdict of {sorted(R1_OVERRIDE_VERDICTS)}: {missed or marker.get('panel_verdict')}")
+        if set(marker) - R1_OVERRIDE_KEYS:
+            raise probe.Refused("r1_override_refused", f"an override marker holds keys answer 92.1 does not name: {sorted(set(marker) - R1_OVERRIDE_KEYS)}")
+        if panel != R1_OVERRIDE_PANEL_SHA256:
+            raise probe.Refused("r1_override_refused", f"answer 92.1 opens the rehearsal panel alone, not {panel[:12]}…")
+        b2_decision(panel_result_path, marker, {"verdict": marker["panel_verdict"]}, "r1_override_refused", kill_stops=False)
+        caveat = OVERRIDE_CAVEAT.format(R1_OVERRIDE_VERDICTS[marker["panel_verdict"]])
+        return SendAuthority(SendAuthority._seal, digest, panel, marker["panel_verdict"], caveat)
     if marker.get("r1") == R1_FALLBACK:
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
         if missed or marker.get("b2_verdict") not in R1_FALLBACK_VERDICTS:
