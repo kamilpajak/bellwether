@@ -755,7 +755,8 @@ def check_panel_result(path: str, panel_path: str, meta: dict, counts: dict) -> 
     if result.get("block") != GROUPS_BLOCK:
         raise probe.Refused("panel_not_b2", f"{path} reads block {result.get('block')!r}: Trial C reads B2's panel alone (answer 85.6)")
     panel_sha256 = digest(pathlib.Path(panel_path).read_bytes())
-    if (result.get("files") or {}).get(PANEL_FILE) != panel_sha256 or result.get("calibration") != meta.get("calibration"):
+    files = result.get("files") if isinstance(result.get("files"), dict) else {}
+    if files.get(PANEL_FILE) != panel_sha256 or result.get("calibration") != meta.get("calibration"):
         raise probe.Refused("panel_mismatch", f"{path} did not write {panel_path} (sha256 {panel_sha256[:12]}…)")
     if result.get("trial_c") != counts:
         raise probe.Refused("panel_mismatch", f"{path} counts Trial C's groups {result.get('trial_c')}, the panel file {counts}")

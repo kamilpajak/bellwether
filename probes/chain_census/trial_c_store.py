@@ -124,7 +124,8 @@ def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: 
         raise probe.Refused("input_unparseable", f"{result_path} is not one JSON value") from why
     result = result if isinstance(result, dict) else {}
     decision = result.get("decision") if isinstance(result.get("decision"), dict) else {}
-    found = (result.get("schema"), result.get("command"), result.get("block"), (result.get("files") or {}).get("panel.ndjson"))
+    files = result.get("files") if isinstance(result.get("files"), dict) else {}
+    found = (result.get("schema"), result.get("command"), result.get("block"), files.get("panel.ndjson"))
     held = {key: decision.get(key) for key in expected}
     if found != (trial_b.SCHEMA, "panel", trial_b.B2, marker.get("panel_sha256")) or held != expected:
         raise probe.Refused("panel_result_mismatch", f"{result_path} is not the B2 panel result of the panel and decision the marker names: {found}, {held}")

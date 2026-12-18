@@ -1712,6 +1712,11 @@ class GroupsFromB2(unittest.TestCase):
         other_kind = groups_run(self.folder, rows, out="c", result={"calibration": True})
         self.assertEqual([error_code(e) for _s, _d, e in (other_file, other_counts, other_kind)], ["panel_mismatch"] * 3)
 
+    def test_a_panel_result_whose_files_is_no_object_is_refused_not_raised(self):
+        rows = rows_of(("cat-", 2, E1_G2, trial_b.REGISTERED, (CAT, CAT)))
+        found = [groups_run(self.folder, rows, out=f"o{n}", result={"files": files}) for n, files in enumerate((["panel.ndjson"], "panel.ndjson", 5))]
+        self.assertEqual([(status, error_code(err)) for status, _d, err in found], [(2, "panel_mismatch")] * 3)
+
     def test_further_groups_beside_b2s_over_45_category_groups_are_refused(self):
         rows = rows_of(("cat-", 40, E1_G2, trial_b.REGISTERED, (CAT, CAT)), ("top-", 6, E1_G2, trial_b.TOP_UP, (CAT, CAT)),
                        ("more-", 1, E1_G2, trial_b.MORE, (NOT, NOT)), ("neg-", 20, E1_NOT_G2, trial_b.REGISTERED, (NOT, NOT)))
@@ -2074,6 +2079,13 @@ class PassMarker(unittest.TestCase):
             scenario = Scenario(self)
             codes.append(self.send(scenario, scenario.marker(decision=decision, result=result)))
         self.assertEqual(codes, [(2, "panel_result_mismatch", [])] * 8)
+
+    def test_a_panel_result_whose_files_is_no_object_is_refused_not_raised(self):
+        codes = []
+        for files in (["panel.ndjson"], "panel.ndjson", 5):
+            scenario = Scenario(self)
+            codes.append(self.send(scenario, scenario.marker(result={"files": files})))
+        self.assertEqual(codes, [(2, "panel_result_mismatch", [])] * 3)
 
 
 class SentLabels(unittest.TestCase):
