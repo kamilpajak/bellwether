@@ -917,6 +917,18 @@ class SendGate(unittest.TestCase):
         self.assertEqual((refused.exception.code, value), ("credential_key_exposed", "sk-sentinel-7f3a"))
         self.assertNotIn("sentinel", str(refused.exception))
 
+    def test_a_key_file_open_to_its_group_alone_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = pathlib.Path(folder, "key")
+            key.write_text("sk-sentinel-7f3a\n", encoding="utf-8")
+            codes = []
+            for mode in (0o640, 0o620, 0o610):
+                key.chmod(mode)
+                with self.assertRaises(probe.Refused) as refused:
+                    store_mod.read_key(lambda name: str(key))
+                codes.append(refused.exception.code)
+        self.assertEqual(codes, ["credential_key_exposed"] * 3)
+
 
 class Caps(unittest.TestCase):
     def sender(self, transport: FakeTransport | None = None, cap: int = store_mod.CAP_MICROS, at: dt.datetime = CLOCK) -> store_mod.Sender:
@@ -933,6 +945,9 @@ class Caps(unittest.TestCase):
 
     def test_the_trial_c_cap_is_1_50_usd(self):
         self.assertEqual(store_mod.CAP_MICROS, 1_500_000)
+
+    def test_a_stated_cost_is_rounded_up_to_the_next_micro_usd(self):
+        self.assertEqual([store_mod.micros_of(c) for c in (0.0000015, 0.0000012, 0.000001)], [2, 2, 1])
 
     def test_a_call_that_would_pass_the_cap_opens_no_attempt_and_sends_nothing(self):
         sender = self.sender(cap=100)
@@ -1737,16 +1752,25 @@ class Resume(unittest.TestCase):
 
 
 class Transport(unittest.TestCase):
-    def transport(self, opened) -> store_mod.UrllibTransport:
+    def keyed(self) -> store_mod.UrllibTransport:
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
         key = pathlib.Path(folder, "key")
         key.write_text("sk-test\n", encoding="utf-8")
         key.chmod(0o600)
-        transport = store_mod.UrllibTransport(store_mod.SendAuthority(store_mod.SendAuthority._seal, "0" * 64, PANEL_SHA, "pass"), lambda name: str(key))
+        return store_mod.UrllibTransport(store_mod.SendAuthority(store_mod.SendAuthority._seal, "0" * 64, PANEL_SHA, "pass"), lambda name: str(key))
+
+    def transport(self, opened) -> store_mod.UrllibTransport:
+        transport = Transport.keyed(self)
         transport._opener = mock.Mock()
         transport._opener.open.side_effect = opened
         return transport
+
+    def test_the_transport_carrying_the_key_follows_no_redirect(self):
+        handlers = [h for h in self.keyed()._opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+        request = urllib.request.Request(store_mod.ROUTE_LIST_ENDPOINT, headers={"Authorization": "Bearer sk-test"})
+        followed = [handlers[0].redirect_request(request, None, code, "", {}, "https://example.invalid/") for code in (301, 302, 303, 307, 308)]
+        self.assertEqual(([type(h) for h in handlers], followed), ([store_mod._NoRedirect], [None] * 5))
 
     def test_a_broken_http_answer_is_a_failure_not_a_crash(self):
         answer = self.transport(http.client.IncompleteRead(b"")).send(store_mod.STAGE4_ENDPOINT, b"{}")
