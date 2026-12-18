@@ -1126,27 +1126,31 @@ class Chain:
         record["story_text"] = [c for c in ranked(self.corpus, story_query, t) if c not in skip][:TOP]
         if group_id in oracle:
             record["oracle"] = [c for c in ranked(self.corpus, probe.tokens_of(oracle[group_id]), t) if c not in skip][:TOP]
-        unsent = 0
-        if sender is not None:
+        record["draws"], record["stage4"] = [], []
+        try:
+            unsent = 0
+            if sender is not None:
+                for draw in range(STAGE2_DRAWS):
+                    refused, planned, _body = self.stage2_request(first, draw)
+                    unsent += refused is None and not sender.store.is_final(planned["key"])
+            if unsent:
+                sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * STAGE4_GROUP_CALLS * STAGE4_CEILING)
             for draw in range(STAGE2_DRAWS):
-                refused, planned, _body = self.stage2_request(first, draw)
-                unsent += refused is None and not sender.store.is_final(planned["key"])
-        if unsent:
-            sender.reserve(unsent * 2 * self.stage2_ceiling + 2 * STAGE4_GROUP_CALLS * STAGE4_CEILING)
-        draws = []
-        for draw in range(STAGE2_DRAWS):
-            read = self.stage2(first, draw, protected, roster_keys, sender, replay)
-            for n, category in enumerate(read["categories"]):
-                category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
-            draws.append(read)
-        record["draws"] = draws
-        record["stage4"] = self.stage4(first, draws, sender, reserved=bool(unsent))
+                read = self.stage2(first, draw, protected, roster_keys, sender, replay)
+                for n, category in enumerate(read["categories"]):
+                    category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
+                record["draws"].append(read)
+            self.stage4(first, record["draws"], sender, reserved=bool(unsent), requests=record["stage4"])
+        except store_mod.Stopped as why:
+            why.record = record
+            raise
         return record
 
-    def stage4(self, first: dict, draws: list[dict], sender, reserved: bool = False) -> list[dict]:
+    def stage4(self, first: dict, draws: list[dict], sender, reserved: bool = False, requests: list[dict] | None = None) -> list[dict]:
         """One request per (draw, company): the category that ranks it higher carries it; a verdict the
         memory holds for the company is reused and nothing is sent. A group whose stage-2 draws were all
-        read back reserves here: each request not answered for good at its ceiling, retried once."""
+        read back reserves here: each request not answered for good at its ceiling, retried once.
+        `requests` is filled in place, so a stop leaves the requests answered before it in the caller's record."""
         best: dict[tuple[int, str], tuple] = {}
         for draw, read in enumerate(draws):
             for n, category in enumerate(read["categories"]):
@@ -1155,7 +1159,8 @@ class Chain:
                         place = (priority, rank, n)
                         if (draw, cik) not in best or place < best[(draw, cik)][0]:
                             best[(draw, cik)] = (place, arm)
-        requests, planned = [], []
+        requests = [] if requests is None else requests
+        planned = []
         for draw, read in enumerate(draws):
             for n, category in enumerate(read["categories"]):
                 tokens = frozenset(category["tokens"])
@@ -1296,7 +1301,10 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
             records.append(record)
         reason = "completed"
     except store_mod.Stopped as why:
-        stop = {"code": why.code, "message": str(why)}
+        stop = {"code": why.code, "message": str(why), "group": getattr(why, "record", None)}
+        if stop["group"] is not None:
+            stop["group"]["worst_case_micro_usd"] = summary([stop["group"]])["worst_case_micro_usd"]
+            stop["group"].update({"caveats": caveats} if caveats else {})
         reason = why.code
     except BaseException as why:
         reason = f"crashed: {type(why).__name__}"
@@ -1369,7 +1377,9 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     except (probe.Refused, store_mod.Stopped) as why:
         return refusal(why)
     pathlib.Path(args.out).write_text(json.dumps(result, sort_keys=True) + "\n", encoding="utf-8")
-    sys.stdout.write(json.dumps({"schema": SCHEMA, "mode": result["mode"], "stopped": result["stopped"], "caveats": result["caveats"], **result["summary"]}, sort_keys=True) + "\n")
+    stopped = result["stopped"] and {"code": result["stopped"]["code"], "message": result["stopped"]["message"], "group_id": (result["stopped"]["group"] or {}).get("group_id")}
+    envelope = {"schema": SCHEMA, "mode": result["mode"], "stopped": stopped, "caveats": result["caveats"], "spent_micro_usd": result.get("spent_micro_usd")}
+    sys.stdout.write(json.dumps(envelope | result["summary"], sort_keys=True) + "\n")
     return EXIT_STOPPED if result["stopped"] else probe.EXIT_OK
 
 

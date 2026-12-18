@@ -1668,6 +1668,17 @@ class Resume(unittest.TestCase):
         self.assertEqual((short[1]["stopped"]["code"], short[2].sent, short[2].route_reads), ("cost_cap_reached", [], 0))
         self.assertEqual(exact[2].sent, whole.sent)
 
+    def test_a_stop_inside_a_group_keeps_its_draws_and_answered_requests_and_reports_the_spend(self):
+        scenario = Scenario(self)
+        status, result, _err = send_run(scenario, FakeTransport(scenario.store, statuses=[200, 200, 200, 200, 200, 503, 503, 503]))
+        stopped, printed = result["stopped"], json.loads(scenario.stdout)
+        outcomes = collections.Counter(one.get("outcome") for one in stopped["group"]["stage4"])
+        self.assertEqual((status, stopped["code"], result["groups"], printed["groups"], stopped["group"]["group_id"]), (8, "three_failed", [], 0, "g1"))
+        self.assertEqual(([read["outcome"] for read in stopped["group"]["draws"]], outcomes["ok"], outcomes["failed"]), (["ok", "ok"], 3, 1))
+        self.assertEqual((result["spent_micro_usd"], printed["spent_micro_usd"]), (spent_in(scenario.store), spent_in(scenario.store)))
+        self.assertEqual(stopped["group"]["worst_case_micro_usd"], trial_c.summary([stopped["group"]])["worst_case_micro_usd"])
+        self.assertEqual((printed["stopped"], stopped["message"]), ({"code": "three_failed", "message": stopped["message"], "group_id": "g1"}, "3 calls failed in a row"))
+
     def test_a_rerun_with_one_stage_2_draw_unanswered_reserves_that_draw_and_all_of_stage_4(self):
         scenario = Scenario(self)
         self.assertEqual(send_run(scenario, FakeTransport(scenario.store, statuses=[200, 503, 503]))[0], 0)
