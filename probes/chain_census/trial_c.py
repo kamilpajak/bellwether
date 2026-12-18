@@ -1372,11 +1372,18 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     env = env or os.environ.get
     clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
     sleep = sleep or time.sleep
+    out = pathlib.Path(args.out)
     try:
+        if not out.parent.is_dir() or not os.access(out.parent, os.W_OK | os.X_OK):
+            raise probe.Refused("invalid_argument", f"--out names a file in {out.parent}, which does not exist or is not writable")
         result = run(args, env, clock, sleep, transport_factory)
     except (probe.Refused, store_mod.Stopped) as why:
         return refusal(why)
-    pathlib.Path(args.out).write_text(json.dumps(result, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        out.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError as why:
+        again = "with --send, a rerun on the same --store reads every answered request back at 0 USD and rebuilds the result"
+        return refusal(probe.Refused("output_unwritten", f"{args.out} could not be written ({why.strerror}); {again}", EXIT_STOPPED))
     stopped = result["stopped"] and {"code": result["stopped"]["code"], "message": result["stopped"]["message"], "group_id": (result["stopped"]["group"] or {}).get("group_id")}
     envelope = {"schema": SCHEMA, "mode": result["mode"], "stopped": stopped, "caveats": result["caveats"], "spent_micro_usd": result.get("spent_micro_usd")}
     sys.stdout.write(json.dumps(envelope | result["summary"], sort_keys=True) + "\n")

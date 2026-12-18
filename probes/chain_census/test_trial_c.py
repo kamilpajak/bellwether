@@ -239,7 +239,7 @@ class Scenario:
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             status = trial_c.main(argv, env=lambda name: None, clock=lambda: CLOCK, sleep=lambda s: None, transport_factory=factory)
-        result = json.loads(pathlib.Path(self.out).read_text()) if os.path.exists(self.out) else None
+        result = json.loads(pathlib.Path(self.out).read_text()) if os.path.isfile(self.out) else None
         self.factory_calls, self.stdout = made, out.getvalue()
         return status, result, err.getvalue()
 
@@ -1200,6 +1200,33 @@ class Robustness(unittest.TestCase):
         ended = json.loads(db.execute("SELECT detail FROM run_events WHERE event = 'ended'").fetchone()[0])
         db.close()
         self.assertEqual(ended["reason"], "crashed: KeyError")
+
+    def test_an_out_whose_folder_is_absent_or_not_writable_is_refused_before_any_read_or_store(self):
+        found = []
+        for name in ("absent", "read-only"):
+            scenario = Scenario(self)
+            folder = pathlib.Path(scenario.folder, name)
+            if name == "read-only":
+                folder.mkdir(mode=0o500)
+                self.addCleanup(folder.chmod, 0o700)
+            scenario.out = str(folder / "result.json")
+            status, _result, err = send_run(scenario, FakeTransport(scenario.store))
+            found.append((status, error_code(err), scenario.stdout, scenario.factory_calls, os.path.exists(scenario.store)))
+        self.assertEqual(found, [(2, "invalid_argument", "", [], False)] * 2)
+
+    def test_a_result_that_cannot_be_written_exits_8_named_and_a_rerun_reads_the_answers_back(self):
+        scenario = Scenario(self)
+        scenario.out = os.path.join(scenario.folder, "a-folder")
+        os.mkdir(scenario.out)
+        first = FakeTransport(scenario.store)
+        status, _result, err = send_run(scenario, first)
+        error, printed = json.loads(err)["error"], scenario.stdout
+        scenario.out = os.path.join(scenario.folder, "result.json")
+        again = FakeTransport(scenario.store)
+        rerun = send_run(scenario, again)
+        self.assertEqual((status, error["code"], error["retryable"], printed, bool(first.sent)), (8, "output_unwritten", False, "", True))
+        self.assertIn("reads every answered request back at 0 USD", error["message"])
+        self.assertEqual((rerun[0], again.sent, rerun[1]["mode"]), (0, [], "send"))
 
     def test_an_answer_whose_message_or_probabilities_have_another_shape_is_read_not_raised(self):
         message = [trial_c.model_content(body)[0] for body in (b'{"choices":[{"message":null}]}', b'{"choices":[{"message":"x"}]}')]
