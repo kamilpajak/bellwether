@@ -5342,9 +5342,9 @@ Trial C on the rehearsal week (every hash checked 2026-12-18):
 | 2 | the rehearsal's decision | verdict `kill`: R-1 `kill`, F-1 `report`, G2 killed. R-1 (low / median / high): reading (i) 0.141 / 0.217 / 0.311, (ii) 0.137 / 0.204 / 0.287, (iii) 0.104 / 0.156 / 0.219; F-1 (i) 0.059 / 0.091 / 0.133 (`trial-a-b/RUN-NOTES.md`, "Rehearsal step 12 retry1", 2026-12-18). `trial_c` counts: `reading_i` 62, `top_up_both` 20, `groups` 82 | — |
 | 3 | marker kind | `r1` = `owner_override`: `block` `b2`, `owner_answer` `92.1`, `panel_verdict` one of `pass`, `in_between`, `cannot_discriminate`, `kill` and equal to the result's `decision.verdict`, plus `schema`, `panel_sha256`, `panel_result_sha256`; seven keys. A marker missing one or holding another is refused: `r1_override_refused`, or a code the three marker kinds share (`r1_marker_unparseable`, `r1_marker_no_panel`, `r1_marker_no_panel_result`, `panel_result_mismatch`; `authorise` on altered copies of the marker, 2026-12-18). It opens only on the panel file whose sha256 is `trial_c_store.R1_OVERRIDE_PANEL_SHA256`, the rehearsal panel's, and opens after a kill of R-1 or F-1 too (88.11 reversed for this run). Every record, the result and the store's `started` row carry "E1 R-1 killed on this week; Trial C run under owner answer 92.1". Code and tests: #161's rows "override marker (answer 92.1)" and "override marker, rehearsal" (`1816595`, class `OwnerOverride`, 6 tests) | rows 2-4 of the Trial C on Trial B2 amendment, for this panel file only |
 | 4 | the marker | `trial-c-rehearsal/override-marker.json`, read-only, `panel_verdict` `kill`, sha256 `c0bf6f33cd3d151784065829612602001c142f0f02bc850810ff492c7946ae65`, written by `make_override_marker.py` (row 6). Before the override: `make_r1_marker.py` exit 1 ("B2's decision kills r1"); a pass marker `panel_result_mismatch`; a fallback marker `r1_fallback_refused` | — |
-| 5 | run document | `trial-c-rehearsal/INSTRUCTION-c-rehearsal.md`, read-only. As first written: 373 lines, 38,415 B, sha256 `8d204ebbcb8c4e95bca1fd3fd1d454cdf5d8584ae70c128f5e1115c25df237e9`. With its revision (1) of 2026-12-18 appended (V1-V7, before RC0): 435 lines, 44,620 B, sha256 `7ae64778ac800b08175ecb7ffa5550da0813ec7e149cbca60d1344ac071ef04a`. Steps RC0-RC11, modelled on TC1-TC9 of B2's run document (sha256 `8fb2dcdf…9253`) with its revisions (3) to (7). Its section "Decided here" holds deviations D1-D4 (table "Deviations") | — |
+| 5 | run document | `trial-c-rehearsal/INSTRUCTION-c-rehearsal.md`, read-only. As first written: 373 lines, 38,415 B, sha256 `8d204ebbcb8c4e95bca1fd3fd1d454cdf5d8584ae70c128f5e1115c25df237e9`. With its revision (1) of 2026-12-18 appended (V1-V7, before RC0): 435 lines, 44,620 B, sha256 `7ae64778ac800b08175ecb7ffa5550da0813ec7e149cbca60d1344ac071ef04a`. With revision (2) (RC9's pair-label constructions P0-P8, appended 2026-12-18T15:21Z after RC8 and before anyone was shown a per-group line of the send result or store) and revision (3) (review findings R1-R8, appended before any pair labeller ran): 572 lines, 63,022 B, sha256 `43ff2b22c8bfd0fb84a60b126d9be87370503e6ecfa25ce563bfeec547806938`. Steps RC0-RC11, modelled on TC1-TC9 of B2's run document (sha256 `8fb2dcdf…9253`) with its revisions (3) to (7). Its section "Decided here" holds deviations D1-D4 (table "Deviations") | — |
 | 6 | tools (`trial-c-rehearsal/tools/`, read-only; not repository code) | `render_f5.py` `0a6149477d01dddcfefee186a9a6e86dfb491f5e7539f142558ef30c232fc782` (B2's `2e976200…9f9b`, reading the rehearsal folder, new mode `sent`); `check_f5.py` `42f69e04f2416203f8c3b2008049527e4a6b6ead3a100a0c36140193ec496c76` (B2's `bfaf5c24…bb7`, only `RUN` and two docstring lines changed); `count_f5_events.py` `97d3602b62acc70662b0a1fa92e3ebb2a054ae9ea43189e5ecccb779c988e40b` and `make_replay.py` `03a8816ee4d07025bf84f8315904ee4d71f25e7ca5606088c895ef3428f896e3` (B2's, unchanged); `make_override_marker.py` `a659dd598177a39e734f7afc5dd7fbb634f4570af4a51b52fd445d0a1796e6dd` (new, with `1816595`) | B2's tool table in the Trial C on Trial B2 amendment |
-| 7 | code that runs | RC3 to RC5c: `$TC`, a detached worktree of `origin/feat/trial-c-chain` at its head when RC0 runs (`d262803` or later). The send (RC8) and the bars (RC10): `$TC6`, a detached worktree at RC6's commit: one new commit on `feat/trial-c-chain`, made in a worktree at `$TC`'s commit and pushed with no pull, that sets `R1_MARKER_SHA256` to `c0bf6f33…ae65` and changes no other line under `probes/`; the package prints `OK` before it (513 tests at `d262803`). #161 is not merged into `main` | row 14's "merge #161" of the Trial C on Trial B2 amendment, for this run |
+| 7 | code that runs | RC3 to RC5c: `$TC`, a detached worktree of `origin/feat/trial-c-chain` at its head when RC0 runs (`d262803` or later). The send (RC8) and the bars (RC10): `$TC6`, a detached worktree at RC6's commit: one new commit on `feat/trial-c-chain`, made in a worktree at `$TC`'s commit and pushed with no pull, that sets `R1_MARKER_SHA256` to `c0bf6f33…ae65` and changes no other line under `probes/`; the package prints `OK` before it (513 tests at `d262803`). Ran (2026-12-18): `$TC` `d262803`, `$TC6` `9d6941c` (pushed `d262803..9d6941c`, no force-push). #161 is not merged into `main` | row 14's "merge #161" of the Trial C on Trial B2 amendment, for this run |
 | 8 | stops before the send (RC7, in order) | the marker registered at `$TC6`; RC5 and RC5b exit 0 and the reach check prints `reached`; the package `OK` at `$TC6`; the price check of B2's revision (5) prints `same`, 0 USD, no key; `$TC6`'s commit is a child of `$TC`'s and its only change under `probes/` is the marker line of `trial_c_store.py` (run document revision (1), V2; `git merge-base --is-ancestor`, `rev-list --count`, `diff --numstat`); no `trial-c/store` yet. Any failure: stop and report, no send. The first version diffed only `probe.py`, `trial_a.py`, `trial_b.py`, `trial_c.py`: `trial_c_store.py`, which holds the gate, the cap and the keyed socket, was left out (`83165d7`, `8bb5460`, `f53517b`, `99fad79` change it and give an empty four-file diff). So 92.4's repeat is not reached in this run | rows 14 and 15 of the Trial C on Trial B2 amendment: a code change beyond the marker line stops |
 | 9 | cap | 1.50 USD (`CAP_MICROS` 1,500,000) over the run's own store `trial-c/store`; 0 USD up to RC7. A send stopped part way (exit 8 or any refusal) is reported only, no bar is read (90.4); nothing runs again on that store and the cap is not raised without the owner. Answer 92.1's 2.50 USD in all names tracks (1) and (2) | the registration's 1.50 USD, for this run's store |
 | 10 | bars read | after an RC8 exit 0 only: `trial_c.py bars` of `$TC6` (#161's rows "bars" and "bars: …", `33684b2`) on the send's result and store, F-5's ids and passing output, and the pair labels when RC9 ran; `bars` refuses a result whose `stopped` is set, `result_stopped`, exit 2 (`26119fa`); then a second reader that has not read the bar code recomputes every verdict and bar (RC10b), and the result's `groups_sha256` is compared with RC3's (RC10c). The registration's pass lines, unchanged. L6 is not read (90.3). L3, L8 and L10 are not built and never readable. Without pair labels L4, L4o, L5b, L5c, L5e and L7 are "not readable". A bar on which the two readers differ is reported "disputed" | the registration's bar table; row 20 of the Trial C on Trial B2 amendment |
@@ -5384,11 +5384,89 @@ Rows this amendment makes false:
 | answer 89.4 (1), "F-5 reads the wider set (yes)", and answer 89.2's "F-5 over 60 groups (upper bound only) … stop and ask the owner" | for this run F-5 reads the 45 sent groups and 89.2's stop is not reached (D2, operator; the owner was not asked). B2's own Trial C keeps both |
 | Trial C on Trial B2, the bullet on answer 90.1: the rehearsal's "results in notes only" | its panel and result are this run's input and its decision is row 2 here |
 
+Result (RC8 to RC11, 2026-12-18; report `trial-c-rehearsal/REPORT.md`, sha256 `34a508b83c15d52d7ab30354ccb226c653a03bac1d1ef64744fbf1fd5f396c17`):
+
+- Caveats: row 3 (the text every record carries) and D6 (the week, panel truth). The pair labels are also two LLM series; no human validated them.
+- Send (RC8, `$TC6`): 14:59:10Z-15:06:39Z, exit 0, `stopped` null.
+- Send spend: 67,845 µUSD (0.068 USD) of the cap of 1,500,000 µUSD.
+- Send groups: 60, of which 45 `category` (the cap of 45) and 15 inside negatives.
+- Stage 2: 120 answers, `ok` 120.
+- Stage 4: 478 answers, `ok` 478, 0 reused.
+- `send-result.json` sha256 `14a2efd686b45b02dcdb0306429a9d76b61941775b7e1b3380c34045a144b81f`.
+- Events: F-5 (one fresh agent over the 45 sent groups, PASS, no rerun) marks 5 groups as repeats of an earlier group. The 45 groups form 40 events, one of them of 3 groups, so there are 6 same-event pairs of groups. `N` = 40 (≥ 20: no "too small a sample").
+- Pair labels (RC9): constructions fixed by run document revision (2) before anyone was shown a per-group line of the send result or store, so D4 held.
+- Pair-label set: 665 (group, CIK) pairs in 48 groups, the union of the sets the bar reader reads (table below; a pair can sit in more than one set).
+- Pair labellers: two series of 12 fresh agents, `PAIR-LABELS-v5` verbatim; 24 of 24 batches PASS, none failed twice, 0 left out.
+- Join: `yes` only when both series say `yes`, `no` only when both say `no`, else `unsure`.
+- `pair-labels.ndjson` sha256 `0145e36334e316699db0fd79dfe23edf8bbdd6904684427e1bae00e07930084a`.
+
+| set (joined labels) | pairs | `yes` | `no` | `unsure` |
+|---|---|---|---|---|
+| A, `category` arm top 5 | 88 | 18 | 44 | 26 |
+| B, `story_text` top 5 | 225 | 23 | 171 | 31 |
+| C, oracle top 5 | 225 | 47 | 126 | 52 |
+| D, `category`-arm requests with a verdict | 175 | 32 | 97 | 46 |
+| E, `near_negative` requests with a verdict | 141 | 4 | 119 | 18 |
+| union | 665 | 76 | 474 | 115 |
+
+| series 1 \ series 2 | `yes` | `no` | `unsure` |
+|---|---|---|---|
+| `yes` | 76 | 0 | 5 |
+| `no` | 0 | 474 | 13 |
+| `unsure` | 8 | 8 | 81 |
+
+- Bars: `trial_c.py bars` of `$TC6` (#161's rows "bars: …"), `bars.json` sha256 `7bcb6c6a245eb3fb5c36379e751cafaf0cd1baa640ce311122ced3da653b53a8`. Intervals are Wilson 95 %. "Per event": one vote per F-5 event over `category` groups.
+
+| bar | construction | number | pass line | status |
+|---|---|---|---|---|
+| L1 | answered stage-2 drafts (60 groups × 2 draws): parsed; names a company | 120 of 120 parsed; 0 of 120 name a company | ≥ 95 %; ≤ 5 % | pass |
+| L2 | per draft: `no_category` on label-`not_category`; a category on label-`category`; linked CIKs per `not_category` group | 25 of 30, 0.833; 24 of 90, 0.267; 12 over 15 groups, 0.8 | ≥ 75 %; ≥ 80 %; ≤ 1.0 | missed |
+| L4 | per event: share of the arm's top-5 pairs labelled `yes`; `category` arm vs `story_text` over all 40 events (#161's construction) | `category` 11 events, 0.247 (0.083-0.541); `story_text` 40 events, 0.106 (0.043-0.238); `story_text` on the same 11 events (RC10b only), 0.130 (0.030-0.422); sign test 6 better, 2 worse, 3 tied, one-sided p 0.145 | lower ≥ 25 % AND point ≥ `story_text` + 10 pp | between |
+| L4o | as L4, oracle arm (the labeller's phrase) | 40 events, 0.216 (0.116-0.365); fault: stage 3 (the oracle does not pass L4 against `story_text` either) | report | report |
+| L5a | `linked` share of answered random controls | 0 of 30 (0-0.114) | ≤ 5 % | pass |
+| L5b | `linked` share of answered near negatives labelled `no` | 8 of 127, 0.063 (0.032-0.119) | ≤ 20 % | pass |
+| L5c | precision per event (linked `category`-arm pairs labelled `yes`); pooled recall (linked `yes` pairs over every `yes` pair of `category` groups) | precision 9 events, 0.422 (0.175-0.717), between; recall 10 of 75, 0.133 (0.074-0.228), missed | ≥ 70 %; ≥ 60 % | missed |
+| L5e | `yes` share of the m linked `category`-arm pairs vs the m answered `category`-arm pairs of lowest rank | m 42: stage 4 10 of 42, 0.238; rank rule 13 of 42, 0.310. Any order of the 17 pairs tied at the cut (rank 2) gives the rule 0.286-0.310 (RC10b only) | stage 4 ≥ rule + 10 pp | missed |
+| L7 | per event: 1 when one linked pair is labelled `yes` | 5 of 40, 0.125 (0.055-0.261) | Wilson lower > 20 % | missed by #161's point rule (point under 20 %); upper bound 0.261 ≥ 20 % |
+| L9 | mean stated cost of the first 50 stage-4 attempts not `failed` | 124.26 µUSD (all 478: 117.57) | ≤ 200 | pass |
+| L11 | cache joins | 0 joins; 6 same-event pairs of groups, 6 missed by the cache | wrong ≤ 10 % of joins | not readable |
+| L3, L6, L8, L10 | — | L3, L8, L10 not built; L6 not read (90.3) | — | not readable |
+
+- Second reader (RC10b): code written from the registration's bar table, #161's rows "bars" and "bars: …" at `$TC6`, and `PAIR-LABELS-v5`'s verdict table, without opening `trial_c.py`, `trial_c_bars.py` or `trial_c_store.py`; run on the send's result and store, the pair labels and F-5's ids and output.
+- RC10b against `bars.json`: every status and number that `bars.json` holds is equal to 4 decimals; no bar disputed.
+- RC10b only, with nothing in `bars.json` to compare: L4's `story_text` on the 11 `category` events, and L5e's tie range 0.286-0.310.
+- RC10b stage 4: 478 of 478 verdicts recomputed from the store's answers equal the result's `verdict` and `verdict_narrow`.
+- RC10b ties: 7 answers tie for the top probability of one question. The vendor's `choice` is one of the tied options each time. In 3 `linked` verdicts it decides `linked` against `not_linked`.
+- Check (RC10c): the result's `groups_sha256` equals RC3's `groups.ndjson`: `41b29b8d…2083 same`, exit 0.
+- Lost filers (RC5c, export at A 2026-12-15T00:00:00Z): 52 of 60 groups lose at least one filer; 1,267 (group, filer) pairs, at most 26 per group, 26 distinct filers; 0 groups lose the issuer.
+- Lost filers and labels: a lost filer reaches no arm, so it is never labelled. 0 of the 1,267 pairs is a labelled pair, and 0 of the 1,267 CIKs appears in its group's record of `send-result.json`; this zero holds by construction. L5c's pooled recall cannot count a lost filer that would have been a link.
+
+What follows by the registered rules (the "if missed" column of "Trial C: one paid run"), applied to this run and this week only. B2's own Trial C sends with the same prompt and stage-4 model and is unchanged until P:
+
+| bar | registered "if missed" | this run |
+|---|---|---|
+| L2 | prompt rejected | `ripple-category/3` is rejected on this week: it named a category on 24 of 90 drafts of `category` groups against a line of 80 % |
+| L5c | stop | the chain stops on this week: pooled recall 0.133, upper bound 0.228 under 60 % |
+| L5e | stage 4 dropped | stage 4 (`typesafe/jev-1.13-20260917`) is dropped on this week: its links were not more precise than the rank rule's |
+| L7 | under 20 % point: kill | the registration conflicts with itself. The L7 row kills: point 0.125 under 20 % (5 of 40 events). Its general rule ("a kill needs the upper bound below the pass line") does not: the upper bound is 0.261. The run applies the L7 row, as #161's row "bars: L4, L4o, L5c, L7 (per event)" does ("missed: … L7: point < 20%"); which rule holds is P |
+| L4 | drop stage 2; owner decides | not reached: between |
+
+- What these four consequences mean beyond this week, and which L7 rule holds, is open question P below: 92.1 named the run, not its consequence.
+
+Deviations found while running (beside D1-D6 above):
+
+| # | the rules as written | this run |
+|---|---|---|
+| D7 | `PAIR-LABELS-v5`'s input: the category text is "stage 2's `text`" | run document revision (2), P1: 640 of 665 pairs carry the group's oracle phrase, so a label does not tell the labeller the arm. L5b mixes 116 such pairs with 25 under stage 2's text. Of the 175 D pairs, 110 are labelled against another passage of the same filing than the one stage 4 read; L5c, L5e and L7 read those labels |
+| D8 | labellers blind to the arm | partial: in 2 groups (20 pairs, all near negatives) the story block shows two category texts |
+| D9 | the second reader is a fresh agent that has not seen `bars.json` | the operator wrote and ran it; no fresh agent was started, because the operator's step could not start one. The operator had seen RC10's summary numbers (task text, run notes) before it computed, and opened `bars.json` only after |
+| D10 | the operator runs RC8's block | the operator agent's call was refused by the session's permission check before anything ran; the operator session then ran the same block (`N` 40, export `work/export.ndjson`) |
+
 Still open for the owner (not decided here):
 
 | # | question | facts |
 |---|---|---|
-| P | what this run's result decides | 92.1 names the run, not what a pass or a kill of its bars opens. Until answered it opens nothing: not Trial D, not B2's gate, not the merge of #161 |
+| P | what this run's result decides: the L2 rejection of `ripple-category/3`, the L5c stop, the L5e drop of stage 4 and the L7 kill; and which L7 rule holds | 92.1 names the run, not what a pass or a kill of its bars opens. Until answered the four hold for this week only and open nothing: not Trial D, not B2's gate, not the merge of #161. B2's own Trial C keeps the same prompt and stage-4 model. L7: the bar row's point rule gives a kill; the registration's general rule ("a kill needs the upper bound below the pass line") does not, upper bound 0.261 |
 
 Amended 2026-12-18 (2): the category question, tested on Trial B2 (answers 92.1-92.3), owner (answers 92.1 to 92.3 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `403c546e51d8525c8d67a138b0cd5a9ed607875e89d3842139b106fe7a286320`; written 2026-12-18 after the dev table of the B2 rehearsal week was read, and before any story, answer or label of Trial B2's week was read):
 
