@@ -399,6 +399,8 @@ def read_bars(result: dict, labels: dict | None, events: dict[str, str] | None, 
 
 def run_bars(args) -> dict:
     result = read_result(args.result)
+    if result.get("stopped") is not None:
+        raise probe.Refused("result_stopped", f"{args.result} is the result of a run that stopped: no bar is read from it (answer 90.4)")
     records = result["groups"]
     labels = read_pair_labels(args.pair_labels) if args.pair_labels else None
     events = read_events(args.f5_ids, args.f5_output, [r["group_id"] for r in records]) if args.f5_ids else None

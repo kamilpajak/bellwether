@@ -248,6 +248,13 @@ class Bars(unittest.TestCase):
         printed = json.loads(out)
         self.assertEqual((status, printed["schema"], printed["inputs_sha256"]["result"], printed["groups"]), (0, bars.SCHEMA, trial_c.digest(pathlib.Path(result).read_bytes()), 1))
 
+    def test_a_stopped_runs_result_is_refused_and_no_bar_is_printed(self):
+        stop = {"code": "cost_cap_reached", "message": "cap", "group": None}
+        path = pathlib.Path(self.folder, "stopped.json")
+        path.write_text(json.dumps({"schema": trial_c.SCHEMA, "mode": "send", "caveats": [], "stopped": stop, "groups": [record("g1", top=["c1"])]}), encoding="utf-8")
+        status, out, err = self.main(["bars", "--result", str(path)])
+        self.assertEqual((status, out, json.loads(err)["error"]["code"]), (2, "", "result_stopped"))
+
 
 if __name__ == "__main__":
     unittest.main()
