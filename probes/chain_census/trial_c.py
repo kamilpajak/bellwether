@@ -314,7 +314,7 @@ def model_content(body: bytes) -> tuple[str | None, str | None]:
     try:
         choice = json.loads(body)["choices"][0]
         message = choice["message"]
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         return "unparseable", None
     if not isinstance(message, dict):
         return "unparseable", None
@@ -368,7 +368,7 @@ def read_stage2(outcome: str, body: bytes, protected: dict, roster_keys: dict) -
         return {"outcome": drop, "categories": []}
     try:
         answer = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {"outcome": "unparseable", "categories": []}
     if not isinstance(answer, dict):
         return {"outcome": "unparseable", "categories": []}
@@ -575,7 +575,7 @@ def verdict(body: bytes, orders: dict, counted: tuple[str, ...] = VERDICT_READS[
     """v1 section 4.3, fixed before any answer: top option by argmax, ties to the option listed first."""
     try:
         answers = json.loads(body).get("answers") or {}
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return "unanswered"
     if not isinstance(answers, dict):
         return "unanswered"

@@ -1008,6 +1008,17 @@ class Caps(unittest.TestCase):
         outcomes = [sender.call("stage4", "g", f"late{n}", b"{}", 2_000)[0] for n in range(store_mod.L9_AFTER)]
         self.assertEqual(outcomes, ["ok"] * store_mod.L9_AFTER)
 
+    def test_a_vendor_answer_nested_past_the_parsers_depth_is_closed_unparseable_and_never_sent_again(self):
+        deep = b"[" * 200_000
+        sender = self.sender(FakeTransport(None, stage4=deep, stage2=b'{"choices":' + deep))
+        calls = [sender.call(stage, "g", f"k-{stage}", b"{}", 1_000) for stage in ("stage2", "stage4", "stage2", "stage4")]
+        stored = sender.store.db.execute("SELECT response_sha256 FROM attempt_events WHERE event = 'answered'").fetchall()
+        reads = (trial_c.model_content(b'{"choices":' + deep)[0], trial_c.read_stage2("ok", chat("[" * 200_000), {}, {})["outcome"],
+                 trial_c.verdict(deep, QUESTIONS_ORDERS))
+        self.assertEqual([outcome for outcome, _body in calls], ["unparseable"] * 4)
+        self.assertEqual((len(sender.transport.sent), [sender.store.blob(row[0]) for row in stored][1:]), (2, [b'{"choices":' + deep, deep]))
+        self.assertEqual(reads, ("unparseable", "unparseable", "unanswered"))
+
     def test_rows_refuse_update_and_delete(self):
         sender = self.sender()
         sender.call("stage4", "g", "k1", b"{}", 10)

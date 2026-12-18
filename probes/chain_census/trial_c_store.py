@@ -323,7 +323,7 @@ def reading_of(status: int | None, body: bytes, member: str) -> dict:
     stage 2's chat route, `answers` for stage 4's decide route): outcome, stated cost, model, provider."""
     try:
         parsed = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         parsed = None
     parsed = parsed if isinstance(parsed, dict) else None
     usage = (parsed or {}).get("usage")
