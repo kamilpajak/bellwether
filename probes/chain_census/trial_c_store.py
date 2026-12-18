@@ -530,6 +530,42 @@ def price_of(value) -> int | None:
         return None
 
 
+PRICED_KEYS = ("prompt", "completion")
+TIMED_KEYS = ("utc_start", "utc_end")
+OVERRIDES_KEY = "overrides"
+DISCOUNT_KEY = "discount"
+CACHE_READ_KEY = "input_cache_read"
+
+
+def term_of(value) -> decimal.Decimal | None:
+    """A listed pricing value as a finite decimal ≥ 0; None for anything else, null and bool included."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        parsed = decimal.Decimal(str(value))
+    except (ArithmeticError, ValueError):
+        return None
+    return parsed if parsed.is_finite() and parsed >= 0 else None
+
+
+def terms_verdict(pricing: dict, skipped: tuple[str, ...], route: Route) -> tuple[str, str] | None:
+    """Every pricing key but `skipped`: `discount` 0, `input_cache_read` at most the registered prompt
+    price, any other key 0; each may be absent. The listing read 2026-12-17 lists `wafer/us` with
+    `input_cache_read` 0.000000018 and `discount` 0. A stop code and why, or None."""
+    prompt = decimal.Decimal(route.price_input).scaleb(-12)
+    for key in sorted(k for k in pricing if k not in skipped):
+        value = term_of(pricing[key])
+        if value is None:
+            return "price_unparseable", f"the pinned endpoint lists {key!r} as {pricing[key]!r}, not a decimal ≥ 0"
+        if key == CACHE_READ_KEY:
+            if value > prompt:
+                return "price_cache_above_prompt", f"the pinned endpoint lists {key!r} at {value} USD per token, above its prompt price"
+        elif value != 0:
+            code = "price_discounted" if key == DISCOUNT_KEY else "price_extra_charged"
+            return code, f"the pinned endpoint lists {key!r} at {value}"
+    return None
+
+
 BUILD_SEPARATOR = " | "
 
 
@@ -542,7 +578,8 @@ def endpoint_build(endpoint: dict) -> str | None:
 def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | None]:
     """The route list against the registered endpoint (answer 89.5): a stop code or None, why, the provider.
     Read: the slug, then only the one endpoint tagged `route.tag`: provider, build in `name`, price and each
-    `pricing.overrides` price, all equal to the registration. Spellings as listed 2026-12-17T15:17:32Z."""
+    `pricing.overrides` price, all equal to the registration, and every other pricing term of each as
+    `terms_verdict` allows. Spellings as listed 2026-12-17T15:17:32Z."""
     try:
         parsed = json.loads(body)
     except (ValueError, RecursionError):
@@ -567,7 +604,10 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
     price = (price_of(pricing.get("prompt")), price_of(pricing.get("completion")))
     if price != registered:
         return "price_changed", f"the pinned endpoint is listed at {price} µUSD per million tokens", provider
-    overrides = pricing.get("overrides")
+    terms = terms_verdict(pricing, (*PRICED_KEYS, OVERRIDES_KEY), route)
+    if terms is not None:
+        return *terms, provider
+    overrides = pricing.get(OVERRIDES_KEY)
     if overrides is not None and not isinstance(overrides, list):
         return "price_changed", "the pinned endpoint's time-of-day prices are not a list", provider
     for override in overrides or []:
@@ -575,7 +615,10 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
         timed = (price_of(override.get("prompt")), price_of(override.get("completion"))) if isinstance(override, dict) else None
         if timed != registered:
             return "price_changed", f"the pinned endpoint is listed at {timed} µUSD per million tokens for UTC {hours}", provider
-    return None, "the registered route, endpoint, build and price", provider
+        terms = terms_verdict(override, (*PRICED_KEYS, *TIMED_KEYS), route)
+        if terms is not None:
+            return terms[0], f"{terms[1]} for UTC {hours}", provider
+    return None, "the registered route, endpoint, build, price and pricing terms", provider
 
 
 class Sender:

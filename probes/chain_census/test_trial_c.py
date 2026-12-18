@@ -148,6 +148,11 @@ def listing(provider: str = trial_c.STAGE2_PROVIDER, prompt="0.00000005", comple
     return json.dumps({"data": body}).encode()
 
 
+# The endpoint tagged `wafer/us` of the route list read 2026-12-17T15:17:32Z (body sha256 `cd973924…07ef`,
+# 34,527 B, 31 endpoints), extracted byte for byte with `data.id` and `data.name`; the other 30 endpoints dropped.
+LISTED_2026_12_17 = '{"data":{"id":"deepseek/deepseek-v4.1-flash","name":"DeepSeek: DeepSeek V4.1 Flash","endpoints":[{"name":"Wafer | deepseek/deepseek-v4.1-flash-20260910","model_id":"deepseek/deepseek-v4.1-flash","model_name":"DeepSeek: DeepSeek V4.1 Flash","context_length":1048576,"pricing":{"prompt":"0.00000005","completion":"0.00000048","input_cache_read":"0.000000018","discount":0},"provider_name":"Wafer","tag":"wafer/us","service_tier":null,"quantization":"mxfp4","max_completion_tokens":943718,"max_prompt_tokens":null,"supported_parameters":["reasoning","include_reasoning","temperature","top_p","top_k","min_p","frequency_penalty","presence_penalty","repetition_penalty","stop","seed","max_tokens","logit_bias","response_format","structured_outputs","tools","tool_choice","reasoning_effort"],"supports_tool_choice":{"none":true,"auto":true,"required":true,"function":true},"status":0,"uptime_last_30m":100,"uptime_last_5m":100,"uptime_last_1d":100,"supports_implicit_caching":true,"native_tools":{},"supports_voice_cloning":false,"supports_multiple_audio_references":false,"supports_image_reference":false,"supports_diarization":false,"latency_last_30m":null,"throughput_last_30m":null}]}}'.encode()
+
+
 def route() -> store_mod.Route:
     return trial_c.registered_route()
 
@@ -1304,6 +1309,61 @@ class RoutePins(unittest.TestCase):
                                  "not_an_object": "price_changed", "not_a_list": "price_changed", "empty_object": "price_changed", "empty_text": "price_changed",
                                  "number": "price_changed", "equal": "ok", "none_listed": "ok", "null": "ok"})
 
+    def sent_or_stopped(self, body: bytes) -> str:
+        sender = Caps.sender(self, FakeTransport(None, routes=body))
+        try:
+            return sender.call("stage2", "g", "k1", b"{}", 1_000)[0]
+        except store_mod.Stopped as stopped:
+            return stopped.code
+
+    def test_the_wafer_us_endpoint_as_listed_2026_12_17_with_its_cache_read_price_and_zero_discount_is_sent(self):
+        verdict = store_mod.route_verdict(LISTED_2026_12_17, route())
+        self.assertEqual((verdict[0], verdict[2], self.sent_or_stopped(LISTED_2026_12_17)), (None, "Wafer", "ok"))
+
+    def test_a_discount_of_the_pinned_endpoint_other_than_zero_refuses_the_send(self):
+        cases = {"absent": None, "zero": 0, "zero_text": "0", "zero_float": 0.0, "listed": 0.3, "small_text": "0.0001",
+                 "negative": -0.1, "null": "null", "word": "half", "boolean": True}
+        codes = {}
+        for name, value in cases.items():
+            terms = {} if value is None else {"discount": None if value == "null" else value}
+            codes[name] = self.sent_or_stopped(listing(endpoints=[endpoint_row(**terms)]))
+        self.assertEqual(codes, {"absent": "ok", "zero": "ok", "zero_text": "ok", "zero_float": "ok", "listed": "price_discounted",
+                                 "small_text": "price_discounted", "negative": "price_unparseable", "null": "price_unparseable",
+                                 "word": "price_unparseable", "boolean": "price_unparseable"})
+
+    def test_a_cache_read_price_above_the_prompt_price_refuses_the_send(self):
+        cases = {"listed": "0.000000018", "zero": 0, "equal": "0.00000005", "equal_float": 5e-08, "above": "0.0000000501",
+                 "dearer": "1e-7", "negative": "-0.000000001", "not_a_number": "NaN", "infinite": "Infinity", "list": ["0"]}
+        codes = {name: self.sent_or_stopped(listing(endpoints=[endpoint_row(input_cache_read=value)])) for name, value in cases.items()}
+        self.assertEqual(codes, {"listed": "ok", "zero": "ok", "equal": "ok", "equal_float": "ok", "above": "price_cache_above_prompt",
+                                 "dearer": "price_cache_above_prompt", "negative": "price_unparseable", "not_a_number": "price_unparseable",
+                                 "infinite": "price_unparseable", "list": "price_unparseable"})
+
+    def test_any_other_pricing_term_of_the_pinned_endpoint_refuses_the_send_unless_it_is_zero(self):
+        keys = ("request", "image", "web_search", "internal_reasoning", "input_cache_write", "audio", "a_term_not_yet_listed")
+        expected = {0: "ok", "0": "ok", "0.000": "ok", "0.0000001": "price_extra_charged", 1: "price_extra_charged",
+                    "1e999999": "price_extra_charged", "-1": "price_unparseable"}
+        codes = {(key, value): self.sent_or_stopped(listing(endpoints=[endpoint_row(**{key: value})])) for key in keys for value in expected}
+        self.assertEqual(codes, {(key, value): code for key in keys for value, code in expected.items()})
+
+    def test_a_time_of_day_price_with_other_pricing_terms_is_held_to_the_same_rule(self):
+        same = {"utc_start": 1400, "utc_end": 0, "prompt": "0.00000005", "completion": "0.00000048"}
+        cases = {"cache_read_listed": {"input_cache_read": "0.000000018", "discount": 0}, "cache_read_above": {"input_cache_read": "0.00000006"},
+                 "discounted": {"discount": 0.2}, "charged": {"request": "0.001"}, "unparseable": {"image": "free"}}
+        codes = {name: self.sent_or_stopped(listing(endpoints=[endpoint_row(overrides=[{**same, **terms}])])) for name, terms in cases.items()}
+        self.assertEqual(codes, {"cache_read_listed": "ok", "cache_read_above": "price_cache_above_prompt", "discounted": "price_discounted",
+                                 "charged": "price_extra_charged", "unparseable": "price_unparseable"})
+
+    def test_pricing_terms_of_endpoints_other_than_the_pinned_one_are_not_read(self):
+        others = [endpoint_row(tag="deepinfra/fp8", discount=0.3, image="0.01", input_cache_read="1"), endpoint_row(tag="odd", request="free")]
+        body = json.dumps({"data": {"id": store_mod.STAGE2_ROUTE, "endpoints": [*others, endpoint_row(input_cache_read="0.000000018", discount=0)]}}).encode()
+        self.assertEqual(self.sent_or_stopped(body), "ok")
+
+    def test_a_pricing_term_is_read_as_a_finite_decimal_of_at_least_zero(self):
+        values = ["0.000000018", 0, 0.3, "-0", "1e999999", "-0.1", "NaN", "Infinity", "", "x", None, True, [], {}]
+        read = [store_mod.term_of(v) for v in values]
+        self.assertEqual([None if r is None else str(r) for r in read], ["1.8E-8", "0", "0.3", "-0", "1E+999999", None, None, None, None, None, None, None, None, None])
+
     def test_a_route_read_that_ends_inside_the_quiet_window_is_waited_out_and_read_again(self):
         now = [dt.datetime(2026, 6, 9, 12, 27, 59, tzinfo=dt.timezone.utc)]
         transport, sent_at = FakeTransport(None), []
@@ -2337,6 +2397,9 @@ class RoutePrice(unittest.TestCase):
         overridden = json.loads(bodies["registered"])
         overridden["data"]["endpoints"][0]["pricing"]["overrides"] = timed
         bodies["time_of_day"] = json.dumps(overridden).encode()
+        discounted = json.loads(bodies["registered"])
+        discounted["data"]["endpoints"][0]["pricing"]["discount"] = 0.3
+        bodies["discount"], bodies["listed_2026_12_17"] = json.dumps(discounted).encode(), LISTED_2026_12_17
         read, sent = {}, {}
         for name, body in bodies.items():
             status, done, _err, _fake, _slept = self.read(store_mod.Answer(200, body, None))
@@ -2347,7 +2410,8 @@ class RoutePrice(unittest.TestCase):
             except store_mod.Stopped as stopped:
                 sent[name] = (8, stopped.code)
         self.assertEqual(read, {"registered": (0, None), "price": (8, "price_changed"), "build": (8, "route_changed"), "tag_missing": (8, "route_changed"),
-                                "tag_twice": (8, "route_changed"), "provider": (8, "route_changed"), "time_of_day": (8, "price_changed")})
+                                "tag_twice": (8, "route_changed"), "provider": (8, "route_changed"), "time_of_day": (8, "price_changed"),
+                                "discount": (8, "price_discounted"), "listed_2026_12_17": (0, None)})
         self.assertEqual(sent, read)
 
     def test_no_contact_stops_before_any_request(self):
