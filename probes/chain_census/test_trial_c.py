@@ -422,6 +422,14 @@ class Stage2Request(unittest.TestCase):
                                             "max_price": {"prompt": 0.05, "completion": 0.48}})
         self.assertFalse({"tools", "plugins", "web_search_options"} & set(body))
         self.assertEqual(body["messages"][1]["content"], USER.replace("{state}", "A story."))
+        self.assertEqual(body["usage"], {"include": True})
+
+    def test_the_sealed_system_text_and_the_state_reach_the_messages_unchanged_as_utf_8(self):
+        state = '\nZażółć "x"\n'
+        raw = trial_c.stage2_body(self.prompt(), state, trial_c.STAGE2_TAG)
+        messages = json.loads(raw)["messages"]
+        self.assertEqual((SYSTEM.endswith("\n"), messages[0]["content"], messages[1]["content"]), (True, SYSTEM, USER.replace("{state}", state)))
+        self.assertEqual(("Zażółć".encode() in raw, b"\\u" in raw), (True, False))
 
     def test_the_stage_2_ceiling_holds_a_64_byte_provider_and_a_13000_byte_state(self):
         prompt = self.prompt()
@@ -1200,6 +1208,15 @@ class Guards(unittest.TestCase):
         sender.call("stage4", "g", "k1", b"{}", 300)
         sender.call("stage4", "g", "k2", b"{}", 300)
         self.assertEqual(sender.store.stage4_costs(), [10])
+
+    def test_each_stage_2_body_sent_is_the_sealed_prompt_ordered_to_the_endpoint_tag(self):
+        scenario = Scenario(self)
+        transport = FakeTransport(scenario.store)
+        status, _result, _err = send_run(scenario, transport)
+        bodies = [body for endpoint, body in transport.sent if endpoint == store_mod.STAGE2_ENDPOINT]
+        expected = trial_c.stage2_body(trial_c.load_prompt(scenario.prompt), STORY, trial_c.STAGE2_TAG)
+        orders = [json.loads(body)["provider"]["order"] for body in bodies]
+        self.assertEqual((status, bodies, orders), (0, [expected] * trial_c.STAGE2_DRAWS, [["wafer/us"]] * trial_c.STAGE2_DRAWS))
 
     def test_each_draw_is_its_own_stage_2_request(self):
         scenario = Scenario(self)
