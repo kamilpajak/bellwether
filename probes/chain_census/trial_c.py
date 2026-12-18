@@ -493,16 +493,16 @@ def story_name_keys(roster: probe.Roster) -> tuple[dict[str, dict[tuple[str, ...
 
 
 def capital_runs(text: str) -> list[tuple[str, bool]]:
-    """`runs_of(text)`, each with whether the first run of its whitespace-separated word starts with a
-    character not written in lower case in `text`: the `s` of `Macy's` follows `Macy`."""
+    """`runs_of(text)`, each with whether it, or the first run of its whitespace-separated word, starts with a
+    character not written in lower case in `text`: the `s` of `Macy's` follows `Macy`, `ADR` of `plc/ADR` is its own."""
     origin = [n for n, char in enumerate(text) for _ in char.lower()]
     cased: list[tuple[str, bool]] = []
-    capital, after = False, None
+    word, after = False, None
     for m in probe.RUN.finditer(text.lower()):
         start = origin[m.start()]
         if after is None or any(char.isspace() for char in text[after:start]):
-            capital = not text[start].islower()
-        cased.append((m.group(), capital))
+            word = not text[start].islower()
+        cased.append((m.group(), word or not text[start].islower()))
         after = origin[m.end() - 1] + 1
     return cased
 
