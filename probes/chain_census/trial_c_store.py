@@ -52,7 +52,7 @@ TABLES = ("run_events", "requests", "attempt_events")
 
 # The R-1 marker this trial sends under. None until the commit that registers R-1's pass, the owner's
 # E1 after B2 (answer 88.6) or the owner's override (answer 92.1) writes its sha256 here.
-R1_MARKER_SHA256: str | None = None
+R1_MARKER_SHA256: str | None = "c0bf6f33cd3d151784065829612602001c142f0f02bc850810ff492c7946ae65"
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
 # Answer 85.9 (d): a pass marker records "pass (Trial B2, link-pre/7)".
 R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed", "block": "b2", "rubric": "link-pre/7"}
