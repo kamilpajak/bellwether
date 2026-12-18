@@ -2530,6 +2530,26 @@ class OwnerOverride(unittest.TestCase):
         status, _result, err = self.send(unnamed, override_marker(unnamed, panel_result_sha256=None))
         self.assertEqual(found + [(status, error_code(err), unnamed.factory_calls)], [(2, "panel_result_mismatch", [])] * 4 + [(2, "r1_marker_no_panel_result", [])])
 
+    def test_an_override_under_answer_93_2_is_refused_while_b2s_panel_is_unregistered(self):
+        scenario = Scenario(self)
+        path = override_marker(scenario, owner_answer="93.2")
+        with registered_marker(path):
+            status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path))
+        self.assertEqual((status, error_code(err), scenario.factory_calls, store_mod.R1_OVERRIDE_B2_PANEL_SHA256), (2, "r1_override_unregistered", [], None))
+        self.assertFalse(os.path.exists(scenario.store))
+
+    def test_each_override_answer_opens_its_own_panel_alone_and_93_2_says_so_on_every_record(self):
+        found = {}
+        for answer, rehearsal, b2 in (("93.2", "f" * 64, PANEL_SHA), ("93.2", PANEL_SHA, "1" * 64), ("92.1", "f" * 64, PANEL_SHA)):
+            scenario = Scenario(self)
+            path = override_marker(scenario, owner_answer=answer)
+            argv = scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path)
+            with registered_marker(path), mock.patch.object(store_mod, "R1_OVERRIDE_PANEL_SHA256", rehearsal), mock.patch.object(store_mod, "R1_OVERRIDE_B2_PANEL_SHA256", b2):
+                status, result, err = scenario.main(argv, FakeTransport(scenario.store))
+            found[(answer, b2 == PANEL_SHA)] = (status, [r["caveats"] for r in result["groups"]] if result else error_code(err))
+        said = ["E1 R-1 killed on this week; Trial C run under owner answer 93.2"]
+        self.assertEqual(found, {("93.2", True): (0, [said]), ("93.2", False): (2, "r1_override_refused"), ("92.1", True): (2, "r1_override_refused")})
+
     def test_an_override_sends_only_a_group_list_of_its_panel_and_verdict(self):
         scenario = Scenario(self)
         path = override_marker(scenario)

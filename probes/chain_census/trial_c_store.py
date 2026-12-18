@@ -67,7 +67,11 @@ R1_OVERRIDE = "owner_override"
 R1_OVERRIDE_NEEDS = {"r1": R1_OVERRIDE, "block": "b2", "owner_answer": "92.1"}
 R1_OVERRIDE_VERDICTS = {"pass": "passed", "in_between": "in between", "cannot_discriminate": "could not discriminate", "kill": "killed"}
 R1_OVERRIDE_PANEL_SHA256 = "182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea"
-OVERRIDE_CAVEAT = "E1 R-1 {} on this week; Trial C run under owner answer 92.1"
+# Answer 93.2, open: Trial C on B2 after B2 kills E1. None until TC6's commit writes B2's panel sha256;
+# while None a 93.2 marker is refused, so 88.11 holds as registered.
+R1_OVERRIDE_B2_ANSWER = "93.2"
+R1_OVERRIDE_B2_PANEL_SHA256: str | None = None
+OVERRIDE_CAVEAT = "E1 R-1 {} on this week; Trial C run under owner answer {}"
 # Amendment 2026-12-17 (2) rows 2 and 3: a key beyond these is "anything else", refused.
 MARKER_NAMES = ("schema", "panel_sha256", "panel_result_sha256")
 R1_MARKER_KEYS = frozenset((*MARKER_NAMES, *R1_MARKER_NEEDS))
@@ -152,8 +156,8 @@ def b2_decision(result_path: str | None, marker: dict, expected: dict, refusal: 
 
 def authorise(send: bool, marker_path: str | None, panel_result_path: str | None = None) -> SendAuthority | None:
     """None for a dry run. For `--send`: the marker file, its registered sha256, its verdicts and B2's
-    decision from the panel result it names; an override marker (answer 92.1) reads the decision and
-    opens on a kill too."""
+    decision from the panel result it names; an override marker (answer 92.1 on the rehearsal panel, 93.2 on
+    B2's once registered) reads the decision and opens on a kill too."""
     if not send:
         return None
     if not marker_path:
@@ -177,15 +181,20 @@ def authorise(send: bool, marker_path: str | None, panel_result_path: str | None
     if not isinstance(panel, str) or not SHA256_HEX.fullmatch(panel):
         raise probe.Refused("r1_marker_no_panel", f"{marker_path} names no sha256 of the B2 panel.ndjson it was written from")
     if marker.get("r1") == R1_OVERRIDE:
-        missed = {key: marker.get(key) for key, value in R1_OVERRIDE_NEEDS.items() if marker.get(key) != value}
+        answer = marker.get("owner_answer")
+        bindings = {R1_OVERRIDE_NEEDS["owner_answer"]: R1_OVERRIDE_PANEL_SHA256, R1_OVERRIDE_B2_ANSWER: R1_OVERRIDE_B2_PANEL_SHA256}
+        needs = {**R1_OVERRIDE_NEEDS, "owner_answer": answer if isinstance(answer, str) and answer in bindings else R1_OVERRIDE_NEEDS["owner_answer"]}
+        missed = {key: marker.get(key) for key, value in needs.items() if marker.get(key) != value}
         if missed or marker.get("panel_verdict") not in R1_OVERRIDE_VERDICTS:
-            raise probe.Refused("r1_override_refused", f"an override records answer 92.1 and a verdict of {sorted(R1_OVERRIDE_VERDICTS)}: {missed or marker.get('panel_verdict')}")
+            raise probe.Refused("r1_override_refused", f"an override records answer {' or '.join(bindings)} and a verdict of {sorted(R1_OVERRIDE_VERDICTS)}: {missed or marker.get('panel_verdict')}")
         if set(marker) - R1_OVERRIDE_KEYS:
-            raise probe.Refused("r1_override_refused", f"an override marker holds keys answer 92.1 does not name: {sorted(set(marker) - R1_OVERRIDE_KEYS)}")
-        if panel != R1_OVERRIDE_PANEL_SHA256:
-            raise probe.Refused("r1_override_refused", f"answer 92.1 opens the rehearsal panel alone, not {panel[:12]}…")
+            raise probe.Refused("r1_override_refused", f"an override marker holds keys answer {answer} does not name: {sorted(set(marker) - R1_OVERRIDE_KEYS)}")
+        if bindings[answer] is None:
+            raise probe.Refused("r1_override_unregistered", f"answer {answer} names no panel yet: TC6's commit registers B2's panel sha256")
+        if panel != bindings[answer]:
+            raise probe.Refused("r1_override_refused", f"answer {answer} opens its own panel alone, not {panel[:12]}…")
         b2_decision(panel_result_path, marker, {"verdict": marker["panel_verdict"]}, "r1_override_refused", kill_stops=False)
-        caveat = OVERRIDE_CAVEAT.format(R1_OVERRIDE_VERDICTS[marker["panel_verdict"]])
+        caveat = OVERRIDE_CAVEAT.format(R1_OVERRIDE_VERDICTS[marker["panel_verdict"]], answer)
         return SendAuthority(SendAuthority._seal, digest, panel, marker["panel_verdict"], caveat)
     if marker.get("r1") == R1_FALLBACK:
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}
