@@ -85,7 +85,8 @@ TOP = 10
 NEAR = (40, 45)
 CONTROL_SEED = "link-control/1:"
 # `story_names` (answer 93.1): A-3's flag read 0.36 precision, 59 of its 63 `no` a common word or phrase
-# equal to the key (2026-12-15), so a one-run name needs one of these forms after it; `co`, `group`, `the` do not count.
+# equal to the key (2026-12-15), so a one-run name needs one of these forms after it, legal words allowed
+# between; `co`, `company`, `group`, `holdings` alone do not count.
 STORY_NAME_RUNS = 2
 CORPORATE_FORMS = ("inc", "incorporated", "corp", "corporation", "ltd", "limited", "plc", "llc")
 # ---- stage 4 (FINAL section 4.4, v1 section 4.3) ----------------------------------------------
@@ -473,16 +474,35 @@ def by_cik(ciks: set[str]) -> list[str]:
     return sorted(ciks, key=int)
 
 
-def story_name_keys(roster: probe.Roster) -> dict[str, dict[tuple[str, ...], set[str]]]:
-    """First run → name key → CIKs, for `story_names`: a roster name's runs with legal words dropped
-    when 2 or more remain; one remaining run counts only followed by a corporate form (`Helios Inc`)."""
+def story_name_keys(roster: probe.Roster) -> tuple[dict[str, dict[tuple[str, ...], set[str]]], dict[str, set[str]]]:
+    """For `story_names`. Keys (first run → key → CIKs) of a name with 2 or more runs once legal words are
+    dropped: those runs, and the name as written without its leading and trailing legal words (`Bank of
+    America`). One run left: run → CIKs, counted by `story_named` only before a corporate form."""
     keys: dict = collections.defaultdict(lambda: collections.defaultdict(set))
+    one_run: dict[str, set[str]] = collections.defaultdict(set)
     for cik, name, _ticker, _exchange in roster.rows:
-        runs = tuple(run for run in runs_of(name or "") if run not in probe.LEGAL)
-        forms = [runs] if len(runs) >= STORY_NAME_RUNS else [(*runs, form) for form in CORPORATE_FORMS] if runs else []
-        for key in forms:
-            keys[key[0]][key].add(str(int(cik)))
-    return keys
+        written = runs_of(name or "")
+        inner = [n for n, run in enumerate(written) if run not in probe.LEGAL]
+        runs = tuple(written[n] for n in inner)
+        if len(runs) >= STORY_NAME_RUNS:
+            for key in {runs, tuple(written[inner[0] : inner[-1] + 1])}:
+                keys[key[0]][key].add(str(int(cik)))
+        elif runs:
+            one_run[runs[0]].add(str(int(cik)))
+    return keys, one_run
+
+
+def story_named(text: str, roster: probe.Roster) -> set[str]:
+    """CIKs whose name stands in the text as consecutive runs (a `story_name_keys` key), or whose one run
+    is followed by legal words, if any, and then a corporate form (`Booking Holdings Inc`)."""
+    keys, one_run = story_name_keys(roster)
+    found = trial_a.named_ciks(text, keys)
+    runs = runs_of(text)
+    for n, run in enumerate(runs):
+        if run in one_run:
+            after = next((word for word in runs[n + 1 :] if word in CORPORATE_FORMS or word not in probe.LEGAL), None)
+            found.update(one_run[run] if after in CORPORATE_FORMS else ())
+    return found
 
 
 def exclusions(text: str, roster: probe.Roster | None, named_may_exclude: bool) -> dict[str, list[str]]:
@@ -498,7 +518,7 @@ def exclusions(text: str, roster: probe.Roster | None, named_may_exclude: bool) 
         for cik, _key, listed in roster.by_ticker.get(ticker, [])
         if exchange is not None and listed == exchange
     }
-    story = trial_a.named_ciks(text, story_name_keys(roster)) - tagged - issuer
+    story = story_named(text, roster) - tagged - issuer
     named = trial_a.named_ciks(text, trial_a.flag_keys(roster)) if named_may_exclude else set()
     return {"is_issuer": by_cik(issuer), "possible_issuer": by_cik(tagged - issuer), "story_names": by_cik(story),
             "named_in_story": by_cik(named - tagged - issuer)}

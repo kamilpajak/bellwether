@@ -585,6 +585,17 @@ class Stage3(unittest.TestCase):
         found = {name: self.group(self.chain_for(filings, rows=[ISSUER, NAMED, HELIOS]), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
         self.assertEqual(found, {"bare": [], "formal": ["3200"], "other_form": [], "two_runs_bare": ["1002"]})
 
+    def test_a_one_run_name_counts_with_legal_words_before_its_form_and_a_name_counts_as_written_with_of(self):
+        rows = [ISSUER, [3300, "Booking Holdings Inc.", "BKNG", "Nasdaq"], [3400, "Bank of America Corp", "BAC", "NYSE"],
+                [3500, "Alibaba Group Holding Limited", "BABA", "NYSE"], [3600, "Boeing Co", "BA", "NYSE"]]
+        filings = [base.filing("helios", 3200, helium_text(59)), *helium_filings(12)]
+        texts = {"holdings_inc": "Booking Holdings Inc. reported. ", "group_holding_limited": "Alibaba Group Holding Limited said. ",
+                 "of_with_form": "Bank of America Corp. raised. ", "of_bare": "Bank of America said. ", "holdings_bare": "Booking Holdings said. ",
+                 "co_alone": "Boeing Co. said. "}
+        found = {name: self.group(self.chain_for(filings, rows=rows), text=text + base.FILLER)["excluded"]["story_names"] for name, text in texts.items()}
+        expected = {"holdings_inc": ["3300"], "group_holding_limited": ["3500"], "of_with_form": ["3400"], "of_bare": ["3400"], "holdings_bare": [], "co_alone": []}
+        self.assertEqual(found, expected)
+
     def test_a_category_naming_a_company_the_story_names_is_read_as_before_and_only_the_ranking_drops_it(self):
         answer = {"answer": "category", "categories": [{"text": "Users of liquid helium.", "keywords": [*KEYWORDS, "borealis mining"]}]}
         read = self.group(self.chain_for([base.filing("named", 1002, helium_text(59)), *helium_filings(12)]), answer=answer)["draws"][0]
