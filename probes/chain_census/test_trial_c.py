@@ -543,6 +543,19 @@ class Stage3(unittest.TestCase):
         self.assertEqual(category["near_negative"], [str(2000 + i) for i in range(40, 45)])
         self.assertNotIn(category["random_control"][0], [str(2000 + i) for i in range(45)])
 
+    def test_the_random_control_is_the_lowest_link_control_1_digest_per_draw_and_category(self):
+        cold = [base.filing(f"cold{n}", 4000 + n, "steel beams " * 10) for n in range(10)]
+        two = {"answer": "category", "categories": [CATEGORY["categories"][0], {"text": "Makers of cryostats.", "keywords": KEYWORDS}]}
+        record = self.group(self.chain_for([*helium_filings(50), *cold]), answer=two)
+        pool = [str(c) for c in range(2045, 2050)] + [str(c) for c in range(4000, 4010)]
+        found, expected = {}, {}
+        for draw in range(trial_c.STAGE2_DRAWS):
+            for n, category in enumerate(record["draws"][draw]["categories"]):
+                found[(draw, n)] = category["random_control"]
+                expected[(draw, n)] = [min(pool, key=lambda cik: hashlib.sha256(("link-control/1:" + f"g1:{draw}:{n}:" + cik).encode()).hexdigest())]
+        self.assertEqual(len(found), 4)
+        self.assertEqual(found, expected)
+
     def test_register_has_term_needs_every_token_of_one_keyword_in_one_section(self):
         chain = self.chain_for([base.filing("a", 5000, "liquid nitrogen"), base.filing("b", 5001, "helium gas")])
         chain.corpus.advance(probe.micros(T))
