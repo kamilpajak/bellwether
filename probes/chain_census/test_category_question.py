@@ -5,6 +5,7 @@ Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them
 
 from __future__ import annotations
 
+import decimal
 import hashlib
 import io
 import json
@@ -130,6 +131,46 @@ class Registry(unittest.TestCase):
         with mock.patch.object(cq, "REGISTERED_PROMPTS", {}):
             status, printed, lines, err = s.main(s.argv("--dry-run"))
         self.assertEqual((status, error_code(err), printed, lines), (2, "prompt_unregistered", None, []))
+
+
+class Filters(unittest.TestCase):
+    ONE = {"prompt": NAME, "cut": "0.20", "seal_sha256": "f" * 64}
+
+    def test_the_sealed_filter_is_category_b_at_0_20_under_its_seal_of_2026_12_18(self):
+        self.assertEqual(cq.REGISTERED_FILTERS, {
+            "category-b/1 p(category) >= 0.20": {
+                "prompt": "category-b/1",
+                "cut": "0.20",
+                "seal_sha256": "56b3b592e7861e18a75955b2ee1e3e3fa3aa32854a51a8aa05d711e26ae9ba5e",
+            },
+        })
+        self.assertTrue(all(one["prompt"] in cq.REGISTERED_PROMPTS for one in cq.REGISTERED_FILTERS.values()))
+
+    def test_p_category_is_exact_so_false_at_0_80_sits_on_the_0_20_cut(self):
+        self.assertLess(1 - 0.8, 0.2)
+        self.assertEqual(cq.p_category({"category_event": False, "confidence": 0.8}), decimal.Decimal("0.2"))
+        cases = [(False, 0.8, True), (False, 0.85, False), (True, 0.2, True), (True, 0.15, False), (True, 1, True), (False, 0, True)]
+        for flag, confidence, expected in cases:
+            self.assertEqual(cq.inside({"outcome": "ok", "category_event": flag, "confidence": confidence}, self.ONE), expected, (flag, confidence))
+
+    def test_a_group_without_an_ok_answer_is_outside(self):
+        for outcome in ("unparseable", "schema_violation", "refused", "failed", "marker_in_state", "state_over_limit", "not_sent"):
+            self.assertFalse(cq.inside({"outcome": outcome}, self.ONE), outcome)
+
+    def test_a_send_writes_its_questions_filters_on_the_meta_and_on_every_group_line(self):
+        s = Scenario(self)
+        registered = {"test filter": self.ONE, "other question's filter": {**self.ONE, "prompt": "category-a/1"}}
+        answers = [store_mod.Answer(200, chat({"category_event": False, "confidence": 0.8, "kind": ""}), None), store_mod.Answer(200, chat("not json"), None)]
+        with mock.patch.object(cq, "REGISTERED_FILTERS", registered):
+            status, _, lines, _ = s.main(s.send_argv(), transport=Transport(s.store, answers))
+        self.assertEqual((status, [g["outcome"] for g in lines[1:]]), (0, ["ok", "unparseable"]))
+        self.assertEqual(lines[0]["filters"], {"test filter": {"cut": "0.20", "seal_sha256": "f" * 64}})
+        self.assertEqual([g["filters"] for g in lines[1:]], [{"test filter": True}, {"test filter": False}])
+
+    def test_a_question_with_no_registered_filter_writes_no_filter_field(self):
+        s = Scenario(self)
+        status, _, lines, _ = s.main(s.send_argv())
+        self.assertEqual((status, [line for line in lines if "filters" in line]), (0, []))
 
 
 class RequestBytes(unittest.TestCase):

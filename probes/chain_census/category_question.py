@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime as dt
+import decimal
 import hashlib
 import json
 import math
@@ -45,6 +46,15 @@ REGISTERED_PROMPTS: dict[str, str | None] = {
     "category-a/1": "cdb2eb6aa691f53173193651409aa04fab0e2e968bb11a280cc548d405a79e29",
     "category-b/1": "43d916918bb30613ccd29a65c25af92ca1f69ae7116333629fae294d0bd081c2",
     "category-c/1": "eb3178790d4ae092c7adf2d96ef1bbb00c699d1f7391514c1301725fa916ca09",
+}
+# Filter seal sha256 per filter name: the question, the cut, the model and the route, sealed 2026-12-18
+# from the rehearsal week's dev table and before any label of Trial B2's week was read (answer 92.1).
+REGISTERED_FILTERS: dict[str, dict[str, str]] = {
+    "category-b/1 p(category) >= 0.20": {
+        "prompt": "category-b/1",
+        "cut": "0.20",
+        "seal_sha256": "56b3b592e7861e18a75955b2ee1e3e3fa3aa32854a51a8aa05d711e26ae9ba5e",
+    },
 }
 SINGLE, TWO_STEP = "single", "two_step"
 SHAPES = {"category-a/1": SINGLE, "category-b/1": SINGLE, "category-c/1": TWO_STEP}
@@ -152,6 +162,21 @@ def read_answer(outcome: str, body: bytes, shape: str) -> dict:
     return {"outcome": "ok", **answer, "score": score}
 
 
+def p_category(answer: dict) -> decimal.Decimal:
+    """From `repr(confidence)`: in float 1 − 0.8 is 0.19999999999999996, under a 0.20 cut."""
+    confidence = decimal.Decimal(repr(answer["confidence"]))
+    return confidence if answer["category_event"] else 1 - confidence
+
+
+def filters_of(prompt_name: str) -> dict[str, dict[str, str]]:
+    return {name: one for name, one in REGISTERED_FILTERS.items() if one["prompt"] == prompt_name}
+
+
+def inside(line: dict, one: dict[str, str]) -> bool:
+    """A group without an `ok` answer is outside every filter."""
+    return line["outcome"] == "ok" and p_category(line) >= decimal.Decimal(one["cut"])
+
+
 # ---- the send gate ---------------------------------------------------------------------------------
 
 
@@ -245,6 +270,9 @@ def run(args, env, clock, sleep, transport_factory) -> tuple[dict, list[dict]]:
     meta = {"type": "meta", "schema": LINES_SCHEMA, "prompt": prompt["name"], "seal_sha256": seal_sha256,
             "pair_sha256": prompt["pair_sha256"], "shape": shape, "window": args.window, "groups": len(firsts),
             "mode": "send" if authority else "dry_run", **pins()}
+    filters = filters_of(prompt["name"])
+    if filters:
+        meta["filters"] = {name: {"cut": one["cut"], "seal_sha256": one["seal_sha256"]} for name, one in filters.items()}
     result = {"schema": SCHEMA, "mode": meta["mode"], "prompt": prompt["name"], "seal_sha256": seal_sha256, "groups": len(firsts), "stopped": None}
     sender = None
     if authority is not None:
@@ -273,6 +301,8 @@ def run(args, env, clock, sleep, transport_factory) -> tuple[dict, list[dict]]:
             else:
                 outcome, answer = sender.call(STAGE, first["group_id"], planned["key"], body, planned["worst_case"])
                 line.update(read_answer(outcome, answer, shape))
+            if filters:
+                line["filters"] = {name: inside(line, one) for name, one in filters.items()}
             lines.append(line)
     except store_mod.Stopped as why:
         result["stopped"] = {"code": why.code, "message": str(why)}
