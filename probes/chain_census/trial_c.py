@@ -569,7 +569,7 @@ def stage4_body(questions: dict, state: str) -> bytes:
 
 
 def is_probability(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and store_mod.finite(value)
 
 
 def verdict(body: bytes, orders: dict, counted: tuple[str, ...] = VERDICT_READS["company_in_category"]) -> str:

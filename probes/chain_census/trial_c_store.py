@@ -332,11 +332,24 @@ class ListingTransport:
 # ---- the store -------------------------------------------------------------------------------
 
 
+MICROS_BOUND = 9e18  # modelgate `cap::micros_of`: no micro count at or past it; SQLite INTEGER ends at 2**63 - 1
+
+
+def finite(value: int | float) -> bool:
+    """`math.isfinite`, and False for an int past float's range, where `math.isfinite` raises OverflowError."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def micros_of(cost) -> int | None:
-    """A vendor `usage.cost` in USD as micro-USD rounded up; 0 or not a cost is None (modelgate)."""
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost <= 0:
+    """A vendor `usage.cost` in USD as micro-USD rounded up; 0, not a cost, or past `MICROS_BOUND` is
+    None (modelgate)."""
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not finite(cost) or cost <= 0:
         return None
-    return math.ceil(cost * 1_000_000)
+    micros = cost * 1_000_000
+    return math.ceil(micros) if micros < MICROS_BOUND else None
 
 
 def reading_of(status: int | None, body: bytes, member: str) -> dict:

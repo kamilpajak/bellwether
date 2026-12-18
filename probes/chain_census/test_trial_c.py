@@ -949,6 +949,14 @@ class Caps(unittest.TestCase):
     def test_a_stated_cost_is_rounded_up_to_the_next_micro_usd(self):
         self.assertEqual([store_mod.micros_of(c) for c in (0.0000015, 0.0000012, 0.000001)], [2, 2, 1])
 
+    def test_a_stated_cost_past_floats_range_or_at_modelgates_micro_bound_is_no_cost_not_raised(self):
+        costs = (10**400, 1e308, 10**13, 9 * 10**12, 9 * 10**12 - 1, float("inf"), float("nan"))
+        self.assertEqual([store_mod.micros_of(c) for c in costs], [None, None, None, None, 8_999_999_999_999_000_000, None, None])
+
+    def test_an_answer_stating_a_cost_past_floats_range_is_read_with_no_cost_not_raised(self):
+        body = b'{"answers": {"x": 1}, "usage": {"cost": ' + str(10**400).encode() + b"}}"
+        self.assertEqual(store_mod.reading_of(200, body, "answers"), {"outcome": "ok", "cost": None, "model": None, "provider": None})
+
     def test_a_call_that_would_pass_the_cap_opens_no_attempt_and_sends_nothing(self):
         sender = self.sender(cap=100)
         with self.assertRaises(store_mod.Stopped) as stopped:
@@ -1267,6 +1275,11 @@ class Robustness(unittest.TestCase):
                   b'{"answers":{"passage_kind":{"probabilities":{"business_description":"0.9"}}}}')
         self.assertEqual(message, ["unparseable", "unparseable"])
         self.assertEqual({trial_c.verdict(body, QUESTIONS_ORDERS) for body in shapes}, {"unanswered"})
+
+    def test_a_probability_past_floats_range_or_not_finite_is_unanswered_not_raised(self):
+        spellings = (str(10**400).encode(), b"-" + str(10**400).encode(), b"1e999", b"NaN", b"Infinity")
+        bodies = [jev().replace(b"0.9", spelled) for spelled in spellings]
+        self.assertEqual([trial_c.verdict(body, QUESTIONS_ORDERS) for body in bodies], ["unanswered"] * len(spellings))
 
     def test_an_unanswered_verdict_is_not_reused(self):
         scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
