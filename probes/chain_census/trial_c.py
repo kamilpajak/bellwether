@@ -1132,9 +1132,16 @@ def route_price_main(argv: list[str], env, clock, sleep, transport_factory) -> i
 STAGE4_GROUP_CALLS = STAGE2_DRAWS * 2 * (TOP + (NEAR[1] - NEAR[0]) + 1)
 
 
-def rank_top(draws: list[dict], k: int) -> list[str]:
-    """The union over draws and categories of each category arm's first k CIKs."""
-    return by_cik({cik for read in draws for category in read["categories"] for cik in category["category"][:k]})
+def rank_top(draws: list[dict], k: int, arm: str = "category") -> list[str]:
+    """The union over draws and categories of each `arm` list's first k CIKs."""
+    return by_cik({cik for read in draws for category in read["categories"] for cik in category[arm][:k]})
+
+
+def rank_rule(draws: list[dict]) -> dict:
+    """The links, the reported top k and, for L5a and L5b (operator Q under answer 92), the near negatives'
+    and the random control's top 1 of each category: no request is built for any of them."""
+    rule = {"k": RANK_K, "links": rank_top(draws, RANK_K), "reported": rank_top(draws, RANK_REPORTED_K)}
+    return rule | {arm: rank_top(draws, RANK_K, arm) for arm in ARMS[1:]}
 
 
 def stage4_bound(link: str) -> int:
@@ -1214,7 +1221,7 @@ class Chain:
                     category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
                 record["draws"].append(read)
             if self.link == "rank":
-                record["rank_rule"] = {"k": RANK_K, "links": rank_top(record["draws"], RANK_K), "reported": rank_top(record["draws"], RANK_REPORTED_K)}
+                record["rank_rule"] = rank_rule(record["draws"])
             else:
                 self.stage4(first, record["draws"], sender, reserved=bool(unsent), requests=record["stage4"])
         except store_mod.Stopped as why:

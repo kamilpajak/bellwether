@@ -1247,7 +1247,18 @@ class RankRule(unittest.TestCase):
         record = result["groups"][0]
         top = record["draws"][0]["categories"][0]["category"]
         self.assertEqual((status, result["link"], record["stage4"], result["summary"]["stage4_outcomes"]), (0, "rank", [], {}))
-        self.assertEqual(record["rank_rule"], {"k": 1, "links": top[:1], "reported": top[:2]})
+        self.assertEqual({key: record["rank_rule"][key] for key in ("k", "links", "reported")}, {"k": 1, "links": top[:1], "reported": top[:2]})
+
+    def test_the_rank_rule_records_the_top_1_of_the_near_negatives_and_the_random_control_and_asks_nothing_of_them(self):
+        record = self.rank_group(helium_filings(50))
+        first = {arm: sorted({cik for read in record["draws"] for cik in read["categories"][0][arm][:1]}, key=int) for arm in ("near_negative", "random_control")}
+        rule = record["rank_rule"]
+        self.assertEqual((rule["near_negative"], rule["random_control"], record["stage4"]), (first["near_negative"], first["random_control"], []))
+        self.assertEqual((len(rule["near_negative"]), len(rule["random_control"])), (1, 2))
+
+    def test_the_rank_rule_takes_the_union_of_each_arms_top_k_over_draws_and_categories(self):
+        draws = [{"categories": [{"near_negative": ["30", "10"], "random_control": ["7"]}]}, {"categories": [{"near_negative": ["20"], "random_control": ["7"]}]}]
+        self.assertEqual((trial_c.rank_top(draws, 1, "near_negative"), trial_c.rank_top(draws, 1, "random_control")), (["20", "30"], ["7"]))
 
     def test_the_rank_rule_takes_the_union_over_draws_and_categories(self):
         draws = [{"categories": [{"category": ["30", "10"]}, {"category": ["20"]}]}, {"categories": []}, {"categories": [{"category": ["30", "4"]}]}]
