@@ -1192,6 +1192,25 @@ class Guards(unittest.TestCase):
         rows = sender.store.db.execute("SELECT event FROM attempt_events WHERE attempt_id = 'killed' ORDER BY event").fetchall()
         self.assertEqual(rows, [("abandoned",), ("opened",)])
 
+    def test_a_transport_failure_closes_each_attempt_with_answered_and_finalised(self):
+        class Dead(FakeTransport):
+            def send(self, endpoint, body):
+                super().send(endpoint, body)
+                return store_mod.Answer(None, b"", "timeout")
+
+        sender = Caps.sender(self, Dead(None))
+        outcome = sender.call("stage4", "g", "k1", b"{}", 10)[0]
+        rows = sender.store.db.execute("SELECT event, failure FROM attempt_events ORDER BY rowid").fetchall()
+        failures = [failure for event, failure in rows if event == "answered"]
+        self.assertEqual((outcome, [event for event, _f in rows], failures), ("failed", ["opened", "answered", "finalised"] * 2, ["timeout"] * 2))
+
+    def test_a_run_starting_on_a_store_with_an_open_attempt_writes_it_abandoned(self):
+        sender = Caps.sender(self)
+        sender.store.open_attempt("k1", "stage4", "g", b"{}", 30, "killed", CLOCK)
+        store_mod.Sender(sender.store, sender.transport, "run2", route(), lambda: CLOCK, lambda s: None).start({})
+        rows = sender.store.db.execute("SELECT event FROM attempt_events WHERE attempt_id = 'killed' ORDER BY event").fetchall()
+        self.assertEqual(rows, [("abandoned",), ("opened",)])
+
     def test_l9_already_over_refuses_a_later_run_at_its_start(self):
         sender = Caps.sender(self, FakeTransport(None, stage4=jev(cost=0.000201)))
         for n in range(store_mod.L9_AFTER - 1):
