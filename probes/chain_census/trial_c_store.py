@@ -68,10 +68,12 @@ R1_OVERRIDE_NEEDS = {"r1": R1_OVERRIDE, "block": "b2", "owner_answer": "92.1"}
 R1_OVERRIDE_VERDICTS = {"pass": "passed", "in_between": "in between", "cannot_discriminate": "could not discriminate", "kill": "killed"}
 R1_OVERRIDE_PANEL_SHA256 = "182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea"
 # Answer 93.2, open: Trial C on B2 after B2 kills E1. None until TC6's commit writes B2's panel sha256;
-# while None a 93.2 marker is refused, so 88.11 holds as registered.
+# while None a 93.2 marker is refused, so 88.11 holds as registered. It opens on a kill of R-1 or F-1 only.
 R1_OVERRIDE_B2_ANSWER = "93.2"
 R1_OVERRIDE_B2_PANEL_SHA256: str | None = None
 OVERRIDE_CAVEAT = "E1 R-1 {} on this week; Trial C run under owner answer {}"
+OVERRIDE_B2_CAVEAT = "B2's decision kills {} on this week; Trial C run under owner answer {}"
+DECISION_NAMES = {"r1": "R-1", "f1": "F-1"}
 # Amendment 2026-12-17 (2) rows 2 and 3: a key beyond these is "anything else", refused.
 MARKER_NAMES = ("schema", "panel_sha256", "panel_result_sha256")
 R1_MARKER_KEYS = frozenset((*MARKER_NAMES, *R1_MARKER_NEEDS))
@@ -193,8 +195,13 @@ def authorise(send: bool, marker_path: str | None, panel_result_path: str | None
             raise probe.Refused("r1_override_unregistered", f"answer {answer} names no panel yet: TC6's commit registers B2's panel sha256")
         if panel != bindings[answer]:
             raise probe.Refused("r1_override_refused", f"answer {answer} opens its own panel alone, not {panel[:12]}…")
-        b2_decision(panel_result_path, marker, {"verdict": marker["panel_verdict"]}, "r1_override_refused", kill_stops=False)
+        decision = b2_decision(panel_result_path, marker, {"verdict": marker["panel_verdict"]}, "r1_override_refused", kill_stops=False)
         caveat = OVERRIDE_CAVEAT.format(R1_OVERRIDE_VERDICTS[marker["panel_verdict"]], answer)
+        if answer == R1_OVERRIDE_B2_ANSWER:
+            killed = [DECISION_NAMES[key] for key in DECISION_READS if decision[key] == KILL]
+            if not killed:
+                raise probe.Refused("r1_override_refused", f"answer {answer} covers a kill of R-1 or F-1 alone (88.11's stop); B2's decision kills neither")
+            caveat = OVERRIDE_B2_CAVEAT.format(" and ".join(killed), answer)
         return SendAuthority(SendAuthority._seal, digest, panel, marker["panel_verdict"], caveat)
     if marker.get("r1") == R1_FALLBACK:
         missed = {key: marker.get(key) for key, value in R1_FALLBACK_NEEDS.items() if marker.get(key) != value}

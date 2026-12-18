@@ -2559,8 +2559,22 @@ class OwnerOverride(unittest.TestCase):
             with registered_marker(path), mock.patch.object(store_mod, "R1_OVERRIDE_PANEL_SHA256", rehearsal), mock.patch.object(store_mod, "R1_OVERRIDE_B2_PANEL_SHA256", b2):
                 status, result, err = scenario.main(argv, FakeTransport(scenario.store))
             found[(answer, b2 == PANEL_SHA)] = (status, [r["caveats"] for r in result["groups"]] if result else error_code(err))
-        said = ["E1 R-1 killed on this week; Trial C run under owner answer 93.2"]
+        said = ["B2's decision kills R-1 and F-1 on this week; Trial C run under owner answer 93.2"]
         self.assertEqual(found, {("93.2", True): (0, [said]), ("93.2", False): (2, "r1_override_refused"), ("92.1", True): (2, "r1_override_refused")})
+
+    def test_a_93_2_override_names_the_kills_of_b2s_decision_on_every_record_and_opens_on_a_kill_only(self):
+        found = {}
+        for case, verdict, decision in (("f1_only", "pass", {"r1": "pass", "f1": "kill"}), ("r1_g2_alive", "cannot_discriminate", {"r1": "kill", "f1": "report", "g2_killed": False}),
+                                        ("both", "kill", {"r1": "kill", "f1": "kill"}), ("none", "in_between", {"r1": "in_between", "f1": "report"})):
+            scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "category"})
+            path = override_marker(scenario, owner_answer="93.2", panel_verdict=verdict, decision=decision)
+            argv = scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path)
+            with registered_marker(path), mock.patch.object(store_mod, "R1_OVERRIDE_B2_PANEL_SHA256", PANEL_SHA):
+                status, result, err = scenario.main(argv, FakeTransport(scenario.store))
+            found[case] = (status, result["caveats"], [r["caveats"] for r in result["groups"]], started_row(scenario)["caveats"]) if result else (status, error_code(err), scenario.factory_calls)
+        said = {case: [f"B2's decision kills {kills} on this week; Trial C run under owner answer 93.2"] for case, kills in (("f1_only", "F-1"), ("r1_g2_alive", "R-1"), ("both", "R-1 and F-1"))}
+        expected = {case: (0, words, [words, words], words) for case, words in said.items()} | {"none": (2, "r1_override_refused", [])}
+        self.assertEqual(found, expected)
 
     def test_an_override_sends_only_a_group_list_of_its_panel_and_verdict(self):
         scenario = Scenario(self)
