@@ -5386,42 +5386,72 @@ Rows this amendment makes false:
 
 Result (RC8 to RC11, 2026-12-18; report `trial-c-rehearsal/REPORT.md`, sha256 `34a508b83c15d52d7ab30354ccb226c653a03bac1d1ef64744fbf1fd5f396c17`):
 
-- Every record carries "E1 R-1 killed on this week; Trial C run under owner answer 92.1". The week is the one `link-pre/7` was built on, so every precision and recall below is inflated. Truth is LLM labels only: the panel (two labeller series and a reviewer) and the pair labels (two series); no human validated either.
-- Send (RC8, `$TC6`, 14:59:10Z-15:06:39Z): exit 0, `stopped` null, 67,845 µUSD (0.068 USD) of the 1,500,000 cap. 60 groups: 45 `category` (the cap of 45) and 15 inside negatives. Stage 2: 120 answers, `ok` 120. Stage 4: 478 answers, `ok` 478, 0 reused. `send-result.json` sha256 `14a2efd686b45b02dcdb0306429a9d76b61941775b7e1b3380c34045a144b81f`.
-- Events: F-5 (one fresh agent over the 45 sent groups, PASS, no rerun) marks 5 same-event pairs; `N` = 40 events (≥ 20: no "too small a sample").
-- Pair labels (RC9; constructions fixed by run document revision (2) before anyone was shown a per-group line of the send result or store, so D4 held): 665 (group, CIK) pairs in 48 groups, the union of the sets the bar reader reads (A 88, B 225, C 225, D 175, E 141). Two series of 12 fresh agents, `PAIR-LABELS-v5` verbatim, 24 of 24 batches PASS, none failed twice, 0 left out. Join: `yes` only when both say `yes`, `no` only when both say `no`, else `unsure`: `yes` 76, `no` 474, `unsure` 115. The series disagree on 34 pairs (`yes`/`unsure` 13, `no`/`unsure` 21) and never `yes` against `no`. `pair-labels.ndjson` sha256 `0145e36334e316699db0fd79dfe23edf8bbdd6904684427e1bae00e07930084a`.
+- Caveats: row 3 (the text every record carries) and D6 (the week, panel truth). The pair labels are also two LLM series; no human validated them.
+- Send (RC8, `$TC6`): 14:59:10Z-15:06:39Z, exit 0, `stopped` null.
+- Send spend: 67,845 µUSD (0.068 USD) of the cap of 1,500,000 µUSD.
+- Send groups: 60, of which 45 `category` (the cap of 45) and 15 inside negatives.
+- Stage 2: 120 answers, `ok` 120.
+- Stage 4: 478 answers, `ok` 478, 0 reused.
+- `send-result.json` sha256 `14a2efd686b45b02dcdb0306429a9d76b61941775b7e1b3380c34045a144b81f`.
+- Events: F-5 (one fresh agent over the 45 sent groups, PASS, no rerun) marks 5 groups as repeats of an earlier group. The 45 groups form 40 events, one of them of 3 groups, so there are 6 same-event pairs of groups. `N` = 40 (≥ 20: no "too small a sample").
+- Pair labels (RC9): constructions fixed by run document revision (2) before anyone was shown a per-group line of the send result or store, so D4 held.
+- Pair-label set: 665 (group, CIK) pairs in 48 groups, the union of the sets the bar reader reads (table below; a pair can sit in more than one set).
+- Pair labellers: two series of 12 fresh agents, `PAIR-LABELS-v5` verbatim; 24 of 24 batches PASS, none failed twice, 0 left out.
+- Join: `yes` only when both series say `yes`, `no` only when both say `no`, else `unsure`.
+- `pair-labels.ndjson` sha256 `0145e36334e316699db0fd79dfe23edf8bbdd6904684427e1bae00e07930084a`.
+
+| set (joined labels) | pairs | `yes` | `no` | `unsure` |
+|---|---|---|---|---|
+| A, `category` arm top 5 | 88 | 18 | 44 | 26 |
+| B, `story_text` top 5 | 225 | 23 | 171 | 31 |
+| C, oracle top 5 | 225 | 47 | 126 | 52 |
+| D, `category`-arm requests with a verdict | 175 | 32 | 97 | 46 |
+| E, `near_negative` requests with a verdict | 141 | 4 | 119 | 18 |
+| union | 665 | 76 | 474 | 115 |
+
+| series 1 \ series 2 | `yes` | `no` | `unsure` |
+|---|---|---|---|
+| `yes` | 76 | 0 | 5 |
+| `no` | 0 | 474 | 13 |
+| `unsure` | 8 | 8 | 81 |
+
 - Bars: `trial_c.py bars` of `$TC6` (#161's rows "bars: …"), `bars.json` sha256 `7bcb6c6a245eb3fb5c36379e751cafaf0cd1baa640ce311122ced3da653b53a8`. Intervals are Wilson 95 %. "Per event": one vote per F-5 event over `category` groups.
 
 | bar | construction | number | pass line | status |
 |---|---|---|---|---|
 | L1 | answered stage-2 drafts (60 groups × 2 draws): parsed; names a company | 120 of 120 parsed; 0 of 120 name a company | ≥ 95 %; ≤ 5 % | pass |
 | L2 | per draft: `no_category` on label-`not_category`; a category on label-`category`; linked CIKs per `not_category` group | 25 of 30, 0.833; 24 of 90, 0.267; 12 over 15 groups, 0.8 | ≥ 75 %; ≥ 80 %; ≤ 1.0 | missed |
-| L4 | per event: share of the arm's top-5 pairs labelled `yes`; `category` arm vs `story_text` | `category` 11 events, 0.247 (0.083-0.541); `story_text` 40 events, 0.106 (0.043-0.238); sign test 6 better, 2 worse, 3 tied, one-sided p 0.145 | lower ≥ 25 % AND point ≥ `story_text` + 10 pp | between |
+| L4 | per event: share of the arm's top-5 pairs labelled `yes`; `category` arm vs `story_text` over all 40 events (#161's construction) | `category` 11 events, 0.247 (0.083-0.541); `story_text` 40 events, 0.106 (0.043-0.238); `story_text` on the same 11 events (RC10b only), 0.130 (0.030-0.422); sign test 6 better, 2 worse, 3 tied, one-sided p 0.145 | lower ≥ 25 % AND point ≥ `story_text` + 10 pp | between |
 | L4o | as L4, oracle arm (the labeller's phrase) | 40 events, 0.216 (0.116-0.365); fault: stage 3 (the oracle does not pass L4 against `story_text` either) | report | report |
 | L5a | `linked` share of answered random controls | 0 of 30 (0-0.114) | ≤ 5 % | pass |
 | L5b | `linked` share of answered near negatives labelled `no` | 8 of 127, 0.063 (0.032-0.119) | ≤ 20 % | pass |
 | L5c | precision per event (linked `category`-arm pairs labelled `yes`); pooled recall (linked `yes` pairs over every `yes` pair of `category` groups) | precision 9 events, 0.422 (0.175-0.717), between; recall 10 of 75, 0.133 (0.074-0.228), missed | ≥ 70 %; ≥ 60 % | missed |
-| L5e | `yes` share of the m linked `category`-arm pairs vs the m answered `category`-arm pairs of lowest rank | m 42: stage 4 10 of 42, 0.238; rank rule 13 of 42, 0.310. Any order of the 17 pairs tied at the cut (rank 2) gives the rule 0.286-0.310 | stage 4 ≥ rule + 10 pp | missed |
-| L7 | per event: 1 when one linked pair is labelled `yes` | 5 of 40, 0.125 (0.055-0.261) | Wilson lower > 20 % | missed, point under 20 % |
+| L5e | `yes` share of the m linked `category`-arm pairs vs the m answered `category`-arm pairs of lowest rank | m 42: stage 4 10 of 42, 0.238; rank rule 13 of 42, 0.310. Any order of the 17 pairs tied at the cut (rank 2) gives the rule 0.286-0.310 (RC10b only) | stage 4 ≥ rule + 10 pp | missed |
+| L7 | per event: 1 when one linked pair is labelled `yes` | 5 of 40, 0.125 (0.055-0.261) | Wilson lower > 20 % | missed by #161's point rule (point under 20 %); upper bound 0.261 ≥ 20 % |
 | L9 | mean stated cost of the first 50 stage-4 attempts not `failed` | 124.26 µUSD (all 478: 117.57) | ≤ 200 | pass |
 | L11 | cache joins | 0 joins; 6 same-event pairs of groups, 6 missed by the cache | wrong ≤ 10 % of joins | not readable |
 | L3, L6, L8, L10 | — | L3, L8, L10 not built; L6 not read (90.3) | — | not readable |
 
-- Second reader (RC10b): code written from this table's rows and `PAIR-LABELS-v5` without opening `trial_c.py`, `trial_c_bars.py` or `trial_c_store.py`. Every status and number above equal to 4 decimals; no bar disputed. 478 of 478 stage-4 verdicts recomputed from the store's answers equal the result's `verdict` and `verdict_narrow`. 7 answers tie for the top probability of one question; the vendor's `choice` is one of the tied options each time, and in 3 `linked` verdicts it decides `linked` against `not_linked`.
+- Second reader (RC10b): code written from the registration's bar table, #161's rows "bars" and "bars: …" at `$TC6`, and `PAIR-LABELS-v5`'s verdict table, without opening `trial_c.py`, `trial_c_bars.py` or `trial_c_store.py`; run on the send's result and store, the pair labels and F-5's ids and output.
+- RC10b against `bars.json`: every status and number that `bars.json` holds is equal to 4 decimals; no bar disputed.
+- RC10b only, with nothing in `bars.json` to compare: L4's `story_text` on the 11 `category` events, and L5e's tie range 0.286-0.310.
+- RC10b stage 4: 478 of 478 verdicts recomputed from the store's answers equal the result's `verdict` and `verdict_narrow`.
+- RC10b ties: 7 answers tie for the top probability of one question. The vendor's `choice` is one of the tied options each time. In 3 `linked` verdicts it decides `linked` against `not_linked`.
 - Check (RC10c): the result's `groups_sha256` equals RC3's `groups.ndjson`: `41b29b8d…2083 same`, exit 0.
-- Lost filers (RC5c, export at A 2026-12-15T00:00:00Z): 52 of 60 groups lose at least one filer; 1,267 (group, filer) pairs, at most 26 per group, 26 distinct filers; 0 groups lose the issuer. None of the 1,267 is a labelled pair, so no lost filer is a labelled link.
+- Lost filers (RC5c, export at A 2026-12-15T00:00:00Z): 52 of 60 groups lose at least one filer; 1,267 (group, filer) pairs, at most 26 per group, 26 distinct filers; 0 groups lose the issuer.
+- Lost filers and labels: a lost filer reaches no arm, so it is never labelled. 0 of the 1,267 pairs is a labelled pair, and 0 of the 1,267 CIKs appears in its group's record of `send-result.json`; this zero holds by construction. L5c's pooled recall cannot count a lost filer that would have been a link.
 
-What follows by the registered rules (the "if missed" column of "Trial C: one paid run"), applied to this run:
+What follows by the registered rules (the "if missed" column of "Trial C: one paid run"), applied to this run and this week only. B2's own Trial C sends with the same prompt and stage-4 model and is unchanged until P:
 
 | bar | registered "if missed" | this run |
 |---|---|---|
-| L2 | prompt rejected | `ripple-category/3` is rejected: it named a category on 24 of 90 drafts of `category` groups against a line of 80 % |
-| L5c | stop | the chain stops: pooled recall 0.133, upper bound 0.228 under 60 % |
-| L5e | stage 4 dropped | stage 4 (`typesafe/jev-1.13-20260917`) is dropped: its links were not more precise than the rank rule's |
-| L7 | under 20 % point: kill | kill: 5 of 40 events, point 0.125 |
+| L2 | prompt rejected | `ripple-category/3` is rejected on this week: it named a category on 24 of 90 drafts of `category` groups against a line of 80 % |
+| L5c | stop | the chain stops on this week: pooled recall 0.133, upper bound 0.228 under 60 % |
+| L5e | stage 4 dropped | stage 4 (`typesafe/jev-1.13-20260917`) is dropped on this week: its links were not more precise than the rank rule's |
+| L7 | under 20 % point: kill | the registration conflicts with itself. The L7 row kills: point 0.125 under 20 % (5 of 40 events). Its general rule ("a kill needs the upper bound below the pass line") does not: the upper bound is 0.261. The run applies the L7 row, as #161's row "bars: L4, L4o, L5c, L7 (per event)" does ("missed: … L7: point < 20%"); which rule holds is P |
 | L4 | drop stage 2; owner decides | not reached: between |
 
-- What the kill opens on this week is still open question P below: 92.1 named the run, not its consequence.
+- What these four consequences mean beyond this week, and which L7 rule holds, is open question P below: 92.1 named the run, not its consequence.
 
 Deviations found while running (beside D1-D6 above):
 
@@ -5436,7 +5466,7 @@ Still open for the owner (not decided here):
 
 | # | question | facts |
 |---|---|---|
-| P | what this run's result decides | 92.1 names the run, not what a pass or a kill of its bars opens. Until answered it opens nothing: not Trial D, not B2's gate, not the merge of #161 |
+| P | what this run's result decides: the L2 rejection of `ripple-category/3`, the L5c stop, the L5e drop of stage 4 and the L7 kill; and which L7 rule holds | 92.1 names the run, not what a pass or a kill of its bars opens. Until answered the four hold for this week only and open nothing: not Trial D, not B2's gate, not the merge of #161. B2's own Trial C keeps the same prompt and stage-4 model. L7: the bar row's point rule gives a kill; the registration's general rule ("a kill needs the upper bound below the pass line") does not, upper bound 0.261 |
 
 Amended 2026-12-18 (2): the category question, tested on Trial B2 (answers 92.1-92.3), owner (answers 92.1 to 92.3 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `403c546e51d8525c8d67a138b0cd5a9ed607875e89d3842139b106fe7a286320`; written 2026-12-18 after the dev table of the B2 rehearsal week was read, and before any story, answer or label of Trial B2's week was read):
 
