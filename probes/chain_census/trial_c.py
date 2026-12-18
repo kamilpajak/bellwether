@@ -686,7 +686,24 @@ def read_replay(path: str | None) -> dict[tuple[str, int], bytes]:
 
 
 def read_oracle(path: str | None) -> dict[str, str]:
-    return {} if path is None else {line["group_id"]: line["phrase"] for line in read_ndjson(path)}
+    if path is None:
+        return {}
+    lines = read_ndjson(path)
+    if any(not isinstance(line.get("group_id"), str) or not isinstance(line.get("phrase"), str) for line in lines):
+        raise probe.Refused("input_unparseable", f"{path}: an oracle line lacks a string group_id or phrase")
+    oracle = {line["group_id"]: line["phrase"] for line in lines}
+    if len(oracle) != len(lines):
+        raise probe.Refused("input_unparseable", f"{path}: a group is listed twice")
+    return oracle
+
+
+def check_oracle(path: str | None, oracle: dict[str, str], groups: dict[str, str]) -> None:
+    """The oracle file `groups` wrote beside the list: one phrase per `category` group, no other."""
+    categories = {group for group, label in groups.items() if label == "category"}
+    if path is None and categories:
+        raise probe.Refused("oracle_missing", f"the group list holds {len(categories)} `category` groups: --oracle needs the oracle.ndjson `trial_c.py groups` wrote")
+    if set(oracle) != categories:
+        raise probe.Refused("oracle_mismatch", f"{path} names {len(set(oracle) - categories)} groups the list does not hold as `category` and misses {len(categories - set(oracle))}")
 
 
 # ---- the group list from Trial B2's panel (amendment 2026-12-17 rows 18 and 20; answers 85.6, 86, 88.5) ----
@@ -1233,6 +1250,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     groups_sha256 = digest(pathlib.Path(args.groups).read_bytes())
     if authority is not None:
         check_sent_labels(labels, authority)
+    oracle = read_oracle(args.oracle)
+    check_oracle(args.oracle, oracle, groups)
     transport = transport_factory(authority, env) if authority is not None else None
     prompt = load_prompt(args.prompt_seal)
     questions = load_questions(args.question_seal) if args.question_seal else None
@@ -1241,10 +1260,11 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     if register["at"] < max(f["t"] for f in firsts):
         raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
     chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes)
-    replay, oracle = read_replay(args.stage2_replay), read_oracle(args.oracle)
+    replay = read_replay(args.stage2_replay)
     result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"]}
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
+    result["oracle_sha256"] = digest(pathlib.Path(args.oracle).read_bytes()) if args.oracle else None
     result.update({"provider": chain.provider, "extract_version": EXTRACT_VERSION, "census_at": register["meta"]["at"]})
     result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": STAGE4_CEILING, "group": group_bound(chain.stage2_ceiling)}
     result["labels"] = {key: labels.get(key) for key in ("block", "rubric", "calibration", "panel_sha256", "verdict")} | {"groups_sha256": groups_sha256}

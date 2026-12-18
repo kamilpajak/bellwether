@@ -206,8 +206,14 @@ class Scenario:
     def argv(self, *more: str) -> list[str]:
         events = ["--f5-events", self.f5_events] if self.f5_events is not None else []
         result = ["--panel-result", self.panel_result] if self.panel_result and "--panel-result" not in more else []
+        oracle = ["--oracle", self.write_oracle()] if "--oracle" not in more else []
         return ["--window", self.window, "--census", self.census, "--groups", self.groups, "--prompt-seal", self.prompt,
-                "--question-seal", self.questions, "--out", self.out, *events, *result, *more]
+                "--question-seal", self.questions, "--out", self.out, *events, *result, *oracle, *more]
+
+    def write_oracle(self) -> str:
+        """An oracle file naming the current group list's `category` groups, as `groups` writes one."""
+        lines = [json.loads(line) for line in pathlib.Path(self.groups).read_text(encoding="utf-8").splitlines()[1:]]
+        return base.write_lines(self.folder, "oracle.ndjson", [{"group_id": line["group_id"], "phrase": "helium"} for line in lines if line.get("label") == "category"])
 
     def replay(self, answers: dict[tuple[str, int], dict]) -> str:
         lines = [{"group_id": g, "draw": d, "content": json.dumps(a)} for (g, d), a in answers.items()]
@@ -1129,6 +1135,21 @@ class Run(unittest.TestCase):
         self.assertEqual((status, len(result["groups"]), len(stage2), bool(stage4)), (0, 1, trial_c.STAGE2_DRAWS, True))
         self.assertEqual({USER.replace("{state}", STORY) == text for text in stage2}, {True})
         self.assertEqual({(STORY[:200] in state, "Zebracopy" in state) for state in stage4}, {(True, False)})
+
+    def test_a_list_with_a_category_group_needs_an_oracle_naming_exactly_its_category_groups(self):
+        scenario = Scenario(self, stories=same_event_groups(), groups={"g1": "category", "g2": "not_category"})
+        path = scenario.write_oracle()
+        without = [arg for arg in scenario.argv() if arg not in ("--oracle", path)]
+        cases = {"foreign": [{"group_id": "g1", "phrase": "helium"}, {"group_id": "g2", "phrase": "helium"}], "short": [],
+                 "no_group_id": [{"phrase": "helium"}], "no_phrase": [{"group_id": "g1"}], "twice": [{"group_id": "g1", "phrase": "a"}, {"group_id": "g1", "phrase": "b"}]}
+        found = {"absent": scenario.main(without)}
+        for name, lines in cases.items():
+            found[name] = scenario.main(scenario.argv("--oracle", base.write_lines(scenario.folder, f"oracle-{name}.ndjson", lines)))
+        status, result, _err = scenario.main(scenario.argv())
+        codes = {name: (s, error_code(err)) for name, (s, _r, err) in found.items()}
+        self.assertEqual(codes, {"absent": (2, "oracle_missing"), "foreign": (2, "oracle_mismatch"), "short": (2, "oracle_mismatch"),
+                                 "no_group_id": (2, "input_unparseable"), "no_phrase": (2, "input_unparseable"), "twice": (2, "input_unparseable")})
+        self.assertEqual((status, result["oracle_sha256"], ["oracle" in record for record in result["groups"]]), (0, digest_of(scenario.folder, "oracle.ndjson"), [True, False]))
 
     def test_the_runs_worst_case_is_every_draw_and_every_stage_4_request_at_its_worst_case(self):
         scenario = Scenario(self)
