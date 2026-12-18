@@ -423,6 +423,19 @@ class Stage2Request(unittest.TestCase):
         self.assertFalse({"tools", "plugins", "web_search_options"} & set(body))
         self.assertEqual(body["messages"][1]["content"], USER.replace("{state}", "A story."))
 
+    def test_the_stage_2_ceiling_holds_a_64_byte_provider_and_a_13000_byte_state(self):
+        prompt = self.prompt()
+        fixed = len(trial_c.stage2_body(prompt, "", "p" * 64))
+        ceiling = -(-(fixed + 13_000) * 50_000 // 1_000_000) + -(-1_000 * 480_000 // 1_000_000)
+        chain = trial_c.Chain.__new__(trial_c.Chain)
+        chain.prompt, chain.provider, chain.stage2_ceiling = prompt, trial_c.STAGE2_TAG, trial_c.stage2_ceiling(prompt)
+        escaped = '"' * (64 - len(trial_c.STAGE2_TAG))
+        refused, planned, _body = chain.stage2_request({"text": escaped + "x" * (13_000 - len(escaped)), "group_id": "g"}, 0)
+        self.assertEqual((chain.stage2_ceiling, refused, planned["worst_case"] <= ceiling), (ceiling, None, True))
+
+    def test_the_stage_2_worst_case_rounds_up_to_a_whole_micro_usd(self):
+        self.assertEqual([trial_c.stage2_worst(b"x" * n) for n in (1, 1_000, 1_001)], [481, 530, 531])
+
     def test_the_response_format_is_strict_and_carries_no_length_or_count_keyword(self):
         sent = json.dumps(trial_c.response_format("ripple-category/3"))
         self.assertIn('"strict": true', sent)
