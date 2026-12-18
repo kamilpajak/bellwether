@@ -256,7 +256,7 @@ impl QuestionDoc {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{QuestionDoc, QuestionError, QuestionKind, MAX_QUESTIONS_BYTES};
+    use super::{FileDigest, QuestionDoc, QuestionError, QuestionKind, MAX_QUESTIONS_BYTES};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -333,6 +333,24 @@ pub(crate) mod tests {
         );
         let parsed: serde_json::Value = serde_json::from_str(doc.wire())?;
         assert_eq!(parsed["states_fact"]["criteria"]["false"], "It does not.");
+        Ok(())
+    }
+
+    /// The sha256 of `encode`'s bytes for two committed documents. `probes/chain_census/trial_c.py`
+    /// copies `encode` and asserts the same two values, so its copy is held to these bytes.
+    #[test]
+    fn the_wire_bytes_of_two_committed_documents_are_the_committed_vectors() -> TestResult {
+        let vector = QuestionDoc::parse(include_bytes!(
+            "../tests/fixtures/wire-vector.questions.json"
+        ))?;
+        assert_eq!(
+            FileDigest::of(vector.wire().as_bytes()).hex(),
+            "8c9e2b37aa1cbf8db2d19769febc962148724b4ad35ffc8dbd03bb1f7be5e554"
+        );
+        assert_eq!(
+            FileDigest::of(committed()?.wire().as_bytes()).hex(),
+            "45d500b6b21f0386311c36b4026fb0511510a59b8b6ffdcc5c1ce35988739608"
+        );
         Ok(())
     }
 
