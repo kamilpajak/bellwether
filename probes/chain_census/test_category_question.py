@@ -74,7 +74,7 @@ class Scenario:
         self.window = base.window_file(self.folder, stories)
         self.seal = tc.write_sealed(pathlib.Path(self.folder, "question"), NAME, {"system.txt": SYSTEM.encode(), "user.txt": USER.encode()}, True)
         registered = {NAME: hashlib.sha256(pathlib.Path(self.seal).read_bytes()).hexdigest()}
-        for target, value in (("REGISTERED_PROMPTS", registered), ("SHAPES", {NAME: shape})):
+        for target, value in (("REGISTERED_PROMPTS", registered), ("SHAPES", {NAME: shape}), ("TRACK_STORE", None)):
             patch = mock.patch.object(cq, target, value)
             patch.start()
             case.addCleanup(patch.stop)
@@ -101,6 +101,12 @@ class Scenario:
         printed = json.loads(out.getvalue()) if out.getvalue() else None
         lines = [json.loads(line) for line in pathlib.Path(self.out).read_text(encoding="utf-8").splitlines()] if os.path.isfile(self.out) else []
         return status, printed, lines, err.getvalue()
+
+    def run_events(self) -> list[tuple[str, dict]]:
+        db = sqlite3.connect(pathlib.Path(self.store, store_mod.DATABASE))
+        rows = db.execute("SELECT event, detail FROM run_events ORDER BY at, rowid").fetchall()
+        db.close()
+        return [(event, json.loads(detail)) for event, detail in rows]
 
     def events(self) -> list[tuple]:
         db = sqlite3.connect(pathlib.Path(self.store, store_mod.DATABASE))
@@ -154,7 +160,7 @@ class Filters(unittest.TestCase):
             self.assertEqual(cq.inside({"outcome": "ok", "category_event": flag, "confidence": confidence}, self.ONE), expected, (flag, confidence))
 
     def test_a_group_without_an_ok_answer_is_outside(self):
-        for outcome in ("unparseable", "schema_violation", "refused", "failed", "marker_in_state", "state_over_limit", "not_sent"):
+        for outcome in ("unparseable", "empty", "schema_violation", "refused", "failed", "marker_in_state", "state_over_limit", "not_sent"):
             self.assertFalse(cq.inside({"outcome": outcome}, self.ONE), outcome)
 
     def test_a_send_writes_its_questions_filters_on_the_meta_and_on_every_group_line(self):
@@ -204,6 +210,10 @@ class RequestBytes(unittest.TestCase):
         self.assertEqual(cq.request_key(body), cq.request_key(bytes(body)))
         self.assertNotEqual(cq.request_key(body), cq.request_key(cq.request_body(self.prompt(), cq.SINGLE, "y")))
         self.assertNotEqual(cq.request_key(body), trial_c.request_key("stage2", body, 0))
+
+    def test_the_key_of_a_fixed_body_is_this_committed_vector(self):
+        body = cq.request_body(self.prompt(), cq.SINGLE, "x")
+        self.assertEqual(cq.request_key(body), "a7911fad6de1bfc72c002589182c4940d4a82498556bed19f3fbe144e382c715")
 
     def test_a_state_holding_the_closing_marker_or_over_13000_bytes_is_not_planned(self):
         self.assertEqual(cq.plan(self.prompt(), cq.SINGLE, {"text": "a STORY>>> b"})[:2], ("marker_in_state", None))
@@ -275,6 +285,7 @@ class Cap(unittest.TestCase):
         status, printed, lines, _ = s.main(s.send_argv(cap=100), transport=transport)
         self.assertEqual((status, printed["stopped"]["code"]), (8, "cost_cap_reached"))
         self.assertEqual((transport.sent, s.events(), lines[1:]), ([], [], []))
+        self.assertEqual(s.run_events()[-1], ("ended", {"reason": "cost_cap_reached", "spent": 0}))
 
     def test_the_cap_counts_what_earlier_runs_in_the_store_spent(self):
         s = Scenario(self, texts={G1: tc.STORY})
@@ -285,6 +296,48 @@ class Cap(unittest.TestCase):
             status, printed, _, _ = s.main(s.send_argv(cap=50 + worst - 1), transport=Silent())
         self.assertEqual((status, printed["stopped"]["code"], printed["store_spent_before_micro_usd"]), (8, "cost_cap_reached", 50))
         self.assertLess(worst, 50 + worst - 1)
+
+
+class TrackStore(unittest.TestCase):
+    def test_the_track_store_is_the_one_the_dev_week_spent_221774_micro_usd_in(self):
+        self.assertEqual(cq.TRACK_STORE, {"first_run_id": "20261218T131443080620Z-1", "spent_at_seal_micro_usd": 221_774})
+
+    def test_a_folder_holding_no_store_is_refused_before_any_transport_or_store(self):
+        s = Scenario(self)
+        with mock.patch.object(cq, "TRACK_STORE", {"first_run_id": "x", "spent_at_seal_micro_usd": 0}):
+            status, printed, lines, err = s.main(s.send_argv(cap=1_000_000), transport=Silent())
+        self.assertEqual((status, error_code(err), printed, lines, s.made, os.path.exists(s.store)), (2, "track_store_mismatch", None, [], [], False))
+
+    def test_only_the_store_with_the_tracks_first_run_and_spend_is_taken(self):
+        s = Scenario(self)
+        s.main(s.send_argv())
+        (first_run, _), = [row for row in sqlite3.connect(pathlib.Path(s.store, store_mod.DATABASE)).execute("SELECT run_id, event FROM run_events WHERE event = 'started'")]
+        for track, expected in (({"first_run_id": "another", "spent_at_seal_micro_usd": 100}, "track_store_mismatch"),
+                                ({"first_run_id": first_run, "spent_at_seal_micro_usd": 101}, "track_store_mismatch"),
+                                ({"first_run_id": first_run, "spent_at_seal_micro_usd": 100}, None)):
+            made = len(s.made)
+            with mock.patch.object(cq, "TRACK_STORE", track):
+                status, _, _, err = s.main(s.send_argv(), transport=Silent())
+            if expected is None:
+                self.assertEqual((status, len(s.made)), (0, made + 1))
+            else:
+                self.assertEqual((status, error_code(err), len(s.made)), (2, expected, made))
+
+
+class Pins(unittest.TestCase):
+    def test_a_store_pins_the_tool_the_route_its_price_and_max_tokens(self):
+        self.assertEqual(cq.pins(), {
+            "tool": "chain_census.category_question/1", "model": "deepseek/deepseek-v4.1-flash-20260910", "route": "deepseek/deepseek-v4.1-flash",
+            "provider": "Wafer", "tag": "wafer/us", "price": [50000, 480000], "max_tokens": 120,
+        })
+
+    def test_a_store_whose_first_run_pinned_another_tool_price_or_max_tokens_is_refused_before_any_send(self):
+        for owner, name, value in ((cq, "SCHEMA", "chain_census.trial_c/1"), (trial_c, "STAGE2_INPUT_PRICE", 60_000), (cq, "MAX_TOKENS", 200)):
+            s = Scenario(self, texts={G1: tc.STORY})
+            with mock.patch.object(owner, name, value):
+                s.main(s.send_argv())
+            status, printed, _, err = s.main(s.send_argv(), transport=Silent())
+            self.assertEqual((status, error_code(err), printed), (8, "pins_changed", None), name)
 
 
 class Attempts(unittest.TestCase):
@@ -298,6 +351,22 @@ class Attempts(unittest.TestCase):
         self.assertEqual(transport.route_reads, 2)
         self.assertEqual(printed["store_spent_after_micro_usd"], 100)
         self.assertEqual([g["kind"] for g in lines[1:]], [YES["kind"]] * 2)
+        question = {"prompt": NAME, "seal_sha256": hashlib.sha256(pathlib.Path(s.seal).read_bytes()).hexdigest(), "groups": 2, "cap": 10_000}
+        self.assertEqual(s.run_events(), [("started", cq.pins()), ("question", question), ("ended", {"reason": "completed", "spent": 100})])
+
+    def test_a_run_that_crashes_ends_with_the_crash_named_and_its_spend(self):
+        s = Scenario(self, texts={G1: tc.STORY})
+
+        class Crashing(Transport):
+            def send(self, endpoint: str, body: bytes) -> store_mod.Answer:
+                if endpoint == store_mod.ROUTE_LIST_ENDPOINT:
+                    return super().send(endpoint, body)
+                raise RuntimeError("socket gone")
+
+        with self.assertRaises(RuntimeError):
+            s.main(s.send_argv(), transport=Crashing(s.store))
+        self.assertEqual([event for event, _ in s.run_events()], ["started", "question", "ended"])
+        self.assertEqual(s.run_events()[-1][1]["reason"], "crashed: RuntimeError")
 
     def test_an_attempt_that_got_nothing_back_is_recorded_failed_retried_once_and_reported(self):
         s = Scenario(self, texts={G1: tc.STORY})
@@ -351,6 +420,8 @@ class Answers(unittest.TestCase):
         for content, outcome in cases.items():
             self.assertEqual(self.read(content), {"outcome": outcome}, content[:60])
         self.assertEqual(self.read('{"confidence": NaN, "category_event": true, "kind": ""}'), {"outcome": "schema_violation"})
+        for digits in ("1" + "0" * 400, "-1" + "0" * 400):
+            self.assertEqual(self.read(f'{{"category_event": true, "confidence": {digits}, "kind": ""}}'), {"outcome": "schema_violation"}, digits[:4])
 
     def test_the_two_step_shape_needs_fresh_event_and_refuses_a_category_without_one(self):
         self.assertEqual(self.read(YES, cq.TWO_STEP), {"outcome": "schema_violation"})
@@ -362,7 +433,8 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.read(YES, finish_reason="length"), {"outcome": "unparseable"})
         self.assertEqual(self.read(YES, finish_reason="content_filter"), {"outcome": "refused"})
         self.assertEqual(cq.read_answer("failed", b"", cq.SINGLE), {"outcome": "failed"})
-        self.assertEqual(cq.read_answer("empty", b"{}", cq.SINGLE), {"outcome": "unparseable"})
+        self.assertEqual(cq.read_answer("empty", b"{}", cq.SINGLE), {"outcome": "empty"})
+        self.assertEqual(cq.read_answer("unparseable", b"x", cq.SINGLE), {"outcome": "unparseable"})
 
     def test_a_malformed_answer_in_a_send_is_a_line_and_the_run_goes_on(self):
         s = Scenario(self)

@@ -2,8 +2,9 @@
 
 Each group's first-sighting text, refused as stage 2 refuses it, goes to the sealed question named by
 `--prompt-seal`. Every vendor call goes through `trial_c_store`: its store, attempt rows, route check,
-cap and socket. The cap counts the whole `--store`, so one store holds the whole track (answer 92.1:
-at most 1.00 USD). Without `--send` nothing leaves the machine and no store is opened. Stdlib only.
+cap and socket. The cap counts the whole `--store`, and `--send` takes only the track's one store
+(`TRACK_STORE`), so the cap counts the whole track (answer 92.1: at most 1.00 USD). Without `--send`
+nothing leaves the machine and no store is opened. Stdlib only.
 """
 
 from __future__ import annotations
@@ -56,6 +57,9 @@ REGISTERED_FILTERS: dict[str, dict[str, str]] = {
         "seal_sha256": "56b3b592e7861e18a75955b2ee1e3e3fa3aa32854a51a8aa05d711e26ae9ba5e",
     },
 }
+# The track's one store: its first run and its spend when the filter was sealed (2026-12-18, 5 runs, the
+# stated cost summed over `category-question/store`). A send to any other store would count from 0 µUSD.
+TRACK_STORE: dict | None = {"first_run_id": "20261218T131443080620Z-1", "spent_at_seal_micro_usd": 221_774}
 SINGLE, TWO_STEP = "single", "two_step"
 SHAPES = {"category-a/1": SINGLE, "category-b/1": SINGLE, "category-c/1": TWO_STEP}
 ANSWER_KEYS = {
@@ -138,17 +142,18 @@ def valid(answer, shape: str) -> bool:
     confidence, kind = answer["confidence"], answer["kind"]
     if not all(isinstance(flag, bool) for flag in flags) or not isinstance(kind, str) or len(kind) > KIND_MAX:
         return False
-    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence):
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         return False
-    if not 0 <= confidence <= 1:
+    if not 0 <= confidence <= 1:  # also NaN and ±inf; an int past float's range raised OverflowError in isfinite
         return False
     return not (shape == TWO_STEP and answer["category_event"] and not answer["fresh_event"])
 
 
 def read_answer(outcome: str, body: bytes, shape: str) -> dict:
-    """The stored answer read: `ok` with the fields and `score`, p(category) as the model states it."""
+    """The stored answer read: `ok` with the fields and `score`, p(category) as the model states it; any
+    other outcome under the store's own name."""
     if outcome != "ok":
-        return {"outcome": "failed" if outcome == "failed" else "unparseable"}
+        return {"outcome": outcome}
     drop, content = trial_c.model_content(body)
     if drop:
         return {"outcome": drop}
@@ -216,6 +221,22 @@ class CategoryTransport(store_mod.UrllibTransport):
         self._opener = urllib.request.build_opener(store_mod._NoRedirect())
 
 
+def open_track_store(path: str) -> store_mod.Store:
+    """The track's one store, refused before anything is created in a folder that holds no store."""
+    if TRACK_STORE is None:
+        return store_mod.Store(path)
+    want = f"this track's store (first run {TRACK_STORE['first_run_id']}, at least {TRACK_STORE['spent_at_seal_micro_usd']} µUSD spent)"
+    if not pathlib.Path(path, store_mod.DATABASE).is_file():
+        raise probe.Refused("track_store_mismatch", f"{path} holds no store; --send takes only {want}")
+    store = store_mod.Store(path)
+    started, spent = store.run_events("started"), store.spent()
+    if not started or started[0][0] != TRACK_STORE["first_run_id"] or spent < TRACK_STORE["spent_at_seal_micro_usd"]:
+        store.close()
+        first = started[0][0] if started else None
+        raise probe.Refused("track_store_mismatch", f"{path}: first run {first}, {spent} µUSD spent; --send takes only {want}")
+    return store
+
+
 # ---- inputs ----------------------------------------------------------------------------------------
 
 
@@ -276,14 +297,14 @@ def run(args, env, clock, sleep, transport_factory) -> tuple[dict, list[dict]]:
     result = {"schema": SCHEMA, "mode": meta["mode"], "prompt": prompt["name"], "seal_sha256": seal_sha256, "groups": len(firsts), "stopped": None}
     sender = None
     if authority is not None:
-        transport = transport_factory(authority, env)
-        store = store_mod.Store(args.store)
-        run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
-        sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, authority.cap)
+        store = open_track_store(args.store)
         try:
+            transport = transport_factory(authority, env)
+            run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
+            sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, authority.cap)
             sender.start(pins())
             store.run_event(run_id, "question", clock(), {"prompt": prompt["name"], "seal_sha256": seal_sha256, "groups": len(firsts), "cap": authority.cap})
-        except store_mod.Stopped:
+        except (store_mod.Stopped, probe.Refused):
             store.close()
             raise
         result.update({"run_id": run_id, "store_spent_before_micro_usd": store.spent(), "cap_micro_usd": authority.cap})
@@ -356,7 +377,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="build every request and its worst case; send nothing")
     mode.add_argument("--send", action="store_true", help="send; needs --store and --cap-micro-usd")
-    parser.add_argument("--store", help="the track's store folder (with --send); its cap counts every run in it")
+    parser.add_argument("--store", help="the track's one store folder (with --send); its cap counts every run in it")
     parser.add_argument("--cap-micro-usd", type=int, help=f"the store's spend cap in µUSD, at most {TRACK_CAP_MICROS}")
     parser.add_argument("--out", required=True, help="the NDJSON file to write: a meta line, then one line per group; never replaced")
     args = parser.parse_args(argv)
