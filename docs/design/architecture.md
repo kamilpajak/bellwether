@@ -5328,9 +5328,9 @@ Answer 92 (2026-12-18; the questions as put are in the rulings file):
 
 | # | question, in short | answer | applied in |
 |---|---|---|---|
-| 92.1 | three tracks: (1) Trial C now on the rehearsal week 2026-12-08..14 (its 1,300 panel-labelled groups), whatever E1 scored, reversing 88.11 for this run; (2) a dedicated category question to a cheap model, tuned on the same 1,300 groups, sealed before B2's labels are read, tested on B2; (3) B2 unchanged. Asked: "Czy zgadzasz się, żeby Trial C ruszył na tygodniu z próby mimo kill E1, z wydatkiem do 2.50 USD łącznie (do 1.50 USD na Trial C i do 1.00 USD na testy nowego filtra)?" | "tak, zgadzam się" (owner) | track (1): rows 1-10 below. Track (2): not here (open question O). Track (3): table "What this does not change" |
-| 92.2 | an extra B2 reading S10 = p(minor) + p(major) + p(critical) ≥ 0.10, with the selection condition (lower bound of R-1 > S10's share of the stream, in (i), (ii), (iii)) required before S10 becomes a named filter | yes, as recommended (operator, delegated) | not here: no B2 rule is written by this amendment (open question O) |
-| 92.3 | option (c), the dedicated question | no longer deferred; it is track (2) of 92.1 (operator, delegated) | not here (open question O) |
+| 92.1 | three tracks: (1) Trial C now on the rehearsal week 2026-12-08..14 (its 1,300 panel-labelled groups), whatever E1 scored, reversing 88.11 for this run; (2) a dedicated category question to a cheap model, tuned on the same 1,300 groups, sealed before B2's labels are read, tested on B2; (3) B2 unchanged. Asked: "Czy zgadzasz się, żeby Trial C ruszył na tygodniu z próby mimo kill E1, z wydatkiem do 2.50 USD łącznie (do 1.50 USD na Trial C i do 1.00 USD na testy nowego filtra)?" | "tak, zgadzam się" (owner) | track (1): rows 1-10 below. Track (2): amendment 2026-12-18 (2). Track (3): table "What this does not change" |
+| 92.2 | an extra B2 reading S10 = p(minor) + p(major) + p(critical) ≥ 0.10, with the selection condition (lower bound of R-1 > S10's share of the stream, in (i), (ii), (iii)) required before S10 becomes a named filter | yes, as recommended (operator, delegated) | amendment 2026-12-18 (2) |
+| 92.3 | option (c), the dedicated question | no longer deferred; it is track (2) of 92.1 (operator, delegated) | amendment 2026-12-18 (2) |
 | 92.4 | open question N of the Trial C on Trial B2 amendment: after a code-diff stop (91.3), a repeated dry run on the send's code that exits 0 and prints `reached` | lets the send run (operator, delegated) | table "Rows this amendment makes false"; not reached in this run (row 8) |
 | 92.5 | PR #201 (revision (7) of B2's run document, answers 90.2-91.4), CI green on `435cfb0` | merge (operator, delegated) | merged 2026-12-18 (`d158b45`) |
 
@@ -5388,8 +5388,130 @@ Still open for the owner (not decided here):
 
 | # | question | facts |
 |---|---|---|
-| O | where answers 92.2 and 92.3 are registered | 92.2 adds a B2 reading (S10) and 92.3 makes option (c) track (2) of 92.1; neither is a rule of this run. 92.1 (3) reads "B2 unchanged", and this amendment writes no B2 rule |
 | P | what this run's result decides | 92.1 names the run, not what a pass or a kill of its bars opens. Until answered it opens nothing: not Trial D, not B2's gate, not the merge of #161 |
+
+Amended 2026-12-18 (2): the category question, tested on Trial B2 (answers 92.1-92.3), owner (answers 92.1 to 92.3 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `403c546e51d8525c8d67a138b0cd5a9ed607875e89d3842139b106fe7a286320`; written 2026-12-18 after the dev table of the B2 rehearsal week was read, and before any story, answer or label of Trial B2's week was read):
+
+- Blindness: no story first sighted from 2026-12-15T00:00:00Z was read, listed, counted or sent; nothing under `trial-a-b/trial-b2/` was opened.
+- Dev data: the B2 rehearsal week 2026-12-08..14 (answer 90.1's 0 USD rehearsal of B2's labelling): window `8bb807f133adc9d25b9d96e9cc38aa34b6874c9debf060068eb2bd34561aed37`, panel `182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea`, panel result `3c454b9c5e136f867d7c4ab54eb226d1bdfe38cfdcbdbe23f086cdae9a4c0401`; 1,300 panel groups, of which the 1,100 `registered` pool groups carry R-1.
+- This amendment changes no file under `probes/`: `main` must not change under `probes/chain_census/` before B2's last `trial_b.py` command (B2's run document, line 9).
+- It answers open question O of amendment 2026-12-18 (Trial C on the B2 rehearsal week), whose row there is deleted.
+- B2's rules and run document are unchanged (92.1 (3)): this reading runs beside B2, on B2's files, after B2's panel.
+
+| # | answer, in short | applied in |
+|---|---|---|
+| 92.1 (2) | a dedicated category question to a cheap model, tuned on the rehearsal week's 1,300 panel groups, sealed before B2's labels are read, tested on B2; at most 1.00 USD for this track | tables "The sealed filter" and "The reading on Trial B2" |
+| 92.2 | an extra B2 reading of S10 = p(minor) + p(major) + p(critical) of `category_significance` ≥ 0.10, with the selection condition required before S10 becomes a named filter | table "The reading on Trial B2", rows 9-11 |
+| 92.3 | option (c), the dedicated question, is track (2) of 92.1 | this section |
+
+Why a dedicated question (dev numbers, rehearsal week, read 2026-12-18 by `b2-filter-design/measure.py`):
+
+| filter | share of the week's groups | R-1 (i) low / median / high | lift (i) |
+|---|---|---|---|
+| E1, `p(major) + p(critical) >= 0.20` (production) | 0.129 | 0.141 / 0.217 / 0.311 (kill) | 1.67 |
+| S10, `p(minor) + p(major) + p(critical) >= 0.10` | 0.674 | 0.732 / 0.838 / 0.915 | 1.24 |
+
+- Lift = R-1 ÷ share, per draw, median.
+- S10 was the recommended cut of the existing answers (pass, margin 0.23); the narrower S ≥ 0.15 (share 0.578) passed with margin 0.09 (`b2-filter-design/REKOMENDACJA-2026-12-18.md`, 2026-12-18).
+- A random filter passing 67.4% of the stream also passes on the dev week: (i) 0.548 / 0.668 / 0.777 (same file).
+
+The sealed filter:
+
+| item | value |
+|---|---|
+| question | `category-b/1`: is any kind of company the story does not name affected by its event, through what it makes, buys or supplies, or the rules it follows; answer `category_event`, `confidence`, `kind`. Written 2026-12-18 from `link-pre/7` alone (`RUBRIC-v7.md`, sha256 `90e736f5aed3d2b87617e0cc57d4ab83e3145330046b7ee87edbc2c1e723501d`) before the dev week was asked. Seal `category-question/questions/category-b-1/SEAL.txt`, sha256 `43d916918bb30613ccd29a65c25af92ca1f69ae7116333629fae294d0bd081c2`, sealed 2026-12-18T13:04:43Z; prompt pair sha256 `73202749ab405c2b31bcf32ac2e1ae6f30997dac8ff93e9de81cb84cb8bfb6c6` |
+| filter | `p(category) >= 0.20`; p(category) = `confidence` when `category_event` is true, else 1 − `confidence`, in `Decimal` from `repr(confidence)` (in float, 1 − 0.8 = 0.19999999999999996 falls under the cut); a group without an `ok` answer is outside |
+| model and route | `deepseek/deepseek-v4.1-flash`, build `deepseek/deepseek-v4.1-flash-20260910`, OpenRouter provider `Wafer`, endpoint tag `wafer/us`, no fallbacks, 50,000 / 480,000 µUSD per Mtok (stage 2's registered route, answer 89.5); temperature 0, `max_tokens` 120, reasoning off, strict JSON schema |
+| seal | `category-question/sealed/category-b-1-cut-0.20.SEAL.txt`, read-only, sha256 `56b3b592e7861e18a75955b2ee1e3e3fa3aa32854a51a8aa05d711e26ae9ba5e`, sealed 2026-12-18T14:18:43Z; it names the question's files, the rubric, the rulings file, the dev results and answers it was chosen on, the cut, the rule, the model and the route |
+| code | `probes/chain_census/category_question.py`, branch `feat/category-question` at `ca5736d` (built on #161's branch; not on `main`; dev answers made at `8fa7e7c`): every vendor call through `trial_c_store` (attempt row opened before the socket, route check, spend cap over the whole store). `--send` takes only the track's one store, `TRACK_STORE` (first run `20261218T131443080620Z-1`, at least 221,774 µUSD spent), else `track_store_mismatch` before a transport or a store is made. `REGISTERED_FILTERS` holds the seal's sha256; a run of `category-b/1` writes the filter on its meta line and, on every group line, whether the group is inside. A non-`ok` store outcome keeps the store's name on its line (`empty` was written `unparseable` at `81afe2a`); a `confidence` int past float's range is `schema_violation` (it raised `OverflowError` at `81afe2a` after the call was paid). Tests: the package 529 tests, `python3 -B -m unittest discover -s probes/chain_census`, run by no gate; `test_category_question.py` 41 |
+| code mutations | 4 (float p(category), `>` for `>=`, no line field, no meta field) and 18 more (no `ended` row, `ended` always `completed`, a crash ended `completed`, no `question` row, no cap in it, `request_key` without its draw or its key space, `pins()` without price, tool or `max_tokens`, `TRACK_STORE` off, no store-file check, no first-run check, no spend check, `<=` in the spend check, the track store bypassed, `math.isfinite` on an int again, `empty` written `unparseable`): each turned a named test red, 2026-12-18. 10 of the 18 passed all 522 tests at `81afe2a` (review 2026-12-18) |
+
+How it was chosen (rehearsal week; `category-question/DEV-RESULTS.md`, sha256 `a392120fd14e6445ca1cd425a0feeec6b799cd2e028f91dcfd21d9df3fcb62d8`):
+
+| draft | shape | asked | outcome |
+|---|---|---|---|
+| `category-a/1` | one step, four tests that must all hold | pilot, 100 groups | 9 of 9 reading-(i) positives inside only with 76 of 100 groups inside; dominated by b; not run in full |
+| `category-b/1` | one step, "lean towards true" | pilot, then all 1,300 groups | sealed |
+| `category-c/1` | two steps: `fresh_event`, then `category_event` | pilot, then all 1,300 groups | best row `fresh_event` true: pass, share 0.413, lift 1.89 |
+
+- Pilot: 25 groups per panel stratum, lowest `sha256("cq-pilot/1:" + group_id)` first, 100 groups, 9 reading-(i) positives.
+- Rows read: b and c, each with `category_event` true and 13 cuts of p(category) (0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95), plus 5 c-only `fresh_event` rows: 33 rows. Cuts 0.15 and 0.25 were added after b's first table was read.
+- Estimator of the dev table: the one of rows 7 and 8 below; it reproduced E1's R-1 of the panel result to the digit in (i), (ii) and (iii).
+- That E1 check covers the RNG order, the cells, G2 not E1 and the sizes only: `trial_a.stratum_of` puts every E1 first sighting in an E1 stratum, so each stratum has one sub-cell and no q is drawn.
+- The split sub-cells and the q draw (row 8) are checked against `measure_cq.py` (same author, same algorithm; largest difference 8.9 × 10⁻¹⁶) and against a point estimate for b at 0.20, reading (i): share 0.2961 (drawn median 0.296), precision 0.177 (0.180), R-1 0.979 (0.959; the Jeffreys prior on the out cells with 0 positives pulls the drawn value down), 2026-12-18.
+
+| draft, filter | share low / median / high | R-1 (i) | R-1 (ii) | R-1 (iii) | lift (i) | verdict | selection margin |
+|---|---|---|---|---|---|---|---|
+| **b, p ≥ 0.20** | 0.270 / 0.296 / 0.324 | 0.887 / 0.959 / 0.991 | 0.824 / 0.907 / 0.961 | 0.823 / 0.897 / 0.948 | 3.22 | pass | +0.527 |
+| b, p ≥ 0.15 | 0.560 / 0.590 / 0.619 | 0.889 / 0.960 / 0.991 | 0.909 / 0.967 / 0.992 | 0.931 / 0.975 / 0.994 | 1.62 | pass | +0.300 |
+| b, p ≥ 0.25 | 0.086 / 0.102 / 0.121 | 0.462 / 0.590 / 0.711 | 0.427 / 0.544 / 0.658 | 0.376 / 0.475 / 0.578 | 5.75 | in between | +0.274 |
+| b, `category_event` true | 0.060 / 0.074 / 0.090 | 0.404 / 0.530 / 0.656 | 0.366 / 0.478 / 0.593 | 0.306 / 0.401 / 0.503 | 7.13 | in between | +0.232 |
+| c, `fresh_event` true | 0.383 / 0.413 / 0.442 | 0.668 / 0.784 / 0.877 | 0.671 / 0.777 / 0.864 | 0.703 / 0.793 / 0.870 | 1.89 | pass | +0.255 |
+| c, `category_event` true | 0.012 / 0.019 / 0.028 | 0.131 / 0.221 / 0.337 | 0.120 / 0.199 / 0.302 | 0.100 / 0.163 / 0.248 | 11.75 | kill | +0.081 |
+| S10 (known sizes) | 0.674 | 0.732 / 0.838 / 0.915 | 0.740 / 0.836 / 0.909 | 0.753 / 0.837 / 0.902 | 1.24 | pass | +0.058 |
+
+- Selection margin: the smallest over (i), (ii), (iii) of R-1's lower bound − the median share.
+- Why b at 0.20: the narrowest row that passes with every R-1 lower bound ≥ 0.823 and meets selection; the next narrower cut, 0.25, is in between.
+- b at 0.20, reading (i): 61 of the 62 registered positives inside; on the 200 `top_up` groups, which the estimator does not read, 20 of 20 positives inside, with 108 of 200 groups.
+- Caveats: one week; the week `link-pre/7` was built on; 33 rows read and the cut picked after the table was seen. Every dev number is optimistic by an unknown amount.
+- The cut sits on one answer value: p = 0.20 is "`category_event` false, `confidence` 0.80". 210 of the 1,100 registered groups and 21 of the 62 reading-(i) positives sit there. If B2's answers move them to 0.85, the filter reads like the 0.25 row.
+- Not measured: whether one request answers the same twice; the store reads an answered request back and never sends it again.
+
+Spend of this track (sum of the stated cost over `category-question/store/trial-c.sqlite`, 2026-12-18; all 2,900 answer lines, 2,700 distinct requests, `ok`):
+
+| run | groups | new requests | µUSD |
+|---|---|---|---|
+| pilot a, b, c | 100 each | 300 | 25,334 |
+| full b | 1,300 | 1,200 (the 100 pilot answers read back at 0 USD) | 96,582 |
+| full c | 1,300 | 1,200 | 99,858 |
+| **total** | | 2,700 | **221,774** |
+
+- Of answer 92.1's 1.00 USD for the track, 0.778 USD is left.
+- Measured cost per new request: b 80.5 µUSD, c 83.2 µUSD.
+- `DEV-RESULTS.md` (sealed by the filter seal) states "3,000 of 3,000 answers `ok`"; that count is wrong: 2,900 answer lines (pilot a, b and c 100 each; full b and c 1,300 each), in which the 200 pilot answers full b and c read back appear twice.
+
+The reading on Trial B2 (registered here; 0 USD except row 2):
+
+| # | item | rule |
+|---|---|---|
+| 1 | when | after B2's panel and its result exist (B2's row 21 (1), run document step 13), whatever that result says. The send of row 2 does not wait for F-5 or for B2's Trial C |
+| 2 | send | `category_question.py --send --key <B2's key.ndjson> --window <B2's window file> --prompt-seal category-question/questions/category-b-1/SEAL.txt --store category-question/store --cap-micro-usd <the store's spend before the run + 300,000>`, run from `feat/category-question` at `ca5736d`, or at a later commit whose diff of the whole `probes/chain_census/` against `ca5736d` is empty (`trial_a.py` builds the text asked, `trial_b.py` reads the key, `probe.py` the refusals). One store for the track, which the code enforces (row "code"), so the cap counts every run of it and stays ≤ 1,000,000 µUSD. Expected spend: about 1,300 × 80.5 µUSD ≈ 0.105 USD |
+| 2a | before the send | `--dry-run` at the send's commit on the rehearsal week's window and key reproduces the request key of every group of `full/full-b.ndjson`; any other count: stop, no send. 1,300 of 1,300 at `81afe2a` and at `ca5736d`, 2026-12-18 |
+| 3 | before the send | `trial_c.py route-price` with no key; any value of `wafer/us` other than row "model and route" above: stop, no send. The key goes to a file written with umask 077 for `BELLWETHER_MODEL_KEY_FILE` and is deleted after the run |
+| 4 | a send stopped part way | exit 8 or any refusal: one rerun on the same store, which reads every answered request back at 0 USD, within row 2's cap. A drawn group with no answer line after it: no reading, reported only. A group with an answer that is not `ok` is outside the filter |
+| 5 | reading tool | `category-question/tools/read_b2.py`, read-only, sha256 `da82a3bb8a05cf14248717c75b6b3d17378ce564a069a599f3b422d37e4944a3` (before the review of 2026-12-18: `9aa5bff0b14889c3c60ccd373e527c9a6bc70602037b07f14ac1a442e32285b8`, kept in `tools/superseded-2026-12-18/`): `python3 -I -B read_b2.py --code <probes/chain_census of B2's commit> --window --key --panel --panel-result --draw-result --answers`; one JSON object on stdout; refusals on stderr, exit 2, or 4 for an absent input |
+| 6 | checks before any number | B2's window strata of the block grouped alone (as `trial_b.r1_strata`) equal the key's and the draw result's `r1_main`; the key's pool equals the panel's; `trial_b.read_panel` reproduces the panel result's R-1 and cells; E1 through this estimator with known sizes reproduces the panel result's R-1 to the digit in (i), (ii) and (iii); the answers' meta names `category-b/1`, its seal, the model, the route, `mode` `send` and the sealed filter; every drawn group has one answer line and its filter field equals p(category) ≥ 0.20 read in `Decimal`. Any failure: no reading |
+| 7 | estimator | post-stratified over the four R-1 strata: each stratum split into an inside and an outside sub-cell; Jeffreys Beta(k + 0.5, n − k + 0.5) per sub-cell over the registered pool groups; `trial_b`'s seed 20261208, 20,000 draws, 2.5 and 97.5 percentiles as nearest ranks; G2 not E1 drawn on `trial_b`'s own cell and outside every total, as `trial_b.estimate`; readings (i), (ii), (iii) on the panel file's `both`, `either`, `flagged` |
+| 8 | sizes of the question's sub-cells | asked of B2's drawn groups only, so unknown: per draw N_s × q_s, q_s ~ Beta(m_s + 0.5, n_s − m_s + 0.5) from its own seed 20261218, m_s of the n_s registered groups of stratum s inside, N_s from `r1_main`. A sub-cell no registered group falls in is read on its prior and listed, report only |
+| 9 | S10's sub-cells | known: S10 is read on every first sighting of B2's week grouped alone, from answers stage 1 already holds (0 USD); `p(minor) + p(major) + p(critical)` summed in `Decimal` from `repr`. A sub-cell holding groups and no labelled one: no reading, `stratum_unlabelled`, as `trial_b.estimate`. A drawn group's S10 membership is read on its own first sighting; the count of registered groups whose membership differs in the block's own grouping, or which that grouping does not hold, is reported only, and S10 is read again with each registered group's membership from the block's own grouping (a group it does not hold keeps its own), report only; a refusal of that reading is reported and stops nothing |
+| 10 | bars | B2's row 9 for R-1: pass = lower bound ≥ 0.50 in (i), (ii) and (iii); kill = upper bound < 0.50 in (i) or (ii); else in between |
+| 11 | selection (92.2) | R-1's lower bound > the median share of B2's groups inside the filter, in (i), (ii) and (iii); the share over the four R-1 strata. For S10 the share is a number, not drawn |
+| 12 | named-filter candidate | the question at p ≥ 0.20 and S10 each, only on an R-1 pass and selection |
+| 13 | report only, decides nothing | the question at p ≥ 0.15; the count of registered groups per p(category) value (the 0.80 / 0.85 drift); outcomes; reading (i) positives of the `top_up` groups inside; precision and lift; the strict selection (2.5th percentile of R-1 − share per draw > 0); S10 with the block grouping's membership (row 9) |
+| 14 | other tools on B2 | `b2-filter-design/measure.py` and `category-question/measure_cq.py` are not run on B2's files. If either is, every row it prints is reported, labelled "after the fact". `measure_cq.py`'s share and R-1 are wrong whenever B2's `r1_main` holds G2 not E1 > 0: its total counts that stratum (line 48) and it draws q and two rates for it (lines 56-64), so the share is deflated and its random stream leaves `trial_b`'s. The rehearsal week had 0, so the dev table is unaffected |
+
+The reading tool (`category-question/tools/`, read-only; not repository code):
+
+| item | value |
+|---|---|
+| tests | `test_read_b2.py`, sha256 `b2e51c583a550e8838442e515752524fd8090edaefd3788f7d4fb91b580c0023`, 33 tests on made-up weeks; `CHAIN_CENSUS_DIR=<probes/chain_census> python3 -B -m unittest discover -s category-question/tools`; OK 2026-12-18 on `origin/main`'s package (no change under `probes/chain_census/` since `d158b45`) and on the rehearsal's copy |
+| E1 equals `trial_b.estimate` | two made-up weeks of 600 first sightings, one with labelled G2 not E1 groups: the known-size estimator's R-1 equals `trial_b.estimate`'s exactly in (i), (ii), (iii) |
+| `sum()` | totals use `sum()` as `trial_b.estimate` does: Python 3.12 and later sum floats with compensation, and `+=` differed from `trial_b.estimate` in the last bit on a made-up week (2026-12-18, Python 3.14.7) |
+| mutations | each of 13 (`+=` totals, float p(category), `>=` in selection, G2 not E1 on an empty cell, (iii) killing, a non-`ok` answer inside, a missing answer line allowed, a report-only row naming a filter, sizes or E1 counts from the two-week grouping, a closed range end, no `stratum_unlabelled`, no empty-cell report) turned a named test red, 2026-12-18. 11 more turned a named test red, 2026-12-18: the share's total over all five strata, q's Beta parameters swapped, q from the rate stream, the report cut 0.15 in place of the sealed 0.20, no `estimator_not_reproduced`, no `pool_mismatch`, no `stratum_mismatch`, no cells half of `panel_not_reproduced`, the sensitivity reading on the window's membership, its refusal stopping the reading, and it naming a filter. The first 8 passed all 22 tests of the earlier version (review 2026-12-18) |
+| dev check | on the rehearsal week, with `full-b.ndjson` given the filter fields offline (`dev-check/full-b-with-filters.ndjson`, sha256 `918733bcff63f359a1e153abfb6372704aa36b134661e2e770b2605335912490`): checks of row 6 pass; b at 0.20 and 0.15 equal the dev table to 3 decimals in every cell, largest difference 8.9 × 10⁻¹⁶ (the dev table summed with `+=`); S10 0.732 / 0.838 / 0.915 in (i); output `dev-check/dev-reading-main.json`, sha256 `ee7198558ad784cf78c61518b83bd1d215944a6f705c2c090500bb7687bd4a6d`. The current tool, same inputs: every field equal, plus the sensitivity reading, equal to S10 because the block is the whole window (membership differs for 0); output `dev-check/dev-reading-main-2.json`, sha256 `98142df8b09bf2b71bc71af84c722492c2d3831dc1800f4294980429be340f8a` |
+
+What follows from the reading:
+
+| question at p ≥ 0.20 | S10 | then |
+|---|---|---|
+| candidate (row 12) | not | the question and its cut are proposed as a named entry filter in the next amendment; it must be asked of every group of the stream: about 0.83 USD a week (80.5 µUSD × 10,332 groups, the rehearsal week's `r1_main`) |
+| not | candidate | S10 is proposed as a named entry filter in the next amendment; 0 USD a week |
+| candidate | candidate | both are proposed; the next amendment chooses, with share, lift and cost of each |
+| not | not | neither is named; the finding is recorded here |
+
+- Nothing in this reading opens or closes B2's own Trial C gate, changes B2's R-1 decision or its marker, replaces E1 in production, or opens Trial D.
+- A named filter needs its own amendment before any later trial reads it.
+- No threshold is added: 0.50 is B2's row 9; the selection condition is answer 92.2's; the cut 0.20 is the seal's.
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
