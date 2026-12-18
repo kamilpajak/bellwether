@@ -50,6 +50,10 @@ TABLE = {
     "L10": ("as A-5", "void"),
     "L11": ("wrong ≤ 10% of joins; missed reported", "cache off"),
 }
+# Answer 93.1, chain v2 (the rank rule, no stage 4): L5c's precision line; recall, L7 and the rest unchanged.
+RANK_TABLE = {"L5c": ("≥ 40%; ≥ 60%", "stop")}
+L5C_PRECISION_RANK = 0.40
+NO_STAGE_4 = "no stage 4"
 L4_FLOOR, L4_MARGIN = 0.25, 0.10
 L5A_MAX, L5B_MAX = 0.05, 0.20
 L5C_PRECISION, L5C_RECALL = 0.70, 0.60
@@ -286,7 +290,7 @@ def l5b(records: list[dict], labels: dict | None) -> dict:
     return {"status": "pass" if found["rate"] <= L5B_MAX else "missed", "linked": found}
 
 
-def l5c(records: list[dict], grouped: dict | None, labels: dict | None) -> dict:
+def l5c(records: list[dict], grouped: dict | None, labels: dict | None, precision_line: float = L5C_PRECISION) -> dict:
     if grouped is None or labels is None:
         return unreadable("needs the pair labels and F-5's event map")
     links = {(r["group_id"], cik) for r in records for cik in linked(r)}
@@ -297,16 +301,16 @@ def l5c(records: list[dict], grouped: dict | None, labels: dict | None) -> dict:
     recall = trial_b.wilson(len(pool & links), len(pool))
     if precision is None or recall is None:
         return unreadable(f"{len(links)} linked pairs in the `category` arm, {len(pool)} pairs labelled `yes`")
-    statuses = (interval_status(precision, L5C_PRECISION), interval_status(recall, L5C_RECALL))
+    statuses = (interval_status(precision, precision_line), interval_status(recall, L5C_RECALL))
     status = "pass" if statuses == ("pass", "pass") else "missed" if "missed" in statuses else "between"
     return {"status": status, "precision": precision, "pooled_recall": recall}
 
 
-def l5e(records: list[dict], labels: dict | None) -> dict:
+def l5e(records: list[dict], labels: dict | None, rank_rule: bool = False) -> dict:
+    if rank_rule:
+        return unreadable("the run links by the rank rule: no stage 4 to compare with it")
     if labels is None:
         return unreadable("needs the pair labels")
-    if any("rank_rule" in r for r in records):
-        return unreadable("the run links by the rank rule: no stage 4 to compare with it")
     rank = {}
     for r in records:
         for cik, ones in asked(r, "category").items():
@@ -333,11 +337,16 @@ def l7(grouped: dict | None, labels: dict | None, records: list[dict]) -> dict:
     if found is None:
         return unreadable("no event")
     status = "pass" if found["low"] > L7_LINE else "missed" if found["rate"] < L7_LINE else "between"
-    return {"status": status, "events_with_a_correct_new_link": found}
+    # Answer 93.1, reported only: the same hits over the events any labelled pair of which is `yes` (L7's ceiling).
+    has_yes = {group for (group, _cik), label in labels.items() if label == "yes"}
+    ceiling = {event: hit for event, hit in hits.items() if any(r["group_id"] in has_yes for r in grouped[event])}
+    return {"status": status, "events_with_a_correct_new_link": found, "l7_over_events_with_any_yes": per_event(ceiling)}
 
 
-def l9(costs: list[int] | None) -> dict:
+def l9(costs: list[int] | None, rank: bool = False) -> dict:
     after = store_mod.L9_AFTER
+    if rank:
+        return unreadable(NO_STAGE_4)
     if costs is None:
         return unreadable("needs the store")
     if len(costs) < after:
@@ -379,6 +388,7 @@ def _pairs(ids: list[str]) -> list[tuple[str, str]]:
 
 def read_bars(result: dict, labels: dict | None, events: dict[str, str] | None, costs: list[int] | None) -> dict:
     records = result["groups"]
+    rank = result.get("link") == "rank"
     category = [r for r in records if r["label"] == "category"]
     grouped = by_event(category, events) if events is not None else None
     main, oracle = l4(grouped, labels)
@@ -390,16 +400,17 @@ def read_bars(result: dict, labels: dict | None, events: dict[str, str] | None, 
         "L4o": oracle,
         "L5a": l5a(records),
         "L5b": l5b(records, labels),
-        "L5c": l5c(category, grouped, labels),
-        "L5e": l5e(category, labels),
+        "L5c": l5c(category, grouped, labels, L5C_PRECISION_RANK if rank else L5C_PRECISION),
+        "L5e": l5e(category, labels, rank),
         "L6": {"status": NOT_READABLE, "reason": "not read (answer 90.3)"},
         "L7": l7(grouped, labels, category),
         "L8": unreadable("`issuer_peer` is not built"),
-        "L9": l9(costs),
+        "L9": l9(costs, rank),
         "L10": unreadable("the run carries no A-5 control (late plant, twin, late section): not built"),
         "L11": l11(records, events),
     }
-    return {bar: {**found, "pass_line": TABLE[bar][0], "if_missed": TABLE[bar][1]} for bar, found in bars.items()}
+    table = TABLE | RANK_TABLE if rank else TABLE
+    return {bar: {**found, "pass_line": table[bar][0], "if_missed": table[bar][1]} for bar, found in bars.items()}
 
 
 def run_bars(args) -> dict:

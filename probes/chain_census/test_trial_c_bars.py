@@ -62,8 +62,8 @@ class Bars(unittest.TestCase):
         path.write_text(json.dumps({"schema": trial_c.SCHEMA, "mode": "send", "caveats": [], "stopped": None, "groups": records, **more}), encoding="utf-8")
         return str(path)
 
-    def read(self, records: list[dict], pairs: dict | None = None, marks: dict | None = None, store: str | None = None) -> dict:
-        argv = ["bars", "--result", self.result(records)]
+    def read(self, records: list[dict], pairs: dict | None = None, marks: dict | None = None, store: str | None = None, **more) -> dict:
+        argv = ["bars", "--result", self.result(records, **more)]
         if pairs is not None:
             argv += ["--pair-labels", labels_of(self.folder, pairs)]
         if marks is not None:
@@ -193,10 +193,36 @@ class Bars(unittest.TestCase):
     def test_under_the_rank_rule_l5c_and_l7_read_its_top_k_and_l5e_is_not_readable(self):
         records = [record(f"g{n}", top=[f"g{n}a", f"g{n}b"]) | {"rank_rule": {"k": 1, "links": [f"g{n}a"], "reported": [f"g{n}a", f"g{n}b"]}} for n in range(20)]
         pairs = {(f"g{n}", f"g{n}a"): "yes" if n < 8 else "no" for n in range(20)} | {(f"g{n}", f"g{n}b"): "yes" for n in range(20)}
-        found = self.read(records, pairs, marks={})
+        found = self.read(records, pairs, marks={}, link="rank")
         hits = found["L7"]["events_with_a_correct_new_link"]
         self.assertEqual((found["L7"]["status"], hits["k"], hits["n"], found["L5c"]["precision"]["rate"]), ("pass", 8, 20, 0.4))
         self.assertEqual(found["L5e"]["status"], bars.NOT_READABLE)
+
+    def test_under_the_rank_rule_l5c_reads_precision_against_40_percent_and_recall_against_60_as_before(self):
+        records = [record(f"g{n}", top=[f"g{n}a"]) | {"rank_rule": {"k": 1, "links": [f"g{n}a"], "reported": [f"g{n}a"]}} for n in range(20)]
+        asked = [record(f"g{n}", top=[f"g{n}a"], stage4=[ask(f"g{n}a", "linked")]) for n in range(20)]
+        pairs = {(f"g{n}", f"g{n}a"): "yes" if n < 18 else "no" for n in range(20)}
+        rank = self.read(records, pairs, marks={}, link="rank")["L5c"]
+        stage4 = self.read(asked, pairs, marks={})["L5c"]
+        self.assertEqual((rank["status"], rank["pass_line"], stage4["status"], stage4["pass_line"]), ("pass", "≥ 40%; ≥ 60%", "between", "≥ 70%; ≥ 60%"))
+        self.assertTrue(0.40 <= rank["precision"]["low"] < 0.70 and rank["pooled_recall"]["low"] >= 0.60)
+        missed = self.read(records, pairs | {(f"g{n}", other): "yes" for n in range(20) for other in "xy"}, marks={}, link="rank")["L5c"]
+        self.assertEqual((missed["status"], missed["pooled_recall"]["n"]), ("missed", 58))
+
+    def test_l7_reports_its_share_over_the_events_with_any_yes_pair_and_reads_its_status_as_before(self):
+        records = [record(f"g{n}", top=["c"], story=["s"], stage4=[ask("c", "linked")]) for n in range(10)]
+        pairs = {(f"g{n}", "c"): "yes" if n < 2 else "no" for n in range(10)} | {(f"g{n}", "s"): "yes" if 2 <= n < 5 else "no" for n in range(10)}
+        found = self.read(records, pairs, marks={})["L7"]
+        ceiling = found["l7_over_events_with_any_yes"]
+        self.assertEqual((found["events_with_a_correct_new_link"]["n"], ceiling["k"], ceiling["n"], found["status"]), (10, 2, 5, "between"))
+        none = self.read(records, {pair: "no" for pair in pairs}, marks={})["L7"]
+        self.assertEqual((none["l7_over_events_with_any_yes"], none["status"]), (None, "missed"))
+
+    def test_under_the_rank_rule_l9_is_not_readable_for_want_of_stage_4(self):
+        root = os.path.join(self.folder, "store")
+        store_mod.Store(root).close()
+        found = self.read([record("g1")], store=root, link="rank")["L9"]
+        self.assertEqual((found["status"], found["reason"]), (bars.NOT_READABLE, "no stage 4"))
 
     def test_l9_reads_the_first_50_stage_4_costs_from_the_store_read_only(self):
         root = os.path.join(self.folder, "store")
