@@ -559,6 +559,21 @@ class Stage3(unittest.TestCase):
         self.assertEqual((open_["category"][0], closed["category"][0]), ("1002", "2000"))
         self.assertNotIn("1001", open_["category"] + open_["near_negative"] + open_["random_control"])
 
+    def test_the_run_path_reads_the_roster_held_at_t_not_one_observed_after_it(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        gas = [[2000 + i, f"Gasco{i} Holdings", f"GAS{i}", "NYSE"] for i in range(60)]
+        at_t = base.roster(at=base.EARLY, rows=[ISSUER, NAMED, *gas])
+        after_t = base.roster(at=base.LATER, rows=[[2005, *ISSUER[1:]], NAMED, *[row for row in gas if row[0] != 2005]])
+        register = trial_c.read_register(census(folder, helium_filings(20), rosters=[at_t, after_t]))
+        record = self.group(trial_c.Chain(register, {"name": "ripple-category/3", "system": SYSTEM, "user": USER}, None, "p", False))
+        self.assertEqual((record["excluded"]["is_issuer"], "2005" in record["draws"][0]["categories"][0]["category"]), (["1001"], True))
+
+    def test_a_tag_of_an_exchange_outside_the_roster_leaves_a_listing_of_its_ticker_eligible(self):
+        text = "A helium plant stopped, says the operator (LSE: GAS3). " + base.FILLER
+        record = self.group(self.chain_for(helium_filings(12)), text=text)
+        self.assertEqual((record["excluded"]["possible_issuer"], "2003" in record["draws"][0]["categories"][0]["category"]), ([], True))
+
     def test_near_negatives_are_ranks_41_to_45_and_the_control_lies_outside_the_top_45(self):
         category = self.group(self.chain_for(helium_filings(50) + [base.filing("cold", 4000, "steel " * 10)]))["draws"][0]["categories"][0]
         self.assertEqual(category["near_negative"], [str(2000 + i) for i in range(40, 45)])
