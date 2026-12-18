@@ -1218,6 +1218,17 @@ class Guards(unittest.TestCase):
         requests = chain.stage4(first, [{"categories": [category]}], None)
         self.assertEqual([("reused_from" in one, one["arm"]) for one in requests], [(False, "near_negative")])
 
+    def test_a_company_in_two_arms_is_carried_by_the_arm_first_then_its_rank_then_the_category(self):
+        chain = Stage3.chain_for(self, helium_filings(12))
+
+        def category(arm: list[str], near: list[str]) -> dict:
+            return {"text": "x", "tokens": ["helium"], "top10": [], "category": arm, "near_negative": near, "random_control": []}
+
+        draws = [{"categories": [category(["5", "6", "7", "9"], ["4"]), category(["8", "6", "4"], ["9"])]}]
+        requests = chain.stage4({"group_id": "g1", "t": 1, "text": STORY}, draws, None)
+        carried = {one["cik"]: (one["arm"], one["category"], one["rank"]) for one in requests}
+        self.assertEqual((carried["9"], carried["4"], carried["6"], len(requests)), (("category", 0, 3), ("category", 1, 2), ("category", 0, 1), 6))
+
     def test_an_export_cut_before_a_listed_group_is_refused(self):
         scenario = Scenario(self)
         census(scenario.folder, helium_filings(), at=base.EARLY)
