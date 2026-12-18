@@ -2285,7 +2285,16 @@ class SentLabels(unittest.TestCase):
         marker = fallback_marker(scenario, rewrite=False, panel_sha256=panel)
         with registered_marker(marker):
             status, result, _err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", marker, "--panel-result", scenario.panel_result), FakeTransport(scenario.store))
-        self.assertEqual((status, result["labels"]), (0, {**B2_LABELS, "panel_sha256": panel, "verdict": "in_between"}))
+        labels = {**B2_LABELS, "panel_sha256": panel, "verdict": "in_between", "groups_sha256": digest_of(scenario.folder, "groups/groups.ndjson")}
+        self.assertEqual((status, result["labels"], started_row(scenario)["groups_sha256"]), (0, labels, labels["groups_sha256"]))
+
+    def test_a_rerun_on_one_store_with_another_group_list_stops_pins_changed_before_any_send(self):
+        scenario = Scenario(self)
+        self.assertEqual(send_run(scenario, FakeTransport(scenario.store))[0], 0)
+        groups_file(scenario.folder, {"g1": "category"}, note="the same meta line and group, other bytes")
+        again = FakeTransport(scenario.store)
+        status, _result, err = send_run(scenario, again)
+        self.assertEqual((status, error_code(err), again.sent, again.route_reads), (8, "pins_changed", [], 0))
 
     def test_a_send_records_b2s_link_pre_7_labels_and_a_dry_run_reads_any_list(self):
         scenario = Scenario(self)
