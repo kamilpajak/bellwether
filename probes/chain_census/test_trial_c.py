@@ -254,13 +254,13 @@ class PromptSeal(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             seals = {}
             for name in ("ripple-link/5", "ripple-link/4"):
-                seals[name] = write_sealed(pathlib.Path(folder, name.replace("/", "-")), name, {"q.json": json.dumps({**QUESTIONS, "name": name}).encode()}, False)
-            codes = []
+                seals[name] = write_sealed(pathlib.Path(folder, name.replace("/", "-")), name, {"q.json": json.dumps({**QUESTIONS, "name": name}).encode(), **HEADING}, False)
+            refusals = []
             for name, seal in seals.items():
                 with self.assertRaises(probe.Refused) as refused:
                     trial_c.load_questions(seal)
-                codes.append(refused.exception.code)
-        self.assertEqual(codes, ["questions_mismatch", "questions_unregistered"])
+                refusals.append((refused.exception.code, "the seal of ripple-link/5" in str(refused.exception)))
+        self.assertEqual(refusals, [("questions_mismatch", True), ("questions_unregistered", False)])
 
     def test_a_question_seal_naming_another_heading_or_none_is_refused(self):
         codes = []
