@@ -1100,6 +1100,25 @@ class Run(unittest.TestCase):
         reused = [one for one in result["groups"][1]["stage4"] if "reused_from" in one]
         self.assertEqual((len(reused), {one["verdict"] for one in reused}), (2 * trial_c.TOP, {None}))
 
+    def test_a_replayed_answer_lands_on_its_own_draw(self):
+        scenario = Scenario(self)
+        replay = scenario.replay({("g1", 0): CATEGORY, ("g1", 1): NO_CATEGORY})
+        status, result, _err = scenario.main(scenario.argv("--stage2-replay", replay))
+        draws = result["groups"][0]["draws"]
+        self.assertEqual((status, len(draws[0]["categories"]), len(draws[1]["categories"])), (0, 1, 0))
+
+    def test_every_request_of_a_group_of_two_copies_carries_the_first_sightings_text(self):
+        later = "Zebracopy text of the same request, helium plant. " + base.FILLER
+        stories = [base.story("g1", 1, STORY, major=0.5, request="r-g1"), base.story("g1-copy", 2, later, at=base.LATER, major=0.5, request="r-g1")]
+        scenario = Scenario(self, stories=stories, groups={"g1": "category"})
+        transport = FakeTransport(scenario.store)
+        status, result, _err = send_run(scenario, transport)
+        stage2 = [json.loads(body)["messages"][1]["content"] for endpoint, body in transport.sent if endpoint == store_mod.STAGE2_ENDPOINT]
+        stage4 = [json.loads(body)["state"] for endpoint, body in transport.sent if endpoint == store_mod.STAGE4_ENDPOINT]
+        self.assertEqual((status, len(result["groups"]), len(stage2), bool(stage4)), (0, 1, trial_c.STAGE2_DRAWS, True))
+        self.assertEqual({USER.replace("{state}", STORY) == text for text in stage2}, {True})
+        self.assertEqual({(STORY[:200] in state, "Zebracopy" in state) for state in stage4}, {(True, False)})
+
     def test_the_runs_worst_case_is_every_draw_and_every_stage_4_request_at_its_worst_case(self):
         scenario = Scenario(self)
         replay = scenario.replay({("g1", d): CATEGORY for d in range(2)})
