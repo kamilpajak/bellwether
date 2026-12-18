@@ -6,7 +6,8 @@ it registers (`ripple-category/3`; checks 0-8). Built before R-1 under the owner
 88.6), which `trial_c_store.authorise` holds. Without `--send` nothing leaves the machine and no store
 is opened. `trial_c.py groups` writes the group list from Trial B2's panel; `trial_c.py lost-filers`
 counts per group the filers a late export lost (offline, 0 USD); `trial_c.py route-price` reads the
-stage-2 route's listed prices with no key (answer 89.1). Stdlib only.
+stage-2 route's listed prices with no key (answer 89.1); `trial_c.py bars` reads L1-L11 offline
+(`trial_c_bars.py`). Stdlib only.
 """
 
 from __future__ import annotations
@@ -1347,6 +1348,10 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
         return groups_main(argv[1:])
     if argv[:1] == ["lost-filers"]:
         return lost_main(argv[1:])
+    if argv[:1] == ["bars"]:
+        import trial_c_bars
+
+        return trial_c_bars.main(argv[1:])
     if argv[:1] == ["route-price"]:
         listing_factory = store_mod.ListingTransport if transport_factory is store_mod.UrllibTransport else transport_factory
         return route_price_main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, listing_factory)

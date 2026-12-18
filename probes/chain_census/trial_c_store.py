@@ -369,6 +369,16 @@ def reading_of(status: int | None, body: bytes, member: str) -> dict:
     }
 
 
+def stage4_costs(db: sqlite3.Connection) -> list[int]:
+    """Stage-4 attempts not `failed`, in the order they closed: the stated cost, else the worst case."""
+    rows = db.execute(
+        "SELECT o.worst_case, f.cost FROM attempt_events f JOIN attempt_events o ON o.attempt_id = f.attempt_id "
+        "AND o.event = 'opened' JOIN requests r ON r.idempotency_key = f.idempotency_key "
+        "WHERE f.event = 'finalised' AND r.stage = 'stage4' AND f.outcome != 'failed' ORDER BY f.at, f.attempt_id"
+    )
+    return [cost if cost else worst for worst, cost in rows]
+
+
 class Store:
     """One writer under LOCK; opened, swept and checked for its schema before any row is written."""
 
@@ -462,13 +472,7 @@ class Store:
         return row is not None
 
     def stage4_costs(self) -> list[int]:
-        """Stage-4 attempts in the order they closed: the stated cost, else the worst case."""
-        rows = self.db.execute(
-            "SELECT o.worst_case, f.cost FROM attempt_events f JOIN attempt_events o ON o.attempt_id = f.attempt_id "
-            "AND o.event = 'opened' JOIN requests r ON r.idempotency_key = f.idempotency_key "
-            "WHERE f.event = 'finalised' AND r.stage = 'stage4' AND f.outcome != 'failed' ORDER BY f.at, f.attempt_id"
-        )
-        return [cost if cost else worst for worst, cost in rows]
+        return stage4_costs(self.db)
 
     def open_attempt(self, key: str, stage: str, group_id: str, body: bytes, worst: int, attempt_id: str, at: dt.datetime,
                      pins: tuple = (None, None, None, None)) -> None:
