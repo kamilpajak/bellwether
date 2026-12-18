@@ -202,7 +202,7 @@ def load_questions(seal_path: str, registry: dict[str, str | None] | None = None
     wire = encode_questions(doc["questions"])
     if len(wire.encode()) > MAX_QUESTIONS_BYTES:
         raise probe.Refused("questions_mismatch", f"the encoded questions exceed {MAX_QUESTIONS_BYTES} bytes")
-    return {"name": name, "wire": wire, "orders": orders}
+    return {"name": name, "wire": wire, "wire_sha256": digest(wire.encode()), "orders": orders}
 
 
 # ---- stage 2: the request ----------------------------------------------------------------------
@@ -1244,6 +1244,7 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     replay, oracle = read_replay(args.stage2_replay), read_oracle(args.oracle)
     result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"]}
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
+    result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
     result.update({"provider": chain.provider, "extract_version": EXTRACT_VERSION, "census_at": register["meta"]["at"]})
     result["ceilings_micro_usd"] = {"stage2": chain.stage2_ceiling, "stage4": STAGE4_CEILING, "group": group_bound(chain.stage2_ceiling)}
     result["labels"] = {key: labels.get(key) for key in ("block", "rubric", "calibration", "panel_sha256", "verdict")} | {"groups_sha256": groups_sha256}
@@ -1259,6 +1260,7 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         pins["stage2_provider"] = STAGE2_PROVIDER
         pins.update({"stage2_price": [STAGE2_INPUT_PRICE, STAGE2_OUTPUT_PRICE], "stage4_price": STAGE4_INPUT_PRICE})
         pins.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"], "r1_marker": authority.marker_sha256})
+        pins["questions_wire_sha256"] = questions["wire_sha256"]
         pins.update({"f5_events": args.f5_events, "caveats": caveats, "groups_sha256": groups_sha256})
         try:
             sender.start(pins)

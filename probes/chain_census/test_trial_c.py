@@ -1566,6 +1566,20 @@ class RoutePins(unittest.TestCase):
         codes = [(status, error_code(err)) for status, _result, err in (provider, price, name)]
         self.assertEqual((codes, other.sent, dearer.sent, renamed.sent, other.route_reads), ([(8, "pins_changed")] * 3, [], [], [], 0))
 
+    def test_a_rerun_with_another_question_document_of_the_same_name_is_refused_before_any_send(self):
+        scenario = Scenario(self)
+        status, result, _err = send_run(scenario, FakeTransport(scenario.store))
+        wire = trial_c.load_questions(scenario.questions)["wire"]
+        resealed = json.loads(json.dumps(QUESTIONS))
+        resealed["questions"][0]["instructions"] = "What kind of text is the passage?"
+        scenario.questions = write_sealed(pathlib.Path(scenario.folder, "questions-2"), "ripple-link/test", {"ripple-link-test.json": json.dumps(resealed).encode(), **HEADING}, False)
+        again = FakeTransport(scenario.store)
+        with mock.patch.object(trial_c, "REGISTERED_QUESTIONS", {"ripple-link/test": digest_of(scenario.folder, "questions-2/SEAL-ripple-link-test.txt")}):
+            rerun = send_run(scenario, again)
+        self.assertEqual((rerun[0], rerun[2] and error_code(rerun[2]), again.sent, again.route_reads), (8, "pins_changed", [], 0))
+        found = (status, result["questions_wire_sha256"], started_row(scenario)["questions_wire_sha256"])
+        self.assertEqual(found, (0, hashlib.sha256(wire.encode()).hexdigest(), hashlib.sha256(wire.encode()).hexdigest()))
+
     def test_a_send_pinned_to_another_endpoint_than_the_registered_one_is_refused_before_any_socket(self):
         scenario = Scenario(self)
         path = scenario.marker()
