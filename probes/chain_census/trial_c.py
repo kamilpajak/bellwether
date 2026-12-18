@@ -1368,7 +1368,7 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--out", required=True, help="the result JSON file to write")
     args = parser.parse_args(argv)
     if args.send and not args.store:
-        parser.error("--send needs --store")
+        return refusal(probe.Refused("invalid_argument", "--send needs --store: Trial C's own store folder"))
     env = env or os.environ.get
     clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
     sleep = sleep or time.sleep

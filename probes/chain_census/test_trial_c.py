@@ -1201,6 +1201,24 @@ class Robustness(unittest.TestCase):
         db.close()
         self.assertEqual(ended["reason"], "crashed: KeyError")
 
+    def test_stdout_is_one_envelope_of_schema_mode_stop_caveats_spend_and_the_summary(self):
+        scenario = Scenario(self)
+        status, result, _err = send_run(scenario, FakeTransport(scenario.store))
+        summary = {"groups", "stage2_outcomes", "categories", "stage4_outcomes", "stage4_reused", "worst_case_micro_usd", "cap_micro_usd"}
+        envelope = {"schema": "chain_census.trial_c/1", "mode": "send", "stopped": None, "caveats": [], "spent_micro_usd": spent_in(scenario.store)}
+        self.assertEqual((status, set(result["summary"]), result["summary"]["categories"], result["f5_events"]), (0, summary, 2, 25))
+        self.assertEqual(json.loads(scenario.stdout), envelope | result["summary"])
+
+    def test_an_error_is_retryable_only_with_exit_7_and_send_without_store_is_a_json_error(self):
+        locked, usage, no_store = Scenario(self), Scenario(self), Scenario(self)
+        held = store_mod.Store(locked.store)
+        self.addCleanup(held.close)
+        found = [send_run(locked, FakeTransport(locked.store)), usage.main(usage.argv("--send", "--store", usage.store))]
+        found.append(no_store.main(no_store.argv("--send", "--provider", trial_c.STAGE2_TAG)))
+        errors = [(status, json.loads(err)["error"]["code"], json.loads(err)["error"]["retryable"]) for status, _r, err in found]
+        self.assertEqual(errors, [(7, "store_locked", True), (2, "send_needs_r1_marker", False), (2, "invalid_argument", False)])
+        self.assertEqual((no_store.stdout, no_store.factory_calls), ("", []))
+
     def test_an_out_whose_folder_is_absent_or_not_writable_is_refused_before_any_read_or_store(self):
         found = []
         for name in ("absent", "read-only"):
