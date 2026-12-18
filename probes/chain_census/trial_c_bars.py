@@ -51,10 +51,11 @@ TABLE = {
     "L11": ("wrong ≤ 10% of joins; missed reported", "cache off"),
 }
 # Chain v2 (the rank rule, no stage 4): L5c's precision line (answer 93.1), its pooled recall reported only (93.3);
-# L7 by the registration's general rule (operator S under answer 92); L5a and L5b over the arms' top-1 pair labels (Q).
+# L7 by the registration's general rule (operator S under answer 92). L5a and L5b: the arms' top-1 pairs labelled
+# (operator Q); the rank rule cannot decline a link, so no `linked` share exists and the `yes` share is reported only.
 RANK_TABLE = {
-    "L5a": ("≤ 5% labelled `yes`", "kill"),
-    "L5b": ("≤ 20% labelled `yes`", "owner decides"),
+    "L5a": ("report: random controls' top-1 pairs labelled `yes`", "—"),
+    "L5b": ("report: near negatives' top-1 pairs labelled `yes`", "—"),
     "L5c": ("≥ 40%; pooled recall reported", "stop"),
     "L7": ("Wilson lower > 20%", "Wilson upper < 20%: kill"),
 }
@@ -296,9 +297,9 @@ def l5b(records: list[dict], labels: dict | None) -> dict:
     return {"status": "pass" if found["rate"] <= L5B_MAX else "missed", "linked": found}
 
 
-def rank_arm(records: list[dict], labels: dict | None, arm: str, line: float) -> dict:
+def rank_arm(records: list[dict], labels: dict | None, arm: str) -> dict:
     """Under the rank rule, L5a (`random_control`) and L5b (`near_negative`): the share of the `category`
-    groups' (group, CIK) pairs of the arm's top 1 labelled `yes`, against the line at its point."""
+    groups' (group, CIK) pairs of the arm's top 1 labelled `yes`, a check of the labels and the base rate."""
     if labels is None:
         return unreadable("needs the pair labels")
     if any(arm not in r["rank_rule"] for r in records):
@@ -309,7 +310,7 @@ def rank_arm(records: list[dict], labels: dict | None, arm: str, line: float) ->
     if missing(pairs, labels):
         return unreadable(f"{missing(pairs, labels)} of {len(pairs)} `{arm}` top-1 pairs have no pair label")
     found = trial_b.wilson(sum(1 for pair in pairs if labels[pair] == "yes"), len(pairs))
-    return {"status": "pass" if found["rate"] <= line else "missed", "top_1_labelled_yes": found}
+    return {"status": "report", "top_1_labelled_yes": found}
 
 
 def l5c(records: list[dict], grouped: dict | None, labels: dict | None, precision_line: float = L5C_PRECISION, rank: bool = False) -> dict:
@@ -421,8 +422,8 @@ def read_bars(result: dict, labels: dict | None, events: dict[str, str] | None, 
         "L3": unreadable("no blind reader's file: the blind reader is not built"),
         "L4": main,
         "L4o": oracle,
-        "L5a": rank_arm(category, labels, "random_control", L5A_MAX) if rank else l5a(records),
-        "L5b": rank_arm(category, labels, "near_negative", L5B_MAX) if rank else l5b(records, labels),
+        "L5a": rank_arm(category, labels, "random_control") if rank else l5a(records),
+        "L5b": rank_arm(category, labels, "near_negative") if rank else l5b(records, labels),
         "L5c": l5c(category, grouped, labels, L5C_PRECISION_RANK if rank else L5C_PRECISION, rank),
         "L5e": l5e(category, labels, rank),
         "L6": {"status": NOT_READABLE, "reason": "not read (answer 90.3)"},
