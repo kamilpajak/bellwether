@@ -9,7 +9,8 @@ counts per group the filers a late export lost (offline, 0 USD); `trial_c.py rou
 stage-2 route's listed prices with no key (answer 89.1); `trial_c.py bars` reads L1-L11 offline
 (`trial_c_bars.py`); `trial_c.py expand` asks S1's query expansion (`trial_c_expand.py`, answer 94.1),
 read by a dry run's `--expansion` beside `--lead`; `trial_c.py class-phrase` asks search-loop candidate c3's class
-phrase (`trial_c_class.py`), read by a dry run's `--fill` beside `--fold-ies`. Stdlib only.
+phrase (`trial_c_class.py`), read by a dry run's `--fill` beside `--fold-ies`; `trial_c.py pick` asks search-loop
+idea R1's pick over a dry run's `--pick-pool` (`trial_c_pick.py`), read back by a dry run's `--pick`. Stdlib only.
 """
 
 from __future__ import annotations
@@ -1233,11 +1234,12 @@ def group_bound(stage2_ceiling_micros: int, link: str = "stage4") -> int:
 
 class Chain:
     def __init__(self, register: dict, prompt: dict, questions: dict | None, provider: str, named_may_exclude: bool, link: str = "stage4",
-                 expansion: dict | None = None, fill: dict | None = None):
+                 expansion: dict | None = None, fill: dict | None = None, picker=None):
         self.register, self.prompt, self.questions, self.provider = register, prompt, questions, provider
         self.link = link
         self.expansion = expansion
         self.fill = fill
+        self.picker = picker
         self.named_may_exclude = named_may_exclude
         self.corpus = probe.Corpus(register["index"], register["filings"], "held")
         self.memory = VerdictMemory()
@@ -1309,6 +1311,8 @@ class Chain:
             if self.link == "rank":
                 fill_reads = [{"categories": [filled["category"]]}] if filled is not None and filled["category"] is not None else []
                 record["rank_rule"] = rank_rule(record["draws"] + fill_reads)
+                if self.picker is not None:
+                    self.picker.group(self, first, roster, skip, record["draws"] + fill_reads, record)
             else:
                 self.stage4(first, record["draws"], sender, reserved=bool(unsent), requests=record["stage4"])
         except store_mod.Stopped as why:
@@ -1447,6 +1451,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", "--fold-ies and --fill change the rank rule's search only: they need --link rank")
     if args.fill and (args.lead or args.expansion):
         raise probe.Refused("invalid_argument", "--fill reads the class phrase alone over whole sections: not with --lead or --expansion")
+    if (args.pick_pool or args.pick) and (authority is not None or args.link != "rank" or args.lead or args.expansion):
+        raise probe.Refused("invalid_argument", "--pick-pool and --pick are for a dry run with --link rank, whole-section BM25 alone (search loop R1)")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
     if authority is not None and args.f5_events is None:
@@ -1475,10 +1481,17 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         import trial_c_class
 
         fill = trial_c_class.read_fill(args.fill, groups_sha256, args.stage2_replay)
+    picker, pick_header, picks = None, None, None
+    if args.pick_pool or args.pick:
+        import trial_c_pick
+
+        pick_header = trial_c_pick.pool_header(args, groups_sha256, fill)
+        picks = trial_c_pick.read_picks(args.pick, pick_header) if args.pick else None
+        picker = trial_c_pick.Picker(picks)
     register = read_register(args.census, args.lead, args.fold_ies)
     if register["at"] < max(f["t"] for f in firsts):
         raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
-    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes, args.link, expansion, fill)
+    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes, args.link, expansion, fill, picker)
     replay = read_replay(args.stage2_replay)
     result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"], "link": args.link}
     if args.lead or expansion:
@@ -1487,6 +1500,10 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     if args.fold_ies or fill:
         result.setdefault("search", {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None})
         result["search"] |= {"fold_ies": args.fold_ies, "fill": {"sha256": fill["sha256"], "prompt": fill["prompt"]} if fill else None}
+    if picks is not None:
+        result.setdefault("search", {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None,
+                                     "fold_ies": False, "fill": None})
+        result["search"]["pick"] = {"sha256": picks["sha256"], "prompt": picks["prompt"]}
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
     result["oracle_sha256"] = digest(pathlib.Path(args.oracle).read_bytes()) if args.oracle else None
@@ -1537,6 +1554,10 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
             sender.end(reason)
             result["spent_micro_usd"] = sender.store.spent()
             sender.store.close()
+    if picker is not None and stop is None:
+        picker.finish()
+        if args.pick_pool:
+            result["pick_pool_sha256"] = trial_c_pick.write_pool(args.pick_pool, pick_header, picker)
     result.update({"stopped": stop, "summary": summary(records), "groups": records})
     return result
 
@@ -1582,6 +1603,10 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
         import trial_c_class
 
         return trial_c_class.main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, transport_factory)
+    if argv[:1] == ["pick"]:
+        import trial_c_pick
+
+        return trial_c_pick.main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, transport_factory)
     if argv[:1] == ["route-price"]:
         listing_factory = store_mod.ListingTransport if transport_factory is store_mod.UrllibTransport else transport_factory
         return route_price_main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, listing_factory)
@@ -1600,6 +1625,8 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--expansion", help="dry run: a `trial_c.py expand --send` result; its terms join each category's query (answer 94.1)")
     parser.add_argument("--fold-ies", action="store_true", help="dry run, --link rank: index and queries fold a token ending in `ie` to `y` (search loop c3)")
     parser.add_argument("--fill", help="dry run, --link rank: a `trial_c.py class-phrase --send` result; its phrase is the category of a group no draw gives one (search loop c3)")
+    parser.add_argument("--pick-pool", help="dry run, --link rank: write each category list's top 30 filers, masked, for `trial_c.py pick` (search loop R1)")
+    parser.add_argument("--pick", help="dry run, --link rank: a `trial_c.py pick --send` result; its picks are the links, `none` no link (search loop R1)")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
     parser.add_argument("--r1-marker", help="the registered R-1 marker file: a pass, the owner's E1 after B2's in between (fallback_E1), or the owner's override (answer 92.1)")
