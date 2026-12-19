@@ -432,8 +432,8 @@ class ReadCheck(unittest.TestCase):
         reads = Reads(self)
         good = reads.answer("L1\t03")
         tries = [reads.check(good, arm="R5"), reads.check(good, "retry1", arm="R6"), reads.check(good, "limit1", model=MODEL_B),
-                 reads.check(good, "limit2", arm="R4", model=MODEL_B, tag="read:r2:01")]
-        self.assertEqual([(status, tc.error_code(err)) for status, _out, err in tries], [(2, "invalid_argument")] * 4)
+                 reads.check(good, "limit2", arm="R4", model=MODEL_B, tag="read:r2:01"), reads.check(good, "limit2", arm="R4", tag="read:r2:01")]
+        self.assertEqual([(status, tc.error_code(err)) for status, _out, err in tries], [(2, "invalid_argument")] * 5)
         self.assertFalse(pathlib.Path(reads.reads, "answers").exists() or pathlib.Path(reads.reads, "r5").exists())
 
 
