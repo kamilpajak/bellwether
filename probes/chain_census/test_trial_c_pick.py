@@ -56,19 +56,26 @@ class PickTransport(tc.FakeTransport):
         return super().send(endpoint, body)
 
 
-class Case:
-    """One `category` group g1: draw 0 replays helium (CIK 2000 + i has rank i + 1), draw 1 replays helium or argon."""
+LONG_STORY = tc.STORY + " " + " ".join(f"tail{n}" for n in range(500))
 
-    def __init__(self, case: unittest.TestCase, second: dict = tc.CATEGORY, filings: list[dict] | None = None, rows: list | None = None):
+
+class Case:
+    """One `category` group g1: draw 0 replays helium (CIK 2000 + i has rank i + 1), draw 1 replays helium or argon;
+    with `outside`, a `not_category` group g9 replaying helium on both draws."""
+
+    def __init__(self, case: unittest.TestCase, second: dict = tc.CATEGORY, filings: list[dict] | None = None, rows: list | None = None,
+                 outside: bool = False):
         argon = [base.filing(f"a{i}", 3100 + i, " ".join(["argon"] * (20 - i) + ["other"] * 40)) for i in range(3)]
-        self.scenario = tc.Scenario(case, filings=filings or [*tc.helium_filings(40), *argon])
+        stories = [base.story("g1", 1, LONG_STORY, major=0.5)] + ([base.story("g9", 2, "A helium note. " + base.FILLER, at=base.LATER, major=0.5)] if outside else [])
+        groups = {"g1": "category"} | ({"g9": "not_category"} if outside else {})
+        self.scenario = tc.Scenario(case, stories=stories, filings=filings or [*tc.helium_filings(40), *argon], groups=groups)
         if rows is not None:
             self.scenario.census = tc.census(self.scenario.folder, filings or [*tc.helium_filings(40), *argon], rows)
         self.seal, registry = sealed_pick(self.scenario.folder)
         patch = mock.patch.object(pick, "REGISTERED_PICK_PROMPTS", registry)
         patch.start()
         case.addCleanup(patch.stop)
-        self.replay = self.scenario.replay({("g1", 0): tc.CATEGORY, ("g1", 1): second})
+        self.replay = self.scenario.replay({("g1", 0): tc.CATEGORY, ("g1", 1): second, **({("g9", d): tc.CATEGORY for d in range(2)} if outside else {})})
         self.pool = os.path.join(self.scenario.folder, "pool.json")
         self.store = os.path.join(self.scenario.folder, "loop-store")
         self.out = os.path.join(self.scenario.folder, "pick.json")
@@ -195,7 +202,21 @@ class PoolInTheChain(unittest.TestCase):
     def test_the_story_is_cut_at_3000_characters(self):
         case = Case(self)
         story = trial_c.chosen_firsts(case.scenario.window, {"g1": "category"})[0]["text"]
-        self.assertEqual(case.pooled()["lists"][0]["story"], story[:3000])
+        self.assertEqual((len(story) > 3000, case.pooled()["lists"][0]["story"]), (True, story[:3000]))
+
+    def test_a_not_category_group_has_no_list_and_keeps_its_top_1(self):
+        case = Case(self, outside=True)
+        _status, plain, _err = case.dry()
+        groups = [one["group_id"] for one in case.pooled()["lists"]]
+        _status, picked, _err = PickInTheChain.picked(None, case, {"Users of liquid helium.": {"pick": "05"}})
+        g9 = lambda result: next(r for r in result["groups"] if r["group_id"] == "g9")["rank_rule"]
+        self.assertEqual((groups, g9(picked)), (["g1"], g9(plain)))
+
+    def test_a_co_filers_name_in_the_section_is_masked(self):
+        co = base.filing("h0", 2000, "Gasco1 Holdings and Gasco7 Holdings sell helium " + tc.helium_text(50), ciks=["2000", "2001"])
+        case = Case(self, filings=[co, *tc.helium_filings(40)[2:]])
+        own = next(one for one in case.pooled()["lists"][0]["candidates"] if one["cik"] == "2000")
+        self.assertEqual(own["text"].split()[:5], ["[COMPANY]", "Holdings", "and", "Gasco7", "Holdings"])
 
     def test_a_story_named_filer_is_never_a_candidate(self):
         named = base.filing("borealis", 1002, tc.helium_text(60), held_at=base.EARLY)
@@ -361,11 +382,11 @@ class PickInTheChain(unittest.TestCase):
         self.assertEqual(result["search"], {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None,
                                             "fold_ies": False, "fill": None, "pick": {"sha256": sha, "prompt": "r1-pick/test"}})
 
-    def test_a_pick_file_of_another_replay_is_refused(self):
+    def test_a_pick_file_of_another_replay_is_refused_even_when_the_lists_are_the_same(self):
         case = Case(self)
         case.pooled()
         case.sent()
-        case.replay = case.scenario.replay({("g1", 0): tc.CATEGORY, ("g1", 1): TWO})
+        case.replay = case.scenario.replay({("g1", 0): tc.CATEGORY, ("g1", 1): tc.CATEGORY, ("g8", 0): tc.NO_CATEGORY})
         os.remove(case.scenario.out)
         status, result, err = case.dry("--pick", case.out)
         self.assertEqual((status, tc.error_code(err), result), (2, "pick_mismatch", None))

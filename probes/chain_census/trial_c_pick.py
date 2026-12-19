@@ -193,6 +193,9 @@ class Picker:
         self.used: set[tuple[str, str]] = set()
 
     def group(self, chain, first: dict, roster, skip: set[str], reads: list[dict], record: dict) -> None:
+        """A `not_category` group has no list and keeps its BM25 rank rule: the rule reads `category` groups only."""
+        if record["label"] != "category":
+            return
         entries = lists_of(chain, first, roster, skip, reads)
         self.pool.extend(entries)
         if self.picks is None:
