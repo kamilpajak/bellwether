@@ -124,6 +124,9 @@ def run(args, env, clock, sleep, transport_factory) -> dict:
         raise probe.Refused("invalid_argument", "--send needs --store and --cap-micro-usd")
     if args.cap_micro_usd is not None and not 0 < args.cap_micro_usd <= store_mod.CAP_MICROS:
         raise probe.Refused("invalid_argument", f"--cap-micro-usd is 1 to {store_mod.CAP_MICROS}")
+    import trial_c_pick
+
+    trial_c_pick.check_budget(args)
     labels, groups = trial_c.read_groups(args.groups)
     groups_sha256 = trial_c.digest(pathlib.Path(args.groups).read_bytes())
     if authority is not None:
@@ -150,12 +153,12 @@ def run(args, env, clock, sleep, transport_factory) -> dict:
     if authority is not None:
         store = store_mod.Store(args.store)
         run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
-        sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, args.cap_micro_usd)
+        sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, args.cap_micro_usd, args.budget_micro_usd)
         pins = {"purpose": PURPOSE, "model": trial_c.STAGE2_MODEL, "route": store_mod.STAGE2_ROUTE, "provider": trial_c.STAGE2_TAG}
         pins.update({"price": [trial_c.STAGE2_INPUT_PRICE, trial_c.STAGE2_OUTPUT_PRICE], "prompt_pair_sha256": prompt["pair_sha256"]})
         pins.update({"groups_sha256": groups_sha256, "replay_sha256": replay_sha256, "window_sha256": window_sha256, "r1_marker": authority.marker_sha256})
         try:
-            sender.start(pins)
+            sender.start(pins, store_mod.LOOP_SHARED_PINS, store_mod.LOOP_MARKER_PINS)
         except store_mod.Stopped:
             store.close()
             raise
@@ -191,6 +194,7 @@ def main(argv: list[str], env, clock, sleep, transport_factory) -> int:
     parser.add_argument("--panel-result", help="with --send: the panel result the R-1 marker names")
     parser.add_argument("--store", help="the search loop's store folder")
     parser.add_argument("--cap-micro-usd", type=int, help="the store's whole spend may not pass this, in µUSD")
+    parser.add_argument("--budget-micro-usd", type=int, help="with --send: the spend of this store's runs under the same R-1 marker may not pass this, in µUSD")
     parser.add_argument("--out", required=True, help="the result JSON file to write")
     args = parser.parse_args(argv)
     out = pathlib.Path(args.out)

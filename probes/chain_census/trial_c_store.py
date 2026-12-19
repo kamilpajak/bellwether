@@ -475,13 +475,14 @@ class Store:
             )
         return len(open_)
 
-    def spent(self) -> int:
-        """Micro-USD over the whole store: the stated cost where one closed an attempt, else its worst case."""
+    def spent(self, runs: set[str] | None = None) -> int:
+        """Micro-USD over the whole store, or over the attempts of `runs`: the stated cost where one closed an
+        attempt, else its worst case."""
         rows = self.db.execute(
-            "SELECT o.worst_case, f.cost FROM attempt_events o LEFT JOIN attempt_events f "
+            "SELECT o.attempt_id, o.worst_case, f.cost FROM attempt_events o LEFT JOIN attempt_events f "
             "ON f.attempt_id = o.attempt_id AND f.event = 'finalised' WHERE o.event = 'opened'"
         )
-        return sum(cost if cost else worst for worst, cost in rows)
+        return sum(cost if cost else worst for attempt_id, worst, cost in rows if runs is None or run_of(attempt_id) in runs)
 
     def final_answer(self, key: str) -> tuple[str, bytes, str | None] | None:
         """Outcome, response bytes and provider of a request already answered for good; never sent again."""
@@ -544,6 +545,17 @@ HALF_HOUR_S = 1800
 FAILED_IN_A_ROW = 3
 L9_AFTER = 50
 L9_MAX_MICROS = 200
+
+
+# The search arms on Trial B2 (amendment 2026-12-19): one loop store holds the dev week's runs and B2's. These pins hold
+# over the whole store; a week's group list is pinned per R-1 marker, and every other pin per purpose under that marker.
+LOOP_SHARED_PINS = ("model", "route", "provider", "price")
+LOOP_MARKER_PINS = ("groups_sha256",)
+
+
+def run_of(attempt_id: str) -> str:
+    """The run an attempt id belongs to: `Sender.next_attempt` appends `-NNNNNN` to the run id."""
+    return attempt_id.rsplit("-", 1)[0]
 
 
 class Stopped(Exception):
@@ -687,16 +699,19 @@ def route_verdict(body: bytes, route: Route) -> tuple[str | None, str, str | Non
 class Sender:
     """Every vendor call of a run: cap, quiet window, attempt rows, one retry, and the stop rules."""
 
-    def __init__(self, store: Store, transport, run_id: str, route: Route, clock, sleep, cap: int = CAP_MICROS):
+    def __init__(self, store: Store, transport, run_id: str, route: Route, clock, sleep, cap: int = CAP_MICROS, budget: int | None = None):
         self.store, self.transport, self.run_id, self.route = store, transport, run_id, route
-        self.clock, self.sleep, self.cap = clock, sleep, cap
+        self.clock, self.sleep, self.cap, self.budget = clock, sleep, cap, budget
+        self.marker: str | None = None
         self.failed_in_a_row = 0
         self.attempts = 0
 
-    def start(self, detail: dict, shared: tuple[str, ...] = ()) -> None:
+    def start(self, detail: dict, shared: tuple[str, ...] = (), per_marker: tuple[str, ...] = ()) -> None:
         """Sweep, refuse a store a stop rule already closed or whose first run pinned other values, and
         record the run's pins and prices. With `shared` (a store several purposes write, `search-loop/RULE.md`):
-        those pins against the store's first run, every pin against the first run of the same `purpose`."""
+        those pins against the store's first run, every pin against the first run of the same `purpose`. With
+        `per_marker` too: those pins against the first run under the same `r1_marker`, and the purpose's first run
+        is looked for under that marker alone."""
         at = self.clock()
         self.store.sweep(at)
         broken = self.store.run_events("cost_estimate_broken")
@@ -707,12 +722,23 @@ class Sender:
             changed = sorted(k for k in shared if detail.get(k) != started[0][1].get(k))
             if changed:
                 raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
+            if per_marker:
+                started = [one for one in started if one[1].get("r1_marker") == detail.get("r1_marker")]
+                changed = sorted(k for k in per_marker if started and detail.get(k) != started[0][1].get(k))
+                if changed:
+                    raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed} under the same R-1 marker")
             started = [one for one in started if one[1].get("purpose") == detail.get("purpose")]
         if started and started[0][1] != detail:
             changed = sorted(k for k in detail.keys() | started[0][1].keys() if detail.get(k) != started[0][1].get(k))
             raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
         self.check_l9()
+        self.marker = detail.get("r1_marker")
         self.store.run_event(self.run_id, "started", at, detail)
+
+    def marker_spent(self) -> int:
+        """Micro-USD over this run and every earlier run of the store started under the same R-1 marker."""
+        runs = {run for run, detail in self.store.run_events("started") if self.marker and detail.get("r1_marker") == self.marker}
+        return self.store.spent(runs | {self.run_id})
 
     def next_attempt(self) -> str:
         self.attempts += 1
@@ -770,6 +796,8 @@ class Sender:
         for attempt in range(2):
             if self.store.spent() + worst > self.cap:
                 raise Stopped("cost_cap_reached", f"a call of worst case {worst} µUSD does not fit under the cap")
+            if self.budget is not None and self.marker_spent() + worst > self.budget:
+                raise Stopped("budget_reached", f"a call of worst case {worst} µUSD does not fit under the R-1 marker's budget of {self.budget} µUSD")
             route_read = self.clear_to_send(stage, group_id)
             if stage == "stage2":
                 pins = (self.route.tag, self.route.price_input, self.route.price_output, route_read)

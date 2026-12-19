@@ -1,0 +1,624 @@
+"""Tests of Trial B2's search arms R2 and R3 (`trial_c_arms.py`, the pick pool's shape options, the loop store's
+per-marker pins and budget).
+
+Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import io
+import json
+import os
+import pathlib
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+import test_trial_c as tc
+import test_trial_c_bars as tb
+import test_trial_c_class as tk
+import test_trial_c_pick as tp
+import trial_c
+import trial_c_arms as arms
+import trial_c_pick as pick
+import trial_c_store as store_mod
+
+TEMPLATE = "You read one file: {batch_path}\nIt holds {list_count} lists.\nAnswer PICKS.\n"
+SEAL_SHA = "5" * 64
+G = [f"g{n}" for n in range(1, 9)]
+
+
+def run(argv: list[str]) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        status = trial_c.main(argv)
+    return status, out.getvalue(), err.getvalue()
+
+
+def sha(path: str | pathlib.Path) -> str:
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def read_seal(case: unittest.TestCase, folder: str, template: str = TEMPLATE) -> str:
+    """A seal file with template.txt beside it, both registered by sha256 for the test."""
+    root = pathlib.Path(folder, "r2-prompt")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "template.txt").write_text(template, encoding="utf-8")
+    seal = root / "SEAL.txt"
+    seal.write_text("r2-pick/1 seal\n" + sha(root / "template.txt") + "  template.txt\n", encoding="utf-8")
+    for name, value in (("READ_SEAL_SHA256", sha(seal)), ("READ_TEMPLATE_SHA256", sha(root / "template.txt"))):
+        patch = mock.patch.object(arms, name, value)
+        patch.start()
+        case.addCleanup(patch.stop)
+    return str(seal)
+
+
+def pool10(case: tp.Case) -> dict:
+    status, _result, err = case.dry("--pick-pool", case.pool, "--pick-top", "10", "--pick-words", "400")
+    assert status == 0, err
+    return json.loads(pathlib.Path(case.pool).read_text())
+
+
+def transcript(folder: str, n: int, description: str, prompt: str, tools: list[tuple[str, dict]]) -> None:
+    """One agent's meta and transcript as the harness writes them: the task, then its tool calls."""
+    root = pathlib.Path(folder)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / f"agent-{n}.meta.json").write_text(json.dumps({"description": description}), encoding="utf-8")
+    task = arms.HARNESS_HEAD + " " + arms.HARNESS_TAIL + "\n" + "\n".join("  " + line for line in prompt.split("\n"))
+    lines = [{"type": "user", "message": {"content": task}}]
+    lines += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": data}]}} for name, data in tools]
+    (root / f"agent-{n}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+
+
+class Reads:
+    """A 10-filer, 400-word pool of `tp.Case`, its rendered batch and a reader's answer."""
+
+    def __init__(self, case: unittest.TestCase, second: dict = tc.CATEGORY):
+        self.case = tp.Case(case, second=second)
+        self.folder = self.case.scenario.folder
+        self.pool = pool10(self.case)
+        self.seal = read_seal(case, self.folder)
+        self.reads = os.path.join(self.folder, "reads")
+        status, _out, err = run(["read-batches", "--pool", self.case.pool, "--seal", self.seal, "--out", self.reads])
+        assert status == 0, err
+        self.manifest = json.loads(pathlib.Path(self.reads, "ids/manifest.json").read_text())
+        self.transcripts = os.path.join(self.folder, "transcripts")
+
+    def batch(self, n: int = 1) -> pathlib.Path:
+        return pathlib.Path(self.reads, f"batches/batch-{n:02d}.txt").resolve()
+
+    def prompt(self, n: int = 1) -> str:
+        return pathlib.Path(self.reads, f"prompts/batch-{n:02d}.prompt.txt").read_text(encoding="utf-8")
+
+    def answer(self, *lines: str) -> str:
+        return "\n".join(["PICKS batch-01.txt", *lines, "END PICKS"])
+
+    def check(self, text: str, suffix: str = "", tools: list | None = None, prompt: str | None = None, batch=1) -> tuple[int, str, str]:
+        transcripts = os.path.join(self.transcripts, suffix or "first")
+        used = tools if tools is not None else [("Read", {"file_path": str(self.batch())}), ("SubagentHandback", {"message": text})]
+        transcript(transcripts, 1, "read:r2:01", prompt if prompt is not None else self.prompt(), used)
+        output = pathlib.Path(self.folder, f"workflow-{suffix or 'first'}.json")
+        output.write_text(json.dumps({"result": [{"kind": "picks", "batch": batch, "text": text}]}), encoding="utf-8")
+        return run(["read-check", self.reads, str(output), transcripts, suffix])
+
+    def picks(self, out: str = "r2-pick.json") -> tuple[int, str, str, str]:
+        path = os.path.join(self.folder, out)
+        status, stdout, err = run(["read-picks", "--folder", self.reads, "--pool", self.case.pool, "--model", "trial-reader", "--run-id", "wf_1", "--out", path])
+        return status, stdout, err, path
+
+
+class KindReplay(unittest.TestCase):
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
+        self.groups = tc.groups_file(self.folder, {"g1": "category", "g2": "category", "g3": "not_category", "g4": "category"})
+        self.out = os.path.join(self.folder, "kind.ndjson")
+
+    def answers(self, lines: list[dict], **meta) -> str:
+        head = {"type": "meta", "schema": arms.ANSWERS_SCHEMA, "prompt": arms.KIND_PROMPT, "seal_sha256": arms.KIND_SEAL_SHA256, "mode": "send", **meta}
+        path = pathlib.Path(self.folder, "answers.ndjson")
+        path.write_text("".join(json.dumps(x) + "\n" for x in [head, *lines]), encoding="utf-8")
+        return str(path)
+
+    def test_an_ok_category_event_with_a_kind_is_its_query_and_any_other_answer_or_an_unasked_group_has_no_category(self):
+        kind = "makers of helium cryogenic storage vessels"
+        path = self.answers([{"type": "group", "group_id": "g1", "outcome": "ok", "category_event": True, "kind": kind},
+                             {"type": "group", "group_id": "g2", "outcome": "ok", "category_event": False, "kind": kind},
+                             {"type": "group", "group_id": "g3", "outcome": "failed", "category_event": True, "kind": kind}])
+        status, stdout, err = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
+        lines = [json.loads(x) for x in pathlib.Path(self.out).read_text().splitlines()]
+        contents = {(x["group_id"], x["draw"]): json.loads(x["content"]) for x in lines}
+        counts = json.loads(stdout)
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(contents[("g1", 1)], {"answer": "category", "categories": [{"text": kind, "keywords": ["makers", "of", "helium", "cryogenic", "storage", "vessels"]}]})
+        self.assertEqual([contents[(g, 0)]["answer"] for g in ("g2", "g3", "g4")], ["no_category"] * 3)
+        self.assertEqual((counts["category"], counts["not_category_event"], counts["not_ok"], counts["not_asked"], counts["lines"]), (1, 1, 1, 1, 8))
+
+    def test_answers_of_another_prompt_or_seal_or_a_dry_run_are_refused(self):
+        for meta in ({"prompt": "category-c/1"}, {"seal_sha256": "0" * 64}, {"mode": "dry_run"}):
+            status, _out, err = run(["kind-replay", "--answers", self.answers([], **meta), "--groups", self.groups, "--out", self.out])
+            self.assertEqual((status, tc.error_code(err), os.path.exists(self.out)), (2, "input_schema_mismatch", False))
+
+    def test_a_kind_outside_stage_2s_limits_is_refused_and_never_padded(self):
+        path = self.answers([{"type": "group", "group_id": "g1", "outcome": "ok", "category_event": True, "kind": "helium users"}])
+        status, _out, err = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
+        self.assertEqual((status, tc.error_code(err)), (2, "kind_out_of_limits"))
+
+    def test_the_replay_is_never_replaced(self):
+        path = self.answers([])
+        first = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
+        second = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
+        self.assertEqual((first[0], second[0], tc.error_code(second[2])), (0, 2, "output_exists"))
+
+
+class PoolShape(unittest.TestCase):
+
+    def test_the_arms_pool_holds_the_top_10_at_400_words_and_its_header_says_so(self):
+        case = tp.Case(self)
+        pool = pool10(case)
+        default = case.pooled()
+        self.assertEqual((pool["header"]["pool"], pool["header"]["words"]), (10, 400))
+        self.assertEqual([len(e["candidates"]) for e in pool["lists"]], [10])
+        self.assertEqual([c["cik"] for c in pool["lists"][0]["candidates"]], [c["cik"] for c in default["lists"][0]["candidates"]][:10])
+
+    def test_the_word_count_cuts_each_text(self):
+        case = tp.Case(self)
+        status, _result, err = case.dry("--pick-pool", case.pool, "--pick-top", "10", "--pick-words", "7")
+        texts = [c["text"] for c in json.loads(pathlib.Path(case.pool).read_text())["lists"][0]["candidates"]]
+        self.assertEqual((status, err, {len(t.split()) for t in texts}), (0, "", {7}))
+
+    def test_a_shape_out_of_range_or_without_a_pool_is_refused(self):
+        case = tp.Case(self)
+        for more in (("--pick-pool", case.pool, "--pick-top", "9"), ("--pick-pool", case.pool, "--pick-top", "31"),
+                     ("--pick-pool", case.pool, "--pick-words", "401"), ("--pick-pool", case.pool, "--pick-words", "0"), ("--pick-top", "10")):
+            status, _result, err = case.dry(*more)
+            self.assertEqual((status, tc.error_code(err)), (2, "invalid_argument"), more)
+
+    def test_picks_over_a_pool_of_another_shape_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        _status, _out, _err, path = reads.picks()
+        status, _result, err = reads.case.dry("--pick", path)
+        self.assertEqual((status, tc.error_code(err)), (2, "pick_mismatch"))
+
+
+class ReadBatches(unittest.TestCase):
+
+    def test_batches_hold_5_groups_at_most_the_larger_first(self):
+        self.assertEqual([arms.batch_sizes(n) for n in (1, 5, 6, 43)], [[1], [5], [3, 3], [5, 5, 5, 5, 5, 5, 5, 4, 4]])
+
+    def test_a_batch_shows_each_list_once_with_candidates_01_to_10_and_the_prompt_fills_the_path_and_count_alone(self):
+        reads = Reads(self, second=tp.TWO)
+        text = reads.batch().read_text(encoding="utf-8")
+        ids = pathlib.Path(reads.reads, "ids/batches.ids").read_text().splitlines()
+        want = TEMPLATE.replace("{batch_path}", str(reads.batch())).replace("{list_count}", "2")
+        shown = sum(len(e["candidates"]) for e in reads.pool["lists"])
+        self.assertEqual((text.count("=== LIST L1 ==="), text.count("=== LIST L2 ==="), text.count("--- Candidate 10 ---"), text.count("--- Candidate 11 ---")), (1, 1, 1, 0))
+        self.assertEqual((reads.prompt(), len(ids), shown > 10, reads.manifest["lists"], reads.manifest["pool_sha256"]), (want, shown, True, 2, sha(reads.case.pool)))
+        self.assertTrue(text.endswith("=== END OF BATCH 01 ===\n"))
+
+    def test_an_unregistered_seal_or_an_edited_template_is_refused(self):
+        reads = Reads(self)
+        out = os.path.join(reads.folder, "again")
+        with mock.patch.object(arms, "READ_SEAL_SHA256", "0" * 64):
+            status, _out, err = run(["read-batches", "--pool", reads.case.pool, "--seal", reads.seal, "--out", out])
+            self.assertEqual((status, tc.error_code(err)), (2, "prompt_unregistered"))
+        pathlib.Path(reads.seal).with_name("template.txt").write_text(TEMPLATE + "more\n", encoding="utf-8")
+        status, _out, err = run(["read-batches", "--pool", reads.case.pool, "--seal", reads.seal, "--out", out])
+        self.assertEqual((status, tc.error_code(err), os.path.exists(out)), (2, "prompt_mismatch", False))
+
+    def test_the_default_80_word_pool_is_refused(self):
+        case = tp.Case(self)
+        case.pooled()
+        seal = read_seal(self, case.scenario.folder)
+        status, _out, err = run(["read-batches", "--pool", case.pool, "--seal", seal, "--out", os.path.join(case.scenario.folder, "r")])
+        self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
+
+    def test_a_prompt_or_batch_naming_the_mechanism_or_a_cik_is_caught(self):
+        entry = {"candidates": [{"cik": "2001", "text": "We sell argon."}]}
+        cases = [("Read it.", "a BM25 list", None), ("Read the ranked list.", "text", None), ("Read it.", "filer 2001 sells", None), ("Read it.", "we rank first", None)]
+        found = [arms.blind_failure(prompt, text, [entry]) is not None for prompt, text, _ in cases]
+        self.assertEqual(found, [True, True, True, False])
+
+    def test_a_second_render_into_a_written_folder_is_refused(self):
+        reads = Reads(self)
+        status, _out, err = run(["read-batches", "--pool", reads.case.pool, "--seal", reads.seal, "--out", reads.reads])
+        self.assertEqual((status, tc.error_code(err)), (2, "output_exists"))
+
+
+class ReadCheck(unittest.TestCase):
+
+    def test_a_reader_that_read_its_file_alone_and_answered_in_format_passes_and_its_answer_is_saved(self):
+        reads = Reads(self)
+        text = reads.answer("L1\t03")
+        status, stdout, err = reads.check(text)
+        report = json.loads(pathlib.Path(reads.reads, "private/check-reads.json").read_text())
+        self.assertEqual((status, err, stdout.splitlines()[0]), (0, "", "read:r2:01 PASS"))
+        self.assertEqual((pathlib.Path(reads.reads, "answers/batch-01.txt").read_text(), report[0]["ok"]), (text, True))
+
+    def test_another_tool_a_changed_prompt_another_handback_or_a_malformed_block_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        tries = [("retry1", good, [("Read", {"file_path": str(reads.batch())}), ("Bash", {}), ("SubagentHandback", {"message": good})], None),
+                 ("limit1", good, None, reads.prompt() + "extra\n"),
+                 ("limit2", reads.answer("L1\t11"), None, None)]
+        problems = []
+        for suffix, text, tools, prompt in tries:
+            status, _stdout, err = reads.check(text, suffix, tools, prompt)
+            self.assertEqual((status, err), (0, ""))
+            problems.append(json.loads(pathlib.Path(reads.reads, f"private/check-reads-{suffix}.json").read_text())[0]["problems"])
+        self.assertEqual(problems, [["tools ['Bash']"], ["prompt_not_exact"], ["format:L1: 11 is not a shown number"]])
+        self.assertTrue(pathlib.Path(reads.reads, "answers/batch-01.limit2.txt").is_file())
+
+    def test_a_suffix_is_used_once_and_a_string_batch_is_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        status, _stdout, err = reads.check(reads.answer("L1\t03"), "retry1")
+        again = reads.check(reads.answer("L1\t03"), "retry1")
+        string = reads.check(reads.answer("L1\t03"), "limit1", batch="01")
+        self.assertEqual((status, again[0], tc.error_code(again[2]), string[0], tc.error_code(string[2])), (0, 2, "output_exists", 2, "input_unparseable"))
+        self.assertEqual(err, "")
+
+
+class ReadPicks(unittest.TestCase):
+
+    def test_the_checked_answers_become_the_pick_file_the_dry_run_turns_into_links(self):
+        reads = Reads(self, second=tp.TWO)
+        reads.check(reads.answer("L1\t03", "L2\tnone"))
+        status, stdout, err, path = reads.picks()
+        result = json.loads(pathlib.Path(path).read_text())
+        dry, run_result, dry_err = reads.case.dry("--pick", path, "--pick-top", "10", "--pick-words", "400")
+        g1 = reads.case.g1(run_result)
+        self.assertEqual((status, err, json.loads(stdout)["picks"], json.loads(stdout)["none"]), (0, "", 1, 1))
+        self.assertEqual((result["prompt"], result["pool_header"], result["mode"]), ("r2-pick/1", reads.pool["header"], "send"))
+        self.assertEqual((dry, dry_err, g1["rank_rule"]["links"], [r["pick"] for r in g1["rank_rule"]["pick"]]), (0, "", ["2002"], ["03", "none"]))
+
+    def test_a_batch_without_a_passing_answer_writes_nothing(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t11"))
+        status, _stdout, err, path = reads.picks()
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "reads_incomplete", False))
+
+    def test_batches_of_another_pool_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        pool = json.loads(pathlib.Path(reads.case.pool).read_text())
+        pool["header"]["window_sha256"] = "0" * 64
+        pathlib.Path(reads.case.pool).write_text(json.dumps(pool))
+        status, _stdout, err, _path = reads.picks()
+        self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
+
+
+class LoopStore(unittest.TestCase):
+    """The loop store holds the dev week and Trial B2: shared pins store-wide, the group list per R-1 marker."""
+
+    SHARED = {"model": "m", "route": "r", "provider": "p", "price": [1, 2]}
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
+
+    def sender(self, run_id: str, budget: int | None = None) -> store_mod.Sender:
+        return store_mod.Sender(store_mod.Store(self.folder), None, run_id, None, lambda: tc.CLOCK, lambda s: None, 1_000_000, budget)
+
+    def start(self, run_id: str, budget: int | None = None, **detail) -> store_mod.Sender:
+        sender = self.sender(run_id, budget)
+        pins = {"purpose": "c3-class-phrase/1", **self.SHARED, "groups_sha256": "dev", "r1_marker": "a", **detail}
+        try:
+            sender.start(pins, store_mod.LOOP_SHARED_PINS, store_mod.LOOP_MARKER_PINS)
+        except store_mod.Stopped:
+            sender.store.close()
+            raise
+        return sender
+
+    def spend(self, sender: store_mod.Sender, worst: int) -> None:
+        """An attempt left open: the next start abandons it and the store counts its worst case."""
+        sender.store.open_attempt("k" + sender.run_id, "stage2", "g", b"{}", worst, f"{sender.run_id}-000001", tc.CLOCK)
+        sender.store.close()
+
+    def test_another_marker_is_another_week_on_its_own_group_list_and_the_same_purpose_starts_again(self):
+        self.start("1-dev").store.close()
+        sender = self.start("2-b2", groups_sha256="b2", r1_marker="b", window_sha256="w2")
+        started = [run for run, _ in sender.store.run_events("started")]
+        sender.store.close()
+        self.assertEqual(started, ["1-dev", "2-b2"])
+
+    def test_the_same_marker_with_another_group_list_stops_before_any_row_whatever_the_purpose(self):
+        self.start("1-dev").store.close()
+        codes = []
+        for run_id, purpose in (("2-dev", "c3-class-phrase/1"), ("3-dev", "r3-pick/1:x")):
+            with self.assertRaises(store_mod.Stopped) as stop:
+                self.start(run_id, groups_sha256="b2", purpose=purpose)
+            codes.append(stop.exception.code)
+        self.assertEqual(codes, ["pins_changed", "pins_changed"])
+
+    def test_a_shared_pin_still_holds_across_markers(self):
+        self.start("1-dev").store.close()
+        with self.assertRaises(store_mod.Stopped) as stop:
+            self.start("2-b2", groups_sha256="b2", r1_marker="b", price=[1, 3])
+        self.assertEqual(stop.exception.code, "pins_changed")
+
+    def test_a_budget_counts_its_markers_runs_alone_and_stops_the_call_that_would_pass_it(self):
+        self.spend(self.start("1-dev"), 500)
+        b2 = self.start("2-b2", budget=600, groups_sha256="b2", r1_marker="b")
+        self.spend(b2, 450)
+        again = self.start("3-b2", budget=600, groups_sha256="b2", r1_marker="b", purpose="r3-pick/1:x")
+        spent = (again.marker_spent(), again.store.spent())
+        with self.assertRaises(store_mod.Stopped) as stop:
+            again.call("stage2", "g", "key", b"{}", 151)
+        again.store.close()
+        self.assertEqual((spent, stop.exception.code), ((450, 950), "budget_reached"))
+
+    def test_a_pick_or_class_phrase_budget_needs_a_send_and_sits_under_the_cap(self):
+        case = tp.Case(self)
+        case.pooled()
+        refused = []
+        argv, marker = case.send_argv("100")
+        for line in (case.argv("--budget-micro-usd", "100"), argv + ["--budget-micro-usd", "101"]):
+            with tc.registered_marker(marker):
+                status, _result, _stdout, err = case.main(line)
+            refused.append((status, tc.error_code(err)))
+        self.assertEqual(refused, [(2, "invalid_argument")] * 2)
+
+    def test_a_pick_send_stops_at_its_budget_with_nothing_sent_past_it(self):
+        case = tp.Case(self)
+        case.pooled()
+        argv, marker = case.send_argv()
+        transport = tc.FakeTransport(case.store, stage2=tc.chat({"pick": "03"}, cost=tp.CHEAP))
+        with tc.registered_marker(marker):
+            status, result, _stdout, err = case.main(argv + ["--budget-micro-usd", "1"], transport)
+        self.assertEqual((status, result["stopped"]["code"], err), (8, "budget_reached", ""))
+        self.assertEqual(transport.sent, [])
+
+    def prime(self, store: str, marker: str, groups: str) -> None:
+        """The dev week's class-phrase run on the loop store: the same shared pins, its own marker and group list."""
+        shared = {"model": trial_c.STAGE2_MODEL, "route": store_mod.STAGE2_ROUTE, "provider": trial_c.STAGE2_TAG,
+                  "price": [trial_c.STAGE2_INPUT_PRICE, trial_c.STAGE2_OUTPUT_PRICE]}
+        sender = store_mod.Sender(store_mod.Store(store), None, "0-dev", None, lambda: tc.CLOCK, lambda s: None)
+        sender.start({"purpose": "c3-class-phrase/1", "prompt_pair_sha256": "x", "groups_sha256": groups, "r1_marker": marker, **shared})
+        sender.store.close()
+
+    def test_a_class_phrase_send_after_another_markers_run_on_the_loop_store_starts(self):
+        case = tk.Case(self)
+        self.prime(case.store, "d" * 64, "dev")
+        status, result, _stdout, err = case.sent()
+        self.assertEqual((status, err, result["stopped"]), (0, "", None))
+
+    def test_a_class_phrase_send_under_the_same_marker_on_another_group_list_stops_before_any_call(self):
+        case = tk.Case(self)
+        argv, marker = case.send_argv()
+        self.prime(case.store, sha(marker), "dev")
+        transport = tc.FakeTransport(case.store, stage2=tc.chat(tk.PHRASE, cost=tk.CHEAP))
+        with tc.registered_marker(marker):
+            status, _result, _stdout, err = case.main(argv, transport)
+        self.assertEqual((status, tc.error_code(err), transport.sent), (8, "pins_changed", []))
+
+    def test_a_class_phrase_send_stops_at_its_budget(self):
+        case = tk.Case(self)
+        argv, marker = case.send_argv("10000", "--budget-micro-usd", "1")
+        transport = tc.FakeTransport(case.store, stage2=tc.chat(tk.PHRASE, cost=tk.CHEAP))
+        with tc.registered_marker(marker):
+            status, result, _stdout, _err = case.main(argv, transport)
+        self.assertEqual((status, result["stopped"]["code"], transport.sent), (8, "budget_reached", []))
+
+    def test_an_r3_pick_pins_its_own_purpose_and_names_its_response(self):
+        case = tp.Case(self)
+        seal = tc.write_sealed(pathlib.Path(case.scenario.folder, "r3"), "r3-pick/1", {"system.txt": tp.PICK_SYSTEM.encode(), "user.txt": tp.PICK_USER.encode()}, True)
+        case.pooled()
+        argv, marker = case.send_argv()
+        argv[argv.index(case.seal)] = seal
+        transport = tc.FakeTransport(case.store, stage2=tc.chat({"pick": "03"}, cost=tp.CHEAP))
+        with mock.patch.object(pick, "REGISTERED_PICK_PROMPTS", {"r3-pick/1": sha(seal)}), tc.registered_marker(marker):
+            status, result, _stdout, err = case.main(argv, transport)
+        store = store_mod.Store(case.store)
+        purpose = store.run_events("started")[0][1]["purpose"]
+        store.close()
+        sent = json.loads(transport.sent[0][1]) if transport.sent else {}
+        self.assertEqual((status, err, result["prompt"]), (0, "", "r3-pick/1"))
+        self.assertEqual((purpose.split(":")[0], sent.get("response_format", {}).get("json_schema", {}).get("name")), ("r3-pick/1", "r3_pick_1"))
+
+
+def record(group_id: str, links: list[str], label: str = "category", picks: list[tuple[str, str | None]] | None = None) -> dict:
+    rank = {"links": links, "reported": links, "near_negative": [], "random_control": []}
+    if picks is not None:
+        rank["pick"] = [{"list": 0, "pick": nn, "cik": cik, "outcome": "ok"} for nn, cik in picks]
+    return {"group_id": group_id, "label": label, "stage4": [], "excluded": {"issuer": [], "story_names": []}, "excluded_co_filers": [], "rank_rule": rank}
+
+
+class ArmRule(unittest.TestCase):
+    """8 `category` groups, each its own F-5 event: the line is ceil(8 × 10 / 40) = 2."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
+        self.ids, self.output = tb.f5_of(self.folder, G, {})
+        self.n = 8
+
+    def write(self, name: str, data: dict) -> str:
+        path = pathlib.Path(self.folder, name)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return str(path)
+
+    def base(self, records: list[dict], **more) -> dict:
+        others = [record(g, []) for g in G if g not in {r["group_id"] for r in records}]
+        return {"schema": trial_c.SCHEMA, "stopped": None, "link": "rank", "census_at": "A", "extract_version": "v", "oracle_sha256": "o",
+                "labels": {"groups_sha256": "gs"}, "f5_events": self.n, "groups": records + others, **more}
+
+    def arm(self, name: str, links: dict[str, str], **pool) -> tuple[str, str]:
+        header = {"pool": 10, "words": 400, "fold_ies": True, "fill_sha256": "f" * 64, **pool}
+        picks = self.write(f"{name}-pick.json", {"pool_header": header, "prompt": "r2-pick/1", "model": "trial-reader", "spent_micro_usd": None})
+        search = {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None, "fold_ies": True,
+                  "fill": {"sha256": "f" * 64, "prompt": "c3-class-phrase/1"}, "pick": {"sha256": sha(picks), "prompt": "r2-pick/1"}}
+        records = [record(g, [c], picks=[("01" if c == "2000" else "03", c)]) for g, c in links.items()]
+        records += [record(g, [], picks=[("none", None)]) for g in G if g not in links]
+        return self.write(f"{name}.json", self.base(records, mode="dry_run", search=search)), picks
+
+    def rule(self, arm_links: dict[str, str], labels: dict, reference: dict[str, str] | None = None, **pool) -> tuple[int, dict | None, str]:
+        send = self.write("send.json", self.base([record(g, [c]) for g, c in (reference or {"g1": "2000", "g2": "2001"}).items()], mode="send"))
+        arm, picks = self.arm("R2", arm_links, **pool)
+        path = tb.labels_of(self.folder, labels)
+        status, stdout, err = run(["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={picks}", "--pair-labels", path,
+                                   "--f5-ids", self.ids, "--f5-output", self.output])
+        return status, json.loads(stdout) if stdout else None, err
+
+    LABELS = {("g1", "2000"): "yes", ("g2", "2001"): "no", ("g3", "2003"): "yes", ("g4", "2004"): "no", ("g5", "2005"): "unsure"}
+
+    def test_the_dev_rules_10_of_40_is_carried_to_n_by_ceiling(self):
+        self.assertEqual([arms.events_line(n) for n in (40, 41, 20, 8, 1, 45, 60)], [10, 11, 5, 2, 1, 12, 15])
+
+    def test_an_arm_with_events_at_the_scaled_line_precision_over_047_and_not_below_the_reference_passes(self):
+        status, out, err = self.rule({"g1": "2000", "g3": "2003", "g4": "2004"}, self.LABELS)
+        arm = out["arms"]["R2"]
+        self.assertEqual((status, err, out["events_line"], out["reference"]["events"]), (0, "", 2, 1))
+        self.assertEqual((arm["events"], arm["yes"], arm["pairs"], arm["verdict"], arm["report_only"]["pick_is_bm25_top_1"]), (2, 2, 3, "pass", 1))
+
+    def test_one_event_short_of_the_line_fails(self):
+        _status, out, _err = self.rule({"g1": "2000", "g2": "2001"}, self.LABELS)
+        self.assertEqual((out["arms"]["R2"]["events"], out["arms"]["R2"]["verdict"]), (1, "fail"))
+
+    def test_a_precision_under_047_fails(self):
+        _status, out, _err = self.rule({"g1": "2000", "g3": "2003", "g4": "2004", "g5": "2005", "g2": "2001"}, self.LABELS)
+        self.assertEqual((round(out["arms"]["R2"]["precision"], 2), out["arms"]["R2"]["verdict"]), (0.4, "fail"))
+
+    def test_fewer_events_than_the_reference_fail(self):
+        _status, out, _err = self.rule({"g1": "2000", "g3": "2003"}, self.LABELS | {("g2", "2001"): "yes", ("g6", "2006"): "yes"},
+                                       reference={"g1": "2000", "g2": "2001", "g6": "2006"})
+        self.assertEqual((out["reference"]["events"], out["arms"]["R2"]["events"], out["arms"]["R2"]["verdict"]), (3, 2, "fail"))
+
+    def test_an_unlabelled_pick_or_reference_pair_fails_nothing_guessed(self):
+        _status, arm_gap, _err = self.rule({"g1": "2000", "g3": "2003", "g7": "2007"}, self.LABELS)
+        _status, ref_gap, _err = self.rule({"g1": "2000", "g3": "2003"}, self.LABELS, reference={"g1": "2000", "g8": "2008"})
+        self.assertEqual((arm_gap["arms"]["R2"]["unlabelled"], arm_gap["arms"]["R2"]["verdict"]), (1, "fail"))
+        self.assertEqual((ref_gap["reference"]["unlabelled"], ref_gap["arms"]["R2"]["verdict"]), (1, "fail"))
+
+    def test_f5_events_other_than_the_sends_n_are_refused(self):
+        self.n = 9
+        status, out, err = self.rule({"g1": "2000"}, self.LABELS)
+        self.assertEqual((status, out, tc.error_code(err)), (2, None, "events_mismatch"))
+
+    def test_an_arm_without_the_c3_search_or_its_pick_file_is_refused(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        refused = []
+        for key in ("pick", "fill", "fold_ies"):
+            arm, picks = self.arm("R2", {"g1": "2000"})
+            data = json.loads(pathlib.Path(arm).read_text())
+            data["search"][key] = None if key != "fold_ies" else False
+            pathlib.Path(arm).write_text(json.dumps(data))
+            status, _out, err = run(["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={picks}", "--pair-labels",
+                                     tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+            refused.append((status, tc.error_code(err)))
+        self.assertEqual(refused, [(2, "input_schema_mismatch")] * 3)
+
+    def test_a_pick_file_other_than_the_one_the_arms_run_read_is_refused(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        arm, picks = self.arm("R2", {"g1": "2000"})
+        _other_arm, other = self.arm("R3", {"g1": "2000"}, words=401)
+        status, _out, err = run(["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={other}", "--pair-labels",
+                                 tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+        self.assertEqual((status, tc.error_code(err), picks != other), (2, "input_schema_mismatch", True))
+
+    def test_a_pick_file_of_another_shape_is_refused(self):
+        status, _out, err = self.rule({"g1": "2000"}, self.LABELS, words=80)
+        self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
+
+    def test_an_arm_excluding_other_filers_than_the_send_is_refused(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        arm, picks = self.arm("R2", {"g1": "2000"})
+        data = json.loads(pathlib.Path(arm).read_text())
+        data["groups"][0]["excluded_co_filers"] = ["2009"]
+        pathlib.Path(arm).write_text(json.dumps(data))
+        status, _out, err = run(["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={picks}", "--pair-labels",
+                                 tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+        self.assertEqual((status, tc.error_code(err)), (2, "exclusions_differ"))
+
+
+class ArmPairs(unittest.TestCase):
+    """g1 of `tp.Case`: the reference links 2000; arm R2 links 2003, arm R3 links 2000 and 2005."""
+
+    def setUp(self):
+        self.case = tp.Case(self)
+        status, result, err = self.case.dry()
+        assert status == 0, err
+        self.folder = self.case.scenario.folder
+        self.send = copy.deepcopy(result) | {"mode": "send"}
+        self.labels = tb.labels_of(self.folder, {(g["group_id"], c): "yes" for g in result["groups"] for c in g["rank_rule"]["links"]})
+
+    def write(self, name: str, data: dict) -> str:
+        path = pathlib.Path(self.folder, name)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return str(path)
+
+    def arm(self, name: str, links: list[str], co_filers: list[str] | None = None) -> str:
+        data = copy.deepcopy(self.send) | {"mode": "dry_run"}
+        data["search"] = {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None, "fold_ies": True,
+                          "fill": {"sha256": "f" * 64, "prompt": "c3-class-phrase/1"}, "pick": {"sha256": "p" * 64, "prompt": "r2-pick/1"}}
+        for r in data["groups"]:
+            if r["label"] == "category":
+                r["rank_rule"]["links"] = links
+                r["rank_rule"]["pick"] = [{"list": 0, "pick": "01", "cik": links[0] if links else None, "outcome": "ok"}]
+                if co_filers is not None:
+                    r["excluded_co_filers"] = co_filers
+        return self.write(f"{name}.json", data)
+
+    def render(self, *more: str, arms_: dict | None = None, send: dict | None = None) -> tuple[int, dict | None, str]:
+        s = self.case.scenario
+        arms_ = arms_ or {"R2": self.arm("R2", ["2003"]), "R3": self.arm("R3", ["2000", "2005"])}
+        argv = ["arm-pairs", "--result", self.write("send.json", send or self.send), "--labels", self.labels, "--groups", s.groups,
+                "--oracle", os.path.join(self.folder, "oracle.ndjson"), "--window", s.window, "--census", s.census,
+                "--rules", self.rules(), "--template", self.template(), "--out", os.path.join(self.folder, "extra"), *more]
+        for name, path in arms_.items():
+            argv += ["--arm", f"{name}={path}"]
+        status, stdout, err = run(argv)
+        return status, json.loads(stdout) if stdout else None, err
+
+    def rules(self) -> str:
+        path = self.write("PAIR-LABELS-v5.md", {"rules": 1})
+        patch = mock.patch.object(arms, "PAIR_RULES_SHA256", sha(path))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return path
+
+    def template(self) -> str:
+        path = pathlib.Path(self.folder, "template.txt")
+        path.write_text("\n---\nLabel <N> pairs in <BATCH>.\n", encoding="utf-8")
+        patch = mock.patch.object(arms, "PAIR_TEMPLATE_SHA256", sha(path))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return str(path)
+
+    def test_the_arms_new_pairs_alone_are_rendered_and_each_ids_line_names_its_arms(self):
+        status, out, err = self.render()
+        ids = pathlib.Path(self.folder, "extra/pairs/batches/batch-01.ids").read_text().splitlines()
+        rows = sorted((line.split("\t")[3], line.split("\t")[4]) for line in ids)
+        prompt = pathlib.Path(self.folder, "extra/pairs/prompts/series-1/batch-01.prompt.txt").read_text()
+        self.assertEqual((status, err, out["already_labelled"], out["new"], out["arms"]), (0, "", 1, 2, {"R2": {"pairs": 1, "new": 1}, "R3": {"pairs": 2, "new": 1}}))
+        self.assertEqual(rows, [("2003", "R2"), ("2005", "R3")])
+        self.assertIn("Label 2 pairs in " + str(pathlib.Path(self.folder, "extra/pairs/batches/batch-01.txt").resolve()), prompt)
+
+    def test_a_pick_the_groups_record_excludes_stops_before_anything_is_written(self):
+        self.send["groups"][0]["excluded_co_filers"] = ["2003"]
+        status, _out, err = self.render(arms_={"R2": self.arm("R2", ["2003"], co_filers=["2003"])})
+        self.assertEqual((status, tc.error_code(err), os.path.exists(os.path.join(self.folder, "extra"))), (2, "excluded_pair", False))
+
+    def test_an_arm_on_other_exclusions_than_the_send_is_refused(self):
+        status, _out, err = self.render(arms_={"R2": self.arm("R2", ["2003"], co_filers=["2009"])})
+        self.assertEqual((status, tc.error_code(err)), (2, "exclusions_differ"))
+
+    def test_a_dry_run_writes_nothing_and_a_second_render_is_refused(self):
+        dry = self.render("--dry-run")
+        first = self.render()
+        second = self.render()
+        self.assertEqual((dry[0], dry[1]["written"], first[0], second[0], tc.error_code(second[2])), (0, False, 0, 2, "output_exists"))
+
+    def test_a_reference_that_is_not_a_completed_rank_send_is_refused(self):
+        for changed in ({"mode": "dry_run"}, {"link": "stage4"}, {"stopped": {"code": "x"}}):
+            status, _out, err = self.render(send=self.send | changed)
+            self.assertEqual((status, tc.error_code(err)), (2, "input_schema_mismatch"), changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

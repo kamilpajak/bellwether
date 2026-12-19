@@ -10,7 +10,9 @@ stage-2 route's listed prices with no key (answer 89.1); `trial_c.py bars` reads
 (`trial_c_bars.py`); `trial_c.py expand` asks S1's query expansion (`trial_c_expand.py`, answer 94.1),
 read by a dry run's `--expansion` beside `--lead`; `trial_c.py class-phrase` asks search-loop candidate c3's class
 phrase (`trial_c_class.py`), read by a dry run's `--fill` beside `--fold-ies`; `trial_c.py pick` asks search-loop
-idea R1's pick over a dry run's `--pick-pool` (`trial_c_pick.py`), read back by a dry run's `--pick`. Stdlib only.
+idea R1's pick over a dry run's `--pick-pool` (`trial_c_pick.py`), read back by a dry run's `--pick`;
+`kind-replay`, `read-batches`, `read-check`, `read-picks`, `arm-pairs` and `arm-rule` serve Trial B2's search arms R2 and
+R3 (`trial_c_arms.py`). Stdlib only.
 """
 
 from __future__ import annotations
@@ -1453,6 +1455,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", "--fill reads the class phrase alone over whole sections: not with --lead or --expansion")
     if (args.pick_pool or args.pick) and (authority is not None or args.link != "rank" or args.lead or args.expansion):
         raise probe.Refused("invalid_argument", "--pick-pool and --pick are for a dry run with --link rank, whole-section BM25 alone (search loop R1)")
+    if (args.pick_top is not None or args.pick_words is not None) and not (args.pick_pool or args.pick):
+        raise probe.Refused("invalid_argument", "--pick-top and --pick-words shape a pick pool: they need --pick-pool or --pick")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
     if authority is not None and args.f5_events is None:
@@ -1485,9 +1489,13 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     if args.pick_pool or args.pick:
         import trial_c_pick
 
+        args.pick_top = trial_c_pick.POOL if args.pick_top is None else args.pick_top
+        args.pick_words = trial_c_pick.WORDS if args.pick_words is None else args.pick_words
+        if not TOP <= args.pick_top <= trial_c_pick.POOL or not 1 <= args.pick_words <= trial_c_pick.WORDS_MAX:
+            raise probe.Refused("invalid_argument", f"--pick-top is {TOP} to {trial_c_pick.POOL} and --pick-words 1 to {trial_c_pick.WORDS_MAX}")
         pick_header = trial_c_pick.pool_header(args, groups_sha256, fill)
         picks = trial_c_pick.read_picks(args.pick, pick_header) if args.pick else None
-        picker = trial_c_pick.Picker(picks)
+        picker = trial_c_pick.Picker(picks, args.pick_top, args.pick_words)
     register = read_register(args.census, args.lead, args.fold_ies)
     if register["at"] < max(f["t"] for f in firsts):
         raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
@@ -1607,6 +1615,10 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
         import trial_c_pick
 
         return trial_c_pick.main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, transport_factory)
+    if argv[:1] and argv[0] in ("kind-replay", "read-batches", "read-check", "read-picks", "arm-pairs", "arm-rule"):
+        import trial_c_arms
+
+        return trial_c_arms.main(argv)
     if argv[:1] == ["route-price"]:
         listing_factory = store_mod.ListingTransport if transport_factory is store_mod.UrllibTransport else transport_factory
         return route_price_main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, listing_factory)
@@ -1626,6 +1638,8 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--fold-ies", action="store_true", help="dry run, --link rank: index and queries fold a token ending in `ie` to `y` (search loop c3)")
     parser.add_argument("--fill", help="dry run, --link rank: a `trial_c.py class-phrase --send` result; its phrase is the category of a group no draw gives one (search loop c3)")
     parser.add_argument("--pick-pool", help="dry run, --link rank: write each category list's top 30 filers, masked, for `trial_c.py pick` (search loop R1)")
+    parser.add_argument("--pick-top", type=int, help="with --pick-pool or --pick: the pool's filers per list, 10 to 30 (default 30; Trial B2's search arms: 10)")
+    parser.add_argument("--pick-words", type=int, help="with --pick-pool or --pick: the words of each filer's text, 1 to 400 (default 80; Trial B2's search arms: 400)")
     parser.add_argument("--pick", help="dry run, --link rank: a `trial_c.py pick --send` result; its picks are the links, `none` no link (search loop R1)")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")

@@ -28,13 +28,21 @@ POOL_SCHEMA = "chain_census.trial_c.pick_pool/1"
 SCHEMA = "chain_census.trial_c.pick/1"
 PURPOSE = "r1-pick/1"
 # The seal's own sha256; the prompt is read by path from it, as stage 2's is.
-REGISTERED_PICK_PROMPTS: dict[str, str | None] = {"r1-pick/1": "e2b058e34108a2799180220494c33ba602bb25f8a458bc6267c6986650bdebcf"}
+REGISTERED_PICK_PROMPTS: dict[str, str | None] = {
+    "r1-pick/1": "e2b058e34108a2799180220494c33ba602bb25f8a458bc6267c6986650bdebcf",
+    # Search loop R3 (`search-loop/r3/RULE.md`), sealed 2026-12-19T18:16:51Z; registered for Trial B2's arm R3.
+    "r3-pick/1": "28fc2537af4a7a0ad756f789840e0e03e696cd0983502de8be824a76f9306f91",
+}
 TEMPERATURE = 0.0
 MAX_TOKENS = 16
 RESPONSE_NAME = "r1_pick_1"
+# Store purpose and response-schema name per prompt; R3's dev run set these two by `search-loop/r3/tools/pick_r3.py`.
+ROLES = {"r3-pick/1": ("r3-pick/1", "r3_pick_1")}
 POOL = 30
 STORY_CHARS = 3_000
 WORDS = 80
+# R2 and R3 (Trial B2's search arms) read the BM25 top 10 at 400 words; a pool below `trial_c.TOP` cannot be checked.
+WORDS_MAX = 400
 MASK = "[COMPANY]"
 NONE = "none"
 # A one-word name run shorter than this is masked only as the whole name (`AT&T`), not on its own (`at`).
@@ -45,8 +53,8 @@ PLACEHOLDERS = ("story", "category", "candidates")
 PLACEHOLDER = re.compile(r"\{(story|category|candidates)\}")
 TICKER_RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-]*")
 EDGES = re.compile(r"^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$", re.S)
-# The loop's one store holds every candidate's runs; these pins must equal its first run's, the rest its own purpose's.
-SHARED_PINS = ("model", "route", "provider", "price", "groups_sha256", "r1_marker")
+# The loop's one store holds every candidate's runs and two weeks (`trial_c_store.LOOP_SHARED_PINS`).
+SHARED_PINS, MARKER_PINS = store_mod.LOOP_SHARED_PINS, store_mod.LOOP_MARKER_PINS
 
 
 # ---- the prompt ------------------------------------------------------------------------------
@@ -62,6 +70,11 @@ def load_prompt(seal_path: str, registry: dict[str, str | None] | None = None) -
     if any(text.count("{" + one + "}") != 1 for one in PLACEHOLDERS):
         raise probe.Refused("prompt_mismatch", f"user.txt must hold each of {PLACEHOLDERS} exactly once")
     return {"name": name, "system": system.decode("utf-8"), "user": text, "pair_sha256": hashes[trial_c.PAIR_LINE]}
+
+
+def role_of(name: str) -> tuple[str, str]:
+    """The store purpose and the response schema's name of a pick prompt."""
+    return ROLES.get(name, (PURPOSE, RESPONSE_NAME))
 
 
 def candidates_text(entry: dict) -> str:
@@ -83,7 +96,7 @@ def body_of(prompt: dict, entry: dict) -> bytes:
         "messages": [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": user_of(prompt["user"], entry)}],
         "temperature": TEMPERATURE,
         "max_tokens": MAX_TOKENS,
-        "response_format": {"type": "json_schema", "json_schema": {"name": RESPONSE_NAME, "strict": True, "schema": schema}},
+        "response_format": {"type": "json_schema", "json_schema": {"name": role_of(prompt.get("name", ""))[1], "strict": True, "schema": schema}},
         "reasoning": {"enabled": False},
         "provider": {
             "order": [trial_c.STAGE2_TAG],
@@ -147,10 +160,10 @@ def masked(word: str, keys: dict) -> bool:
     return any(part in keys["tickers"] for part in TICKER_RUN.findall(word))
 
 
-def head_of(text: str, keys: dict) -> str:
-    """The section's first `WORDS` whitespace-separated words; one holding a name run or a ticker is written `MASK`,
+def head_of(text: str, keys: dict, words: int = WORDS) -> str:
+    """The section's first `words` whitespace-separated words; one holding a name run or a ticker is written `MASK`,
     the punctuation at its two ends kept."""
-    return " ".join(EDGES.sub(lambda m: m.group(1) + MASK + m.group(3), word) if masked(word, keys) else word for word in text.split()[:WORDS])
+    return " ".join(EDGES.sub(lambda m: m.group(1) + MASK + m.group(3), word) if masked(word, keys) else word for word in text.split()[:words])
 
 
 def list_sha256(entry: dict) -> str:
@@ -158,9 +171,9 @@ def list_sha256(entry: dict) -> str:
     return trial_c.digest(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode())
 
 
-def lists_of(chain, first: dict, roster: probe.Roster | None, skip: set[str], reads: list[dict]) -> list[dict]:
-    """One entry per distinct (text, tokens) category of the group, in draw order: its top `POOL` filers after the
-    exclusions, refused unless their first `trial_c.TOP` are the category's own list."""
+def lists_of(chain, first: dict, roster: probe.Roster | None, skip: set[str], reads: list[dict], pool: int = POOL, words: int = WORDS) -> list[dict]:
+    """One entry per distinct (text, tokens) category of the group, in draw order: its top `pool` filers after the
+    exclusions, each its first `words` words, refused unless their first `trial_c.TOP` are the category's own list."""
     corpus, register, group_id = chain.corpus, chain.register, first["group_id"]
     story = first["text"][:STORY_CHARS]
     seen, entries = set(), []
@@ -171,14 +184,14 @@ def lists_of(chain, first: dict, roster: probe.Roster | None, skip: set[str], re
                 continue
             seen.add(key)
             query = collections.Counter(dict.fromkeys(category["tokens"], 1))
-            new = [cik for cik in trial_c.ranked(corpus, query, first["t"]) if cik not in skip][:POOL]
+            new = [cik for cik in trial_c.ranked(corpus, query, first["t"]) if cik not in skip][:pool]
             if new[: trial_c.TOP] != category["category"]:
                 raise probe.Refused("pool_mismatch", f"group {group_id[:12]}: the pool's first {trial_c.TOP} are not the category's list")
             candidates = []
             for n, cik in enumerate(new, 1):
                 filing = corpus.best[cik]
                 text = trial_c.section_text(register, filing)
-                candidates.append({"nn": f"{n:02d}", "cik": cik, "text": head_of(text, mask_keys(roster, set(filing.ciks) | {cik}))})
+                candidates.append({"nn": f"{n:02d}", "cik": cik, "text": head_of(text, mask_keys(roster, set(filing.ciks) | {cik}), words)})
             entry = {"group_id": group_id, "list": len(entries), "text": category["text"], "story": story, "candidates": candidates}
             entries.append(entry | {"list_sha256": list_sha256(entry)})
     return entries
@@ -187,16 +200,17 @@ def lists_of(chain, first: dict, roster: probe.Roster | None, skip: set[str], re
 class Picker:
     """Collects the pool of every group the chain ranks and, given a pick file, puts its picks in the rank rule."""
 
-    def __init__(self, picks: dict | None):
+    def __init__(self, picks: dict | None, size: int = POOL, words: int = WORDS):
         self.pool: list[dict] = []
         self.picks = picks
+        self.size, self.words = size, words
         self.used: set[tuple[str, str]] = set()
 
     def group(self, chain, first: dict, roster, skip: set[str], reads: list[dict], record: dict) -> None:
         """A `not_category` group has no list and keeps its BM25 rank rule: the rule reads `category` groups only."""
         if record["label"] != "category":
             return
-        entries = lists_of(chain, first, roster, skip, reads)
+        entries = lists_of(chain, first, roster, skip, reads, self.size, self.words)
         self.pool.extend(entries)
         if self.picks is None:
             return
@@ -221,7 +235,7 @@ def pool_header(args, groups_sha256: str, fill: dict | None) -> dict:
     header = {"groups_sha256": groups_sha256, "window_sha256": trial_c.digest(pathlib.Path(args.window).read_bytes())}
     header["replay_sha256"] = trial_c.digest(pathlib.Path(args.stage2_replay).read_bytes()) if args.stage2_replay else None
     header.update({"fold_ies": args.fold_ies, "fill_sha256": fill["sha256"] if fill else None})
-    return header | {"pool": POOL, "story_chars": STORY_CHARS, "words": WORDS, "mask": MASK}
+    return header | {"pool": args.pick_top, "story_chars": STORY_CHARS, "words": args.pick_words, "mask": MASK}
 
 
 def write_pool(path: str, header: dict, picker: Picker) -> str:
@@ -268,6 +282,17 @@ def read_picks(path: str, header: dict) -> dict:
 
 # ---- `trial_c.py pick` -------------------------------------------------------------------------
 
+BUDGET_HELP = "with --send: the spend of this store's runs under the same R-1 marker may not pass this, in µUSD"
+
+
+def check_budget(args) -> None:
+    """A budget sits under the cap and needs a send: it is read from the store the send writes."""
+    if args.budget_micro_usd is None:
+        return
+    if not args.send or args.cap_micro_usd is None or not 0 < args.budget_micro_usd <= args.cap_micro_usd:
+        raise probe.Refused("invalid_argument", "--budget-micro-usd needs --send and is 1 to --cap-micro-usd")
+
+
 
 def run(args, env, clock, sleep, transport_factory) -> dict:
     authority = store_mod.authorise(args.send, args.r1_marker, args.panel_result)
@@ -275,6 +300,7 @@ def run(args, env, clock, sleep, transport_factory) -> dict:
         raise probe.Refused("invalid_argument", "--send needs --store and --cap-micro-usd")
     if args.cap_micro_usd is not None and not 0 < args.cap_micro_usd <= store_mod.CAP_MICROS:
         raise probe.Refused("invalid_argument", f"--cap-micro-usd is 1 to {store_mod.CAP_MICROS}")
+    check_budget(args)
     labels, _groups = trial_c.read_groups(args.groups)
     groups_sha256 = trial_c.digest(pathlib.Path(args.groups).read_bytes())
     if authority is not None:
@@ -303,12 +329,12 @@ def run(args, env, clock, sleep, transport_factory) -> dict:
     if authority is not None:
         store = store_mod.Store(args.store)
         run_id = f"{clock():%Y%m%dT%H%M%S%fZ}-{len(store.run_events('started')) + 1}"
-        sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, args.cap_micro_usd)
-        pins = {"purpose": f"{PURPOSE}:{pool_sha256}", "model": trial_c.STAGE2_MODEL, "route": store_mod.STAGE2_ROUTE, "provider": trial_c.STAGE2_TAG}
+        sender = store_mod.Sender(store, transport, run_id, trial_c.registered_route(), clock, sleep, args.cap_micro_usd, args.budget_micro_usd)
+        pins = {"purpose": f"{role_of(prompt['name'])[0]}:{pool_sha256}", "model": trial_c.STAGE2_MODEL, "route": store_mod.STAGE2_ROUTE, "provider": trial_c.STAGE2_TAG}
         pins.update({"price": [trial_c.STAGE2_INPUT_PRICE, trial_c.STAGE2_OUTPUT_PRICE], "prompt_pair_sha256": prompt["pair_sha256"]})
         pins.update({"groups_sha256": groups_sha256, "pool_sha256": pool_sha256, "r1_marker": authority.marker_sha256})
         try:
-            sender.start(pins, SHARED_PINS)
+            sender.start(pins, SHARED_PINS, MARKER_PINS)
         except store_mod.Stopped:
             store.close()
             raise
@@ -343,6 +369,7 @@ def main(argv: list[str], env, clock, sleep, transport_factory) -> int:
     parser.add_argument("--panel-result", help="with --send: the panel result the R-1 marker names")
     parser.add_argument("--store", help="the search loop's store folder")
     parser.add_argument("--cap-micro-usd", type=int, help="the store's whole spend may not pass this, in µUSD")
+    parser.add_argument("--budget-micro-usd", type=int, help=BUDGET_HELP)
     parser.add_argument("--out", required=True, help="the result JSON file to write")
     args = parser.parse_args(argv)
     out = pathlib.Path(args.out)

@@ -338,8 +338,14 @@ class PickCommand(unittest.TestCase):
         status, result, _stdout, _err = case.sent()
         self.assertEqual((status, len(result["picks"])), (0, 2))
 
-    def test_the_registry_holds_r1_pick_1s_seal_alone(self):
-        self.assertEqual(set(pick.REGISTERED_PICK_PROMPTS), {"r1-pick/1"})
+    def test_the_registry_holds_r1_pick_1s_and_r3_pick_1s_seals_alone(self):
+        want = {"r1-pick/1": "e2b058e34108a2799180220494c33ba602bb25f8a458bc6267c6986650bdebcf",
+                "r3-pick/1": "28fc2537af4a7a0ad756f789840e0e03e696cd0983502de8be824a76f9306f91"}
+        self.assertEqual(pick.REGISTERED_PICK_PROMPTS, want)
+
+    def test_r3_pick_1_names_its_own_purpose_and_response_and_r1s_stay(self):
+        roles = (pick.role_of("r3-pick/1"), pick.role_of("r1-pick/1"), pick.role_of("r1-pick/test"))
+        self.assertEqual(roles, (("r3-pick/1", "r3_pick_1"), ("r1-pick/1", "r1_pick_1"), ("r1-pick/1", "r1_pick_1")))
 
     def test_r1_pick_1s_seal_is_recorded(self):
         self.assertRegex(pick.REGISTERED_PICK_PROMPTS["r1-pick/1"] or "", "^[0-9a-f]{64}$")
