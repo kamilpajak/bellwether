@@ -22,12 +22,14 @@ import math
 import os
 import pathlib
 import re
+import sqlite3
 import sys
 
 import probe
 import trial_c
 import trial_c_bars as bars
 import trial_c_pick
+import trial_c_store as store_mod
 
 # ---- kind-replay -------------------------------------------------------------------------------
 
@@ -757,6 +759,28 @@ def row_of(pairs: set[tuple[str, str]], labels: dict, events: dict[str, str]) ->
             "groups_with_a_link": len({g for g, _c in pairs})}
 
 
+def marker_spend(store: str, marker_sha256: str) -> dict:
+    """The runs a store started under one R-1 marker and their spend, read with the database opened read-only:
+    `trial_c_store.Store.spent` over those runs (the stated cost of a closed attempt, else its worst case)."""
+    path = pathlib.Path(store, store_mod.DATABASE)
+    if not path.is_file():
+        raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        started = [(run, json.loads(detail)) for run, detail in db.execute("SELECT run_id, detail FROM run_events WHERE event = 'started' ORDER BY at, run_id")]
+        runs = [run for run, detail in started if detail.get("r1_marker") == marker_sha256]
+        rows = db.execute("SELECT o.attempt_id, o.worst_case, f.cost FROM attempt_events o LEFT JOIN attempt_events f "
+                          "ON f.attempt_id = o.attempt_id AND f.event = 'finalised' WHERE o.event = 'opened'").fetchall()
+    finally:
+        db.close()
+    by_run = collections.Counter()
+    for attempt_id, worst, cost in rows:
+        by_run[store_mod.run_of(attempt_id)] += cost if cost else worst
+    purposes = {run: detail.get("purpose") for run, detail in started}
+    return {"runs": [{"run_id": run, "purpose": purposes[run], "spent_micro_usd": by_run[run]} for run in runs],
+            "spent_micro_usd": sum(by_run[run] for run in runs), "store_spent_micro_usd": sum(by_run.values())}
+
+
 def arm_rule(args) -> dict:
     send = read_send(args.result)
     arms = arm_args(args.arm, "--arm")
@@ -786,7 +810,9 @@ def arm_rule(args) -> dict:
         numbers = collections.Counter(one["pick"] for one in rows if one["cik"])
         out["arms"][name] = {**row, "verdict": "pass" if passed else "fail", "prompt": picks.get("prompt"), "model": picks.get("model"),
                              "report_only": {"lists": len(rows), "outcomes": dict(sorted(outcomes.items())), "picked_numbers": dict(sorted(numbers.items())),
-                                             "pick_is_bm25_top_1": numbers.get("01", 0), "spent_micro_usd": picks.get("spent_micro_usd")}}
+                                             "pick_is_bm25_top_1": numbers.get("01", 0), "store_spent_after_the_picks_micro_usd": picks.get("spent_micro_usd")}}
+    if args.store:
+        out["spend_under_the_marker"] = marker_spend(args.store, file_sha(args.r1_marker))
     out["inputs_sha256"] = {"result": file_sha(args.result), "f5_ids": file_sha(args.f5_ids), "f5_output": file_sha(args.f5_output),
                             "pair_labels": [file_sha(p) for p in args.pair_labels], **{f"arm {k}": file_sha(v) for k, v in arms.items()},
                             **{f"picks {k}": file_sha(v) for k, v in pick_files.items()}}
@@ -801,8 +827,12 @@ def arm_rule_main(argv: list[str]) -> int:
     parser.add_argument("--pair-labels", action="append", default=[], required=True, help="a joined pair-label file; repeat (TC8b's, then the arms')")
     parser.add_argument("--f5-ids", required=True, help="the last F-5's batch.ids, as TC8c reads it")
     parser.add_argument("--f5-output", required=True, help="that F-5's passing output")
+    parser.add_argument("--store", help="with --r1-marker: report the spend of this store's runs under that marker (the loop store)")
+    parser.add_argument("--r1-marker", help="the R-1 marker file the arms' paid runs sent under")
     args = parser.parse_args(argv)
     try:
+        if bool(args.store) != bool(args.r1_marker):
+            raise probe.Refused("invalid_argument", "--store and --r1-marker go together")
         out = arm_rule(args)
     except probe.Refused as why:
         return trial_c.refusal(why)

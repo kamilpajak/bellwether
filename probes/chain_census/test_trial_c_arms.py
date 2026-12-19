@@ -521,6 +521,18 @@ class ArmRule(unittest.TestCase):
                                  tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
         self.assertEqual((status, tc.error_code(err), picks != other), (2, "input_schema_mismatch", True))
 
+    def test_the_spend_under_the_marker_counts_its_runs_alone_read_only(self):
+        store = os.path.join(self.folder, "loop-store")
+        for run_id, marker, worst in (("1-dev", "a", 500), ("2-b2", "b", 450), ("3-b2", "b", 30)):
+            sender = store_mod.Sender(store_mod.Store(store), None, run_id, None, lambda: tc.CLOCK, lambda s: None)
+            sender.start({"purpose": run_id, "r1_marker": marker}, store_mod.LOOP_SHARED_PINS, store_mod.LOOP_MARKER_PINS)
+            sender.store.open_attempt("k" + run_id, "stage2", "g", b"{}", worst, f"{run_id}-000001", tc.CLOCK)
+            if run_id == "3-b2":
+                sender.store.close_attempt(f"{run_id}-000001", "k" + run_id, store_mod.Answer(200, b"{}", None), {"outcome": "ok", "cost": 7, "model": "m", "provider": "p"}, tc.CLOCK)
+            sender.store.close()
+        spend = arms.marker_spend(store, "b")
+        self.assertEqual((spend["spent_micro_usd"], spend["store_spent_micro_usd"], [r["run_id"] for r in spend["runs"]]), (457, 957, ["2-b2", "3-b2"]))
+
     def test_a_pick_file_of_another_shape_is_refused(self):
         status, _out, err = self.rule({"g1": "2000"}, self.LABELS, words=80)
         self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
