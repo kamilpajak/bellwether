@@ -1619,10 +1619,9 @@ pub struct ToCut {
     pub closed_at: Option<String>,
 }
 
-/// Every document closed `usable` that its form's rule reads (the primary, typed as its filing's
-/// form, and the rule's exhibits; the primary alone for a form with no rule), with no `business`
-/// row under `extract_version`, once per (blob, form): truncated when any attempt stored the
-/// blob truncated, as the key holds no `truncated`.
+/// Every document closed `usable` that its form's rule reads (the primary alone with no rule) with
+/// no `business` row under `extract_version`, once per (blob, form): truncated when any attempt
+/// stored the blob truncated, as the key holds no `truncated`.
 pub fn documents_to_cut(
     db: &Connection,
     extract_version: &str,
