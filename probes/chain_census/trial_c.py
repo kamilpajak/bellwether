@@ -11,8 +11,8 @@ stage-2 route's listed prices with no key (answer 89.1); `trial_c.py bars` reads
 read by a dry run's `--expansion` beside `--lead`; `trial_c.py class-phrase` asks search-loop candidate c3's class
 phrase (`trial_c_class.py`), read by a dry run's `--fill` beside `--fold-ies`; `trial_c.py pick` asks search-loop
 idea R1's pick over a dry run's `--pick-pool` (`trial_c_pick.py`), read back by a dry run's `--pick`;
-`kind-replay`, `read-batches`, `read-check`, `read-picks`, `arm-pairs` and `arm-rule` serve Trial B2's search arms R2 and
-R3 (`trial_c_arms.py`). Stdlib only.
+`kind-replay`, `read-batches`, `read-check`, `read-picks`, `arm-pairs` and `arm-rule` serve Trial B2's search arms R2, R3, R5 and
+R6 (`trial_c_arms.py`). Stdlib only.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Tests of Trial B2's search arms R2 and R3 (`trial_c_arms.py`, the pick pool's shape options, the loop store's
+"""Tests of Trial B2's search arms R2, R3, R5 and R6 (`trial_c_arms.py`, the pick pool's shape options, the loop store's
 per-marker pins and budget).
 
 Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them.
@@ -29,6 +29,9 @@ import trial_c_store as store_mod
 TEMPLATE = "You read one file: {batch_path}\nIt holds {list_count} lists.\nAnswer PICKS.\n"
 SEAL_SHA = "5" * 64
 G = [f"g{n}" for n in range(1, 9)]
+TAGS = {"R2": "read:r2", "R5": "r5pick", "R6": "r6pick"}
+MODEL_B, MODEL_C = "reader-model-b", "reader-model-c"
+TEXT = "TEXT"
 
 
 def run(argv: list[str]) -> tuple[int, str, str]:
@@ -73,15 +76,20 @@ def read_result(data: dict) -> str:
     return "\n".join(f"{n}\t{line}" for n, line in enumerate(shown, start))
 
 
-def transcript(folder: str, n: int, description: str, prompt: str, tools: list[tuple[str, dict]], result_of=read_result, indent: str = "  ") -> None:
-    """One agent's meta and transcript as the harness writes them: the task, then each tool call and a Read's result."""
+def transcript(folder: str, n: int, description: str, prompt: str, tools: list[tuple[str, dict]], result_of=read_result, indent: str = "  ",
+               model: str | list[str] | None = None) -> None:
+    """One agent's meta and transcript as the harness writes them: the task, then each tool call and a Read's result; with
+    a model, each assistant message carries it (a list: one per message, in turn). A tool named `TEXT` is an assistant text."""
     root = pathlib.Path(folder)
     root.mkdir(parents=True, exist_ok=True)
     (root / f"agent-{n}.meta.json").write_text(json.dumps({"description": description}), encoding="utf-8")
     task = arms.HARNESS_HEAD + " " + arms.HARNESS_TAIL + "\n" + "\n".join(indent + line for line in prompt.split("\n"))
     lines = [{"type": "user", "message": {"content": task}}]
     for k, (name, data) in enumerate(tools):
-        lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"tu{k}", "name": name, "input": data}]}})
+        message = {"content": [{"type": "text", "text": data["text"]} if name == TEXT else {"type": "tool_use", "id": f"tu{k}", "name": name, "input": data}]}
+        if model is not None:
+            message["model"] = model if isinstance(model, str) else model[k % len(model)]
+        lines.append({"type": "assistant", "message": message})
         if name == "Read":
             lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu{k}", "content": result_of(data)}]}})
     (root / f"agent-{n}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
@@ -111,16 +119,20 @@ class Reads:
         return "\n".join(["PICKS batch-01.txt", *lines, "END PICKS"])
 
     def check(self, text: str, suffix: str = "", tools: list | None = None, prompt: str | None = None, batch=1, items: list | None = None,
-              **shape) -> tuple[int, str, str]:
-        transcripts = os.path.join(self.transcripts, suffix or "first")
+              arm: str = "R2", model: str | None = None, tag: str | None = None, **shape) -> tuple[int, str, str]:
+        """Arm R2's check by default; `model` is the check's --model and, unless `shape` names another, the transcript's."""
+        transcripts = os.path.join(self.transcripts, arm + (suffix or "first"))
         used = tools if tools is not None else [("Read", {"file_path": str(self.batch())}), ("SubagentHandback", {"message": text})]
-        transcript(transcripts, 1, "read:r2:01", prompt if prompt is not None else self.prompt(), used, **shape)
-        output = pathlib.Path(self.folder, f"workflow-{suffix or 'first'}.json")
+        shape.setdefault("model", model)
+        transcript(transcripts, 1, tag or f"{TAGS[arm]}:01", prompt if prompt is not None else self.prompt(), used, **shape)
+        output = pathlib.Path(self.folder, f"workflow-{arm}-{suffix or 'first'}.json")
         output.write_text(json.dumps({"result": items or [{"kind": "picks", "batch": batch, "text": text}]}), encoding="utf-8")
-        return run(["read-check", self.reads, str(output), transcripts, suffix])
+        flags = (["--arm", arm] if arm != "R2" else []) + (["--model", model] if model else [])
+        return run(["read-check", self.reads, str(output), transcripts, suffix, *flags])
 
-    def problems(self, suffix: str = "") -> list[str]:
-        return json.loads(pathlib.Path(self.reads, f"private/check-reads{'-' + suffix if suffix else ''}.json").read_text())[0]["problems"]
+    def problems(self, suffix: str = "", arm: str = "R2") -> list[str]:
+        home = pathlib.Path(self.reads, arm.lower() if arm != "R2" else "")
+        return json.loads(pathlib.Path(home, f"private/check-reads{'-' + suffix if suffix else ''}.json").read_text())[0]["problems"]
 
     def rewrite(self, relative: str, change) -> None:
         """Edits a written, read-only file of the reads folder, as a hand or a later run could."""
@@ -134,9 +146,10 @@ class Reads:
         self.rewrite("ids/batches.ids", change)
         self.rewrite("ids/manifest.json", lambda text: json.dumps(json.loads(text) | {"ids_sha256": sha(pathlib.Path(self.reads, "ids/batches.ids"))}))
 
-    def picks(self, out: str = "r2-pick.json") -> tuple[int, str, str, str]:
+    def picks(self, out: str = "r2-pick.json", arm: str = "R2", model: str = "trial-reader") -> tuple[int, str, str, str]:
         path = os.path.join(self.folder, out)
-        status, stdout, err = run(["read-picks", "--folder", self.reads, "--pool", self.case.pool, "--model", "trial-reader", "--run-id", "wf_1", "--out", path])
+        flags = ["--arm", arm] if arm != "R2" else []
+        status, stdout, err = run(["read-picks", "--folder", self.reads, "--pool", self.case.pool, "--model", model, "--run-id", "wf_1", "--out", path, *flags])
         return status, stdout, err, path
 
 
@@ -371,6 +384,59 @@ class ReadCheck(unittest.TestCase):
         self.assertEqual((status, tc.error_code(err)), (2, "input_unparseable"))
 
 
+    def test_an_r5_reader_on_its_model_passes_and_its_answer_and_report_sit_in_r5_beside_r2s(self):
+        reads = Reads(self)
+        r2, r5 = reads.answer("L1\t03"), reads.answer("L1\t04")
+        reads.check(r2)
+        status, stdout, err = reads.check(r5, arm="R5", model=MODEL_B)
+        report = json.loads(pathlib.Path(reads.reads, "r5/private/check-reads.json").read_text())
+        self.assertEqual((status, err, stdout.splitlines()[0]), (0, "", "r5pick:01 PASS"))
+        self.assertEqual((report[0]["model"], report[0]["file"], pathlib.Path(reads.reads, "r5/answers/batch-01.txt").read_text()), (MODEL_B, "r5/answers/batch-01.txt", r5))
+        self.assertEqual(pathlib.Path(reads.reads, "answers/batch-01.txt").read_text(), r2)
+
+    def test_a_reader_on_another_model_or_on_two_or_with_none_recorded_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        for suffix, seen in (("", MODEL_C), ("retry1", [MODEL_B, MODEL_C]), ("limit1", None)):
+            transcripts = os.path.join(reads.transcripts, "R6" + (suffix or "first"))
+            transcript(transcripts, 1, "r6pick:01", reads.prompt(), [("Read", {"file_path": str(reads.batch())}), ("SubagentHandback", {"message": good})], model=seen)
+            output = pathlib.Path(reads.folder, f"workflow-R6-{suffix or 'first'}.json")
+            output.write_text(json.dumps({"result": [{"kind": "picks", "batch": 1, "text": good}]}), encoding="utf-8")
+            status, _stdout, err = run(["read-check", reads.reads, str(output), transcripts, suffix, "--arm", "R6", "--model", MODEL_B])
+            self.assertEqual((status, err), (0, ""))
+        found = [reads.problems(suffix, "R6") for suffix in ("", "retry1", "limit1")]
+        self.assertEqual(found, [[f"model ['{MODEL_C}']"], [f"model ['{MODEL_B}', '{MODEL_C}']"], ["model ['None']"]])
+
+    def test_an_r5_answer_given_as_the_last_text_with_no_handback_passes_and_an_r2_answer_so_given_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        tools = [(TEXT, {"text": "Reading."}), ("Read", {"file_path": str(reads.batch())}), (TEXT, {"text": good})]
+        r5 = reads.check(good, arm="R5", model=MODEL_B, tools=tools)
+        r2 = reads.check(good, tools=tools)
+        self.assertEqual((r5[1].splitlines()[0], r2[1].splitlines()[0]), ("r5pick:01 PASS", "read:r2:01 FAIL ['handback']"))
+
+    def test_an_r5_last_text_unlike_the_answer_or_beside_a_handback_unlike_it_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        read = ("Read", {"file_path": str(reads.batch())})
+        reads.check(good, arm="R5", model=MODEL_B, tools=[read, (TEXT, {"text": good}), (TEXT, {"text": "Done."})])
+        reads.check(good, "retry1", arm="R5", model=MODEL_B, tools=[read, ("SubagentHandback", {"message": "Done."}), (TEXT, {"text": good})])
+        self.assertEqual([reads.problems(suffix, "R5") for suffix in ("", "retry1")], [["handback"], ["handback"]])
+
+    def test_an_r6_check_reads_r6pick_transcripts_alone(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), arm="R6", model=MODEL_C, tag="r5pick:01")
+        self.assertEqual(reads.problems(arm="R6"), ["no_transcript"])
+
+    def test_r5_or_r6_without_a_model_r2_with_one_or_another_arm_is_refused(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        tries = [reads.check(good, arm="R5"), reads.check(good, "retry1", arm="R6"), reads.check(good, "limit1", model=MODEL_B),
+                 reads.check(good, "limit2", arm="R4", model=MODEL_B, tag="read:r2:01")]
+        self.assertEqual([(status, tc.error_code(err)) for status, _out, err in tries], [(2, "invalid_argument")] * 4)
+        self.assertFalse(pathlib.Path(reads.reads, "answers").exists() or pathlib.Path(reads.reads, "r5").exists())
+
+
 class ReadPicks(unittest.TestCase):
 
     def test_the_checked_answers_become_the_pick_file_the_dry_run_turns_into_links(self):
@@ -440,6 +506,39 @@ class ReadPicks(unittest.TestCase):
         reads.rewrite("ids/manifest.json", lambda text: json.dumps(json.loads(text) | {"pool_sha256": sha(reads.case.pool)}))
         status, _stdout, err, path = reads.picks()
         self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "input_schema_mismatch", False))
+
+
+    def test_r5s_own_checked_answers_become_its_pick_file_which_names_its_arm(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.check(reads.answer("L1\t04"), arm="R5", model=MODEL_B)
+        r2 = reads.picks()
+        r5 = reads.picks("r5-pick.json", "R5", MODEL_B)
+        got = {name: json.loads(pathlib.Path(path).read_text()) for name, (_s, _o, _e, path) in (("R2", r2), ("R5", r5))}
+        self.assertEqual((r2[0], r5[0], r5[2]), (0, 0, ""))
+        self.assertEqual([got[a]["picks"][0]["pick"] for a in ("R2", "R5")], ["03", "04"])
+        self.assertEqual((got["R2"].get("reader_arm"), got["R5"]["reader_arm"], got["R5"]["model"], list(got["R5"]["check_reports_sha256"])),
+                         (None, "R5", MODEL_B, ["check-reads.json"]))
+
+    def test_r5_picks_under_another_model_than_its_check_confirmed_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
+        status, _stdout, err, path = reads.picks("r5-pick.json", "R5", MODEL_C)
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "model_mismatch", False))
+
+    def test_r6_without_its_own_passing_answer_is_incomplete_though_r2_and_r5_passed(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
+        reads.check(reads.answer("L1\t11"), arm="R6", model=MODEL_C)
+        status, _stdout, err, path = reads.picks("r6-pick.json", "R6", MODEL_C)
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "reads_incomplete", False))
+
+    def test_r5_picks_without_a_model_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
+        status, _stdout, err, _path = reads.picks("r5-pick.json", "R5", "")
+        self.assertEqual((status, tc.error_code(err)), (2, "invalid_argument"))
 
 
 class LoopStore(unittest.TestCase):
@@ -606,9 +705,10 @@ class ArmRule(unittest.TestCase):
         return {"schema": trial_c.SCHEMA, "stopped": None, "link": "rank", "census_at": "A", "extract_version": "v", "oracle_sha256": "o",
                 "labels": {"groups_sha256": "gs"}, "f5_events": self.n, "groups": records + others, **more}
 
-    def arm(self, name: str, links: dict[str, str], **pool) -> tuple[str, str]:
+    def arm(self, name: str, links: dict[str, str], reader_arm: str | None = None, **pool) -> tuple[str, str]:
         header = {"pool": 10, "words": 400, "fold_ies": True, "fill_sha256": "f" * 64, **pool}
-        picks = self.write(f"{name}-pick.json", {"pool_header": header, "prompt": "r2-pick/1", "model": "trial-reader", "spent_micro_usd": None})
+        tag = {"reader_arm": reader_arm} if reader_arm else {}
+        picks = self.write(f"{name}-pick.json", {"pool_header": header, "prompt": "r2-pick/1", "model": "trial-reader", "spent_micro_usd": None, **tag})
         search = {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None, "fold_ies": True,
                   "fill": {"sha256": "f" * 64, "prompt": "c3-class-phrase/1"}, "pick": {"sha256": sha(picks), "prompt": "r2-pick/1"}}
         records = [record(g, [c], picks=[("01" if c == "2000" else "03", c)]) for g, c in links.items()]
@@ -769,6 +869,20 @@ class ArmRule(unittest.TestCase):
     def test_precision_counts_an_unlabelled_pick_as_a_picked_pair(self):
         _status, out, _err = self.rule({"g1": "2000", "g3": "2003", "g7": "2007"}, self.LABELS)
         self.assertEqual((out["arms"]["R2"]["yes"], out["arms"]["R2"]["pairs"], out["arms"]["R2"]["precision"]), (2, 3, 2 / 3))
+
+    def test_a_pick_file_of_another_reader_arm_or_an_r5_file_without_its_arm_is_refused(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        got = []
+        for name, reader_arm in (("R5", "R5"), ("R2", "R5"), ("R5", None), ("R6", "R5"), ("R3", None)):
+            arm, picks = self.arm(name, {"g1": "2000"}, reader_arm)
+            status, _out, err = run(["arm-rule", "--result", send, "--arm", f"{name}={arm}", "--picks", f"{name}={picks}", "--pair-labels",
+                                     tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+            got.append((status, tc.error_code(err) if status else None))
+        self.assertEqual(got, [(0, None), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pick_mismatch"), (0, None)])
+
+    def test_the_report_counts_the_12_rules_the_dev_week_tried(self):
+        _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)
+        self.assertEqual(out["rules_tried_on_the_dev_week"], 12)
 
     def test_each_arm_reports_its_pick_files_prompt_and_model(self):
         _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)

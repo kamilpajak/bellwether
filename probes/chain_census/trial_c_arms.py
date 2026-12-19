@@ -1,12 +1,14 @@
-"""Trial C on Trial B2: the two search arms R2 and R3 (`architecture.md`, "Amended 2026-12-19: search arms R2 and R3
-on Trial B2"), reported beside B2's registered chain v2 and never in its place. Offline, 0 USD; every paid call is
+"""Trial C on Trial B2: the search arms R2 and R3 (`architecture.md`, "Amended 2026-12-19: search arms R2 and R3
+on Trial B2") and R5 and R6 ("Amended 2026-12-19 (2)": R2's batches and prompts read by readers on other models),
+reported beside B2's registered chain v2 and never in its place. Offline, 0 USD; every paid call is
 `trial_c.py class-phrase` or `trial_c.py pick`, through `trial_c_store`.
 
 - `kind-replay`: category-b/1's `kind` as a stage-2 replay, the c3 arm's query (the dev week's
   `iteration-1/tools/make_kind_replay.py`).
 - `read-batches`: the R2 readers' batch files, ids and prompts from a 10-filer, 400-word pick pool, with the sealed
   template `r2-pick/1` (the dev week's `search-loop/r2/tools/render_r2_batches.py`).
-- `read-check`: saves and checks each reader's final message against its batch, its prompt and its transcript.
+- `read-check`: saves and checks each reader's final message against its batch, its prompt and its transcript; for R5
+  and R6 also the transcript's model.
 - `read-picks`: the checked answers as a `trial_c.py pick` result, which a dry run's `--pick` reads.
 - `arm-pairs`: the arms' picked pairs no earlier label file holds, rendered for two blind labeller series as TC8b.
 - `arm-rule`: the dev loop's pass rule, its 10 of 40 events carried to B2's own F-5 count.
@@ -282,6 +284,10 @@ READ_RESULT_LINE = re.compile(r" *(\d+)[\t\u2192](.*)")
 HARNESS_HEAD, HARNESS_TAIL = "[Workflow harness — computed task]", "The computed task text follows:"
 READ_TAG = "read:r2"
 SUFFIX = re.compile(r"(retry1|limit[12])?")
+# Arm -> its readers' description tag and the subfolder of read-batches' folder for its answers and reports. R5 and R6
+# read R2's batches and prompts; only the reader's model differs, and their check confirms it (amendment 2026-12-19 (2)).
+READ_ARMS = {"R2": (READ_TAG, ""), "R5": ("r5pick", "r5"), "R6": ("r6pick", "r6")}
+MODEL_CHECKED = ("R5", "R6")
 
 
 def picks_block(text: str, name: str, want: list[tuple[str, set[str]]]) -> tuple[list[tuple[str, str]] | None, str | None, int]:
@@ -332,10 +338,12 @@ def task_body(task: str) -> str | None:
     return "\n".join(line[2:] for line in lines[1:])
 
 
-def transcript_problems(found: list[pathlib.Path], prompt: str, batch: pathlib.Path, text: str) -> list[str]:
+def transcript_problems(found: list[pathlib.Path], prompt: str, batch: pathlib.Path, text: str, model: str | None = None) -> list[str]:
+    """With a model (R5, R6), the answer may also come as the last assistant text with no SubagentHandback: 3 of the 9
+    dev readers of R5 answered so, 0 of R6's 9 and 0 of R2's 9 (`wf_ebe1d26a-dfc`, 2026-12-19)."""
     if len(found) != 1:
         return ["no_transcript" if not found else "two_transcripts"]
-    users, tools, results = [], [], {}
+    users, tools, results, models, said = [], [], {}, set(), []
     transcript = found[0].with_name(found[0].name.replace(".meta.json", ".jsonl"))
     for raw in transcript.read_text(encoding="utf-8").splitlines():
         line = json.loads(raw)
@@ -344,17 +352,23 @@ def transcript_problems(found: list[pathlib.Path], prompt: str, batch: pathlib.P
             users.append(message["content"])
         if line.get("type") == "user" and isinstance(message.get("content"), list):
             results |= {t.get("tool_use_id"): t.get("content") for t in message["content"] if t.get("type") == "tool_result"}
+        if line.get("type") == "assistant":
+            models.add(str(message.get("model")))
         if line.get("type") == "assistant" and isinstance(message.get("content"), list):
             tools += [(t.get("name"), t.get("input") or {}, t.get("id")) for t in message["content"] if t.get("type") == "tool_use"]
+            said += [t.get("text") for t in message["content"] if t.get("type") == "text"]
     problems = []
     task = next((u for u in users if u.startswith(HARNESS_HEAD)), "")
     if task_body(task) != prompt:
         problems.append("prompt_not_exact")
+    if model is not None and models != {model}:
+        problems.append(f"model {sorted(models)}")
     other = [t for t in tools if t[0] != "SubagentHandback" and not (t[0] == "Read" and t[1].get("file_path") == str(batch))]
     if other:
         problems.append(f"tools {sorted({t[0] for t in other})}")
     handback = [t for t in tools if t[0] == "SubagentHandback"]
-    if len(handback) != 1 or handback[0][1].get("message") != text:
+    as_text = model is not None and not handback and bool(said) and said[-1] == text
+    if not as_text and (len(handback) != 1 or handback[0][1].get("message") != text):
         problems.append("handback")
     reads = [results.get(t[2]) for t in tools if t[0] == "Read"]
     if not reads:
@@ -381,11 +395,24 @@ def read_gaps(reads: list, batch: pathlib.Path) -> list[str]:
     return ([f"read_incomplete {len(missing)} of {end} lines"] if missing else []) + ([f"read_differs {len(changed)} lines"] if changed else [])
 
 
-def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[dict]:
-    """Saves each item's text as `answers/batch-NN[.SUFFIX].txt`, then checks it; one report a run, never replaced."""
+def arm_folder(root: pathlib.Path, arm: str, model: str | None) -> tuple[str, pathlib.Path]:
+    """The arm's tag and answers folder; R5 and R6 need the reader's model, R2 takes none (its check is as registered)."""
+    if arm not in READ_ARMS:
+        raise probe.Refused("invalid_argument", f"--arm is one of {', '.join(READ_ARMS)}")
+    if arm in MODEL_CHECKED and not model:
+        raise probe.Refused("invalid_argument", f"--model is required for {arm}")
+    if arm not in MODEL_CHECKED and model:
+        raise probe.Refused("invalid_argument", f"{arm}'s check is as registered: it takes no --model")
+    tag, sub = READ_ARMS[arm]
+    return tag, root / sub
+
+
+def read_check(folder: str, output: str, transcripts: str, suffix: str, arm: str = "R2", model: str | None = None) -> list[dict]:
+    """Saves each item's text as `[ARM/]answers/batch-NN[.SUFFIX].txt`, then checks it; one report a run, never replaced."""
     if not SUFFIX.fullmatch(suffix):
         raise probe.Refused("invalid_argument", "SUFFIX is '', retry1, limit1 or limit2")
     root = pathlib.Path(folder)
+    tag_head, home = arm_folder(root, arm, model)
     manifest = json.loads((root / "ids/manifest.json").read_text(encoding="utf-8"))
     rows_by_batch = {row["batch"]: row for row in manifest["batches"]}
     ids = read_ids(root, manifest)
@@ -395,7 +422,7 @@ def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[
         raise probe.Refused("input_unparseable", "the workflow output's result must list items of kind 'picks' with an integer batch")
     if len({i["batch"] for i in items}) != len(items) or any(i["batch"] not in rows_by_batch for i in items):
         raise probe.Refused("input_unparseable", "a batch is listed twice or is not in the manifest")
-    report = root / f"private/check-reads{'-' + suffix if suffix else ''}.json"
+    report = home / f"private/check-reads{'-' + suffix if suffix else ''}.json"
     if report.exists():
         raise probe.Refused("output_exists", f"{report} exists: a suffix is used once")
     metas: dict[str, list[pathlib.Path]] = {}
@@ -406,7 +433,7 @@ def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[
         number, text = item["batch"], item.get("text") or ""
         row = rows_by_batch[number]
         batch, prompt_path = root / row["batch_file"], root / row["prompt_file"]
-        dest = root / f"answers/batch-{number:02d}{'.' + suffix if suffix else ''}.txt"
+        dest = home / f"answers/batch-{number:02d}{'.' + suffix if suffix else ''}.txt"
         dest.parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "x", encoding="utf-8") as fh:
             fh.write(text)
@@ -418,10 +445,10 @@ def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[
         _got, why, outside = picks_block(text, batch.name, wanted(ids[number]))
         if why:
             problems.append("format:" + why)
-        tag = f"{READ_TAG}:{number:02d}"
-        problems += transcript_problems(metas.get(tag, []), prompt_path.read_text(encoding="utf-8"), batch.resolve(), text)
+        tag = f"{tag_head}:{number:02d}"
+        problems += transcript_problems(metas.get(tag, []), prompt_path.read_text(encoding="utf-8"), batch.resolve(), text, model)
         rows.append({"tag": tag, "batch": number, "suffix": suffix, "ok": not problems, "problems": problems, "lines_outside_block": outside,
-                     "file": str(dest.relative_to(root)), "sha256": file_sha(dest)})
+                     "file": str(dest.relative_to(root)), "sha256": file_sha(dest)} | ({"model": model} if model else {}))
     report.parent.mkdir(parents=True, exist_ok=True)
     with open(report, "x", encoding="utf-8") as fh:
         json.dump(rows, fh, indent=1)
@@ -429,14 +456,16 @@ def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[
 
 
 def read_check_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="trial_c.py read-check", description="Arm R2: save and check the readers' answers")
+    parser = argparse.ArgumentParser(prog="trial_c.py read-check", description="Arms R2, R5, R6: save and check the readers' answers")
     parser.add_argument("folder", help="read-batches' folder")
     parser.add_argument("output", help="the workflow output: result = [{kind: picks, batch: <int>, text: <final message>}]")
-    parser.add_argument("transcripts", help="the workflow run's transcript folder; each reader's description is read:r2:NN")
+    parser.add_argument("transcripts", help="the workflow run's transcript folder; each reader's description is read:r2:NN, r5pick:NN or r6pick:NN")
     parser.add_argument("suffix", help="'' for the first run; retry1 after a FAIL; limit1, limit2 after a usage limit")
+    parser.add_argument("--arm", default="R2", help="R2 (default), R5 or R6; R5 and R6 keep their answers and reports in r5/ or r6/")
+    parser.add_argument("--model", help="R5, R6: the model id every assistant message of each transcript must carry")
     args = parser.parse_args(argv)
     try:
-        rows = read_check(args.folder, args.output, args.transcripts, args.suffix)
+        rows = read_check(args.folder, args.output, args.transcripts, args.suffix, args.arm, args.model)
     except probe.Refused as why:
         return trial_c.refusal(why)
     for row in rows:
@@ -448,11 +477,12 @@ def read_check_main(argv: list[str]) -> int:
 # ---- read-picks --------------------------------------------------------------------------------
 
 
-def passing_answers(root: pathlib.Path, batches: list[int]) -> tuple[dict[int, pathlib.Path], dict[str, str]]:
-    """Per batch its one passing answer; a batch with none is refused, whether it failed once or twice."""
+def passing_answers(root: pathlib.Path, batches: list[int], home: pathlib.Path | None = None, model: str | None = None) -> tuple[dict[int, pathlib.Path], dict[str, str]]:
+    """Per batch its one passing answer; a batch with none is refused, whether it failed once or twice. With a model,
+    each passing answer's check must have confirmed that model."""
     passing: dict[int, list[dict]] = collections.defaultdict(list)
     reports = {}
-    for report in sorted((root / "private").glob("check-reads*.json")):
+    for report in sorted(((home or root) / "private").glob("check-reads*.json")):
         reports[report.name] = file_sha(report)
         for row in json.loads(report.read_text(encoding="utf-8")):
             if row["ok"]:
@@ -466,19 +496,22 @@ def passing_answers(root: pathlib.Path, batches: list[int]) -> tuple[dict[int, p
         path = root / row["file"]
         if file_sha(path) != row["sha256"]:
             raise probe.Refused("input_schema_mismatch", f"{path} differs from its check report")
+        if model is not None and row.get("model") != model:
+            raise probe.Refused("model_mismatch", f"batch {number:02d}: its check confirmed {row.get('model')!r}, not {model!r}")
         files[number] = path
     return files, reports
 
 
-def read_picks(folder: str, pool_path: str, model: str, run_id: str) -> tuple[dict, dict]:
+def read_picks(folder: str, pool_path: str, model: str, run_id: str, arm: str = "R2") -> tuple[dict, dict]:
     root = pathlib.Path(folder)
+    _tag, home = arm_folder(root, arm, model if arm in MODEL_CHECKED else None)
     manifest = json.loads((root / "ids/manifest.json").read_text(encoding="utf-8"))
     pool, pool_sha256 = read_pool(pool_path)
     if manifest.get("schema") != READ_MANIFEST_SCHEMA or manifest.get("pool_sha256") != pool_sha256:
         raise probe.Refused("pool_mismatch", f"the batches were rendered from another pool than {pool_path}")
     by_list = {(e["group_id"], e["list_sha256"]): e for e in pool["lists"]}
     ids = read_ids(root, manifest)
-    files, reports = passing_answers(root, [row["batch"] for row in manifest["batches"]])
+    files, reports = passing_answers(root, [row["batch"] for row in manifest["batches"]], home, model if arm in MODEL_CHECKED else None)
     picks, outside = [], 0
     for row in manifest["batches"]:
         number = row["batch"]
@@ -510,6 +543,8 @@ def read_picks(folder: str, pool_path: str, model: str, run_id: str) -> tuple[di
               "pool_header": pool["header"], "pool_sha256": pool_sha256, "groups_sha256": pool["header"]["groups_sha256"],
               "prompt_pair_sha256": READ_TEMPLATE_SHA256, "seal_sha256": READ_SEAL_SHA256, "ids_sha256": manifest["ids_sha256"],
               "check_reports_sha256": reports, "answers_sha256": {f"{n:02d}": file_sha(p) for n, p in files.items()}, "picks": picks}
+    if arm != "R2":
+        result["reader_arm"] = arm
     shown = [p for p in picks if p["outcome"] == "ok"]
     counts = {"batches": len(files), "lists": len(shown), "picks": sum(p["pick"] != trial_c_pick.NONE for p in shown),
               "none": sum(p["pick"] == trial_c_pick.NONE for p in shown), "no_candidates": len(unshown),
@@ -518,15 +553,16 @@ def read_picks(folder: str, pool_path: str, model: str, run_id: str) -> tuple[di
 
 
 def read_picks_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="trial_c.py read-picks", description="Arm R2: the checked answers as a pick result")
+    parser = argparse.ArgumentParser(prog="trial_c.py read-picks", description="Arms R2, R5, R6: the checked answers as a pick result")
     parser.add_argument("--folder", required=True, help="read-batches' folder, holding read-check's answers and reports")
     parser.add_argument("--pool", required=True, help="the pool the batches were rendered from")
-    parser.add_argument("--model", required=True, help="the reader's agent type, as the workflow ran it")
+    parser.add_argument("--model", required=True, help="R2: the reader's agent type; R5, R6: the model id read-check confirmed")
     parser.add_argument("--run-id", required=True, help="the workflow run id")
     parser.add_argument("--out", required=True, help="the pick result to write, never replaced")
+    parser.add_argument("--arm", default="R2", help="R2 (default), R5 or R6: whose checked answers")
     args = parser.parse_args(argv)
     try:
-        result, counts = read_picks(args.folder, args.pool, args.model, args.run_id)
+        result, counts = read_picks(args.folder, args.pool, args.model, args.run_id, args.arm)
         data = json.dumps(result, sort_keys=True).encode() + b"\n"
         write_once(args.out, data)
     except probe.Refused as why:
@@ -763,7 +799,8 @@ def arm_pairs_main(argv: list[str]) -> int:
 RULE_SCHEMA = "chain_census.trial_c_arms.rule/1"
 # The dev loop's lines (`search-loop/RULE.md`, 2026-12-19): 10 of 40 events and a pair precision of 0.47.
 DEV_EVENTS, DEV_EVENT_COUNT, PRECISION_LINE = 10, 40, 0.47
-RULES_TRIED_ON_DEV = 9
+# c1-c5, abstain, R1, R2, R3, then the ladder's R4, R5, R6 (`search-loop/ladder/RULE.md`, 2026-12-19).
+RULES_TRIED_ON_DEV = 12
 
 
 def events_line(n: int) -> int:
@@ -822,6 +859,8 @@ def arm_rule(args) -> dict:
     for name, path in arms.items():
         run = read_arm(path, send)
         picks = read_pick_file(pick_files[name], run)
+        if picks.get("reader_arm", name if name not in MODEL_CHECKED else None) != name:
+            raise probe.Refused("pick_mismatch", f"{pick_files[name]} holds the picks of reader arm {picks.get('reader_arm')!r}, not {name}")
         row = row_of(picked_pairs(run), labels, events)
         labelled = row["unlabelled"] == 0 and reference["unlabelled"] == 0
         passed = labelled and row["pairs"] > 0 and row["events"] >= line and row["precision"] >= PRECISION_LINE and row["events"] >= reference["events"]
