@@ -495,10 +495,11 @@ class ArmRule(unittest.TestCase):
         self.assertEqual((arm_gap["arms"]["R2"]["unlabelled"], arm_gap["arms"]["R2"]["verdict"]), (1, "fail"))
         self.assertEqual((ref_gap["reference"]["unlabelled"], ref_gap["arms"]["R2"]["verdict"]), (1, "fail"))
 
-    def test_f5_events_other_than_the_sends_n_are_refused(self):
+    def test_n_is_f5s_count_over_the_sends_category_groups_and_the_sends_own_count_is_reported_beside_it(self):
         self.n = 9
-        status, out, err = self.rule({"g1": "2000"}, self.LABELS)
-        self.assertEqual((status, out, tc.error_code(err)), (2, None, "events_mismatch"))
+        self.ids, self.output = tb.f5_of(self.folder, G, {3: [1], 4: [2]})
+        _status, out, _err = self.rule({"g1": "2000", "g3": "2003", "g4": "2004"}, self.LABELS)
+        self.assertEqual((out["n_events"], out["f5_events_of_the_send"], out["events_line"], out["arms"]["R2"]["events"]), (6, 9, 2, 1))
 
     def test_an_arm_without_the_c3_search_or_its_pick_file_is_refused(self):
         send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))

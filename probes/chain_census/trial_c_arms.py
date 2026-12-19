@@ -16,10 +16,8 @@ from __future__ import annotations
 
 import argparse
 import collections
-import hashlib
 import json
 import math
-import os
 import pathlib
 import re
 import sqlite3
@@ -787,16 +785,14 @@ def arm_rule(args) -> dict:
     pick_files = arm_args(args.picks, "--picks")
     if not arms or set(arms) != set(pick_files):
         raise probe.Refused("invalid_argument", "--arm and --picks name the same arms, at least one")
-    n = send.get("f5_events")
-    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
-        raise probe.Refused("input_schema_mismatch", f"{args.result} records no F-5 event count")
     events = bars.read_events(args.f5_ids, args.f5_output, [r["group_id"] for r in category(send)])
-    if len(set(events.values())) != n:
-        raise probe.Refused("events_mismatch", f"F-5 gives {len(set(events.values()))} events over the send's `category` groups, not its N of {n}")
+    n = len(set(events.values()))
+    if not n:
+        raise probe.Refused("input_schema_mismatch", f"{args.result} holds no `category` group: no event to count")
     labels = read_label_files(args.pair_labels)
     reference = row_of(picked_pairs(send), labels, events)
     line = events_line(n)
-    out = {"schema": RULE_SCHEMA, "n_events": n, "events_line": line, "events_line_construction": f"ceil({n} x {DEV_EVENTS} / {DEV_EVENT_COUNT})",
+    out = {"schema": RULE_SCHEMA, "n_events": n, "f5_events_of_the_send": send.get("f5_events"), "events_line": line, "events_line_construction": f"ceil({n} x {DEV_EVENTS} / {DEV_EVENT_COUNT})",
            "precision_line": PRECISION_LINE, "rules_tried_on_the_dev_week": RULES_TRIED_ON_DEV,
            "reference": {"name": "registered chain v2: stage 2 + the rank rule's top 1", **reference}, "arms": {}}
     for name, path in arms.items():
