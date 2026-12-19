@@ -1202,9 +1202,9 @@ fn with_agnico_row(index: &str) -> String {
     format!("{index}{row}\n")
 }
 
-/// A store holding the 10-K filings of [`mixed`] and Agnico Eagle's 40-F, whose primary is a
-/// wrapper, `EX-99.1` the form `aif`, `EX-99.2` `mda` and every other `EX-99` file
-/// [`DOCUMENT`].
+/// A store holding the 10-K filings of [`mixed`], Bitmine's with its real page and so its
+/// `EX-21`, and Agnico Eagle's 40-F, whose primary is a wrapper, `EX-99.1` the form `aif`,
+/// `EX-99.2` `mda` and every other `EX-99` file [`DOCUMENT`].
 fn forty_f_store(store: &Path, mda: &str) -> TestResult {
     let index = with_agnico_row(&String::from_utf8_lossy(&index_of(INDEX_DAY)));
     let url = |file: &str| sec_edgar::document_url(AGNICO_CIK, AGNICO, file).unwrap_or_default();
@@ -1231,7 +1231,22 @@ fn forty_f_store(store: &Path, mda: &str) -> TestResult {
             Reply::Status(OK, b"<html><body><p>FORM 40-F</p></body></html>".to_vec()),
         )
         .replacing(&url(AGNICO_AIF), Reply::Status(OK, aif("aif").into_bytes()))
-        .replacing(&url(AGNICO_MDA), Reply::Status(OK, mda.as_bytes().to_vec()));
+        .replacing(&url(AGNICO_MDA), Reply::Status(OK, mda.as_bytes().to_vec()))
+        .replacing(
+            &manifest_url(BITMINE_CIK, BITMINE_ACCESSION),
+            Reply::Status(OK, BITMINE_PAGE.as_bytes().to_vec()),
+        )
+        .replacing(
+            &bitmine_url(BITMINE_PRIMARY),
+            Reply::Status(OK, ten_k("bitmine").into_bytes()),
+        )
+        .replacing(
+            &bitmine_url(BITMINE_EX21),
+            Reply::Status(
+                OK,
+                b"<html><body><p>Subsidiaries</p></body></html>".to_vec(),
+            ),
+        );
     let ask = filingvault::collect::Ask {
         rules: forty_f_rules(),
         ..ask(store)
@@ -1257,7 +1272,7 @@ const MDA: &str = "<html><body><p>MANAGEMENT'S DISCUSSION AND ANALYSIS</p></body
 
 /// A 40-F is cut from the Annual Information Form in its `EX-99.1` (section 12.4, version 4): the
 /// extract reads its primary and each `EX-99` file, and the reader names the one cut file. Its
-/// `EX-97` is never fetched, so never read.
+/// `EX-97` is never fetched, so never read; a 10-K's held `EX-21` is not read.
 #[test]
 fn a_40_f_is_cut_from_its_annual_information_form_exhibit() -> TestResult {
     let temp = TempDir::new()?;
@@ -1271,12 +1286,22 @@ fn a_40_f_is_cut_from_its_annual_information_form_exhibit() -> TestResult {
           WHERE d.accession = '0001104659-26-032153' AND d.type IN ('40-F', 'EX-99.1', 'EX-99.2')
           ORDER BY d.sequence",
     )?;
+    let exhibit_21 = count(
+        temp.path(),
+        "SELECT count(*) FROM documents d JOIN attempts a ON a.seq = d.seq
+           JOIN sections s ON s.raw_blob = a.raw_blob WHERE d.type = 'EX-21'",
+    )?;
+    let held_21 = count(
+        temp.path(),
+        "SELECT count(*) FROM documents WHERE type = 'EX-21' AND seq IS NOT NULL",
+    )?;
     let business = agnico_business(temp.path(), None)?;
     let text = business["text"].as_str().unwrap_or_default();
     assert_eq!(
         (
             report["planned"].clone(),
             read,
+            (held_21, exhibit_21),
             business["verdict"].clone(),
             business["file"].clone(),
             business["words"].clone(),
@@ -1290,6 +1315,7 @@ fn a_40_f_is_cut_from_its_annual_information_form_exhibit() -> TestResult {
                 "EX-99.1|cut|heading".to_owned(),
                 "EX-99.2|refused|heading_not_found".to_owned(),
             ],
+            (vec!["1".to_owned()], vec!["0".to_owned()]),
             json!("cut"),
             json!(AGNICO_AIF),
             json!(SECTION_WORDS + 4),
