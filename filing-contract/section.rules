@@ -8,11 +8,16 @@
 #   parts lettered     the item has lettered parts ("Item 4.A"): a letter set apart from the
 #                      number names a part, and only a joined one ("Item 4A") another item;
 #                      without it "Item 1.A.", "Item 1 A." and "Item1A." all read item 1a
+#   end <words>        a rule with no item, next, title or parts: a heading that ends the section.
+#                      Its headings are read in file order, the first naming a block taken, and
+#                      a leading label ("Item 4:", "4.") is dropped before any comparison
+#   exhibit <type>     an exhibit type read besides the primary document, and each <type>.<suffix>
 form 10-K 10-KT
 item 1
 heading item 1 business
 heading items 1 and 2 business and properties
 heading item 1 and 2 business and properties
+heading item 1 description of business
 next 1a 1b 1c 2
 title 1a risk factors
 form 20-F
@@ -20,3 +25,17 @@ item 4
 heading item 4 information on the company
 next 4a 5
 parts lettered
+form 40-F
+heading description of the business
+heading description of business
+heading description of our business
+heading narrative description of the business
+heading general development of the business
+heading development of the business
+end risk factors
+end dividends
+end dividends and distributions
+end dividend policy
+end description of capital structure
+end market for securities
+exhibit EX-99
