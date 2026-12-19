@@ -693,15 +693,21 @@ class Sender:
         self.failed_in_a_row = 0
         self.attempts = 0
 
-    def start(self, detail: dict) -> None:
+    def start(self, detail: dict, shared: tuple[str, ...] = ()) -> None:
         """Sweep, refuse a store a stop rule already closed or whose first run pinned other values, and
-        record the run's pins and prices."""
+        record the run's pins and prices. With `shared` (a store several purposes write, `search-loop/RULE.md`):
+        those pins against the store's first run, every pin against the first run of the same `purpose`."""
         at = self.clock()
         self.store.sweep(at)
         broken = self.store.run_events("cost_estimate_broken")
         if broken:
             raise Stopped("cost_estimate_broken", f"run {broken[0][0]} saw a cost above its worst case")
         started = self.store.run_events("started")
+        if shared and started:
+            changed = sorted(k for k in shared if detail.get(k) != started[0][1].get(k))
+            if changed:
+                raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
+            started = [one for one in started if one[1].get("purpose") == detail.get("purpose")]
         if started and started[0][1] != detail:
             changed = sorted(k for k in detail.keys() | started[0][1].keys() if detail.get(k) != started[0][1].get(k))
             raise Stopped("pins_changed", f"run {started[0][0]} pinned other values for {changed}")
