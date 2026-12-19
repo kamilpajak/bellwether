@@ -1495,3 +1495,30 @@ fn a_blob_of_several_read_files_is_planned_once_with_their_truncation_and_earlie
     );
     Ok(())
 }
+
+/// Under a bound that holds the form's file and not yet the filing's last read file, the
+/// filing reads `not_extracted`, never a refusal or a cut that could still change: "not fetched
+/// yet" and "refused" stay apart. At the last file's own attempt it reads the cut.
+#[test]
+fn a_40_f_read_before_its_last_read_file_closes_reads_not_extracted() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    extracted(temp.path(), None, false)?;
+    let last: Vec<String> = count(
+        temp.path(),
+        "SELECT max(seq) FROM documents WHERE accession = '0001104659-26-032153'",
+    )?;
+    let last: i64 = last.first().map_or(Ok(0), |seq| seq.parse())?;
+    let bound = |through: i64| -> Result<Value, Box<dyn std::error::Error>> {
+        let mut read = asked(temp.path(), LATE)?;
+        read.rules = forty_f_rules();
+        read.ciks = vec![AGNICO_CIK.to_owned()];
+        read.through_seq = Some(through);
+        Ok(record(&shown(&read)?, AGNICO_CIK)["latest"]["business"]["verdict"].clone())
+    };
+    assert_eq!(
+        (bound(last - 1)?, bound(last)?),
+        (json!("not_extracted"), json!("cut"))
+    );
+    Ok(())
+}

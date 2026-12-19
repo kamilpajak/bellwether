@@ -427,8 +427,9 @@ fn filing_order(
 impl Reading<'_> {
     /// The cut of a filing under the version read, from its held primary document and the held
     /// documents the version reads (section 12.4): `null` when no primary document is held under
-    /// the bound; `not_extracted` when one of them has no row; the one cut among them, or the
-    /// primary's row when none is cut; `ambiguous_document` when two or more are cut.
+    /// the bound; `not_extracted` when one of them has no row or is not closed under the bound;
+    /// the one cut among them, or the primary's row when none is cut; `ambiguous_document` when
+    /// two or more are cut.
     fn business(&self, filing: &FilingRow) -> Result<Value, FilingsError> {
         let documents = store::documents_through(self.db, &filing.accession, self.through)?;
         let held: Vec<(&str, &str, String)> = documents
@@ -447,6 +448,13 @@ impl Reading<'_> {
             return Ok(Value::Null);
         };
         let rule = self.reads.and_then(|rules| rules.rule_for(&filing.form));
+        let unclosed = documents.iter().any(|document| {
+            document.closed.is_none()
+                && rule.is_some_and(|rule| rule.reads(&filing.form, &document.kind))
+        });
+        if unclosed {
+            return Ok(json!({"verdict": "not_extracted"}));
+        }
         let mut ordered = held;
         let first = ordered.remove(primary);
         ordered.insert(0, first);
