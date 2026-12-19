@@ -7,7 +7,8 @@ it registers (`ripple-category/3`; checks 0-8). Built before R-1 under the owner
 is opened. `trial_c.py groups` writes the group list from Trial B2's panel; `trial_c.py lost-filers`
 counts per group the filers a late export lost (offline, 0 USD); `trial_c.py route-price` reads the
 stage-2 route's listed prices with no key (answer 89.1); `trial_c.py bars` reads L1-L11 offline
-(`trial_c_bars.py`). Stdlib only.
+(`trial_c_bars.py`); `trial_c.py expand` asks S1's query expansion (`trial_c_expand.py`, answer 94.1),
+read by a dry run's `--expansion` beside `--lead`. Stdlib only.
 """
 
 from __future__ import annotations
@@ -89,6 +90,10 @@ CONTROL_SEED = "link-control/1:"
 # between; `co`, `company`, `group`, `holdings` alone do not count.
 STORY_NAME_RUNS = 2
 CORPORATE_FORMS = ("inc", "incorporated", "corp", "corporation", "ltd", "limited", "plc", "llc")
+# Answer 94.1, S1 of the search plan (section 3): a section's first 500 tokens scored as a second BM25
+# field with its own df and mean length, added at weight 1. Fixed before any run, never tuned.
+LEAD_TOKENS = 500
+LEAD_WEIGHT = 1.0
 # ---- stage 4 (FINAL section 4.4, v1 section 4.3) ----------------------------------------------
 
 STAGE4_MODEL = "typesafe/jev-1.13-20260917"
@@ -406,7 +411,12 @@ def read_stage2(outcome: str, body: bytes, protected: dict, roster_keys: dict) -
 
 
 class FullIndex(probe.Index):
-    """Whole sections with every token posted: stage-2 keywords are unknown until stage 2 answers."""
+    """Whole sections with every token posted: stage-2 keywords are unknown until stage 2 answers. With
+    `lead`, each section's first `LEAD_TOKENS` tokens are posted again as a field of their own."""
+
+    def __init__(self, vocabulary: set[str], lead: bool = False):
+        super().__init__(vocabulary)
+        self.lead = probe.Index(set()) if lead else None
 
     def add(self, filing: probe.Filing, text: str) -> None:
         counted = probe.tokens_of(text)
@@ -414,17 +424,30 @@ class FullIndex(probe.Index):
         filing.doc = doc
         self.length.append(sum(counted.values()))
         self.filing.append(filing)
-        for token, tf in counted.items():
-            self.posting.setdefault(token, array.array("I")).append(doc)
-            self.tfs.setdefault(token, array.array("I")).append(tf)
+        post(self, doc, counted)
+        if self.lead is not None:
+            lead = lead_of(text)
+            self.lead.length.append(sum(lead.values()))
+            post(self.lead, doc, lead)
 
 
-def read_register(path: str) -> dict:
+def post(index: probe.Index, doc: int, counted: collections.Counter) -> None:
+    for token, tf in counted.items():
+        index.posting.setdefault(token, array.array("I")).append(doc)
+        index.tfs.setdefault(token, array.array("I")).append(tf)
+
+
+def lead_of(text: str) -> collections.Counter:
+    """The section's first `LEAD_TOKENS` runs, counted as `probe.tokens_of` counts a whole section."""
+    return probe.tokens_of(" ".join(probe.RUN.findall(text.lower())[:LEAD_TOKENS]))
+
+
+def read_register(path: str, lead: bool = False) -> dict:
     """Rosters and filings of the export Trial C reads (amendment (3), decisions 3 and 8)."""
     if not pathlib.Path(path).is_file():
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
     meta, rosters, filings, summary, stories, offset = None, [], [], None, 0, 0
-    index = FullIndex(set())
+    index = FullIndex(set(), lead)
     with open(path, "rb") as handle:
         for line in handle:
             record = json.loads(line)
@@ -468,6 +491,31 @@ def ranked(corpus: probe.Corpus, query: collections.Counter, t: int) -> list[str
     """CIKs in BM25 order on the corpus at `t`; ties go to the lower CIK (probe.Corpus.search)."""
     _size, docs = corpus.search(query, t, [])
     return [corpus.index.filing[doc].lowest for doc in docs]
+
+
+def field_scores(corpus: probe.Corpus, index: probe.Index, query: collections.Counter) -> dict[int, float]:
+    """BM25 of `probe.Corpus.search` over one field of the admitted documents: df and mean length of that field."""
+    eligible, length = corpus.eligible, index.length
+    if corpus.size == 0:
+        return {}
+    mean = sum(n for doc, n in enumerate(length) if eligible[doc]) / corpus.size
+    scores: dict[int, float] = collections.defaultdict(float)
+    for token in query:
+        hits = [(d, tf) for d, tf in zip(index.posting.get(token, ()), index.tfs.get(token, ())) if eligible[d]]
+        if not hits:
+            continue
+        rarity = probe.idf(corpus.size, len(hits))
+        for doc, tf in hits:
+            scores[doc] += rarity * probe.weight(tf, length[doc], mean)
+    return scores
+
+
+def lead_ranked(corpus: probe.Corpus, query: collections.Counter) -> list[str]:
+    """CIKs by whole-section BM25 plus `LEAD_WEIGHT` × lead-field BM25 (answer 94.1); ties to the lower CIK."""
+    whole, lead = field_scores(corpus, corpus.index, query), field_scores(corpus, corpus.index.lead, query)
+    total = {doc: whole.get(doc, 0.0) + LEAD_WEIGHT * lead.get(doc, 0.0) for doc in whole.keys() | lead.keys()}
+    order = sorted(total, key=lambda doc: (-total[doc], int(corpus.index.filing[doc].lowest)))
+    return [corpus.index.filing[doc].lowest for doc in order]
 
 
 def by_cik(ciks: set[str]) -> list[str]:
@@ -583,10 +631,11 @@ def has_term(corpus: probe.Corpus, keywords: list[str]) -> bool:
     return False
 
 
-def category_search(corpus: probe.Corpus, category: dict, t: int, skip: set[str], seed: str) -> dict:
-    """Keywords only, as the set of their tokens (STAGE2-FINAL section 3.1)."""
-    query = collections.Counter(dict.fromkeys(probe.tokens_of(" ".join(category["keywords"])), 1))
-    order = ranked(corpus, query, t)
+def category_search(corpus: probe.Corpus, category: dict, t: int, skip: set[str], seed: str, extra: list[str] = (), lead: bool = False) -> dict:
+    """Keywords only, as the set of their tokens (STAGE2-FINAL section 3.1); under answer 94.1 also the
+    expansion's `extra` terms, and with `lead` the lead field."""
+    query = collections.Counter(dict.fromkeys(probe.tokens_of(" ".join((*category["keywords"], *extra))), 1))
+    order = lead_ranked(corpus, query) if lead else ranked(corpus, query, t)
     new = [cik for cik in order if cik not in skip]
     control = control_for(corpus, skip | set(new[: NEAR[1]]), seed)
     return {
@@ -1164,9 +1213,11 @@ def group_bound(stage2_ceiling_micros: int, link: str = "stage4") -> int:
 
 
 class Chain:
-    def __init__(self, register: dict, prompt: dict, questions: dict | None, provider: str, named_may_exclude: bool, link: str = "stage4"):
+    def __init__(self, register: dict, prompt: dict, questions: dict | None, provider: str, named_may_exclude: bool, link: str = "stage4",
+                 expansion: dict | None = None):
         self.register, self.prompt, self.questions, self.provider = register, prompt, questions, provider
         self.link = link
+        self.expansion = expansion
         self.named_may_exclude = named_may_exclude
         self.corpus = probe.Corpus(register["index"], register["filings"], "held")
         self.memory = VerdictMemory()
@@ -1227,7 +1278,8 @@ class Chain:
             for draw in range(STAGE2_DRAWS):
                 read = self.stage2(first, draw, protected, roster_keys, sender, replay)
                 for n, category in enumerate(read["categories"]):
-                    category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}"))
+                    extra = self.expand(group_id, category, roster_keys)
+                    category.update(category_search(self.corpus, category, t, skip, f"{group_id}:{draw}:{n}", extra, self.register["index"].lead is not None))
                 record["draws"].append(read)
             if self.link == "rank":
                 record["rank_rule"] = rank_rule(record["draws"])
@@ -1237,6 +1289,19 @@ class Chain:
             why.record = record
             raise
         return record
+
+    def expand(self, group_id: str, category: dict, roster_keys: dict) -> list[str]:
+        """The expansion's terms for this category, the runs spelling a roster name at T dropped (answer 94.1)."""
+        if self.expansion is None:
+            return []
+        import trial_c_expand
+
+        found = self.expansion["terms"].get((group_id, category["text"]))
+        if found is None:
+            raise probe.Refused("expansion_missing", f"the expansion holds no answer for a category of group {group_id[:12]}")
+        kept, dropped = trial_c_expand.drop_names(found["terms"], roster_keys)
+        category["expansion"] = {"outcome": found["outcome"], "terms": kept, "dropped_name_runs": dropped}
+        return kept
 
     def stage4(self, first: dict, draws: list[dict], sender, reserved: bool = False, requests: list[dict] | None = None) -> list[dict]:
         """One request per (draw, company): the category that ranks it higher carries it; a verdict the
@@ -1335,6 +1400,8 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
         raise probe.Refused("invalid_argument", f"--provider is over {PROVIDER_MAX_BYTES} bytes")
     if authority is not None and args.stage2_replay:
         raise probe.Refused("invalid_argument", "--stage2-replay is for a dry run only")
+    if authority is not None and (args.lead or args.expansion):
+        raise probe.Refused("invalid_argument", "--lead and --expansion are for a dry run only (answer 94.1)")
     if authority is not None and not args.question_seal:
         raise probe.Refused("invalid_argument", "--send needs --question-seal")
     if authority is not None and args.f5_events is None:
@@ -1353,12 +1420,20 @@ def run(args, env, clock, sleep, transport_factory=store_mod.UrllibTransport) ->
     prompt = load_prompt(args.prompt_seal)
     questions = load_questions(args.question_seal) if args.question_seal else None
     firsts = chosen_firsts(args.window, groups)
-    register = read_register(args.census)
+    expansion = None
+    if args.expansion:
+        import trial_c_expand
+
+        expansion = trial_c_expand.read_expansion(args.expansion, groups_sha256)
+    register = read_register(args.census, args.lead)
     if register["at"] < max(f["t"] for f in firsts):
         raise probe.Refused("census_before_groups", "the export's A is before a listed group's first sighting")
-    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes, args.link)
+    chain = Chain(register, prompt, questions, args.provider or UNPINNED, args.a3_excludes, args.link, expansion)
     replay = read_replay(args.stage2_replay)
     result = {"schema": SCHEMA, "mode": "send" if authority else "dry_run", "prompt": prompt["name"], "link": args.link}
+    if args.lead or expansion:
+        result["search"] = {"lead_tokens": LEAD_TOKENS if args.lead else None, "lead_weight": LEAD_WEIGHT if args.lead else None,
+                            "expansion_sha256": expansion["sha256"] if expansion else None, "expansion_prompt": expansion["prompt"] if expansion else None}
     result.update({"prompt_pair_sha256": prompt["pair_sha256"], "questions": questions["name"] if questions else None})
     result["questions_wire_sha256"] = questions["wire_sha256"] if questions else None
     result["oracle_sha256"] = digest(pathlib.Path(args.oracle).read_bytes()) if args.oracle else None
@@ -1446,6 +1521,10 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
         import trial_c_bars
 
         return trial_c_bars.main(argv[1:])
+    if argv[:1] == ["expand"]:
+        import trial_c_expand
+
+        return trial_c_expand.main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, transport_factory)
     if argv[:1] == ["route-price"]:
         listing_factory = store_mod.ListingTransport if transport_factory is store_mod.UrllibTransport else transport_factory
         return route_price_main(argv[1:], env or os.environ.get, clock or (lambda: dt.datetime.now(dt.timezone.utc)), sleep or time.sleep, listing_factory)
@@ -1460,6 +1539,8 @@ def main(argv: list[str] | None = None, env=None, clock=None, sleep=None, transp
     parser.add_argument("--stage2-replay", help="dry run: stage-2 answers as message contents, one per group and draw")
     parser.add_argument("--link", choices=LINK_MODES, default="stage4", help=f"`rank` links the top {RANK_K} of each category's ranking and builds no stage-4 request (answer 93.1)")
     parser.add_argument("--f5-events", type=int, help="F-5's count of distinct events over Trial C's groups (needed with --send); below 20 every result is marked")
+    parser.add_argument("--lead", action="store_true", help="dry run: stage 3 adds BM25 over each section's first 500 tokens (answer 94.1)")
+    parser.add_argument("--expansion", help="dry run: a `trial_c.py expand --send` result; its terms join each category's query (answer 94.1)")
     parser.add_argument("--oracle", help="oracle.ndjson of trial_c.py groups: the labellers' category phrase per group, for the 0-USD oracle arm")
     parser.add_argument("--send", action="store_true", help="send to the vendors; needs --r1-marker, --store, --provider")
     parser.add_argument("--r1-marker", help="the registered R-1 marker file: a pass, the owner's E1 after B2's in between (fallback_E1), or the owner's override (answer 92.1)")
