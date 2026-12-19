@@ -1024,7 +1024,8 @@ fn a_rule_reads_its_primary_document_and_its_listed_exhibit_types() -> TestResul
     Ok(())
 }
 
-/// A rule holds an item and a next list, or ends alone; `exhibit` takes one type, once.
+/// A rule holds an item and a next list, or ends alone; `exhibit` takes one type, once; an `end`
+/// of no word is refused, since it would end the section at every block of punctuation alone.
 #[test]
 fn a_rule_mixing_an_item_with_ends_or_repeating_an_exhibit_is_refused() {
     let read = |text: &str| Rules::parse(text).map(|_| ()).map_err(|why| why.line);
@@ -1036,8 +1037,9 @@ fn a_rule_mixing_an_item_with_ends_or_repeating_an_exhibit_is_refused() {
             read("form 40-F\nheading description of business\nend dividends\nparts lettered\n"),
             read("form 40-F\nheading description of business\nend dividends\nexhibit EX-99\nexhibit EX-99\n"),
             read("form 40-F\nheading description of business\nend dividends\nexhibit EX-99 EX-13\n"),
+            read("form 40-F\nheading description of business\nend dividends\nend --\n"),
         ],
-        [Ok(()), Err(0), Err(0), Err(0), Err(5), Err(4)]
+        [Ok(()), Err(0), Err(0), Err(0), Err(5), Err(4), Err(4)]
     );
 }
 

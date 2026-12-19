@@ -143,7 +143,9 @@ impl Rules {
                 "next" if rule.next.is_empty() => rule.next = words,
                 "parts" if rest == LETTERED && !rule.lettered_parts => rule.lettered_parts = true,
                 "title" if words.len() >= 2 => rule.titles.push(normalized(rest).join(" ")),
-                "end" => rule.ends.push(normalized(rest).join(" ")),
+                "end" if !normalized(rest).is_empty() => {
+                    rule.ends.push(normalized(rest).join(" "));
+                }
                 "exhibit" if words.len() == 1 && !rule.exhibits.contains(&words[0]) => {
                     rule.exhibits.push(rest.to_owned());
                 }
