@@ -114,16 +114,16 @@ class FoldIes(unittest.TestCase):
     def test_a_4_rune_token_folds(self):
         self.assertEqual(dict(trial_c.fold_ies(trial_c.collections.Counter({"abie": 2}))), {"aby": 2})
 
-    def test_the_folded_index_meets_a_plural_query_its_unfolded_twin_misses(self):
+    def test_the_folded_index_meets_a_singular_query_on_a_plural_section_its_unfolded_twin_misses(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
-        path = tc.census(folder, [*tc.helium_filings(3), base.filing("ther", 3300, words(("therapy", 10), ("other", 10)))])
+        path = tc.census(folder, [*tc.helium_filings(3), base.filing("ther", 3300, words(("therapies", 10), ("other", 10)))])
         plain, folded = trial_c.read_register(path), trial_c.read_register(path, fold=True)
         hits = []
         for register in (plain, folded):
             corpus = probe.Corpus(register["index"], register["filings"], "held")
             corpus.advance(probe.micros(tc.T))
-            hits.append(trial_c.ranked(corpus, trial_c.tokens(register["index"], "therapies"), probe.micros(tc.T))[:1])
+            hits.append(trial_c.ranked(corpus, trial_c.tokens(register["index"], "therapy"), probe.micros(tc.T))[:1])
         self.assertEqual(hits, [[], ["3300"]])
 
 
