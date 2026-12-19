@@ -277,6 +277,8 @@ def read_batches_main(argv: list[str]) -> int:
 # ---- read-check --------------------------------------------------------------------------------
 
 PICK_LINE = re.compile(r"(L\d+)[\t ]+(\d{2}|none)")
+# A Read result line: its 1-based number, a tab (or an arrow), the file's line (R2's 9 dev transcripts, 2026-12-19).
+READ_RESULT_LINE = re.compile(r" *(\d+)[\t\u2192](.*)")
 HARNESS_HEAD, HARNESS_TAIL = "[Workflow harness — computed task]", "The computed task text follows:"
 READ_TAG = "read:r2"
 SUFFIX = re.compile(r"(retry1|limit[12])?")
@@ -333,28 +335,50 @@ def task_body(task: str) -> str | None:
 def transcript_problems(found: list[pathlib.Path], prompt: str, batch: pathlib.Path, text: str) -> list[str]:
     if len(found) != 1:
         return ["no_transcript" if not found else "two_transcripts"]
-    users, tools = [], []
+    users, tools, results = [], [], {}
     transcript = found[0].with_name(found[0].name.replace(".meta.json", ".jsonl"))
     for raw in transcript.read_text(encoding="utf-8").splitlines():
         line = json.loads(raw)
         message = line.get("message") or {}
         if line.get("type") == "user" and isinstance(message.get("content"), str):
             users.append(message["content"])
+        if line.get("type") == "user" and isinstance(message.get("content"), list):
+            results |= {t.get("tool_use_id"): t.get("content") for t in message["content"] if t.get("type") == "tool_result"}
         if line.get("type") == "assistant" and isinstance(message.get("content"), list):
-            tools += [(t.get("name"), t.get("input") or {}) for t in message["content"] if t.get("type") == "tool_use"]
+            tools += [(t.get("name"), t.get("input") or {}, t.get("id")) for t in message["content"] if t.get("type") == "tool_use"]
     problems = []
     task = next((u for u in users if u.startswith(HARNESS_HEAD)), "")
     if task_body(task) != prompt:
         problems.append("prompt_not_exact")
     other = [t for t in tools if t[0] != "SubagentHandback" and not (t[0] == "Read" and t[1].get("file_path") == str(batch))]
     if other:
-        problems.append(f"tools {sorted({name for name, _ in other})}")
+        problems.append(f"tools {sorted({t[0] for t in other})}")
     handback = [t for t in tools if t[0] == "SubagentHandback"]
     if len(handback) != 1 or handback[0][1].get("message") != text:
         problems.append("handback")
-    if not any(t[0] == "Read" for t in tools):
+    reads = [results.get(t[2]) for t in tools if t[0] == "Read"]
+    if not reads:
         problems.append("no_read")
+    else:
+        problems += read_gaps(reads, batch)
     return problems
+
+
+def read_gaps(reads: list, batch: pathlib.Path) -> list[str]:
+    """The batch's lines 1 to its `=== END OF BATCH NN ===` line, each shown by a Read result as the file holds it.
+    R2's 9 dev transcripts (2026-12-19): 7 needed a second Read, the first having stopped at a line from 257 to 274."""
+    shown: dict[int, str] = {}
+    for content in reads:
+        body = content if isinstance(content, str) else "".join(c.get("text", "") for c in content or [] if isinstance(c, dict))
+        for line in body.split("\n"):
+            match = READ_RESULT_LINE.fullmatch(line)
+            if match:
+                shown.setdefault(int(match.group(1)), match.group(2))
+    lines = batch.read_text(encoding="utf-8").split("\n")
+    end = max((n for n, line in enumerate(lines, 1) if line.startswith("=== END OF BATCH ")), default=len(lines))
+    missing = [n for n in range(1, end + 1) if n not in shown]
+    changed = [n for n in range(1, end + 1) if n in shown and shown[n] != lines[n - 1]]
+    return ([f"read_incomplete {len(missing)} of {end} lines"] if missing else []) + ([f"read_differs {len(changed)} lines"] if changed else [])
 
 
 def read_check(folder: str, output: str, transcripts: str, suffix: str) -> list[dict]:

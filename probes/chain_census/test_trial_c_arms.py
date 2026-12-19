@@ -62,14 +62,28 @@ def pool10(case: tp.Case) -> dict:
     return json.loads(pathlib.Path(case.pool).read_text())
 
 
-def transcript(folder: str, n: int, description: str, prompt: str, tools: list[tuple[str, dict]]) -> None:
-    """One agent's meta and transcript as the harness writes them: the task, then its tool calls."""
+def read_result(data: dict) -> str:
+    """The Read tool's result as R2's dev transcripts hold it: each shown line as `<n><TAB><line>`."""
+    path = pathlib.Path(data.get("file_path", ""))
+    if not path.is_file():
+        return "File does not exist."
+    lines = path.read_text(encoding="utf-8").split("\n")
+    start = data.get("offset", 1)
+    shown = lines[start - 1:start - 1 + data.get("limit", len(lines))]
+    return "\n".join(f"{n}\t{line}" for n, line in enumerate(shown, start))
+
+
+def transcript(folder: str, n: int, description: str, prompt: str, tools: list[tuple[str, dict]], result_of=read_result, indent: str = "  ") -> None:
+    """One agent's meta and transcript as the harness writes them: the task, then each tool call and a Read's result."""
     root = pathlib.Path(folder)
     root.mkdir(parents=True, exist_ok=True)
     (root / f"agent-{n}.meta.json").write_text(json.dumps({"description": description}), encoding="utf-8")
-    task = arms.HARNESS_HEAD + " " + arms.HARNESS_TAIL + "\n" + "\n".join("  " + line for line in prompt.split("\n"))
+    task = arms.HARNESS_HEAD + " " + arms.HARNESS_TAIL + "\n" + "\n".join(indent + line for line in prompt.split("\n"))
     lines = [{"type": "user", "message": {"content": task}}]
-    lines += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": data}]}} for name, data in tools]
+    for k, (name, data) in enumerate(tools):
+        lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"tu{k}", "name": name, "input": data}]}})
+        if name == "Read":
+            lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu{k}", "content": result_of(data)}]}})
     (root / f"agent-{n}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
 
 
@@ -96,13 +110,29 @@ class Reads:
     def answer(self, *lines: str) -> str:
         return "\n".join(["PICKS batch-01.txt", *lines, "END PICKS"])
 
-    def check(self, text: str, suffix: str = "", tools: list | None = None, prompt: str | None = None, batch=1) -> tuple[int, str, str]:
+    def check(self, text: str, suffix: str = "", tools: list | None = None, prompt: str | None = None, batch=1, items: list | None = None,
+              **shape) -> tuple[int, str, str]:
         transcripts = os.path.join(self.transcripts, suffix or "first")
         used = tools if tools is not None else [("Read", {"file_path": str(self.batch())}), ("SubagentHandback", {"message": text})]
-        transcript(transcripts, 1, "read:r2:01", prompt if prompt is not None else self.prompt(), used)
+        transcript(transcripts, 1, "read:r2:01", prompt if prompt is not None else self.prompt(), used, **shape)
         output = pathlib.Path(self.folder, f"workflow-{suffix or 'first'}.json")
-        output.write_text(json.dumps({"result": [{"kind": "picks", "batch": batch, "text": text}]}), encoding="utf-8")
+        output.write_text(json.dumps({"result": items or [{"kind": "picks", "batch": batch, "text": text}]}), encoding="utf-8")
         return run(["read-check", self.reads, str(output), transcripts, suffix])
+
+    def problems(self, suffix: str = "") -> list[str]:
+        return json.loads(pathlib.Path(self.reads, f"private/check-reads{'-' + suffix if suffix else ''}.json").read_text())[0]["problems"]
+
+    def rewrite(self, relative: str, change) -> None:
+        """Edits a written, read-only file of the reads folder, as a hand or a later run could."""
+        path = pathlib.Path(self.reads, relative)
+        path.parent.chmod(0o755)
+        path.chmod(0o644)
+        path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    def reids(self, change) -> None:
+        """Edits batches.ids and records its new sha256 in the manifest: the ids alone disagree with the pool."""
+        self.rewrite("ids/batches.ids", change)
+        self.rewrite("ids/manifest.json", lambda text: json.dumps(json.loads(text) | {"ids_sha256": sha(pathlib.Path(self.reads, "ids/batches.ids"))}))
 
     def picks(self, out: str = "r2-pick.json") -> tuple[int, str, str, str]:
         path = os.path.join(self.folder, out)
@@ -153,6 +183,12 @@ class KindReplay(unittest.TestCase):
         first = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
         second = run(["kind-replay", "--answers", path, "--groups", self.groups, "--out", self.out])
         self.assertEqual((first[0], second[0], tc.error_code(second[2])), (0, 2, "output_exists"))
+
+
+    def test_a_group_answered_twice_is_refused_and_nothing_written(self):
+        twice = {"type": "group", "group_id": "g1", "outcome": "ok", "category_event": False, "kind": ""}
+        status, _out, err = run(["kind-replay", "--answers", self.answers([twice, twice]), "--groups", self.groups, "--out", self.out])
+        self.assertEqual((status, tc.error_code(err), os.path.exists(self.out)), (2, "input_unparseable", False))
 
 
 class PoolShape(unittest.TestCase):
@@ -230,6 +266,22 @@ class ReadBatches(unittest.TestCase):
         self.assertEqual((status, tc.error_code(err)), (2, "output_exists"))
 
 
+    def test_a_pool_whose_candidates_are_not_numbered_01_upwards_is_refused(self):
+        case = tp.Case(self)
+        pool = pool10(case)
+        entry = pool["lists"][0]
+        entry["candidates"][0]["nn"], entry["candidates"][1]["nn"] = "02", "01"
+        entry["list_sha256"] = pick.list_sha256(entry)
+        pathlib.Path(case.pool).write_text(json.dumps(pool))
+        seal = read_seal(self, case.scenario.folder)
+        status, _out, err = run(["read-batches", "--pool", case.pool, "--seal", seal, "--out", os.path.join(case.scenario.folder, "r")])
+        self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
+
+    def test_a_line_whose_only_space_is_its_first_character_is_cut_at_the_limit(self):
+        line = " " + "a" * (arms.WRAP + 5)
+        self.assertEqual(arms.wrap(line).split("\n"), [line[:arms.WRAP], line[arms.WRAP:]])
+
+
 class ReadCheck(unittest.TestCase):
 
     def test_a_reader_that_read_its_file_alone_and_answered_in_format_passes_and_its_answer_is_saved(self):
@@ -264,6 +316,61 @@ class ReadCheck(unittest.TestCase):
         self.assertEqual(err, "")
 
 
+    def test_a_reader_that_read_part_of_its_batch_fails_and_two_reads_that_cover_it_pass(self):
+        reads = Reads(self)
+        good, batch = reads.answer("L1\t03"), str(reads.batch())
+        part = [("Read", {"file_path": batch, "offset": 1, "limit": 5}), ("SubagentHandback", {"message": good})]
+        both = [("Read", {"file_path": batch, "limit": 5}), ("Read", {"file_path": batch, "offset": 6}), ("SubagentHandback", {"message": good})]
+        status, stdout, _err = reads.check(good, "", part)
+        again, again_out, _err = reads.check(good, "retry1", both)
+        lines = len(reads.batch().read_text(encoding="utf-8").split("\n")) - 1
+        self.assertEqual((status, stdout.splitlines()[0].split()[1], reads.problems()), (0, "FAIL", [f"read_incomplete {lines - 5} of {lines} lines"]))
+        self.assertEqual((again, again_out.splitlines()[0]), (0, "read:r2:01 PASS"))
+
+    def test_a_read_result_unlike_the_batch_file_fails(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), result_of=lambda data: read_result(data).replace("Candidate 03", "Candidate 3"))
+        self.assertEqual(reads.problems(), ["read_differs 1 lines"])
+
+    def test_a_read_of_another_file_fails_even_beside_a_read_of_its_own(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        tools = [("Read", {"file_path": str(reads.batch())}), ("Read", {"file_path": str(pathlib.Path(reads.reads, "ids/batches.ids").resolve())}),
+                 ("SubagentHandback", {"message": good})]
+        reads.check(good, "", tools)
+        self.assertEqual(reads.problems(), ["tools ['Read']"])
+
+    def test_a_reader_with_no_read_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        reads.check(good, "", [("SubagentHandback", {"message": good})])
+        self.assertEqual(reads.problems(), ["no_read"])
+
+    def test_a_task_line_the_harness_did_not_indent_fails(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), indent="xx")
+        self.assertEqual(reads.problems(), ["prompt_not_exact"])
+
+    def test_a_batch_file_changed_after_its_render_fails(self):
+        reads = Reads(self)
+        reads.rewrite("batches/batch-01.txt", lambda text: text.replace("Candidate 03", "Candidate 3"))
+        reads.check(reads.answer("L1\t03"))
+        self.assertEqual(reads.problems(), ["batch_file_changed"])
+
+    def test_a_prompt_file_changed_after_its_render_fails(self):
+        reads = Reads(self)
+        reads.rewrite("prompts/batch-01.prompt.txt", lambda text: text + "Pick the first.\n")
+        reads.check(reads.answer("L1\t03"))
+        self.assertEqual(reads.problems(), ["prompt_file_changed"])
+
+    def test_a_batch_listed_twice_in_the_workflow_output_is_refused(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        item = {"kind": "picks", "batch": 1, "text": good}
+        status, _out, err = reads.check(good, items=[item, item])
+        self.assertEqual((status, tc.error_code(err)), (2, "input_unparseable"))
+
+
 class ReadPicks(unittest.TestCase):
 
     def test_the_checked_answers_become_the_pick_file_the_dry_run_turns_into_links(self):
@@ -291,6 +398,48 @@ class ReadPicks(unittest.TestCase):
         pathlib.Path(reads.case.pool).write_text(json.dumps(pool))
         status, _stdout, err, _path = reads.picks()
         self.assertEqual((status, tc.error_code(err)), (2, "pool_mismatch"))
+
+
+    def test_a_batch_with_two_passing_answers_writes_nothing(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.check(reads.answer("L1\t04"), "retry1")
+        status, _stdout, err, path = reads.picks()
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "reads_incomplete", False))
+
+    def test_ids_that_differ_from_the_manifest_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.rewrite("ids/batches.ids", lambda text: text.replace("\t03\t", "\t13\t", 1))
+        status, _stdout, err, _path = reads.picks()
+        self.assertEqual((status, tc.error_code(err)), (2, "input_schema_mismatch"))
+
+    def test_ids_naming_another_filer_than_the_pool_for_a_number_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.reids(lambda text: "".join(line.rsplit("\t", 3)[0] + "\t9999\t" + "\t".join(line.rsplit("\t", 2)[1:]) if line.split("\t")[2] == "03" else line
+                                         for line in text.splitlines(keepends=True)))
+        status, _stdout, err, _path = reads.picks()
+        self.assertEqual((status, tc.error_code(err), "another filer" in err), (2, "pool_mismatch", True))
+
+    def test_ids_mixing_two_lists_in_one_list_id_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        reads.reids(lambda text: "".join(line[:-65] + "0" * 64 + "\n" if line.split("\t")[2] == "05" else line for line in text.splitlines(keepends=True)))
+        status, _stdout, err, _path = reads.picks()
+        self.assertEqual((status, tc.error_code(err), "mix lists" in err), (2, "input_schema_mismatch", True))
+
+    def test_answers_that_leave_a_list_of_the_pool_out_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"))
+        pool = json.loads(pathlib.Path(reads.case.pool).read_text())
+        extra = copy.deepcopy(pool["lists"][0]) | {"group_id": "g2"}
+        extra["list_sha256"] = pick.list_sha256(extra)
+        pool["lists"].append(extra)
+        pathlib.Path(reads.case.pool).write_text(json.dumps(pool))
+        reads.rewrite("ids/manifest.json", lambda text: json.dumps(json.loads(text) | {"pool_sha256": sha(reads.case.pool)}))
+        status, _stdout, err, path = reads.picks()
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "input_schema_mismatch", False))
 
 
 class LoopStore(unittest.TestCase):
@@ -422,6 +571,15 @@ class LoopStore(unittest.TestCase):
         self.assertEqual((purpose.split(":")[0], sent.get("response_format", {}).get("json_schema", {}).get("name")), ("r3-pick/1", "r3_pick_1"))
 
 
+    def test_a_call_that_reaches_the_budget_exactly_is_not_stopped(self):
+        self.spend(self.start("1-b2", groups_sha256="b2", r1_marker="b"), 450)
+        again = self.start("2-b2", budget=600, groups_sha256="b2", r1_marker="b")
+        with mock.patch.object(again, "clear_to_send", side_effect=RuntimeError("past the budget check")), self.assertRaises(RuntimeError) as past:
+            again.call("stage2", "g", "key", b"{}", 150)
+        again.store.close()
+        self.assertEqual(str(past.exception), "past the budget check")
+
+
 def record(group_id: str, links: list[str], label: str = "category", picks: list[tuple[str, str | None]] | None = None) -> dict:
     rank = {"links": links, "reported": links, "near_negative": [], "random_control": []}
     if picks is not None:
@@ -549,6 +707,74 @@ class ArmRule(unittest.TestCase):
         self.assertEqual((status, tc.error_code(err)), (2, "exclusions_differ"))
 
 
+    def refused(self, change, send_change=None, argv_change=None) -> tuple[int, str]:
+        """arm-rule on an arm, its send or its arguments changed by hand."""
+        send_data = self.base([record("g1", ["2000"])], mode="send")
+        if send_change:
+            send_change(send_data)
+        send = self.write("send.json", send_data)
+        arm, picks = self.arm("R2", {"g1": "2000"})
+        data = json.loads(pathlib.Path(arm).read_text())
+        if change:
+            change(data)
+        pathlib.Path(arm).write_text(json.dumps(data))
+        argv = ["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={picks}", "--pair-labels", tb.labels_of(self.folder, self.LABELS),
+                "--f5-ids", self.ids, "--f5-output", self.output]
+        status, _out, err = run(argv_change(argv) if argv_change else argv)
+        return status, tc.error_code(err)
+
+    def test_an_arm_on_another_census_extract_or_oracle_than_the_send_is_refused(self):
+        got = [self.refused(lambda d, k=key: d.update({k: "other"})) for key in ("census_at", "extract_version", "oracle_sha256")]
+        self.assertEqual(got, [(2, "input_schema_mismatch")] * 3)
+
+    def test_an_arm_on_another_group_list_than_the_send_is_refused(self):
+        self.assertEqual(self.refused(lambda d: d["labels"].update({"groups_sha256": "other"})), (2, "input_schema_mismatch"))
+
+    def test_an_arm_whose_group_carries_another_label_than_the_sends_is_refused(self):
+        self.assertEqual(self.refused(lambda d: d["groups"][-1].update({"label": "not_category"})), (2, "input_schema_mismatch"))
+
+    def test_a_send_with_a_stage_4_request_or_a_group_without_its_rank_rule_record_is_refused(self):
+        got = [self.refused(None, lambda s: s["groups"][0].update({"stage4": [{"cik": "2000"}]})), self.refused(None, lambda s: s["groups"][1].pop("rank_rule"))]
+        self.assertEqual(got, [(2, "input_schema_mismatch")] * 2)
+
+    def test_an_arm_with_a_lead_or_an_expansion_in_its_search_is_refused(self):
+        got = [self.refused(lambda d, k=key: d["search"].update({k: "x"})) for key in ("lead_tokens", "expansion_sha256")]
+        self.assertEqual(got, [(2, "input_schema_mismatch")] * 2)
+
+    def test_an_arm_whose_category_group_carries_no_pick_rows_is_refused(self):
+        self.assertEqual(self.refused(lambda d: d["groups"][0]["rank_rule"].pop("pick")), (2, "input_schema_mismatch"))
+
+    def test_a_pick_file_over_a_pool_without_the_fold_or_the_fill_is_refused(self):
+        got = [self.rule({"g1": "2000"}, self.LABELS, fold_ies=False)[::2], self.rule({"g1": "2000"}, self.LABELS, fill_sha256=None)[::2]]
+        self.assertEqual([(status, tc.error_code(err)) for status, err in got], [(2, "pool_mismatch")] * 2)
+
+    def test_picks_naming_another_arm_or_an_arm_named_twice_are_refused(self):
+        other = self.refused(None, argv_change=lambda argv: [a.replace("R2=", "R3=") if a.endswith("-pick.json") else a for a in argv])
+        twice = self.refused(None, argv_change=lambda argv: argv + ["--arm", argv[argv.index("--arm") + 1]])
+        self.assertEqual([other, twice], [(2, "invalid_argument")] * 2)
+
+    def test_the_reference_counts_the_sends_category_groups_alone(self):
+        def outside(data):
+            data["groups"].append(record("g9", ["2009"], label="not_category"))
+        send_data = self.base([record("g1", ["2000"]), record("g9", ["2009"], label="not_category")], mode="send")
+        send = self.write("send.json", send_data)
+        arm, picks = self.arm("R2", {"g1": "2000"})
+        data = json.loads(pathlib.Path(arm).read_text())
+        outside(data)
+        pathlib.Path(arm).write_text(json.dumps(data))
+        status, stdout, err = run(["arm-rule", "--result", send, "--arm", f"R2={arm}", "--picks", f"R2={picks}", "--pair-labels",
+                                   tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+        self.assertEqual((status, err, json.loads(stdout)["reference"]["pairs"]), (0, "", 1))
+
+    def test_precision_counts_an_unlabelled_pick_as_a_picked_pair(self):
+        _status, out, _err = self.rule({"g1": "2000", "g3": "2003", "g7": "2007"}, self.LABELS)
+        self.assertEqual((out["arms"]["R2"]["yes"], out["arms"]["R2"]["pairs"], out["arms"]["R2"]["precision"]), (2, 3, 2 / 3))
+
+    def test_each_arm_reports_its_pick_files_prompt_and_model(self):
+        _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)
+        self.assertEqual((out["arms"]["R2"]["prompt"], out["arms"]["R2"]["model"]), ("r2-pick/1", "trial-reader"))
+
+
 class ArmPairs(unittest.TestCase):
     """g1 of `tp.Case`: the reference links 2000; arm R2 links 2003, arm R3 links 2000 and 2005."""
 
@@ -631,6 +857,38 @@ class ArmPairs(unittest.TestCase):
         for changed in ({"mode": "dry_run"}, {"link": "stage4"}, {"stopped": {"code": "x"}}):
             status, _out, err = self.render(send=self.send | changed)
             self.assertEqual((status, tc.error_code(err)), (2, "input_schema_mismatch"), changed)
+
+    def test_an_export_of_another_census_than_the_sends_is_refused(self):
+        self.send["census_at"] = "1999-01-01T00:00:00Z"
+        status, _out, err = self.render()
+        self.assertEqual((status, tc.error_code(err), "census" in err), (2, "input_schema_mismatch", True))
+
+    def test_edited_pair_rules_or_template_are_refused(self):
+        got = []
+        for name in ("rules", "template"):
+            path = getattr(self, name)()
+            pathlib.Path(path).write_text("edited\n", encoding="utf-8")
+            with mock.patch.object(self, name, return_value=path):
+                status, _out, err = self.render()
+            got.append((status, tc.error_code(err), "registered text" in err))
+        self.assertEqual(got, [(2, "input_schema_mismatch", True)] * 2)
+
+    def test_a_send_on_another_group_list_or_oracle_than_the_files_is_refused(self):
+        got = []
+        for change in ({"labels": self.send["labels"] | {"groups_sha256": "0" * 64}}, {"oracle_sha256": "0" * 64}):
+            self.send = self.send | change
+            status, _out, err = self.render()
+            got.append((status, tc.error_code(err), "not the send's" in err))
+            self.setUp()
+        self.assertEqual(got, [(2, "input_schema_mismatch", True)] * 2)
+
+    def test_each_story_is_cut_to_stage_4s_byte_limit(self):
+        with mock.patch.object(trial_c, "STAGE4_STORY_BYTES", 40):
+            status, _out, err = self.render()
+        text = pathlib.Path(self.folder, "extra/pairs/batches/batch-01.txt").read_text(encoding="utf-8")
+        story = text.split("=== STORY 1 ===\n", 1)[1].split("\n=== END STORY 1 ===", 1)[0]
+        self.assertEqual((status, err, len(story.encode()) <= 40, len(story) > 0), (0, "", True, True))
+
 
 
 if __name__ == "__main__":
