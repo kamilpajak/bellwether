@@ -327,6 +327,27 @@ class ReadBatches(unittest.TestCase):
         status, _out, err = run(["read-batches", "--pool", reads.case.pool, "--seal", reads.seal, "--out", os.path.join(reads.folder, "again")])
         self.assertEqual((status, tc.error_code(err)), (2, "prompt_mismatch"))
 
+    def test_a_seal_beside_the_other_prompts_registered_template_is_refused(self):
+        top30_template = TEMPLATE.replace("Answer PICKS.", "Answer PICKS, 01 to 30.")
+        tries = []
+        for seal_top, swapped in ((30, TEMPLATE), (10, top30_template)):
+            case = tp.Case(self)
+            pool10(case, seal_top)
+            seals = {10: read_seal(self, case.scenario.folder), 30: read_seal(self, case.scenario.folder, top30_template, top=30)}
+            pathlib.Path(seals[seal_top]).with_name("template.txt").write_text(swapped, encoding="utf-8")
+            out = os.path.join(case.scenario.folder, "r")
+            status, _out, err = run(["read-batches", "--pool", case.pool, "--seal", seals[seal_top], "--out", out])
+            tries.append((status, tc.error_code(err), os.path.exists(out)))
+        self.assertEqual(tries, [(2, "prompt_mismatch", False)] * 2)
+
+    def test_the_default_80_word_top_30_pool_is_refused_under_the_top_30_seal(self):
+        case = tp.Case(self)
+        header = case.pooled()["header"]
+        seal = read_seal(self, case.scenario.folder, top=30)
+        out = os.path.join(case.scenario.folder, "r")
+        status, _out, err = run(["read-batches", "--pool", case.pool, "--seal", seal, "--out", out])
+        self.assertEqual((header["pool"], header["words"], status, tc.error_code(err), os.path.exists(out)), (30, 80, 2, "pool_mismatch", False))
+
     def test_a_prompt_or_batch_naming_the_top_30_prompts_or_folder_is_caught(self):
         entry = {"candidates": [{"cik": "2001", "text": "We sell argon."}]}
         found = [arms.blind_failure(prompt, text, [entry]) for prompt, text in
