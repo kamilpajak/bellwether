@@ -1,14 +1,15 @@
 """Trial C on Trial B2: the search arms R2 and R3 (`architecture.md`, "Amended 2026-12-19: search arms R2 and R3
-on Trial B2") and R5 and R6 ("Amended 2026-12-19 (2)": R2's batches and prompts read by readers on other models),
-reported beside B2's registered chain v2 and never in its place. Offline, 0 USD; every paid call is
-`trial_c.py class-phrase` or `trial_c.py pick`, through `trial_c_store`.
+on Trial B2"), R5 and R6 ("Amended 2026-12-19 (2)": R2's batches and prompts read by readers on other models) and R7
+and R8 ("Amended 2026-12-20": R6 and R5 shown the BM25 top 30), reported beside B2's registered chain v2 and never in
+its place. Offline, 0 USD; every paid call is `trial_c.py class-phrase` or `trial_c.py pick`, through `trial_c_store`.
 
 - `kind-replay`: category-b/1's `kind` as a stage-2 replay, the c3 arm's query (the dev week's
   `iteration-1/tools/make_kind_replay.py`).
-- `read-batches`: the R2 readers' batch files, ids and prompts from a 10-filer, 400-word pick pool, with the sealed
-  template `r2-pick/1` (the dev week's `search-loop/r2/tools/render_r2_batches.py`).
+- `read-batches`: the readers' batch files, ids and prompts: from a 10-filer, 400-word pick pool with the sealed
+  template `r2-pick/1` (the dev week's `search-loop/r2/tools/render_r2_batches.py`), or from a 30-filer one with
+  `r7-pick/1` (`search-loop/top30/tools/render_top30_batches.py`).
 - `read-check`: saves and checks each reader's final message against its batch, its prompt and its transcript; for R5
-  and R6 also the transcript's model.
+  to R8 also the transcript's model.
 - `read-picks`: the checked answers as a `trial_c.py pick` result, which a dry run's `--pick` reads.
 - `arm-pairs`: the arms' picked pairs no earlier label file holds, rendered for two blind labeller series as TC8b.
 - `arm-rule`: the dev loop's pass rule, its 10 of 40 events carried to B2's own F-5 count.
@@ -134,9 +135,15 @@ READ_PROMPT = "r2-pick/1"
 READ_SEAL_SHA256 = "aeee257457caab233dd6cb8ecc324fd09e0322bf39c56a51d22e77ebd7adeabf"
 READ_TEMPLATE_SHA256 = "4826b9f5f0ccf0b3e112ff3dc2b0a72fce1c26eb7a80eb1f72bec6db21420ae3"
 READ_SHOWN, READ_WORDS, READ_GROUPS_PER_BATCH, WRAP = 10, 400, 5, 1000
+# `search-loop/top30/prompt/`, sealed 2026-12-20T17:51:35Z before any R7 or R8 reader ran: `r2-pick/1` with the candidate
+# count (10 -> 30) and the number range (01 to 10 -> 01 to 30) alone changed.
+TOP30_PROMPT = "r7-pick/1"
+TOP30_SEAL_SHA256 = "ef62d488154d53b66650f4da86f1790ee12a2ee42f9a5336f6204ae4768fded9"
+TOP30_TEMPLATE_SHA256 = "74740485358a1cd63969fedc2a0f67678dc381eb2f7bd958233750fcbf75652c"
+TOP30_SHOWN, TOP30_GROUPS_PER_BATCH = 30, 3
 READ_PLACEHOLDERS = ("{batch_path}", "{list_count}")
 READ_MANIFEST_SCHEMA = "chain_census.trial_c_arms.reads/1"
-BLIND = ("r1-pick", "r2-pick", "r3-pick", "search-r1-pick", "c3-class-phrase", "class-phrase", "BM25", "bm25")
+BLIND = ("r1-pick", "r2-pick", "r3-pick", "r7-pick", "r8-pick", "top30", "search-r1-pick", "c3-class-phrase", "class-phrase", "BM25", "bm25")
 # A business section may say `we rank among`, so only the prompt is checked for these.
 PROMPT_BLIND = BLIND + ("rank", "ranked", "ranking")
 
@@ -157,26 +164,35 @@ def wrap(text: str) -> str:
     return "\n".join(out)
 
 
-def sealed_template(seal_path: str) -> str:
+def read_prompts() -> dict[str, dict]:
+    """Prompt -> its seal and template sha256, the candidates a list shows and the batch split; read at call time."""
+    return {READ_PROMPT: {"seal": READ_SEAL_SHA256, "template": READ_TEMPLATE_SHA256, "shown": READ_SHOWN, "sizes": batch_sizes},
+            TOP30_PROMPT: {"seal": TOP30_SEAL_SHA256, "template": TOP30_TEMPLATE_SHA256, "shown": TOP30_SHOWN, "sizes": top30_sizes}}
+
+
+def sealed_template(seal_path: str) -> tuple[str, dict, str]:
+    """The prompt whose seal this file is, its registration and its template text."""
     seal = pathlib.Path(seal_path)
     if not seal.is_file():
         raise probe.Refused("input_absent", f"{seal_path} does not exist", probe.EXIT_ABSENT)
-    if file_sha(seal) != READ_SEAL_SHA256:
-        raise probe.Refused("prompt_unregistered", f"{seal_path} is not {READ_PROMPT}'s seal")
+    found = [(name, spec) for name, spec in read_prompts().items() if spec["seal"] == file_sha(seal)]
+    if len(found) != 1:
+        raise probe.Refused("prompt_unregistered", f"{seal_path} is not the seal of {' or '.join(read_prompts())}")
+    name, spec = found[0]
     template = seal.parent / "template.txt"
-    if not template.is_file() or file_sha(template) != READ_TEMPLATE_SHA256:
+    if not template.is_file() or file_sha(template) != spec["template"]:
         raise probe.Refused("prompt_mismatch", "template.txt beside the seal is not the sealed template")
     text = template.read_text(encoding="utf-8")
     if any(text.count(p) != 1 for p in READ_PLACEHOLDERS):
         raise probe.Refused("prompt_mismatch", "the template must hold each placeholder exactly once")
-    return text
+    return name, spec, text
 
 
-def read_pool(path: str) -> tuple[dict, str]:
-    """A pick pool of the arms' shape: the BM25 top 10 after the exclusions, 400 words each."""
+def read_pool(path: str, shown: int = READ_SHOWN) -> tuple[dict, str]:
+    """A pick pool of the arms' shape: the BM25 top `shown` after the exclusions, 400 words each."""
     pool, sha = trial_c_pick.read_pool(path)
-    if (pool["header"].get("pool"), pool["header"].get("words")) != (READ_SHOWN, READ_WORDS):
-        raise probe.Refused("pool_mismatch", f"{path} is not a pool of the top {READ_SHOWN} at {READ_WORDS} words (--pick-top, --pick-words)")
+    if (pool["header"].get("pool"), pool["header"].get("words")) != (shown, READ_WORDS):
+        raise probe.Refused("pool_mismatch", f"{path} is not a pool of the top {shown} at {READ_WORDS} words (--pick-top, --pick-words)")
     if any([c["nn"] for c in entry["candidates"]] != [f"{n:02d}" for n in range(1, len(entry["candidates"]) + 1)] for entry in pool["lists"]):
         raise probe.Refused("pool_mismatch", f"{path}: a list's candidates are not numbered 01 upwards")
     return pool, sha
@@ -188,10 +204,15 @@ def batch_sizes(groups: int) -> list[int]:
     return [groups // count + (1 if i < groups % count else 0) for i in range(count)]
 
 
-def batch_text(number: int, entries: list[dict]) -> tuple[str, list[str]]:
+def top30_sizes(groups: int) -> list[int]:
+    """3 groups a batch, the last takes the rest: 43 groups give 14 batches of 3 and one of 1, as the dev week's."""
+    return [min(TOP30_GROUPS_PER_BATCH, groups - start) for start in range(0, groups, TOP30_GROUPS_PER_BATCH)]
+
+
+def batch_text(number: int, entries: list[dict], shown: int = READ_SHOWN) -> tuple[str, list[str]]:
     """The reader's file and its ids lines; a list with no candidate is shown with none."""
     parts = [f"Batch {number:02d}: {len(entries)} lists. A list starts with '=== LIST L<n> ===' and ends with '=== END LIST L<n> ==='. "
-             f"Inside: the story, the category phrase, then the candidates 'Candidate 01' to 'Candidate {READ_SHOWN:02d}'. "
+             f"Inside: the story, the category phrase, then the candidates 'Candidate 01' to 'Candidate {shown:02d}'. "
              f"The file ends with the line '=== END OF BATCH {number:02d} ==='.\n"]
     ids = []
     for n, entry in enumerate(entries, 1):
@@ -217,11 +238,11 @@ def blind_failure(prompt: str, text: str, entries: list[dict]) -> str | None:
 
 
 def read_batches(pool_path: str, seal_path: str, out: str, dry: bool) -> dict:
-    template = sealed_template(seal_path)
-    pool, pool_sha256 = read_pool(pool_path)
+    name, spec, template = sealed_template(seal_path)
+    pool, pool_sha256 = read_pool(pool_path, spec["shown"])
     entries = [entry for entry in pool["lists"] if entry["candidates"]]
     groups = list(dict.fromkeys(entry["group_id"] for entry in entries))
-    sizes = batch_sizes(len(groups)) if groups else []
+    sizes = spec["sizes"](len(groups)) if groups else []
     root = pathlib.Path(out)
     summary = {"lists": len(entries), "groups": len(groups), "lists_without_candidates": len(pool["lists"]) - len(entries), "batches": sizes}
     if dry or not groups:
@@ -232,7 +253,7 @@ def read_batches(pool_path: str, seal_path: str, out: str, dry: bool) -> dict:
     for number, size in enumerate(sizes, 1):
         chosen, start = set(groups[start:start + size]), start + size
         mine = [entry for entry in entries if entry["group_id"] in chosen]
-        text, ids = batch_text(number, mine)
+        text, ids = batch_text(number, mine, spec["shown"])
         batch = root / f"batches/batch-{number:02d}.txt"
         prompt = template.replace("{batch_path}", str(batch.resolve())).replace("{list_count}", str(len(mine)))
         why = blind_failure(prompt, text, mine)
@@ -245,7 +266,7 @@ def read_batches(pool_path: str, seal_path: str, out: str, dry: bool) -> dict:
                      "batch_sha256": file_sha(batch), "prompt_file": f"prompts/batch-{number:02d}.prompt.txt",
                      "prompt_sha256": file_sha(root / f"prompts/batch-{number:02d}.prompt.txt"), "prompt_bytes": len(prompt.encode())})
     put(root / "ids/batches.ids", "".join(ids_lines))
-    manifest = {"schema": READ_MANIFEST_SCHEMA, "prompt": READ_PROMPT, "seal_sha256": READ_SEAL_SHA256, "template_sha256": READ_TEMPLATE_SHA256,
+    manifest = {"schema": READ_MANIFEST_SCHEMA, "prompt": name, "seal_sha256": spec["seal"], "template_sha256": spec["template"],
                 "pool_sha256": pool_sha256, "pool_header": pool["header"], "lists": len(entries), "ids_sha256": file_sha(root / "ids/batches.ids"),
                 "batches": rows}
     put(root / "ids/manifest.json", json.dumps(manifest, indent=1, sort_keys=True) + "\n")
@@ -262,9 +283,9 @@ def put(path: pathlib.Path, text: str) -> None:
 
 
 def read_batches_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="trial_c.py read-batches", description="Arm R2: the readers' batches and prompts")
-    parser.add_argument("--pool", required=True, help="the arms' pick pool (a dry run's --pick-pool with --pick-top 10 --pick-words 400)")
-    parser.add_argument("--seal", required=True, help="r2-pick/1's seal file; template.txt lies beside it")
+    parser = argparse.ArgumentParser(prog="trial_c.py read-batches", description="Arms R2 and R7: the readers' batches and prompts")
+    parser.add_argument("--pool", required=True, help="the arms' pick pool (a dry run's --pick-pool with --pick-words 400 and --pick-top 10, or 30 for r7-pick/1)")
+    parser.add_argument("--seal", required=True, help="r2-pick/1's or r7-pick/1's seal file; template.txt lies beside it")
     parser.add_argument("--out", required=True, help="an empty or absent folder for batches/, prompts/ and ids/")
     parser.add_argument("--dry-run", action="store_true", help="count lists and batches; write nothing")
     args = parser.parse_args(argv)
@@ -286,8 +307,10 @@ READ_TAG = "read:r2"
 SUFFIX = re.compile(r"(retry1|limit[12])?")
 # Arm -> its readers' description tag and the subfolder of read-batches' folder for its answers and reports. R5 and R6
 # read R2's batches and prompts; only the reader's model differs, and their check confirms it (amendment 2026-12-19 (2)).
-READ_ARMS = {"R2": (READ_TAG, ""), "R5": ("r5pick", "r5"), "R6": ("r6pick", "r6")}
-MODEL_CHECKED = ("R5", "R6")
+# R7 and R8 read the top-30 batches of `r7-pick/1` (amendment 2026-12-20).
+READ_ARMS = {"R2": (READ_TAG, ""), "R5": ("r5pick", "r5"), "R6": ("r6pick", "r6"), "R7": ("r7pick", "r7"), "R8": ("r8pick", "r8")}
+MODEL_CHECKED = ("R5", "R6", "R7", "R8")
+ARM_PROMPTS = {"R2": READ_PROMPT, "R5": READ_PROMPT, "R6": READ_PROMPT, "R7": TOP30_PROMPT, "R8": TOP30_PROMPT}
 
 
 def picks_block(text: str, name: str, want: list[tuple[str, set[str]]]) -> tuple[list[tuple[str, str]] | None, str | None, int]:
@@ -396,7 +419,7 @@ def read_gaps(reads: list, batch: pathlib.Path) -> list[str]:
 
 
 def arm_folder(root: pathlib.Path, arm: str, model: str | None) -> tuple[str, pathlib.Path]:
-    """The arm's tag and answers folder; R5 and R6 need the reader's model, R2 takes none (its check is as registered)."""
+    """The arm's tag and answers folder; R5 to R8 need the reader's model, R2 takes none (its check is as registered)."""
     if arm not in READ_ARMS:
         raise probe.Refused("invalid_argument", f"--arm is one of {', '.join(READ_ARMS)}")
     if arm in MODEL_CHECKED and not model:
@@ -407,13 +430,21 @@ def arm_folder(root: pathlib.Path, arm: str, model: str | None) -> tuple[str, pa
     return tag, root / sub
 
 
+def arm_manifest(root: pathlib.Path, arm: str) -> tuple[dict, dict]:
+    """read-batches' manifest and its prompt's registration, refused unless the batches are of the arm's prompt."""
+    manifest = json.loads((root / "ids/manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("prompt") != ARM_PROMPTS[arm]:
+        raise probe.Refused("prompt_mismatch", f"{root} holds batches of {manifest.get('prompt')!r}; {arm} reads those of {ARM_PROMPTS[arm]}")
+    return manifest, read_prompts()[ARM_PROMPTS[arm]]
+
+
 def read_check(folder: str, output: str, transcripts: str, suffix: str, arm: str = "R2", model: str | None = None) -> list[dict]:
     """Saves each item's text as `[ARM/]answers/batch-NN[.SUFFIX].txt`, then checks it; one report a run, never replaced."""
     if not SUFFIX.fullmatch(suffix):
         raise probe.Refused("invalid_argument", "SUFFIX is '', retry1, limit1 or limit2")
     root = pathlib.Path(folder)
     tag_head, home = arm_folder(root, arm, model)
-    manifest = json.loads((root / "ids/manifest.json").read_text(encoding="utf-8"))
+    manifest, _spec = arm_manifest(root, arm)
     rows_by_batch = {row["batch"]: row for row in manifest["batches"]}
     ids = read_ids(root, manifest)
     result = json.loads(pathlib.Path(output).read_text(encoding="utf-8"))["result"]
@@ -456,13 +487,13 @@ def read_check(folder: str, output: str, transcripts: str, suffix: str, arm: str
 
 
 def read_check_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="trial_c.py read-check", description="Arms R2, R5, R6: save and check the readers' answers")
+    parser = argparse.ArgumentParser(prog="trial_c.py read-check", description="Arms R2, R5 to R8: save and check the readers' answers")
     parser.add_argument("folder", help="read-batches' folder")
     parser.add_argument("output", help="the workflow output: result = [{kind: picks, batch: <int>, text: <final message>}]")
-    parser.add_argument("transcripts", help="the workflow run's transcript folder; each reader's description is read:r2:NN, r5pick:NN or r6pick:NN")
+    parser.add_argument("transcripts", help="the workflow run's transcript folder; each reader's description is read:r2:NN or rXpick:NN (X = 5 to 8)")
     parser.add_argument("suffix", help="'' for the first run; retry1 after a FAIL; limit1, limit2 after a usage limit")
-    parser.add_argument("--arm", default="R2", help="R2 (default), R5 or R6; R5 and R6 keep their answers and reports in r5/ or r6/")
-    parser.add_argument("--model", help="R5, R6: the model id every assistant message of each transcript must carry")
+    parser.add_argument("--arm", default="R2", help="R2 (default), R5, R6 (R2's batches), R7 or R8 (r7-pick/1's); R5 to R8 keep their answers and reports in r5/ to r8/")
+    parser.add_argument("--model", help="R5 to R8: the model id every assistant message of each transcript must carry")
     args = parser.parse_args(argv)
     try:
         rows = read_check(args.folder, args.output, args.transcripts, args.suffix, args.arm, args.model)
@@ -505,8 +536,8 @@ def passing_answers(root: pathlib.Path, batches: list[int], home: pathlib.Path |
 def read_picks(folder: str, pool_path: str, model: str, run_id: str, arm: str = "R2") -> tuple[dict, dict]:
     root = pathlib.Path(folder)
     _tag, home = arm_folder(root, arm, model if arm in MODEL_CHECKED else None)
-    manifest = json.loads((root / "ids/manifest.json").read_text(encoding="utf-8"))
-    pool, pool_sha256 = read_pool(pool_path)
+    manifest, spec = arm_manifest(root, arm)
+    pool, pool_sha256 = read_pool(pool_path, spec["shown"])
     if manifest.get("schema") != READ_MANIFEST_SCHEMA or manifest.get("pool_sha256") != pool_sha256:
         raise probe.Refused("pool_mismatch", f"the batches were rendered from another pool than {pool_path}")
     by_list = {(e["group_id"], e["list_sha256"]): e for e in pool["lists"]}
@@ -538,10 +569,10 @@ def read_picks(folder: str, pool_path: str, model: str, run_id: str, arm: str = 
         raise probe.Refused("input_schema_mismatch", "the answers do not cover every list of the pool with a candidate exactly once")
     picks += [{"batch": None, "list_id": None, "group_id": g, "list": by_list[(g, s)]["list"], "list_sha256": s, "candidates": 0,
                "outcome": "no_candidates", "pick": None, "cik": None} for g, s in unshown]
-    result = {"schema": trial_c_pick.SCHEMA, "mode": "send", "stopped": None, "prompt": READ_PROMPT, "model": model, "run_id": run_id,
+    result = {"schema": trial_c_pick.SCHEMA, "mode": "send", "stopped": None, "prompt": ARM_PROMPTS[arm], "model": model, "run_id": run_id,
               "provider": None, "temperature": None, "max_tokens": None, "cap_micro_usd": None, "spent_micro_usd": None, "worst_case_micro_usd": None,
               "pool_header": pool["header"], "pool_sha256": pool_sha256, "groups_sha256": pool["header"]["groups_sha256"],
-              "prompt_pair_sha256": READ_TEMPLATE_SHA256, "seal_sha256": READ_SEAL_SHA256, "ids_sha256": manifest["ids_sha256"],
+              "prompt_pair_sha256": spec["template"], "seal_sha256": spec["seal"], "ids_sha256": manifest["ids_sha256"],
               "check_reports_sha256": reports, "answers_sha256": {f"{n:02d}": file_sha(p) for n, p in files.items()}, "picks": picks}
     if arm != "R2":
         result["reader_arm"] = arm
@@ -553,13 +584,13 @@ def read_picks(folder: str, pool_path: str, model: str, run_id: str, arm: str = 
 
 
 def read_picks_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="trial_c.py read-picks", description="Arms R2, R5, R6: the checked answers as a pick result")
+    parser = argparse.ArgumentParser(prog="trial_c.py read-picks", description="Arms R2, R5 to R8: the checked answers as a pick result")
     parser.add_argument("--folder", required=True, help="read-batches' folder, holding read-check's answers and reports")
     parser.add_argument("--pool", required=True, help="the pool the batches were rendered from")
-    parser.add_argument("--model", required=True, help="R2: the reader's agent type; R5, R6: the model id read-check confirmed")
+    parser.add_argument("--model", required=True, help="R2: the reader's agent type; R5 to R8: the model id read-check confirmed")
     parser.add_argument("--run-id", required=True, help="the workflow run id")
     parser.add_argument("--out", required=True, help="the pick result to write, never replaced")
-    parser.add_argument("--arm", default="R2", help="R2 (default), R5 or R6: whose checked answers")
+    parser.add_argument("--arm", default="R2", help="R2 (default), R5, R6, R7 or R8: whose checked answers")
     args = parser.parse_args(argv)
     try:
         result, counts = read_picks(args.folder, args.pool, args.model, args.run_id, args.arm)
@@ -579,9 +610,12 @@ PAIR_TEMPLATE_SHA256 = "8d5f40b2c32c74ff2afdec77a9482817813bd4b98d3dee01a36fca65
 PAIR_SEED, PAIR_CHUNK = "link-pairs/1:", 60
 SERIES = ("series-1", "series-2")
 ARM_NAME = re.compile(r"[A-Za-z0-9]+")
-# Arm -> (prompt, reader_arm) of its pick file: read-picks writes R2's prompt and, for R5 and R6, their arm; R3's file is
-# `trial_c.py pick`'s under its own prompt. Without the prompt an R2 file passed as R3, or the reverse, was accepted.
-PICK_FILES = {"R2": (READ_PROMPT, None), "R3": ("r3-pick/1", None), "R5": (READ_PROMPT, "R5"), "R6": (READ_PROMPT, "R6")}
+# Arm -> (prompt, reader_arm) of its pick file: read-picks writes its arm's prompt and, for R5 to R8, the arm; R3's file
+# is `trial_c.py pick`'s under its own prompt. Without the prompt an R2 file passed as R3, or the reverse, was accepted.
+PICK_FILES = {"R2": (READ_PROMPT, None), "R3": ("r3-pick/1", None), "R5": (READ_PROMPT, "R5"), "R6": (READ_PROMPT, "R6"),
+              "R7": (TOP30_PROMPT, "R7"), "R8": (TOP30_PROMPT, "R8")}
+# The filers per list of a pick file's pool, by its arm: R7 and R8 picked over the top 30, the others over the top 10.
+PICK_SHOWN = {"R7": TOP30_SHOWN, "R8": TOP30_SHOWN}
 
 
 def arm_args(values: list[str], what: str) -> dict[str, str]:
@@ -630,8 +664,8 @@ def read_arm(path: str, send: dict) -> dict:
     return result
 
 
-def read_pick_file(path: str, arm: dict) -> dict:
-    """The pick file the arm's run names by sha256, over a pool of the arms' shape."""
+def read_pick_file(path: str, arm: dict, shown: int = READ_SHOWN) -> dict:
+    """The pick file the arm's run names by sha256, over a pool of the arm's shape."""
     raw = pathlib.Path(path).read_bytes() if pathlib.Path(path).is_file() else None
     if raw is None:
         raise probe.Refused("input_absent", f"{path} does not exist", probe.EXIT_ABSENT)
@@ -639,8 +673,8 @@ def read_pick_file(path: str, arm: dict) -> dict:
         raise probe.Refused("input_schema_mismatch", f"{path} is not the pick file its arm's run read")
     picks = json.loads(raw)
     header = picks.get("pool_header") or {}
-    if (header.get("pool"), header.get("words"), header.get("fold_ies")) != (READ_SHOWN, READ_WORDS, True) or not header.get("fill_sha256"):
-        raise probe.Refused("pool_mismatch", f"{path} picked over a pool that is not the top {READ_SHOWN} at {READ_WORDS} words with the c3 search")
+    if (header.get("pool"), header.get("words"), header.get("fold_ies")) != (shown, READ_WORDS, True) or not header.get("fill_sha256"):
+        raise probe.Refused("pool_mismatch", f"{path} picked over a pool that is not the top {shown} at {READ_WORDS} words with the c3 search")
     return picks
 
 
@@ -802,8 +836,9 @@ def arm_pairs_main(argv: list[str]) -> int:
 RULE_SCHEMA = "chain_census.trial_c_arms.rule/1"
 # The dev loop's lines (`search-loop/RULE.md`, 2026-12-19): 10 of 40 events and a pair precision of 0.47.
 DEV_EVENTS, DEV_EVENT_COUNT, PRECISION_LINE = 10, 40, 0.47
-# c1-c5, abstain, R1, R2, R3, then the ladder's R4, R5, R6 (`search-loop/ladder/RULE.md`, 2026-12-19).
-RULES_TRIED_ON_DEV = 12
+# c1-c5, abstain, R1, R2, R3, the ladder's R4, R5, R6 (`search-loop/ladder/RULE.md`, 2026-12-19), then the top 30's R7,
+# R8 (`search-loop/top30/RULE.md`, 2026-12-20).
+RULES_TRIED_ON_DEV = 14
 
 
 def events_line(n: int) -> int:
@@ -861,7 +896,7 @@ def arm_rule(args) -> dict:
            "reference": {"name": "registered chain v2: stage 2 + the rank rule's top 1", **reference}, "arms": {}}
     for name, path in arms.items():
         run = read_arm(path, send)
-        picks = read_pick_file(pick_files[name], run)
+        picks = read_pick_file(pick_files[name], run, PICK_SHOWN.get(name, READ_SHOWN))
         found = (picks.get("prompt"), picks.get("reader_arm"))
         if found != PICK_FILES.get(name):
             raise probe.Refused("pick_mismatch", f"{pick_files[name]} is a pick file of prompt {found[0]!r} and reader arm {found[1]!r}, not of arm {name}")

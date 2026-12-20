@@ -1,4 +1,4 @@
-"""Tests of Trial B2's search arms R2, R3, R5 and R6 (`trial_c_arms.py`, the pick pool's shape options, the loop store's
+"""Tests of Trial B2's search arms R2, R3 and R5 to R8 (`trial_c_arms.py`, the pick pool's shape options, the loop store's
 per-marker pins and budget).
 
 Run: `python3 -B -m unittest discover -s probes/chain_census`. No gate runs them.
@@ -29,7 +29,7 @@ import trial_c_store as store_mod
 TEMPLATE = "You read one file: {batch_path}\nIt holds {list_count} lists.\nAnswer PICKS.\n"
 SEAL_SHA = "5" * 64
 G = [f"g{n}" for n in range(1, 9)]
-TAGS = {"R2": "read:r2", "R5": "r5pick", "R6": "r6pick"}
+TAGS = {"R2": "read:r2", "R5": "r5pick", "R6": "r6pick", "R7": "r7pick", "R8": "r8pick"}
 MODEL_B, MODEL_C = "reader-model-b", "reader-model-c"
 TEXT = "TEXT"
 
@@ -45,22 +45,24 @@ def sha(path: str | pathlib.Path) -> str:
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
-def read_seal(case: unittest.TestCase, folder: str, template: str = TEMPLATE) -> str:
-    """A seal file with template.txt beside it, both registered by sha256 for the test."""
-    root = pathlib.Path(folder, "r2-prompt")
+def read_seal(case: unittest.TestCase, folder: str, template: str = TEMPLATE, top: int = 10) -> str:
+    """A seal file with template.txt beside it, both registered by sha256 for the test: `r2-pick/1`'s, or with `top` 30
+    `r7-pick/1`'s."""
+    prompt, names = ("r2-pick/1", ("READ_SEAL_SHA256", "READ_TEMPLATE_SHA256")) if top == 10 else ("r7-pick/1", ("TOP30_SEAL_SHA256", "TOP30_TEMPLATE_SHA256"))
+    root = pathlib.Path(folder, prompt.replace("/", "-"))
     root.mkdir(parents=True, exist_ok=True)
     (root / "template.txt").write_text(template, encoding="utf-8")
     seal = root / "SEAL.txt"
-    seal.write_text("r2-pick/1 seal\n" + sha(root / "template.txt") + "  template.txt\n", encoding="utf-8")
-    for name, value in (("READ_SEAL_SHA256", sha(seal)), ("READ_TEMPLATE_SHA256", sha(root / "template.txt"))):
+    seal.write_text(f"{prompt} seal\n" + sha(root / "template.txt") + "  template.txt\n", encoding="utf-8")
+    for name, value in zip(names, (sha(seal), sha(root / "template.txt"))):
         patch = mock.patch.object(arms, name, value)
         patch.start()
         case.addCleanup(patch.stop)
     return str(seal)
 
 
-def pool10(case: tp.Case) -> dict:
-    status, _result, err = case.dry("--pick-pool", case.pool, "--pick-top", "10", "--pick-words", "400")
+def pool10(case: tp.Case, top: int = 10) -> dict:
+    status, _result, err = case.dry("--pick-pool", case.pool, "--pick-top", str(top), "--pick-words", "400")
     assert status == 0, err
     return json.loads(pathlib.Path(case.pool).read_text())
 
@@ -96,13 +98,14 @@ def transcript(folder: str, n: int, description: str, prompt: str, tools: list[t
 
 
 class Reads:
-    """A 10-filer, 400-word pool of `tp.Case`, its rendered batch and a reader's answer."""
+    """A 10-filer (or with `top` 30, a 30-filer), 400-word pool of `tp.Case`, its rendered batch and a reader's answer."""
 
-    def __init__(self, case: unittest.TestCase, second: dict = tc.CATEGORY):
+    def __init__(self, case: unittest.TestCase, second: dict = tc.CATEGORY, top: int = 10):
         self.case = tp.Case(case, second=second)
         self.folder = self.case.scenario.folder
-        self.pool = pool10(self.case)
-        self.seal = read_seal(case, self.folder)
+        self.top = top
+        self.pool = pool10(self.case, top)
+        self.seal = read_seal(case, self.folder, top=top)
         self.reads = os.path.join(self.folder, "reads")
         status, _out, err = run(["read-batches", "--pool", self.case.pool, "--seal", self.seal, "--out", self.reads])
         assert status == 0, err
@@ -151,6 +154,9 @@ class Reads:
         flags = ["--arm", arm] if arm != "R2" else []
         status, stdout, err = run(["read-picks", "--folder", self.reads, "--pool", self.case.pool, "--model", model, "--run-id", "wf_1", "--out", path, *flags])
         return status, stdout, err, path
+
+    def dry(self, path: str) -> tuple[int, dict | None, str]:
+        return self.case.dry("--pick", path, "--pick-top", str(self.top), "--pick-words", "400")
 
 
 class KindReplay(unittest.TestCase):
@@ -293,6 +299,39 @@ class ReadBatches(unittest.TestCase):
     def test_a_line_whose_only_space_is_its_first_character_is_cut_at_the_limit(self):
         line = " " + "a" * (arms.WRAP + 5)
         self.assertEqual(arms.wrap(line).split("\n"), [line[:arms.WRAP], line[arms.WRAP:]])
+
+    def test_top_30_batches_hold_3_groups_the_last_the_rest(self):
+        self.assertEqual([arms.top30_sizes(n) for n in (1, 3, 4, 43)], [[1], [3], [3, 1], [3] * 14 + [1]])
+
+    def test_the_top_30_seal_shows_candidates_01_to_30_and_records_its_prompt_in_the_manifest(self):
+        reads = Reads(self, top=30)
+        text = reads.batch().read_text(encoding="utf-8")
+        head = text.split("\n")[0]
+        self.assertEqual((text.count("--- Candidate 30 ---"), text.count("--- Candidate 31 ---"), "'Candidate 01' to 'Candidate 30'" in head), (1, 0, True))
+        self.assertEqual((reads.manifest["prompt"], reads.manifest["seal_sha256"], reads.manifest["template_sha256"]),
+                         ("r7-pick/1", arms.TOP30_SEAL_SHA256, arms.TOP30_TEMPLATE_SHA256))
+
+    def test_a_seal_on_a_pool_of_the_other_prompts_size_is_refused(self):
+        tries = []
+        for pool_top, seal_top in ((10, 30), (30, 10)):
+            case = tp.Case(self)
+            pool10(case, pool_top)
+            seal = read_seal(self, case.scenario.folder, top=seal_top)
+            status, _out, err = run(["read-batches", "--pool", case.pool, "--seal", seal, "--out", os.path.join(case.scenario.folder, "r")])
+            tries.append((status, tc.error_code(err), os.path.exists(os.path.join(case.scenario.folder, "r"))))
+        self.assertEqual(tries, [(2, "pool_mismatch", False)] * 2)
+
+    def test_the_top_30_template_edited_beside_its_seal_is_refused(self):
+        reads = Reads(self, top=30)
+        pathlib.Path(reads.seal).with_name("template.txt").write_text(TEMPLATE + "more\n", encoding="utf-8")
+        status, _out, err = run(["read-batches", "--pool", reads.case.pool, "--seal", reads.seal, "--out", os.path.join(reads.folder, "again")])
+        self.assertEqual((status, tc.error_code(err)), (2, "prompt_mismatch"))
+
+    def test_a_prompt_or_batch_naming_the_top_30_prompts_or_folder_is_caught(self):
+        entry = {"candidates": [{"cik": "2001", "text": "We sell argon."}]}
+        found = [arms.blind_failure(prompt, text, [entry]) for prompt, text in
+                 (("Read /x/top30/batch-01.txt", "text"), ("Read it.", "an r7-pick answer"), ("Read it.", "r8-pick"))]
+        self.assertEqual([why is not None for why in found], [True, True, True])
 
 
 class ReadCheck(unittest.TestCase):
@@ -444,6 +483,32 @@ class ReadCheck(unittest.TestCase):
         reads.check(reads.answer("L1\t03"), arm="R6", model=MODEL_C, tag="r5pick:01")
         self.assertEqual(reads.problems(arm="R6"), ["no_transcript"])
 
+    def test_an_r7_reader_on_its_model_passes_and_its_answer_sits_in_r7_and_r8s_in_r8(self):
+        reads = Reads(self, top=30)
+        r7, r8 = reads.answer("L1\t25"), reads.answer("L1\tnone")
+        status, stdout, err = reads.check(r7, arm="R7", model=MODEL_B)
+        again, again_out, again_err = reads.check(r8, arm="R8", model=MODEL_C)
+        self.assertEqual((status, err, stdout.splitlines()[0], again, again_err, again_out.splitlines()[0]), (0, "", "r7pick:01 PASS", 0, "", "r8pick:01 PASS"))
+        self.assertEqual([pathlib.Path(reads.reads, f"{a}/answers/batch-01.txt").read_text() for a in ("r7", "r8")], [r7, r8])
+
+    def test_r7_on_r2s_batches_or_r2_r5_on_the_top_30_batches_are_refused_and_nothing_saved(self):
+        top10, top30 = Reads(self), Reads(self, top=30)
+        good = top10.answer("L1\t03")
+        tries = [top10.check(good, arm="R7", model=MODEL_B), top10.check(good, "retry1", arm="R8", model=MODEL_B),
+                 top30.check(good), top30.check(good, arm="R5", model=MODEL_B)]
+        self.assertEqual([(status, tc.error_code(err)) for status, _out, err in tries], [(2, "prompt_mismatch")] * 4)
+        self.assertEqual([sorted(p.name for p in pathlib.Path(r.reads).iterdir()) for r in (top10, top30)], [["batches", "ids", "prompts"]] * 2)
+
+    def test_a_top_30_batch_read_in_many_parts_passes_and_one_part_missing_fails(self):
+        reads = Reads(self, top=30)
+        good, batch = reads.answer("L1\t25"), str(reads.batch())
+        lines = len(reads.batch().read_text(encoding="utf-8").split("\n")) - 1
+        parts = [("Read", {"file_path": batch, "offset": start, "limit": 9}) for start in range(1, lines + 1, 7)]
+        status, stdout, _err = reads.check(good, arm="R7", model=MODEL_B, tools=[*parts, ("SubagentHandback", {"message": good})])
+        reads.check(good, "retry1", arm="R7", model=MODEL_B, tools=[*parts[:3], *parts[4:], ("SubagentHandback", {"message": good})])
+        self.assertEqual((len(parts) > 10, status, stdout.splitlines()[0]), (True, 0, "r7pick:01 PASS"))
+        self.assertEqual(reads.problems("retry1", "R7"), ["read_incomplete 5 of %d lines" % lines])
+
     def test_r5_or_r6_without_a_model_r2_with_one_or_another_arm_is_refused(self):
         reads = Reads(self)
         good = reads.answer("L1\t03")
@@ -555,6 +620,31 @@ class ReadPicks(unittest.TestCase):
         reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
         reads.check(reads.answer("L1\t11"), arm="R6", model=MODEL_C)
         status, _stdout, err, path = reads.picks("r6-pick.json", "R6", MODEL_C)
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "reads_incomplete", False))
+
+    def test_an_r7_pick_past_the_top_10_becomes_its_pick_file_and_the_top_30_dry_run_links_it(self):
+        reads = Reads(self, top=30)
+        reads.check(reads.answer("L1\t25"), arm="R7", model=MODEL_B)
+        status, stdout, err, path = reads.picks("r7-pick.json", "R7", MODEL_B)
+        result = json.loads(pathlib.Path(path).read_text())
+        dry, run_result, dry_err = reads.dry(path)
+        g1 = reads.case.g1(run_result)
+        self.assertEqual((status, err, json.loads(stdout)["by_number"]), (0, "", {"25": 1}))
+        self.assertEqual((result["prompt"], result["reader_arm"], result["prompt_pair_sha256"], result["seal_sha256"], result["pool_header"]["pool"]),
+                         ("r7-pick/1", "R7", arms.TOP30_TEMPLATE_SHA256, arms.TOP30_SEAL_SHA256, 30))
+        self.assertEqual((dry, dry_err, g1["rank_rule"]["links"]), (0, "", ["2024"]))
+
+    def test_r7_picks_over_a_pool_of_the_top_10_are_refused(self):
+        reads = Reads(self, top=30)
+        reads.check(reads.answer("L1\t25"), arm="R7", model=MODEL_B)
+        pool10(reads.case, 10)
+        status, _stdout, err, path = reads.picks("r7-pick.json", "R7", MODEL_B)
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "pool_mismatch", False))
+
+    def test_r8_without_its_own_passing_answer_is_incomplete_though_r7_passed(self):
+        reads = Reads(self, top=30)
+        reads.check(reads.answer("L1\t25"), arm="R7", model=MODEL_B)
+        status, _stdout, err, path = reads.picks("r8-pick.json", "R8", MODEL_C)
         self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "reads_incomplete", False))
 
     def test_r5_picks_without_a_model_are_refused(self):
@@ -915,9 +1005,22 @@ class ArmRule(unittest.TestCase):
             got.append((status, tc.error_code(err) if status else None))
         self.assertEqual(got, [(0, None), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pick_mismatch")])
 
-    def test_the_report_counts_the_12_rules_the_dev_week_tried(self):
+    def test_r7_and_r8_pick_files_of_the_top_30_prompt_pass_under_their_names_alone(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        got = []
+        for name, reader_arm, prompt, top in (("R7", "R7", "r7-pick/1", 30), ("R8", "R8", "r7-pick/1", 30), ("R7", "R8", "r7-pick/1", 30),
+                                              ("R7", "R7", "r2-pick/1", 30), ("R7", "R5", "r2-pick/1", 30), ("R5", "R7", "r7-pick/1", 30),
+                                              ("R7", "R7", "r7-pick/1", 10), ("R2", None, "r7-pick/1", 10)):
+            arm, picks = self.arm(name, {"g1": "2000"}, reader_arm, prompt, pool=top)
+            status, _out, err = run(["arm-rule", "--result", send, "--arm", f"{name}={arm}", "--picks", f"{name}={picks}", "--pair-labels",
+                                     tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+            got.append((status, tc.error_code(err) if status else None))
+        self.assertEqual(got, [(0, None), (0, None), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pool_mismatch"),
+                               (2, "pool_mismatch"), (2, "pick_mismatch")])
+
+    def test_the_report_counts_the_14_rules_the_dev_week_tried(self):
         _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)
-        self.assertEqual(out["rules_tried_on_the_dev_week"], 12)
+        self.assertEqual(out["rules_tried_on_the_dev_week"], 14)
 
     def test_each_arm_reports_its_pick_files_prompt_and_model(self):
         _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)
