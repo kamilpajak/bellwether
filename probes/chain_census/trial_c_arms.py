@@ -579,6 +579,9 @@ PAIR_TEMPLATE_SHA256 = "8d5f40b2c32c74ff2afdec77a9482817813bd4b98d3dee01a36fca65
 PAIR_SEED, PAIR_CHUNK = "link-pairs/1:", 60
 SERIES = ("series-1", "series-2")
 ARM_NAME = re.compile(r"[A-Za-z0-9]+")
+# Arm -> (prompt, reader_arm) of its pick file: read-picks writes R2's prompt and, for R5 and R6, their arm; R3's file is
+# `trial_c.py pick`'s under its own prompt. Without the prompt an R2 file passed as R3, or the reverse, was accepted.
+PICK_FILES = {"R2": (READ_PROMPT, None), "R3": ("r3-pick/1", None), "R5": (READ_PROMPT, "R5"), "R6": (READ_PROMPT, "R6")}
 
 
 def arm_args(values: list[str], what: str) -> dict[str, str]:
@@ -859,8 +862,9 @@ def arm_rule(args) -> dict:
     for name, path in arms.items():
         run = read_arm(path, send)
         picks = read_pick_file(pick_files[name], run)
-        if picks.get("reader_arm", name if name not in MODEL_CHECKED else None) != name:
-            raise probe.Refused("pick_mismatch", f"{pick_files[name]} holds the picks of reader arm {picks.get('reader_arm')!r}, not {name}")
+        found = (picks.get("prompt"), picks.get("reader_arm"))
+        if found != PICK_FILES.get(name):
+            raise probe.Refused("pick_mismatch", f"{pick_files[name]} is a pick file of prompt {found[0]!r} and reader arm {found[1]!r}, not of arm {name}")
         row = row_of(picked_pairs(run), labels, events)
         labelled = row["unlabelled"] == 0 and reference["unlabelled"] == 0
         passed = labelled and row["pairs"] > 0 and row["events"] >= line and row["precision"] >= PRECISION_LINE and row["events"] >= reference["events"]

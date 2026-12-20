@@ -423,6 +423,22 @@ class ReadCheck(unittest.TestCase):
         reads.check(good, "retry1", arm="R5", model=MODEL_B, tools=[read, ("SubagentHandback", {"message": "Done."}), (TEXT, {"text": good})])
         self.assertEqual([reads.problems(suffix, "R5") for suffix in ("", "retry1")], [["handback"], ["handback"]])
 
+    def test_a_last_text_answer_on_another_model_than_the_read_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        transcripts = os.path.join(reads.transcripts, "R5first")
+        transcript(transcripts, 1, "r5pick:01", reads.prompt(), [("Read", {"file_path": str(reads.batch())}), (TEXT, {"text": good})], model=[MODEL_B, MODEL_C])
+        output = pathlib.Path(reads.folder, "workflow-R5-first.json")
+        output.write_text(json.dumps({"result": [{"kind": "picks", "batch": 1, "text": good}]}), encoding="utf-8")
+        status, _stdout, err = run(["read-check", reads.reads, str(output), transcripts, "", "--arm", "R5", "--model", MODEL_B])
+        self.assertEqual((status, err, reads.problems(arm="R5")), (0, "", [f"model ['{MODEL_B}', '{MODEL_C}']"]))
+
+    def test_a_last_text_unlike_the_answer_by_trailing_whitespace_alone_fails(self):
+        reads = Reads(self)
+        good = reads.answer("L1\t03")
+        reads.check(good, arm="R5", model=MODEL_B, tools=[("Read", {"file_path": str(reads.batch())}), (TEXT, {"text": good + "\n"})])
+        self.assertEqual(reads.problems(arm="R5"), ["handback"])
+
     def test_an_r6_check_reads_r6pick_transcripts_alone(self):
         reads = Reads(self)
         reads.check(reads.answer("L1\t03"), arm="R6", model=MODEL_C, tag="r5pick:01")
@@ -524,6 +540,13 @@ class ReadPicks(unittest.TestCase):
         reads = Reads(self)
         reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
         status, _stdout, err, path = reads.picks("r5-pick.json", "R5", MODEL_C)
+        self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "model_mismatch", False))
+
+    def test_r5_picks_over_a_check_report_row_with_no_model_are_refused(self):
+        reads = Reads(self)
+        reads.check(reads.answer("L1\t03"), arm="R5", model=MODEL_B)
+        reads.rewrite("r5/private/check-reads.json", lambda text: json.dumps([{k: v for k, v in row.items() if k != "model"} for row in json.loads(text)]))
+        status, _stdout, err, path = reads.picks("r5-pick.json", "R5", MODEL_B)
         self.assertEqual((status, tc.error_code(err), os.path.exists(path)), (2, "model_mismatch", False))
 
     def test_r6_without_its_own_passing_answer_is_incomplete_though_r2_and_r5_passed(self):
@@ -705,12 +728,14 @@ class ArmRule(unittest.TestCase):
         return {"schema": trial_c.SCHEMA, "stopped": None, "link": "rank", "census_at": "A", "extract_version": "v", "oracle_sha256": "o",
                 "labels": {"groups_sha256": "gs"}, "f5_events": self.n, "groups": records + others, **more}
 
-    def arm(self, name: str, links: dict[str, str], reader_arm: str | None = None, **pool) -> tuple[str, str]:
+    def arm(self, name: str, links: dict[str, str], reader_arm: str | None = None, prompt: str | None = None, **pool) -> tuple[str, str]:
+        """The pick file's prompt is R3's for the name R3 and R2's for any other, unless `prompt` names one."""
         header = {"pool": 10, "words": 400, "fold_ies": True, "fill_sha256": "f" * 64, **pool}
         tag = {"reader_arm": reader_arm} if reader_arm else {}
-        picks = self.write(f"{name}-pick.json", {"pool_header": header, "prompt": "r2-pick/1", "model": "trial-reader", "spent_micro_usd": None, **tag})
+        prompt = prompt or ("r3-pick/1" if name == "R3" else "r2-pick/1")
+        picks = self.write(f"{name}-pick.json", {"pool_header": header, "prompt": prompt, "model": "trial-reader", "spent_micro_usd": None, **tag})
         search = {"lead_tokens": None, "lead_weight": None, "expansion_sha256": None, "expansion_prompt": None, "fold_ies": True,
-                  "fill": {"sha256": "f" * 64, "prompt": "c3-class-phrase/1"}, "pick": {"sha256": sha(picks), "prompt": "r2-pick/1"}}
+                  "fill": {"sha256": "f" * 64, "prompt": "c3-class-phrase/1"}, "pick": {"sha256": sha(picks), "prompt": prompt}}
         records = [record(g, [c], picks=[("01" if c == "2000" else "03", c)]) for g, c in links.items()]
         records += [record(g, [], picks=[("none", None)]) for g in G if g not in links]
         return self.write(f"{name}.json", self.base(records, mode="dry_run", search=search)), picks
@@ -879,6 +904,16 @@ class ArmRule(unittest.TestCase):
                                      tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
             got.append((status, tc.error_code(err) if status else None))
         self.assertEqual(got, [(0, None), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pick_mismatch"), (0, None)])
+
+    def test_an_r2_pick_file_passed_as_r3_or_the_reverse_or_under_an_unknown_name_is_refused(self):
+        send = self.write("send.json", self.base([record("g1", ["2000"])], mode="send"))
+        got = []
+        for name, prompt in (("R2", "r2-pick/1"), ("R3", "r2-pick/1"), ("R2", "r3-pick/1"), ("R4", "r2-pick/1")):
+            arm, picks = self.arm(name, {"g1": "2000"}, prompt=prompt)
+            status, _out, err = run(["arm-rule", "--result", send, "--arm", f"{name}={arm}", "--picks", f"{name}={picks}", "--pair-labels",
+                                     tb.labels_of(self.folder, self.LABELS), "--f5-ids", self.ids, "--f5-output", self.output])
+            got.append((status, tc.error_code(err) if status else None))
+        self.assertEqual(got, [(0, None), (2, "pick_mismatch"), (2, "pick_mismatch"), (2, "pick_mismatch")])
 
     def test_the_report_counts_the_12_rules_the_dev_week_tried(self):
         _status, out, _err = self.rule({"g1": "2000"}, self.LABELS)
