@@ -5819,7 +5819,28 @@ Result of Trial C's 0-USD steps on Trial B2, 2026-12-22 (run document TC1-TC7 an
 - TC7 (b): #161's rows were already corrected; its rows "send gate" and "override marker, B2" were brought to TC6's values (`253b9ba`).
 - TC7 merge: #161 merged into `main` at `8844381` on 2026-12-22, its CI green on `253b9ba`, after B2's last `trial_b.py` command.
 - Diff before TC8 (`$TC` `f6ac0aa` to `8844381`, `probe.py`, `trial_a.py`, `trial_b.py`, `trial_c.py`): empty.
-- Not run: TC8 (the paid send), TC8b, TC8c, the category-question send and TC10-TC13. Spend 0 USD.
+- TC8 send (owner yes, 2026-12-22, in the operator session; `main` at `8844381`): exit 0, not stopped; 60 groups; stage 2 `ok` 117, `failed` 2, `schema_violation` 1; 43 categories; no stage-4 request.
+- TC8 spend: 22,652 µUSD of the cap of 1,500,000 (worst case 153,964).
+- TC9 check: the send's `groups_sha256` equals TC3's `groups.ndjson`, `same`.
+- TC8b pair labels: 577 pairs in 45 groups (sets A 144, B 225, C 225, D 29, R 59, K 42, N 41; 15 groups with story names, 25 CIKs, 0 excluded pairs among the sets); two series of 10 fresh `trial-reader` agents, 20 of 20 batches passed at the first run.
+- TC8b join: `yes` 54, `no` 426, `unsure` 97; none left out.
+
+| bar | numbers (construction: #161's rows at `8844381`) | status |
+|---|---|---|
+| L1 | 117 of 118 answered drafts parse (0.992); 0 name a company | pass |
+| L2 | a category on label-`category` drafts 40 of 89 (0.449, line ≥ 0.80); `no_category` on label-`not_category` 28 of 29 (0.966); links per `not_category` group 0.067 | missed: "prompt rejected" |
+| L4 | `category` arm precision@5 0.168 (Wilson 0.056-0.409, 16 events); sign test 7 wins, 1 loss, 8 ties, p 0.035 | between |
+| L4o | oracle arm 0.167 (0.080-0.317, 37 events) | report |
+| L5a | random controls' top-1 pairs labelled `yes` 0 of 42 (0-0.084) | report |
+| L5b | near negatives' top-1 pairs labelled `yes` 3 of 41 (0.025-0.194) | report |
+| L5c | precision per event 0.260 (0.108-0.505, 16 events, line 0.40); pooled recall 7 of 54 (0.130), reported | between |
+| L7 | events with a `yes` link 6 of 37 (0.162; Wilson 0.077-0.311); over the 19 events with any `yes` pair 6 of 19 (0.316), reported | between |
+| L3, L5e, L6, L8, L9, L10 | — | not readable |
+
+- Rank report: top 1 29 link pairs (`yes` 7, `no` 9, `unsure` 13); top 2 59 pairs (`yes` 10); L7 equality with the bar reader `same`.
+- Second reader (one fresh agent, no access to the code or the bar files): the rank links equal in 45 of 45 groups, top 1 and top 2; every status and number above equal. Disputed: L11, "not readable" (the cache joined no category) against "report" (0 joins); both read 14 missed same-event pairs.
+- The second reader's doubt, reported only: L4 and L5c leave the 21 events with no pair out of `n`, as the bars row fixes; voting them 0 would read both `missed`.
+- Not run: the category-question send and TC10-TC13.
 
 Amended 2026-12-19: search arms R2 and R3 on Trial B2, registered on the operator's workflow instruction of 2026-12-19 under answer 92's delegation (no owner answer). Written before any read of B2's window and before its draw:
 
