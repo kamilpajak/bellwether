@@ -5793,7 +5793,7 @@ Open for the owner before B2's draw on 2026-12-22:
 |---|---|---|
 | Y | under the rank rule, does L5a or L5b carry a line? The registered lines (5% kill, 20% owner decides) are for stage 4's `linked` share, which the rank rule does not produce; the reported number is the share of each arm's top-1 pairs labelled `yes` (row 7) | reported only, no line, no kill |
 
-Result of Trial C's 0-USD steps on Trial B2, 2026-12-22 (run document TC1-TC7 and TC9a; run notes `trial-a-b/trial-b2/RUN-NOTES.md`):
+Result of Trial C chain v2 on Trial B2, 2026-12-22 (run document TC1-TC8c and TC9a; spend 22,652 µUSD; run notes `trial-a-b/trial-b2/RUN-NOTES.md`):
 
 - F-5 (F5-1 to F5-3): 94 groups in F-5's input (pool groups either series labels `category`, plus top-up groups both label `category`); one fresh agent, format check passed; 43 marked pairs; `panel_both` 63 events over 80 groups, 51 over 61 without the top-up; `upper_bound` true (input over 60).
 - M1-M6: not run. B2's own `category` groups are 80, above 45 (answer 88.5).
