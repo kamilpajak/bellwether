@@ -2628,12 +2628,13 @@ class OwnerOverride(unittest.TestCase):
         self.assertEqual(found + [(status, error_code(err), unnamed.factory_calls)], [(2, "panel_result_mismatch", [])] * 4 + [(2, "r1_marker_no_panel_result", [])])
 
     def test_an_override_under_answer_93_2_is_refused_while_b2s_panel_is_unregistered(self):
-        scenario = Scenario(self)
-        path = override_marker(scenario, owner_answer="93.2")
-        with registered_marker(path):
-            status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path))
-        self.assertEqual((status, error_code(err), scenario.factory_calls, store_mod.R1_OVERRIDE_B2_PANEL_SHA256), (2, "r1_override_unregistered", [], None))
-        self.assertFalse(os.path.exists(scenario.store))
+        with mock.patch.object(store_mod, "R1_OVERRIDE_B2_PANEL_SHA256", None):
+            scenario = Scenario(self)
+            path = override_marker(scenario, owner_answer="93.2")
+            with registered_marker(path):
+                status, _result, err = scenario.main(scenario.argv("--send", "--store", scenario.store, "--provider", trial_c.STAGE2_TAG, "--r1-marker", path))
+            self.assertEqual((status, error_code(err), scenario.factory_calls, store_mod.R1_OVERRIDE_B2_PANEL_SHA256), (2, "r1_override_unregistered", [], None))
+            self.assertFalse(os.path.exists(scenario.store))
 
     def test_each_override_answer_opens_its_own_panel_alone_and_93_2_says_so_on_every_record(self):
         found = {}
