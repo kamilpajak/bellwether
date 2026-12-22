@@ -52,7 +52,7 @@ TABLES = ("run_events", "requests", "attempt_events")
 
 # The R-1 marker this trial sends under. None until the commit that registers R-1's pass, the owner's
 # E1 after B2 (answer 88.6) or the owner's override (answer 92.1) writes its sha256 here.
-R1_MARKER_SHA256: str | None = "c0bf6f33cd3d151784065829612602001c142f0f02bc850810ff492c7946ae65"
+R1_MARKER_SHA256: str | None = "4a8e4bad30752520fd68fefba0b6425f20dc8cdcca67a7c8daf0a2b5fb5d6776"
 R1_MARKER_SCHEMA = "chain_census.trial_c.r1_marker/1"
 # Answer 85.9 (d): a pass marker records "pass (Trial B2, link-pre/7)".
 R1_MARKER_NEEDS = {"r1": "pass", "r1_both_agents": "pass", "r1_either_agent": "pass", "r1g": "g2_killed", "block": "b2", "rubric": "link-pre/7"}
@@ -67,10 +67,10 @@ R1_OVERRIDE = "owner_override"
 R1_OVERRIDE_NEEDS = {"r1": R1_OVERRIDE, "block": "b2", "owner_answer": "92.1"}
 R1_OVERRIDE_VERDICTS = {"pass": "passed", "in_between": "in between", "cannot_discriminate": "could not discriminate", "kill": "killed"}
 R1_OVERRIDE_PANEL_SHA256 = "182dbfc4ce36e5439890c4a244584ead93c5bae6772b03d90b4ba8a0c169b0ea"
-# Answer 93.2, open: Trial C on B2 after B2 kills E1. None until TC6's commit writes B2's panel sha256;
-# while None a 93.2 marker is refused, so 88.11 holds as registered. It opens on a kill of R-1 or F-1 only.
+# Answer 93.2: Trial C on B2 after B2 kills E1. B2's panel sha256, written by TC6's commit after B2's
+# panel (2026-12-22) killed R-1; while None a 93.2 marker is refused. It opens on a kill of R-1 or F-1 only.
 R1_OVERRIDE_B2_ANSWER = "93.2"
-R1_OVERRIDE_B2_PANEL_SHA256: str | None = None
+R1_OVERRIDE_B2_PANEL_SHA256: str | None = "0e45be9a9cb5fcf4ba3efa3a147b4d06f18312de7430fdacd7d527c733700cfc"
 OVERRIDE_CAVEAT = "E1 R-1 {} on this week; Trial C run under owner answer {}"
 OVERRIDE_B2_CAVEAT = "B2's decision kills {} on this week; Trial C run under owner answer {}"
 DECISION_NAMES = {"r1": "R-1", "f1": "F-1"}
