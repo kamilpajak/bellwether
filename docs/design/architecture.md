@@ -5116,25 +5116,31 @@ Result of Trial B2, 2026-12-22 (run document `trial-a-b/trial-b2/INSTRUCTION-b2.
 - Window (row 1): `window.py` started 2026-12-22T09:49:19Z, exit 0, the first run; 21,761 stories, sha256 `3f0728078641de393b4e7ee8dd7161d2a6f8fd0ea0bbd1250634151d430fb23c`.
 - Draw (row 3): exit 0; 1,300 groups: registered 80 / 120 / 300 / 600, top-up 80 / 120, `g2_not_e1` 0; no shortfall; `excluded_earlier_story` 0 (row 4).
 - Agents: 44 labellers, 2 reviewers, 13 census readers (780 groups), each fresh, each prompt the prompt file verbatim.
-- Format check: 43 of 44 labeller outputs passed at the first run; series 1 chunk 22 returned 39 of 40 lines and passed on its one retry. Reviewer 2 of 2 and census 13 of 13 passed at the first run; no census chunk failed.
-- Panel: exit 0; `panel-result.json` sha256 `adae0c1b87d27f208f3459d5d1adc5eb9e70cfc08e3781b4cf698792fbf86e4f`, `panel.ndjson` sha256 `0e45be9a9cb5fcf4ba3efa3a147b4d06f18312de7430fdacd7d527c733700cfc`.
+- Format check, labellers: 0 of 44 passed under the registered `check_labels.py` (`prompt_not_whole`, the deviation "check tools" below).
+- Format check, labellers, under the copy: 43 of 44 passed at the first run.
+- Series 1 chunk 22 returned 39 of 40 lines (`line_count`, a real format failure) and passed on its one retry.
+- Format check, reviewer and census, under the copies: 2 of 2 and 13 of 13 passed at the first run; no census chunk failed.
+- Panel: exit 0.
+- `panel-result.json` sha256 `adae0c1b87d27f208f3459d5d1adc5eb9e70cfc08e3781b4cf698792fbf86e4f`; `panel.ndjson` sha256 `0e45be9a9cb5fcf4ba3efa3a147b4d06f18312de7430fdacd7d527c733700cfc`.
 
-| reading | R-1 low / median / high | R-1g low / median / high | F-1 low / median / high |
-|---|---|---|---|
-| (i) both series `category` | 0.236 / 0.336 / 0.451 | 0.083 / 0.133 / 0.199 | 0.096 / 0.139 / 0.191 |
-| (ii) either series `category` | 0.256 / 0.348 / 0.453 | 0.095 / 0.142 / 0.201 | 0.126 / 0.173 / 0.229 |
-| (iii) either, or a reviewer flag outside E1 | 0.203 / 0.277 / 0.362 | 0.076 / 0.113 / 0.159 | 0.126 / 0.173 / 0.229 |
+| reading | R-1 low / median / high | R-1g low / median / high | F-1 low / median / high | R-1, `r1_sensitivity` sizes (row 5) |
+|---|---|---|---|---|
+| (i) both series `category` | 0.236 / 0.336 / 0.451 | 0.083 / 0.133 / 0.199 | 0.096 / 0.139 / 0.191 | 0.237 / 0.337 / 0.453 |
+| (ii) either series `category` | 0.256 / 0.348 / 0.453 | 0.095 / 0.142 / 0.201 | 0.126 / 0.173 / 0.229 | 0.258 / 0.350 / 0.455 |
+| (iii) either, or a reviewer flag outside E1 | 0.203 / 0.277 / 0.362 | 0.076 / 0.113 / 0.159 | 0.126 / 0.173 / 0.229 | 0.204 / 0.279 / 0.365 |
 
 - Construction: row 9's estimator (Jeffreys, 20,000 draws, seed 20261208) over `r1_main`'s sizes; low and high are its 2.5% and 97.5% points as nearest ranks.
 - Decision (row 9's bars): R-1 `kill` (upper 0.451 in (i) and 0.453 in (ii), each < 0.50); G2 killed (R-1g upper < 0.50 in (i) and (ii)); F-1 `report` (upper 0.191 and 0.229, a kill needs < 0.06). Verdict `kill`; `next` none.
-- `r1_sensitivity` sizes (row 5): R-1 (i) 0.237 / 0.337 / 0.453, (ii) 0.258 / 0.350 / 0.455, (iii) 0.204 / 0.279 / 0.365.
 - Reviewer flags: 15 outside E1 (they enter reading (iii)); 1 inside E1, reported only.
 - Trial C's groups (row 18): reading (i) 61, top-up both 19; 80 in all.
 - The test block's result stands as reported (row 14); the rehearsal of 2026-12-18 on the test week also read `kill` (amendment 2026-12-18, row 2).
 
 | deviation | what happened | settled by |
 |---|---|---|
-| check tools | in a scheduled run the workflow harness writes an automated-trigger line before the task marker in the agent's first message, and the five run-folder check tools (`check_labels.py`, `check_labels_more.py`, `check_reviewer.py`, `check_census.py`, `check_f5.py`) found the task only at the message's start: 44 of 44 labeller outputs read `prompt_not_whole`, though a search for the marker inside the message found each prompt whole. Every check from then on ran a copy in `trial-b2/tools-trig/` differing in that one line (sha256 in the run notes); `check_pairs.py` holds the same line | owner, 2026-12-22, in the operator session: "Yes, use the copy" |
+| check tools: cause | in a scheduled run the workflow harness writes an automated-trigger line before the task marker in the agent's first message; the run-folder check tools find the task only at the message's start | read from the transcripts, 2026-12-22 |
+| check tools: effect | 44 of 44 labeller outputs read `prompt_not_whole`; a search for the marker inside the message found each prompt whole | reported |
+| check tools: copies | `check_labels.py`, `check_labels_more.py`, `check_reviewer.py`, `check_census.py` and `check_f5.py` ran from `trial-b2/tools-trig/`, each differing in that one line (sha256 in the run notes) | owner, 2026-12-22, in the operator session: "Yes, use the copy" |
+| check tools: not yet copied | `check_pairs.py` (TC8b) and `check_arm_pairs.py` (TC12) hold the same line | open: they fail the same way in a scheduled run |
 | labels seen before step 13 | the workflow completion notices showed the operator session the first lines of one labeller, one reviewer and one census output; no person saw them and nothing was decided on them | reported only |
 
 Amended 2026-12-17 (2): Trial C on Trial B2, owner (answers 88.1 to 88.11 of `OWNER-RULINGS-2026-12-09.md`, file sha256 `7b4dc9a1662c855b26f5f5cb92495e2a8a045bd03e9a6a3b11b7429bcfcb98fa`, put by judge panel `wf_b9bb3181-437` from plan `trial-a-b/PLAN-2026-12-17.md`, sha256 `e72a0692d9545946821a573ca12608856104a9d96dc5ac03b7296e4f6aceaa95`; with answers 85.5, 85.6, 86, 87.12 and 87.13 of the Trial B2 amendment above; and answers 89.1 to 89.4 of the same file at sha256 `3abb5ca66caf254b2ca29f75677d67c2e056203b6d3fb1213a073dc1eb728859`; and answers 89.5 to 89.7 of the same file at sha256 `975aef572a0738fab3e1ea2c4181c2355bdbc834fd8339b2c1a92eb4f6ecf426`; and answers 90.2, 90.3 and 90.4 of the same file at sha256 `a35b111fe6f46866bcc1bcacbc3f9bcd35ae1f36c828b929db56cce38b638265`; and answers 91.2, 91.3 and 91.4 of the same file at sha256 `2d633e75182bc557eafd3bab03c909e315495c94c7ada7da13bc5058845005f2`; written before any story observed from 2026-12-15T00:00:00Z was read, listed or counted, and before B2's draw):
@@ -5792,16 +5798,27 @@ Result of Trial C's 0-USD steps on Trial B2, 2026-12-22 (run document TC1-TC7 an
 - F-5 (F5-1 to F5-3): 94 groups in F-5's input (pool groups either series labels `category`, plus top-up groups both label `category`); one fresh agent, format check passed; 43 marked pairs; `panel_both` 63 events over 80 groups, 51 over 61 without the top-up; `upper_bound` true (input over 60).
 - M1-M6: not run. B2's own `category` groups are 80, above 45 (answer 88.5).
 - `upper_bound` true stops before any TC step (answer 89.2). The owner answered 2026-12-22, in the operator session: "Yes, go on": `N` is read on the upper-bound count.
-- TC1 export: started 2026-12-22T11:56:08Z (A), exit 0, the first run; 39,949 story, 9,142 filing and 30 roster lines; sha256 `c7b916d4f1307f7db1513c614a400f0d1bc4fd43d7ebbabb4ce6e9dec7b387c4`; meta check `extract_version` `9e03a3d0…`, exit 0.
+- TC1 export: started 2026-12-22T11:56:08Z (A), exit 0, the first run.
+- TC1 output: 39,949 story, 9,142 filing and 30 roster lines; sha256 `c7b916d4f1307f7db1513c614a400f0d1bc4fd43d7ebbabb4ce6e9dec7b387c4`.
+- TC1 meta check: `extract_version` `9e03a3d0…`, exit 0.
 - `$TC`: `feat/trial-c-chain` at `f6ac0aa`, its head when TC3 started.
 - TC2: both `cmp` exit 0.
-- TC3: exit 0; 45 `category` groups of 80 (the cap) and 15 inside negatives of 156 (1 reviewer-flagged); `groups.ndjson` sha256 `8d9f984d333462ae77692632d9b6b56c2713b0199098b4dc2af7aa785d055f2d`, `oracle.ndjson` `eccdb40d0422a1318f0ce983a3b98037d6b794f1d60081d5f792c0a6be196d8c`.
+- TC3: exit 0; 45 `category` groups (the cap) of 80 and 15 inside negatives of 156 (1 reviewer-flagged); `groups.ndjson` sha256 `8d9f984d333462ae77692632d9b6b56c2713b0199098b4dc2af7aa785d055f2d`, `oracle.ndjson` `eccdb40d0422a1318f0ce983a3b98037d6b794f1d60081d5f792c0a6be196d8c`.
 - TC4: `groups_category` 37 events over the 45 groups sent, an upper bound; `N` = 37.
 - TC5 (`--provider wafer/us --link rank --f5-events 37`): exit 0; 60 groups; stage 2 `not_sent` 120; worst case 153,964 µUSD.
-- TC5b: `make_replay.py` exit 0 (60 groups, 120 lines, none filled or unsendable); TC5b exit 0, stage 2 `ok` 120, 120 categories, no stage-4 request. Rank reach check `reached`, exit 0: all 45 `category` groups have a rank-rule link.
+- TC5b replay: `make_replay.py` exit 0; 60 groups, 120 lines, none filled or unsendable.
+- TC5b: exit 0; stage 2 `ok` 120; 120 categories; no stage-4 request.
+- Rank reach check: `reached`, exit 0; all 45 `category` groups have a rank-rule link.
 - TC9a `lost-filers`: exit 0; every one of the 60 groups lost at least one filer between its T and A; 1,352 (group, filer) losses, 39 distinct filers, no issuer lost. Whether a lost filer is a labelled link waits for TC8b's pair labels.
-- TC6, path (b): `make_r1_marker.py` exit 1 ("B2's decision kills r1"); `make_override_marker_b2.py` exit 0, marker sha256 `4a8e4bad30752520fd68fefba0b6425f20dc8cdcca67a7c8daf0a2b5fb5d6776`. Commit `768e3b3` on `feat/trial-c-chain` sets `R1_MARKER_SHA256` to it and `R1_OVERRIDE_B2_PANEL_SHA256` to B2's `panel.ndjson` sha256, and wraps the 93.2 refusal test; 547 tests `OK`.
-- TC7: registration check (path `b`) `same`, exit 0; (a) `unittest discover` on `768e3b3` `OK`; (3) price check `same`, exit 0, read 2026-12-22T12:25:33Z: `wafer/us` at 50,000 / 480,000 µUSD per million tokens; (b) #161's rows were already corrected, and its rows "send gate" and "override marker, B2" were brought to TC6's values (`253b9ba`).
+- TC6, path (b): `make_r1_marker.py` exit 1 ("B2's decision kills r1").
+- TC6 marker: `make_override_marker_b2.py` exit 0; sha256 `4a8e4bad30752520fd68fefba0b6425f20dc8cdcca67a7c8daf0a2b5fb5d6776`.
+- TC6 commit `768e3b3` on `feat/trial-c-chain`: `R1_MARKER_SHA256` = the marker's sha256, `R1_OVERRIDE_B2_PANEL_SHA256` = B2's `panel.ndjson` sha256, the 93.2 refusal test wrapped; 547 tests `OK`.
+- TC7 (1): registration check (path `b`) `same`, exit 0.
+- TC7 (a): `unittest discover` on `768e3b3` `OK`.
+- TC7 (3): price check `same`, exit 0, read 2026-12-22T12:25:33Z; `wafer/us` at 50,000 / 480,000 µUSD per million tokens.
+- TC7 (b): #161's rows were already corrected; its rows "send gate" and "override marker, B2" were brought to TC6's values (`253b9ba`).
+- TC7 merge: #161 merged into `main` at `8844381` on 2026-12-22, its CI green on `253b9ba`, after B2's last `trial_b.py` command.
+- Diff before TC8 (`$TC` `f6ac0aa` to `8844381`, `probe.py`, `trial_a.py`, `trial_b.py`, `trial_c.py`): empty.
 - Not run: TC8 (the paid send), TC8b, TC8c, the category-question send and TC10-TC13. Spend 0 USD.
 
 Amended 2026-12-19: search arms R2 and R3 on Trial B2, registered on the operator's workflow instruction of 2026-12-19 under answer 92's delegation (no owner answer). Written before any read of B2's window and before its draw:
