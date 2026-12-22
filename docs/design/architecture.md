@@ -5114,7 +5114,16 @@ Result of Trial B2, 2026-12-22 (run document `trial-a-b/trial-b2/INSTRUCTION-b2.
 
 - Name: "R-1 of Trial B2 (panel truth: `link-pre/7` applied by two LLM labeller series and an LLM reviewer; no human validation)".
 - Window (row 1): `window.py` started 2026-12-22T09:49:19Z, exit 0, the first run; 21,761 stories, sha256 `3f0728078641de393b4e7ee8dd7161d2a6f8fd0ea0bbd1250634151d430fb23c`.
-- Draw (row 3): exit 0; 1,300 groups: registered 80 / 120 / 300 / 600, top-up 80 / 120, `g2_not_e1` 0; no shortfall; `excluded_earlier_story` 0 (row 4).
+- Draw (row 3): exit 0; 1,300 groups; no shortfall; `excluded_earlier_story` 0 (row 4).
+
+| stratum | registered | top-up |
+|---|---|---|
+| E1 ∩ G2 | 80 | 80 |
+| E1 ∖ G2 | 120 | 120 |
+| outside E1, not `issuer_own` | 300 | — |
+| outside E1, `issuer_own` | 600 | — |
+| G2 ∖ E1 | 0 | — |
+
 - Agents: 44 labellers, 2 reviewers, 13 census readers (780 groups), each fresh, each prompt the prompt file verbatim.
 - Format check, labellers: 0 of 44 passed under the registered `check_labels.py` (`prompt_not_whole`, the deviation "check tools" below).
 - Format check, labellers, under the copy: 43 of 44 passed at the first run.
@@ -5130,7 +5139,10 @@ Result of Trial B2, 2026-12-22 (run document `trial-a-b/trial-b2/INSTRUCTION-b2.
 | (iii) either, or a reviewer flag outside E1 | 0.203 / 0.277 / 0.362 | 0.076 / 0.113 / 0.159 | 0.126 / 0.173 / 0.229 | 0.204 / 0.279 / 0.365 |
 
 - Construction: row 9's estimator (Jeffreys, 20,000 draws, seed 20261208) over `r1_main`'s sizes; low and high are its 2.5% and 97.5% points as nearest ranks.
-- Decision (row 9's bars): R-1 `kill` (upper 0.451 in (i) and 0.453 in (ii), each < 0.50); G2 killed (R-1g upper < 0.50 in (i) and (ii)); F-1 `report` (upper 0.191 and 0.229, a kill needs < 0.06). Verdict `kill`; `next` none.
+- R-1 `kill`: upper 0.451 in (i) and 0.453 in (ii), each < 0.50 (row 9).
+- G2 killed: R-1g upper < 0.50 in (i) and (ii).
+- F-1 `report`: uppers 0.191 and 0.229; a kill needs < 0.06.
+- Verdict `kill`; `next` none.
 - Reviewer flags: 15 outside E1 (they enter reading (iii)); 1 inside E1, reported only.
 - Trial C's groups (row 18): reading (i) 61, top-up both 19; 80 in all.
 - The test block's result stands as reported (row 14); the rehearsal of 2026-12-18 on the test week also read `kill` (amendment 2026-12-18, row 2).
@@ -5630,8 +5642,12 @@ Result of the category question on Trial B2, 2026-12-22 (rows 1-13 above; notes 
 
 - Row 2a: `--dry-run` at `ca5736d` on the rehearsal week's window and key reproduced 1,300 of 1,300 request keys of `full/full-b.ndjson`.
 - Row 3: `route-price` with no key, `same`, read 2026-12-22T13:09:33Z.
-- Row 2: `category_question.py --send` at `ca5736d`, 13:09:37Z-13:37:26Z, exit 0, not stopped; 1,300 of 1,300 answers `ok` (`category_event` true 151); answers sha256 `f0393a546da585cd2478437b68cf17d454855d064fc5123630e5b2e410d36a15`.
-- Spend: 106,743 µUSD; the track's store 221,774 → 328,517 µUSD, cap 521,774 (the store's spend before + 300,000). Of answer 92.1's 1.00 USD, 0.671 USD is left.
+- Row 2: `category_question.py --send` at `ca5736d`; the command started 13:09:37Z; its store run 13:11:37Z-13:37:26Z; exit 0, not stopped.
+- Row 2 answers: 1,300 of 1,300 `ok`; `category_event` true 151; sha256 `f0393a546da585cd2478437b68cf17d454855d064fc5123630e5b2e410d36a15`.
+- Spend: 106,743 µUSD (the store's 221,774 → 328,517).
+- Of the spend, 1,608 µUSD are the worst cases of 3 `failed` attempts, each answered on a retry.
+- Cap: 521,774 µUSD (the store's spend before + 300,000).
+- Of answer 92.1's 1.00 USD, 0.671 USD is left.
 - Row 5: `read_b2.py` (`da82a3bb…`) with `--code` at `617a958`, exit 0 (row 6's checks passed); output sha256 `a5a5c9bc65da7b0a3de0427661802787faffb5c8c1747e60587ecb57695d9929`.
 
 | filter | share low / median / high | R-1 (i) | R-1 (ii) | R-1 (iii) | lift (i), median | verdict | selection | candidate (row 12) |
@@ -5641,7 +5657,12 @@ Result of the category question on Trial B2, 2026-12-22 (rows 1-13 above; notes 
 | question, p ≥ 0.15 (report only) | 0.554 / 0.583 / 0.613 | 0.878 / 0.956 / 0.990 | 0.899 / 0.963 / 0.992 | 0.918 / 0.971 / 0.993 | 1.63 | pass | met | — |
 
 - Construction: rows 7 and 8 (the question's sub-cell sizes drawn, seed 20261218); S10's sizes known (row 9).
-- Distribution of p(category) over the 1,100 registered groups: 0.20 holds 209, 0.15 holds 308, 0.25 holds 4 (the drift row 13 names).
+- The drift row 13 names, over the 1,100 registered groups:
+
+| p(category) | 0.15 | 0.20 | 0.25 |
+|---|---|---|---|
+| groups | 308 | 209 | 4 |
+
 - What follows (table above, row "candidate / candidate"): both the question at p ≥ 0.20 and S10 are proposed; the next amendment chooses, with share, lift and cost of each. Nothing here changes B2's decision, its marker or E1 in production.
 
 Amended 2026-12-18 (3): Trial C chain v2 on Trial B2 (answers 93.1-93.3), owner (answers 93.1 to 93.3 of `OWNER-RULINGS-2026-12-09.md`) and operator (decisions P, Q, S, V, W and X under answer 92's delegation, recorded in the same file). The file first read for this amendment, 2026-12-18, is sha256 `986aaa0fdf7d54b6fb6cc8cc1e376b0e9988a63362ba1efe0f268566c4ace510` and holds rows 93.1 and 93.2; answers 93.2 and 93.3 and the operator decisions are read from sha256 `08195206c135a4fa0c901a7e0c1994411a0272af83ad00a11da35af2bfe4f618` (2026-12-18). Written before any read of B2's window and before its draw:
@@ -5827,7 +5848,8 @@ Result of Trial C chain v2 on Trial B2, 2026-12-22 (run document TC1-TC8c and TC
 - TC5b replay: `make_replay.py` exit 0; 60 groups, 120 lines, none filled or unsendable.
 - TC5b: exit 0; stage 2 `ok` 120; 120 categories; no stage-4 request.
 - Rank reach check: `reached`, exit 0; all 45 `category` groups have a rank-rule link.
-- TC9a `lost-filers`: exit 0; every one of the 60 groups lost at least one filer between its T and A; 1,352 (group, filer) losses, 39 distinct filers, no issuer lost. Whether a lost filer is a labelled link waits for TC8b's pair labels.
+- TC9a `lost-filers`: exit 0; every one of the 60 groups lost at least one filer between its T and A; 1,352 (group, filer) losses, 39 distinct filers, no issuer lost.
+- TC9a join to the pair labels (TC8b's and TC12's files, by hand, 2026-12-22): 0 of the 1,352 lost (group, filer) pairs is labelled, so no lost filer is a labelled link.
 - TC6, path (b): `make_r1_marker.py` exit 1 ("B2's decision kills r1").
 - TC6 marker: `make_override_marker_b2.py` exit 0; sha256 `4a8e4bad30752520fd68fefba0b6425f20dc8cdcca67a7c8daf0a2b5fb5d6776`.
 - TC6 commit `768e3b3` on `feat/trial-c-chain`: `R1_MARKER_SHA256` = the marker's sha256, `R1_OVERRIDE_B2_PANEL_SHA256` = B2's `panel.ndjson` sha256, the 93.2 refusal test wrapped; 547 tests `OK`.
@@ -5840,7 +5862,14 @@ Result of Trial C chain v2 on Trial B2, 2026-12-22 (run document TC1-TC8c and TC
 - TC8 send (owner yes, 2026-12-22, in the operator session; `main` at `8844381`): exit 0, not stopped; 60 groups; stage 2 `ok` 117, `failed` 2, `schema_violation` 1; 43 categories; no stage-4 request.
 - TC8 spend: 22,652 µUSD of the cap of 1,500,000 (worst case 153,964).
 - TC9 check: the send's `groups_sha256` equals TC3's `groups.ndjson`, `same`.
-- TC8b pair labels: 577 pairs in 45 groups (sets A 144, B 225, C 225, D 29, R 59, K 42, N 41; 15 groups with story names, 25 CIKs, 0 excluded pairs among the sets); two series of 10 fresh `trial-reader` agents, 20 of 20 batches passed at the first run.
+- TC8b pair labels: 577 pairs in 45 groups.
+
+| set | A | B | C | D | R | K | N |
+|---|---|---|---|---|---|---|---|
+| pairs | 144 | 225 | 225 | 29 | 59 | 42 | 41 |
+
+- TC8b exclusions: 15 groups with story names, 25 CIKs; 0 excluded pairs among the sets.
+- TC8b labellers: two series of 10 fresh `trial-reader` agents; 20 of 20 batches passed at the first run.
 - TC8b join: `yes` 54, `no` 426, `unsure` 97; none left out.
 
 | bar | numbers (construction: #161's rows at `8844381`) | status |
@@ -5853,10 +5882,11 @@ Result of Trial C chain v2 on Trial B2, 2026-12-22 (run document TC1-TC8c and TC
 | L5b | near negatives' top-1 pairs labelled `yes` 3 of 41 (0.025-0.194) | report |
 | L5c | precision per event 0.260 (0.108-0.505, 16 events, line 0.40); pooled recall 7 of 54 (0.130), reported | between |
 | L7 | events with a `yes` link 6 of 37 (0.162; Wilson 0.077-0.311); over the 19 events with any `yes` pair 6 of 19 (0.316), reported | between |
+| L11 | 14 same-event pairs missed; the cache joined no category | not readable (disputed, below) |
 | L3, L5e, L6, L8, L9, L10 | — | not readable |
 
 - Rank report: top 1 29 link pairs (`yes` 7, `no` 9, `unsure` 13); top 2 59 pairs (`yes` 10); L7 equality with the bar reader `same`.
-- Second reader (one fresh agent, no access to the code or the bar files): the rank links equal in 45 of 45 groups, top 1 and top 2; every status and number above equal. Disputed: L11, "not readable" (the cache joined no category) against "report" (0 joins); both read 14 missed same-event pairs.
+- Second reader (one fresh agent, no access to the code or the bar files): the rank links equal in 45 of 45 groups, top 1 and top 2; equal on L1, L2, L4, L4o, L5a, L5b, L5c, L7, L5e and L9 (L3, L6, L8 and L10 are not readable by construction). Disputed: L11, "not readable" (the cache joined no category) against "report" (0 joins); both read 14 missed same-event pairs.
 - The second reader's doubt, reported only: L4 and L5c leave the 21 events with no pair out of `n`, as the bars row fixes; voting them 0 would read both `missed`.
 - The category-question send and the search arms ran the same day: their results follow amendments 2026-12-18 (2) and 2026-12-20.
 
@@ -6244,11 +6274,19 @@ Rows this amendment makes false:
 
 Result of the search arms R2, R3, R5, R6, R7 and R8 on Trial B2, 2026-12-22 (run document TC10-TC13 of revisions (12) to (17); reported beside chain v2; they replace nothing):
 
-- TC10a: `origin/feat/search-arms-b2` at `dbd3ae3` (the registered commit), worktree at it; TC6's commit cherry-picked cleanly (`6b81ab9`, pushed, never merged into `main`); package tests `OK`; TC7 (1)'s check `same`.
+- TC10a: `origin/feat/search-arms-b2` at `dbd3ae3`, the registered commit.
+- TC10a: TC6's commit cherry-picked cleanly as `6b81ab9`, pushed, never merged into `main`.
+- TC10a: package tests `OK`; TC7 (1)'s check `same`.
 - TC10b: `kind-replay` on the category question's B2 answers, exit 0; 38 `category`, 22 `no_category`.
 - TC10c: route `same` (13:40:54Z); class phrases for 8 groups, 6 `ok`, 2 `schema_violation`; 663 µUSD.
 - TC10d, TC10e: pools of 43 lists on 43 groups, exit 0; the top-30 pool's first 10 candidates equal the top-10 pool's (`same`).
-- TC11 readers: R2 9 of 9, R5 9 of 9, R6 9 of 9, R7 15 of 15 batches passed `read-check` at the first run; R8 13 of 15, batches 10 and 12 `read_incomplete` (108 of 507 and 17 of 515 lines unread), each passed on its one retry.
+- TC11 readers, `read-check`:
+
+| arm | R2 | R5 | R6 | R7 | R8 |
+|---|---|---|---|---|---|
+| batches passed at the first run | 9 of 9 | 9 of 9 | 9 of 9 | 15 of 15 | 13 of 15 |
+
+- R8's batches 10 and 12 were `read_incomplete` (108 of 507 and 17 of 515 lines unread); each passed on its one retry.
 - R3: route `same` (13:51:06Z); 43 calls, 37 picks, 6 `none`, none dropped; 14,106 µUSD.
 - TC12: 72 picked pairs, 49 already labelled by TC8b, 23 new; two series of one fresh `trial-reader` each, both passed; join `yes` 4, `no` 13, `unsure` 6; none left out.
 - TC13: N 37 (F-5's events over the send's `category` groups, an upper bound); events line 10 = ceil(37 × 10 ÷ 40); precision line 0.47.
@@ -6265,10 +6303,24 @@ Result of the search arms R2, R3, R5, R6, R7 and R8 on Trial B2, 2026-12-22 (run
 
 - Every arm fails on precision, each below 0.47; R3 and R6 also miss the events line (9 < 10). Every arm's events are above chain v2's 6. No picked pair is unlabelled.
 - Reading (revision (13)): "FAIL on precision" does not separate an arm from a picker at 0.40 to 0.50.
-- Top-30 reading (revision (16)): R7 (10 events against R6's 9) and R8 (11 against R5's 10) have precision below 0.47, so "more candidates confuse the reader; the next work is a rerank, not a longer list".
-- Report only: R5 picks R2's filer in 24 of its 28 picked lists, R6 in 13 of 24; R7 picks R6's in 14 of 25, R8 R5's in 17 of 31; picks at NN 11-30: R7 4 (1 `yes`), R8 10 (3 `yes`); the pick is the BM25 top 1 for R2 10, R3 15, R5 11, R6 8, R7 11 and R8 9 lists.
-- Spend under B2's marker: 14,769 µUSD (class phrases 663, R3 14,106) of the budget of 50,000; the loop store holds 124,283 of its cap of 300,000. The readers' and labellers' agents are not priced at the store.
-- Caveats: the dev week tried 14 rules; the readers of R2 and R5-R8 and the pair labellers are one model family; R5-R8 read R2's or one shared top-30 input and share labels, so the rows are not independent; `N` is F-5's upper bound; Z1 stays open; the labels use the oracle phrase; W's exclusion gap.
+- Top-30 reading (revision (16), its words as corrected by revision (17)): R7 (10 events against R6's 9) and R8 (11 against R5's 10) have precision below 0.47, so "more candidates confuse the reader; the next work is a rerank, not a longer list".
+- Report only:
+
+| arm | R2 | R3 | R5 | R6 | R7 | R8 |
+|---|---|---|---|---|---|---|
+| lists whose pick is the BM25 top 1 | 10 | 15 | 11 | 8 | 11 | 9 |
+| picked lists equal to the sibling's filer (R5, R6: R2; R7: R6; R8: R5) | — | — | 24 of 28 | 13 of 24 | 14 of 25 | 17 of 31 |
+| picks at NN 11-30 (`yes`) | — | — | — | — | 4 (1) | 10 (3) |
+
+- Spend under B2's marker: 14,769 µUSD of the budget of 50,000 (class phrases 663; R3 14,106).
+- The loop store holds 124,283 µUSD of its cap of 300,000.
+- The readers' and labellers' agents are not priced at the store.
+- Caveat: the dev week tried 14 rules.
+- Caveat: the readers of R2 and R5-R8 and the pair labellers are one model family.
+- Caveat: R5-R8 read R2's or one shared top-30 input and share labels, so the rows are not independent.
+- Caveat: `N` is F-5's upper bound.
+- Caveat: Z1 stays open, so no pass would have been acted on.
+- Caveat: the labels use the oracle phrase; W's exclusion gap stays.
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
