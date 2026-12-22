@@ -279,7 +279,7 @@ fn a_form_with_no_rule_a_non_html_body_a_truncated_or_malformed_document_are_ref
     let document = ten_k(true, SECTION_WORDS);
     let malformed = format!("{document}<p");
     let refused = [
-        refusal(&section(document.as_bytes(), "40-F", false, &rules)),
+        refusal(&section(document.as_bytes(), "S-1", false, &rules)),
         refusal(&section(b"Item 1. Business", "10-K", false, &rules)),
         refusal(&section(document.as_bytes(), "10-K", true, &rules)),
         refusal(&section(malformed.as_bytes(), "10-K", false, &rules)),
@@ -350,16 +350,15 @@ fn the_committed_rules_read_and_a_rules_file_with_an_unknown_directive_is_refuse
     let committed = rules()?;
     let refused = Rules::parse("form 10-K\nitem 1\nheading item 1 business\nnext 1a\nwhere x\n");
     let ten_k = committed.rule_for("10-K").map(|rule| rule.next.clone());
+    let forty_f = committed
+        .rule_for("40-F")
+        .map(|rule| (rule.is_numbered(), rule.exhibits.clone()));
     assert_eq!(
-        (
-            ten_k,
-            refused.map_err(|why| why.line),
-            committed.rule_for("40-F").is_none()
-        ),
+        (ten_k, refused.map_err(|why| why.line), forty_f),
         (
             Some(["1a", "1b", "1c", "2"].map(str::to_owned).to_vec()),
             Err(5),
-            true
+            Some((false, vec!["EX-99".to_owned()]))
         )
     );
     Ok(())
@@ -837,5 +836,239 @@ fn a_title_directive_needs_a_number_and_a_title() {
     assert_eq!(
         [read("title 1A. Risk Factors\n"), read("title 1a\n")],
         [Ok(vec![vec!["1a risk factors".to_owned()]]), Err(5)]
+    );
+}
+
+const DESCRIPTION: &str = "<p>DESCRIPTION OF THE BUSINESS</p>";
+const AIF_RISK: &str = "<p>RISK FACTORS</p>";
+
+/// An Annual Information Form as a 40-F's EX-99 carries it: a contents list of headings with no
+/// page numbers, then each section's heading and prose. `description` is the business heading's
+/// block, or empty; `end` the block that follows the business section.
+fn aif(description: &str, end: &str) -> String {
+    format!(
+        "<html><body><p>ANNUAL INFORMATION FORM</p><p>TABLE OF CONTENTS</p><p>CORPORATE STRUCTURE</p><p>GENERAL DEVELOPMENT OF THE BUSINESS</p>{description}{AIF_RISK}<p>DIVIDENDS</p>\
+         <p>CORPORATE STRUCTURE</p>{}<p>GENERAL DEVELOPMENT OF THE BUSINESS</p>{}{description}{}{end}{}<p>DIVIDENDS</p>{}</body></html>",
+        prose("a", 200),
+        prose("g", 200),
+        if description.is_empty() { String::new() } else { prose("d", SECTION_WORDS) },
+        prose("r", 200),
+        prose("v", 100)
+    )
+}
+
+fn cut_of(document: &str, form: &str) -> Option<(Method, usize, usize, usize)> {
+    let rules = Rules::committed().ok()?;
+    match section(document.as_bytes(), form, false, &rules) {
+        Outcome::Cut(cut) => Some((cut.span.method, cut.span.start, cut.span.end, cut.words)),
+        Outcome::Refused { .. } => None,
+    }
+}
+
+/// The 40-F's description is in its Annual Information Form (section 12.4, version 4): from the
+/// body's business heading to the next `end` heading; the contents list's lines are skipped, and
+/// the general development heading is no second candidate.
+#[test]
+fn an_annual_information_form_is_cut_from_its_business_heading_to_the_next_end_heading() {
+    let document = aif(DESCRIPTION, AIF_RISK);
+    assert_eq!(
+        cut_of(&document, "40-F"),
+        document
+            .rfind("DESCRIPTION OF THE BUSINESS")
+            .zip(document.rfind("RISK FACTORS"))
+            .map(|(start, end)| (Method::Heading, start, end, SECTION_WORDS + 4))
+    );
+}
+
+/// Headings are read in the rules file's order: with no description heading, the general
+/// development heading starts the section.
+#[test]
+fn with_no_description_heading_the_general_development_heading_starts_the_section() {
+    let document = aif("", AIF_RISK);
+    assert_eq!(
+        cut_of(&document, "40-F"),
+        document
+            .rfind("GENERAL DEVELOPMENT OF THE BUSINESS")
+            .zip(document.rfind("RISK FACTORS"))
+            .map(|(start, end)| (Method::Heading, start, end, 200 + 5))
+    );
+}
+
+/// Each `end` ends the section, the first one after the heading; a leading label (`Item 4:`,
+/// `Item IV.`, `4.`) is dropped from a heading and an end before they are compared.
+#[test]
+fn a_labelled_heading_and_any_labelled_end_delimit_the_section() {
+    let labelled = |heading: &str, end: &str| {
+        let document = format!(
+            "<html><body><p>{heading}</p>{}<p>{end}</p>{}</body></html>",
+            prose("d", SECTION_WORDS),
+            prose("e", SECTION_WORDS)
+        );
+        let words = SECTION_WORDS + heading.split_whitespace().count();
+        cut_of(&document, "40-F")
+            == document
+                .find(heading)
+                .zip(document.find(end))
+                .map(|(start, stop)| (Method::Heading, start, stop, words))
+    };
+    assert_eq!(
+        [
+            labelled("ITEM 4: DESCRIPTION OF THE BUSINESS", "ITEM 5: DIVIDENDS"),
+            labelled(
+                "Item IV. Description of the Business",
+                "Item V. Risk Factors"
+            ),
+            labelled(
+                "3. Description of Our Business",
+                "4. Description of Capital Structure"
+            ),
+            labelled(
+                "Item 5 Narrative Description of the Business",
+                "Market for Securities"
+            ),
+            labelled("Description of Business", "Dividend Policy"),
+            labelled("Development of the Business", "Dividends and Distributions"),
+        ],
+        [true; 6]
+    );
+}
+
+/// An item heading ends nothing in a rule with no item numbers; with no `end` after the heading
+/// the section has no end.
+#[test]
+fn an_item_heading_does_not_end_an_annual_information_forms_section() {
+    let document = format!(
+        "<html><body>{DESCRIPTION}{}<p>Item 5. Market for Equity</p>{}</body></html>",
+        prose("d", SECTION_WORDS),
+        prose("e", 100)
+    );
+    assert_eq!(span(&document, "40-F"), Err(Refusal::EndNotFound));
+}
+
+/// A heading with another heading or an `end` of the rule fewer than 150 words after it is a
+/// contents line. At 150 words it is the section.
+#[test]
+fn a_heading_149_words_before_an_end_is_a_contents_line_and_150_words_is_the_section() {
+    let only = |words: usize| {
+        let document = format!(
+            "<html><body>{DESCRIPTION}<p>{}</p>{AIF_RISK}{}</body></html>",
+            (0..words)
+                .map(|at| format!("d{at}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            prose("r", 200)
+        );
+        span(&document, "40-F").map(|placed| placed.map(|(method, ..)| method))
+    };
+    assert_eq!(
+        [only(MIN_WORDS - 1), only(MIN_WORDS)],
+        [Err(Refusal::HeadingNotFound), Ok(Some(Method::Heading))]
+    );
+}
+
+/// The contents method is not read in a rule with no item numbers: a link to an anchor placed
+/// before the heading moves no start, and `methods` reports no contents span.
+#[test]
+fn a_linked_contents_list_is_not_read_in_a_rule_with_no_item_numbers() -> TestResult {
+    let document = format!(
+        "<html><body><p><a href=\"#d\">DESCRIPTION OF THE BUSINESS</a></p><p><a href=\"#r\">RISK FACTORS</a></p>\
+         <div id=\"d\"><p>Photo caption</p></div>{DESCRIPTION}{}<div id=\"r\"></div>{AIF_RISK}{}</body></html>",
+        prose("d", SECTION_WORDS),
+        prose("r", 200)
+    );
+    let both = methods(document.as_bytes(), "40-F", &rules()?).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(
+        (
+            span(&document, "40-F")
+                .ok()
+                .flatten()
+                .map(|(method, start, _)| (method, start)),
+            both.contents_anchor,
+        ),
+        (
+            document
+                .rfind("DESCRIPTION OF THE BUSINESS")
+                .map(|start| (Method::Heading, start)),
+            None
+        )
+    );
+    Ok(())
+}
+
+/// A rule reads its form's primary document, typed exactly as the form, and each listed exhibit
+/// type and `<type>.<suffix>`, ignoring case; the 10-K rule lists none.
+#[test]
+fn a_rule_reads_its_primary_document_and_its_listed_exhibit_types() -> TestResult {
+    let rules = rules()?;
+    let reads = |form: &str, kind: &str| {
+        rules
+            .rule_for(form)
+            .is_some_and(|rule| rule.reads(form, kind))
+    };
+    assert_eq!(
+        [
+            reads("40-F", "40-F"),
+            reads("40-F/A", "40-F/A"),
+            reads("40-F", "EX-99"),
+            reads("40-F", "EX-99.1"),
+            reads("40-F", "ex-99.12"),
+            reads("40-F", "EX-99.B3(A)"),
+            reads("40-F", "40-f"),
+            reads("40-F", "EX-991"),
+            reads("40-F", "EX-99."),
+            reads("40-F", "EX-97"),
+            reads("10-K", "EX-21.1"),
+        ],
+        [true, true, true, true, true, true, false, false, false, false, false]
+    );
+    Ok(())
+}
+
+/// A rule holds an item and a next list, or ends alone; `exhibit` takes one type, once; an `end`
+/// of no word is refused, since it would end the section at every block of punctuation alone.
+#[test]
+fn a_rule_mixing_an_item_with_ends_or_repeating_an_exhibit_is_refused() {
+    let read = |text: &str| Rules::parse(text).map(|_| ()).map_err(|why| why.line);
+    assert_eq!(
+        [
+            read("form 40-F\nheading description of business\nend risk factors\nexhibit EX-99\n"),
+            read("form 40-F\nitem 4\nheading description of business\nnext 5\nend risk factors\n"),
+            read("form 40-F\nheading description of business\n"),
+            read("form 40-F\nheading description of business\nend dividends\nparts lettered\n"),
+            read("form 40-F\nheading description of business\nend dividends\nexhibit EX-99\nexhibit EX-99\n"),
+            read("form 40-F\nheading description of business\nend dividends\nexhibit EX-99 EX-13\n"),
+            read("form 40-F\nheading description of business\nend dividends\nend --\n"),
+        ],
+        [Ok(()), Err(0), Err(0), Err(0), Err(5), Err(4), Err(4)]
+    );
+}
+
+/// `Item 1. Description of Business` is a 10-K heading (version 4). Measured 2026-12-19: 75 of
+/// the 131 roster 10-K refused `heading_not_found` under version 3 hold it (section 12.4).
+#[test]
+fn item_1_description_of_business_heads_a_10_k_section() {
+    let document = between("<p>Item 1. Description of Business</p>", RISK);
+    assert_eq!(
+        span(&document, "10-K"),
+        Ok(document
+            .find("Item 1. Description")
+            .zip(document.find("Item 1A."))
+            .map(|(start, end)| (Method::Heading, start, end)))
+    );
+}
+
+/// Another heading of the rule after a line makes it a contents line too, though no `end` comes
+/// within 150 words: the contents list here names no end.
+#[test]
+fn a_heading_followed_by_another_heading_of_the_rule_is_a_contents_line() {
+    let document = format!(
+        "<html><body>{DESCRIPTION}<p>GENERAL DEVELOPMENT OF THE BUSINESS</p>{}{DESCRIPTION}{}{AIF_RISK}{}</body></html>",
+        prose("i", 200),
+        prose("d", SECTION_WORDS),
+        prose("r", 300)
+    );
+    assert_eq!(
+        span(&document, "40-F").map(|placed| placed.map(|(_, start, _)| start)),
+        Ok(document.rfind("DESCRIPTION OF THE BUSINESS"))
     );
 }

@@ -7,9 +7,12 @@
 //! asks a held one again, and a second insert fails the close on the primary key; for a document,
 //! a close that does not find its row still open fails.
 
+use std::collections::btree_map::Entry;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use filing_contract::section::Rules;
 use news_provider::{
     abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
 };
@@ -1606,59 +1609,70 @@ fn last_document_attempt(
     Ok(found)
 }
 
-/// A held primary document with no `sections` row under a version: its blob, its filing's form
-/// and whether its body was cut at the limit.
+/// A held document with no `sections` row under a version: its blob, its filing's form, whether
+/// its body was cut at the limit, and when its earliest usable attempt closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToCut {
     pub raw_blob: String,
     pub form: String,
     pub truncated: bool,
+    pub closed_at: Option<String>,
 }
 
-/// The usable attempts of primary documents with no `business` row under `?1`, the extract's plan.
-const PRIMARIES_WAITING: &str = "
-           FROM documents d JOIN filings f ON f.accession = d.accession AND d.type = f.form
+/// Every document closed `usable` that its form's rule reads (the primary alone with no rule) with
+/// no `business` row under `extract_version`, once per (blob, form): truncated when any attempt
+/// stored the blob truncated, as the key holds no `truncated`.
+pub fn documents_to_cut(
+    db: &Connection,
+    extract_version: &str,
+    rules: &Rules,
+) -> Result<Vec<ToCut>, FilingsError> {
+    let mut statement = db.prepare(
+        "SELECT a.raw_blob, f.form, d.type, max(coalesce(a.truncated, 0)), min(a.closed_at)
+           FROM documents d JOIN filings f ON f.accession = d.accession
            JOIN attempts a ON a.seq = d.seq
           WHERE a.verdict = 'usable' AND a.raw_blob IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM sections s
                              WHERE s.raw_blob = a.raw_blob AND s.form = f.form
-                               AND s.extract_version = ?1 AND s.section = 'business')";
-
-/// Every primary document (the `documents` row typed as its filing's form) closed `usable`, with
-/// no `business` row under `extract_version`, once per (blob, form): truncated when any attempt
-/// stored the blob truncated, as the key holds no `truncated`.
-pub fn primaries_to_cut(
-    db: &Connection,
-    extract_version: &str,
-) -> Result<Vec<ToCut>, FilingsError> {
-    let mut statement = db.prepare(&format!(
-        "SELECT a.raw_blob, f.form, max(coalesce(a.truncated, 0)) {PRIMARIES_WAITING}
-          GROUP BY a.raw_blob, f.form
-          ORDER BY a.raw_blob, f.form"
-    ))?;
+                               AND s.extract_version = ?1 AND s.section = 'business')
+          GROUP BY a.raw_blob, f.form, d.type",
+    )?;
     let rows = statement
         .query_map([extract_version], |row| {
-            Ok(ToCut {
-                raw_blob: row.get(0)?,
-                form: row.get(1)?,
-                truncated: row.get(2)?,
-            })
+            Ok((
+                row.get::<_, String>(2)?,
+                ToCut {
+                    raw_blob: row.get(0)?,
+                    form: row.get(1)?,
+                    truncated: row.get(3)?,
+                    closed_at: row.get(4)?,
+                },
+            ))
         })?
-        .collect::<Result<Vec<ToCut>, _>>()?;
-    Ok(rows)
-}
-
-/// The `closed_at` of the earliest usable attempt among [`primaries_to_cut`]'s, or `None` when
-/// nothing waits.
-pub fn first_waiting_closed_at(
-    db: &Connection,
-    extract_version: &str,
-) -> Result<Option<String>, FilingsError> {
-    Ok(db.query_row(
-        &format!("SELECT min(a.closed_at) {PRIMARIES_WAITING}"),
-        [extract_version],
-        |row| row.get(0),
-    )?)
+        .collect::<Result<Vec<(String, ToCut)>, _>>()?;
+    let mut planned: BTreeMap<(String, String), ToCut> = BTreeMap::new();
+    for (kind, cut) in rows {
+        let read = rules
+            .rule_for(&cut.form)
+            .map_or(kind == cut.form, |rule| rule.reads(&cut.form, &kind));
+        if !read {
+            continue;
+        }
+        match planned.entry((cut.raw_blob.clone(), cut.form.clone())) {
+            Entry::Vacant(slot) => {
+                slot.insert(cut);
+            }
+            Entry::Occupied(mut held) => {
+                let held = held.get_mut();
+                held.truncated |= cut.truncated;
+                held.closed_at = [held.closed_at.take(), cut.closed_at]
+                    .into_iter()
+                    .flatten()
+                    .min();
+            }
+        }
+    }
+    Ok(planned.into_values().collect())
 }
 
 /// One `sections` row; the span's columns are `None` for a refusal.

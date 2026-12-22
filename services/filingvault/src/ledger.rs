@@ -412,10 +412,14 @@ pub fn check(asked: &Asked, now: DateTime<Utc>) -> Result<Checked, FilingsError>
     };
     let window = days.known();
     // Sections rows carry no time, so both are the store as read, not as of `--at`.
-    let (extract_version, _) = crate::sections::version_and_rules()?;
-    let sections_waiting = store::primaries_to_cut(&db, &extract_version)?.len();
+    let (extract_version, section_rules) = crate::sections::version_and_rules()?;
+    let waiting = store::documents_to_cut(&db, &extract_version, &section_rules)?;
+    let sections_waiting = waiting.len();
     let cut_through = cut_through(
-        store::first_waiting_closed_at(&db, &extract_version)?.as_deref(),
+        waiting
+            .iter()
+            .filter_map(|cut| cut.closed_at.as_deref())
+            .min(),
         asked.at.timestamp(),
     )?;
     let report = json!({

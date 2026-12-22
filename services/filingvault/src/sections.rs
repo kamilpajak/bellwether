@@ -1,7 +1,8 @@
 //! `sections extract` and `sections check` (architecture.md section 12.4). Extract writes one
-//! `sections` row per held primary document under the binary's `extract_version`. Check reads
-//! the cuts of the working pool through [`crate::render`] and counts the structural checks C1 to
-//! C7 per (form, method), as trust-file rows; it writes nothing and labels nothing.
+//! `sections` row per held document its form's rule reads under the binary's `extract_version`.
+//! Check reads the primary cuts of the working pool under a numbered rule through
+//! [`crate::render`] and counts the structural checks C1 to C7 per (form, method), as trust-file
+//! rows; it writes nothing and labels nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -117,12 +118,12 @@ pub fn extract(ask: &Extract, clock: &dyn Clock) -> Result<(Value, u8), FilingsE
     };
     if ask.dry_run {
         let db = store::open_read(&ask.store)?;
-        let planned = store::primaries_to_cut(&db, &version)?.len();
+        let planned = store::documents_to_cut(&db, &version, &rules)?.len();
         return Ok((report(planned, &BTreeMap::new(), false), 0));
     }
     let run = RunId::new(format!("{RUN_PREFIX}-{}", started.format(RUN_ID_FORMAT)));
     let writer = Writer::open(&ask.store, &run)?;
-    let planned = store::primaries_to_cut(writer.db(), &version)?;
+    let planned = store::documents_to_cut(writer.db(), &version, &rules)?;
     let mut written: BTreeMap<String, usize> = BTreeMap::new();
     let mut stopped = false;
     for cut in planned.iter().take(ask.limit.unwrap_or(usize::MAX)) {
@@ -279,15 +280,17 @@ pub struct Check {
     pub preregistration: String,
 }
 
-/// Every cut row of the pool under the binary's version, counted per (form, method). Exit 1, the
-/// answer is no, when the pool holds no row under it: the file is then printed unchanged.
+/// Every cut row of the pool under the binary's version, counted per (form, method). A form whose
+/// rule has no item numbers is not counted: C1 to C4 read item headings. Exit 1, the answer is
+/// no, when the pool holds no row under it: the file is then printed unchanged.
 pub fn check_pool(ask: &Check, clock: &dyn Clock) -> Result<(Value, u8), FilingsError> {
     let (version, rules) = version_and_rules()?;
     let db = store::open_read(&ask.store)?;
     let blobs = BlobStore::new(ask.store.join(store::BLOBS), store::WRITE_POLICY);
+    let numbered = |form: &str| rules.rule_for(form).is_some_and(Rule::is_numbered);
     let rows: Vec<FiledSection> = store::sections_of_version(&db, &version)?
         .into_iter()
-        .filter(|row| in_pool(&row.cik))
+        .filter(|row| in_pool(&row.cik) && numbered(&row.form))
         .collect();
     let mut counts: BTreeMap<(String, Option<String>), Counts> = BTreeMap::new();
     let mut previous: BTreeMap<String, usize> = BTreeMap::new();
