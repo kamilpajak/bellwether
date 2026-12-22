@@ -5626,6 +5626,24 @@ What follows from the reading:
 - A named filter needs its own amendment before any later trial reads it.
 - No threshold is added: 0.50 is B2's row 9; the selection condition is answer 92.2's; the cut 0.20 is the seal's.
 
+Result of the category question on Trial B2, 2026-12-22 (rows 1-13 above; notes `trial-a-b/trial-b2/RUN-NOTES.md`):
+
+- Row 2a: `--dry-run` at `ca5736d` on the rehearsal week's window and key reproduced 1,300 of 1,300 request keys of `full/full-b.ndjson`.
+- Row 3: `route-price` with no key, `same`, read 2026-12-22T13:09:33Z.
+- Row 2: `category_question.py --send` at `ca5736d`, 13:09:37Z-13:37:26Z, exit 0, not stopped; 1,300 of 1,300 answers `ok` (`category_event` true 151); answers sha256 `f0393a546da585cd2478437b68cf17d454855d064fc5123630e5b2e410d36a15`.
+- Spend: 106,743 µUSD; the track's store 221,774 → 328,517 µUSD, cap 521,774 (the store's spend before + 300,000). Of answer 92.1's 1.00 USD, 0.671 USD is left.
+- Row 5: `read_b2.py` (`da82a3bb…`) with `--code` at `617a958`, exit 0 (row 6's checks passed); output sha256 `a5a5c9bc65da7b0a3de0427661802787faffb5c8c1747e60587ecb57695d9929`.
+
+| filter | share low / median / high | R-1 (i) | R-1 (ii) | R-1 (iii) | lift (i), median | verdict | selection | candidate (row 12) |
+|---|---|---|---|---|---|---|---|---|
+| question, p ≥ 0.20 | 0.279 / 0.305 / 0.333 | 0.847 / 0.935 / 0.981 | 0.844 / 0.927 / 0.975 | 0.807 / 0.889 / 0.945 | 3.05 | pass | met | yes |
+| S10 | 0.650 (known) | 0.655 / 0.777 / 0.876 | 0.694 / 0.800 / 0.887 | 0.723 / 0.816 / 0.890 | 1.20 | pass | met, margin +0.005 in (i) | yes |
+| question, p ≥ 0.15 (report only) | 0.554 / 0.583 / 0.613 | 0.878 / 0.956 / 0.990 | 0.899 / 0.963 / 0.992 | 0.918 / 0.971 / 0.993 | 1.63 | pass | met | — |
+
+- Construction: rows 7 and 8 (the question's sub-cell sizes drawn, seed 20261218); S10's sizes known (row 9).
+- Distribution of p(category) over the 1,100 registered groups: 0.20 holds 209, 0.15 holds 308, 0.25 holds 4 (the drift row 13 names).
+- What follows (table above, row "candidate / candidate"): both the question at p ≥ 0.20 and S10 are proposed; the next amendment chooses, with share, lift and cost of each. Nothing here changes B2's decision, its marker or E1 in production.
+
 Amended 2026-12-18 (3): Trial C chain v2 on Trial B2 (answers 93.1-93.3), owner (answers 93.1 to 93.3 of `OWNER-RULINGS-2026-12-09.md`) and operator (decisions P, Q, S, V, W and X under answer 92's delegation, recorded in the same file). The file first read for this amendment, 2026-12-18, is sha256 `986aaa0fdf7d54b6fb6cc8cc1e376b0e9988a63362ba1efe0f268566c4ace510` and holds rows 93.1 and 93.2; answers 93.2 and 93.3 and the operator decisions are read from sha256 `08195206c135a4fa0c901a7e0c1994411a0272af83ad00a11da35af2bfe4f618` (2026-12-18). Written before any read of B2's window and before its draw:
 
 - Blindness: as the Trial B2 amendment's. Of `trial-a-b/trial-b2/`, only `INSTRUCTION-b2.md` and `tools/` were opened. The dev numbers below are of the B2 rehearsal week 2026-12-08..14 only.
@@ -5840,7 +5858,7 @@ Result of Trial C chain v2 on Trial B2, 2026-12-22 (run document TC1-TC8c and TC
 - Rank report: top 1 29 link pairs (`yes` 7, `no` 9, `unsure` 13); top 2 59 pairs (`yes` 10); L7 equality with the bar reader `same`.
 - Second reader (one fresh agent, no access to the code or the bar files): the rank links equal in 45 of 45 groups, top 1 and top 2; every status and number above equal. Disputed: L11, "not readable" (the cache joined no category) against "report" (0 joins); both read 14 missed same-event pairs.
 - The second reader's doubt, reported only: L4 and L5c leave the 21 events with no pair out of `n`, as the bars row fixes; voting them 0 would read both `missed`.
-- Not run: the category-question send and TC10-TC13.
+- The category-question send and the search arms ran the same day: their results follow amendments 2026-12-18 (2) and 2026-12-20.
 
 Amended 2026-12-19: search arms R2 and R3 on Trial B2, registered on the operator's workflow instruction of 2026-12-19 under answer 92's delegation (no owner answer). Written before any read of B2's window and before its draw:
 
@@ -6223,6 +6241,34 @@ Rows this amendment makes false:
 | amendment 2026-12-19 (2), the "Code" bullet and the run document's "sha256 after" row | changed in place: TC10a gates on `b8d5716` since this amendment and on `dbd3ae3` since its review; row 16 names revision (17)'s sha256 |
 | amendments 2026-12-19 and 2026-12-19 (2), dev table row 2 (c2) | changed in place: 2 unlabelled, FAIL (at most 8/26 = 0.308) |
 | amendment 2026-12-19, the construction bullet's sentence on c2 | changed in place: 2 unlabelled since this amendment, bound 8/26 = 0.308 |
+
+Result of the search arms R2, R3, R5, R6, R7 and R8 on Trial B2, 2026-12-22 (run document TC10-TC13 of revisions (12) to (17); reported beside chain v2; they replace nothing):
+
+- TC10a: `origin/feat/search-arms-b2` at `dbd3ae3` (the registered commit), worktree at it; TC6's commit cherry-picked cleanly (`6b81ab9`, pushed, never merged into `main`); package tests `OK`; TC7 (1)'s check `same`.
+- TC10b: `kind-replay` on the category question's B2 answers, exit 0; 38 `category`, 22 `no_category`.
+- TC10c: route `same` (13:40:54Z); class phrases for 8 groups, 6 `ok`, 2 `schema_violation`; 663 µUSD.
+- TC10d, TC10e: pools of 43 lists on 43 groups, exit 0; the top-30 pool's first 10 candidates equal the top-10 pool's (`same`).
+- TC11 readers: R2 9 of 9, R5 9 of 9, R6 9 of 9, R7 15 of 15 batches passed `read-check` at the first run; R8 13 of 15, batches 10 and 12 `read_incomplete` (108 of 507 and 17 of 515 lines unread), each passed on its one retry.
+- R3: route `same` (13:51:06Z); 43 calls, 37 picks, 6 `none`, none dropped; 14,106 µUSD.
+- TC12: 72 picked pairs, 49 already labelled by TC8b, 23 new; two series of one fresh `trial-reader` each, both passed; join `yes` 4, `no` 13, `unsure` 6; none left out.
+- TC13: N 37 (F-5's events over the send's `category` groups, an upper bound); events line 10 = ceil(37 × 10 ÷ 40); precision line 0.47.
+
+| arm | events | picked pairs | `yes` | `no` | `unsure` | precision | verdict |
+|---|---|---|---|---|---|---|---|
+| chain v2 (reference) | 6 | 29 | 7 | 9 | 13 | 0.241 | — |
+| R2 | 12 | 35 | 12 | 10 | 13 | 0.343 | fail |
+| R3 | 9 | 37 | 9 | 15 | 13 | 0.243 | fail |
+| R5 | 10 | 28 | 10 | 8 | 10 | 0.357 | fail |
+| R6 | 9 | 24 | 9 | 7 | 8 | 0.375 | fail |
+| R7 | 10 | 25 | 10 | 9 | 6 | 0.400 | fail |
+| R8 | 11 | 31 | 11 | 12 | 8 | 0.355 | fail |
+
+- Every arm fails on precision, each below 0.47; R3 and R6 also miss the events line (9 < 10). Every arm's events are above chain v2's 6. No picked pair is unlabelled.
+- Reading (revision (13)): "FAIL on precision" does not separate an arm from a picker at 0.40 to 0.50.
+- Top-30 reading (revision (16)): R7 (10 events against R6's 9) and R8 (11 against R5's 10) have precision below 0.47, so "more candidates confuse the reader; the next work is a rerank, not a longer list".
+- Report only: R5 picks R2's filer in 24 of its 28 picked lists, R6 in 13 of 24; R7 picks R6's in 14 of 25, R8 R5's in 17 of 31; picks at NN 11-30: R7 4 (1 `yes`), R8 10 (3 `yes`); the pick is the BM25 top 1 for R2 10, R3 15, R5 11, R6 8, R7 11 and R8 9 lists.
+- Spend under B2's marker: 14,769 µUSD (class phrases 663, R3 14,106) of the budget of 50,000; the loop store holds 124,283 of its cap of 300,000. The readers' and labellers' agents are not priced at the store.
+- Caveats: the dev week tried 14 rules; the readers of R2 and R5-R8 and the pair labellers are one model family; R5-R8 read R2's or one shared top-30 input and share labels, so the rows are not independent; `N` is F-5's upper bound; Z1 stays open; the labels use the oracle phrase; W's exclusion gap.
 
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
