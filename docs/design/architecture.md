@@ -6322,6 +6322,21 @@ Result of the search arms R2, R3, R5, R6, R7 and R8 on Trial B2, 2026-12-22 (run
 - Caveat: Z1 stays open, so no pass would have been acted on.
 - Caveat: the labels use the oracle phrase; W's exclusion gap stays.
 
+Amended 2026-12-22: owner answers 96.1 to 96.4, after Trial B2 (`OWNER-RULINGS-2026-12-09.md`, file sha256 `6cb709be2a29c14849a75d5ebe6299aa30172ca4dd31d12fbb0ffef82e21a414`; written after every result above was known):
+
+| # | answer, verbatim | applied |
+|---|---|---|
+| 96.1 | "Filtr wejściowy: pytanie o kategorię przy p ≥ 0,20" | the category question `category-b/1` at p(category) ≥ 0.20 (seal `56b3b592…ba5e`) is the named entry filter (amendment 2026-12-18 (2), row 12 and table "What follows"); S10 is not named |
+| 96.2 | "L2: przyjmuję odrzucenie ripple-category/3" | stage 2's prompt `ripple-category/3` is rejected, as L2's "if missed" registers; chain v2 as sent on B2 is not used again |
+| 96.3 | "Z1: tak, model może wybierać link" | Z1 is closed: a model or an agent may choose the linked company; a picker still needs its own registration and bars before a trial reads it |
+| 96.4 | "A-6b: odkładamy" | A-6b is deferred: its citing check does not run and its decision is not registered |
+
+- 96.1, what it does not change: E1 stays in production until a change runs the question on the stream; that change is not built. Trial D is not opened.
+- 96.1, cost: 82.1 µUSD per request on B2 (106,743 µUSD over 1,300 requests, 2026-12-22); B2's week holds 10,298 groups in `r1_main`, so about 0.85 USD a week at B2's size.
+- 96.2: a new stage-2 prompt needs its own registration before a trial reads it.
+- 96.3: no search arm passed on B2 (all six failed on precision), so 96.3 adopts no arm; the search arms' rows stay report only.
+- No threshold, bar or result above is changed.
+
 ##### Trial C: one paid run (cap 1.50 USD, own store; only after R-1 passes or a fallback is chosen)
 
 - Groups: all Trial B `category` groups (owner or agreed), then seeded inside `not_category` groups, at most 60.
