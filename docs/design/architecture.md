@@ -7231,7 +7231,7 @@ Transport, decided by the owner 2026-11-14 (no code yet; §11.5 step 8):
     - A `minute` row goes under its UTC day, the calendar its value is stated in.
     - `cmd_items` held its own copy of the expression until 2026-11-15; it now reads the constant.
 
-- **D5, a backfill with no probe behind it.** Refused, not dated: a `vendor_archive` window is refused before its first request unless a `MeasuredLag` with a probe id, a non-zero probe count and a positive lag a chrono `TimeDelta` holds stands behind it (§8 row R11). `marketvault`'s sessions carry the receive instant instead (§13.4, "Times").
+- **D5, a backfill with no probe behind it.** Refused, not dated: a `vendor_archive` window is refused before its first request unless a `MeasuredLag` with a probe id, a non-zero probe count and a positive lag a chrono `TimeDelta` holds stands behind it (§8 row R11). `marketvault`'s design dates a session by the receive instant instead (§13.4, "Times").
   - **The lag that stands behind EDGAR, measured 2026-11-13:** `94,922 s = 26.37 h`, the MAX of 22 per-filing lags over the two days the vendor's quarter listing named; each lag is the instant the vendor states it last wrote `form.<day>.idx` minus that filing's `<ACCEPTANCE-DATETIME>`; the run spent 27 requests of a registered 30. Registration, run log and the four refusals the run did not reach: `probes/observation_lag/PREREGISTRATION.md`; per-filing numbers: `observation_lag_results.json` beside it.
     - Re-read 2026-11-25, the second run that registration schedules, 27 requests: `94,922 s` again, now the MAX of 24 lags (the two documents that answered 503 on 2026-11-13 answered: 53,787 s and 21,611 s); neither index file's stated write instant had moved in the 12 days (§12.3). Per-filing numbers: `observation_lag_results.20261125.json`. The committed policy file is unchanged and names the first run (`edgar_index_write-20261113`, 22 probes).
   - It falls in the registered band `24 h - 7 d`, so **the backfill is permitted only with the session shift written into the panel and no day column may mix backfilled and live items** - every backfilled item's membership moves by more than one session.
@@ -15240,10 +15240,10 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 |---|---|
 | raw daily bars of US-listed stocks; splits and dividends; which CIK a ticker belonged to on a session before the first roster copy | price direction, trading signals, event windows, winsorisation and market adjustment (the statistics tier's, §3.3) |
 
-- No service reads prices: `derive`, `ledger` and the statistics tier's event study have no code (§1, §3.8).
+- No service reads prices: `derive`, `ledger` and the statistics tier's event study have no code (§1, §3.8; the statistics tier: §5.1).
 - Two probes, `panel_power.py` and `panel_recount.py`, read a parquet price store named by `PRICE_STORE`, not this one.
 - So §13.8 builds collection first and each table only with its reader.
-- What waiting costs. Sessions are counted as weekdays less NYSE holidays (computed 2026-12-26); every date in the middle column assumes the vendor serves exactly 2 years (§13.2).
+- What waiting costs. Sessions are counted as weekdays less NYSE holidays (computed 2026-12-26); every date in the "lost from" column assumes the vendor serves exactly 2 years (§13.2).
 
 | what | lost from |
 |---|---|
@@ -15258,7 +15258,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | one grouped-daily request returns one session of the whole market | measured, 5 sessions | §10, Q1 |
 | 2026-12-02 to 12-03 changes agree with the press | measured, 23 of 23 tickers within 0.5 pp | §10, Q3 |
 | `Nasdaq`+`NYSE` roster coverage | measured with `include_otc=true`: 86.53% against the registered 95%, **missed**; 86.51% with the request of §13.3 | §10, Q1 |
-| coverage of listed companies that news stories tag | measured after the rule had failed, so post-hoc: 1,289 of 1,294 CIKs (99.61%). Construction: the CIKs tagged in 2,445 stories of the issuer-attribution run's story file (1,370 CIKs, 1,294 of them on Nasdaq or NYSE in the roster copy of 2026-12-07); the file holds 451 of the 733 G1 stories of the 2026-12-05 export; a CIK is covered when one of its tickers has a row on 2026-12-03 in the `include_otc=true` payload | review of 2026-12-07, ticker field only |
+| coverage of listed companies that news stories tag | measured after the rule had failed, so post-hoc: 1,289 of 1,294 CIKs (99.61%). Construction: the CIKs tagged in 2,445 stories of the issuer-attribution run's story file (1,370 CIKs, 1,294 of them on Nasdaq or NYSE in the roster copy of 2026-12-07); the file holds 451 of the 733 G1 stories of the 2026-12-05 export (§3.5); a CIK is covered when one of its Nasdaq or NYSE tickers has a row on 2026-12-03 in the `include_otc=true` payload | review of 2026-12-07, ticker field only |
 | what the misses of the 95% line are | measured, post-hoc, same payload: of 1,022 absent tickers, 506 carry a `-` and 348 are 5 letters ending in `W`, `U` or `R`; plain tickers 6,193 of 6,361 (97.36%) | §10, Q1; the same review |
 | an unadjusted bar stops changing by +3 days | measured on 2 sessions, a Monday and a Tuesday, each checked once more at +7 days, with OTC rows included | §10, probe A |
 | the same after a session followed by a weekend or a holiday, and any change after +7 days | **unknown** | — |
@@ -15267,7 +15267,8 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | splits and dividends are served | measured as two 200 answers and their field names; history depth, paging and corrections **unknown** | §10, Q6 |
 | first session served | measured 2026-12-07: after 2024-11-05, at or before 2025-01-15 | §10, Q7 |
 | the served range is 2 years and moves forward | assumed: the plan states 2 years of history; not measured | — |
-| the body of a "not served" answer | 403 `NOT_AUTHORIZED`; the text "past historical entitlements" is on record for 1 of the 2 such answers | §10, Q7 |
+| the answer for a session outside the served range | 403 with status `NOT_AUTHORIZED`, 2 of 2; what a refused key answers is **unknown** | §10, Q7 |
+| the answer for a weekday with no session | **unknown**; not probed | — |
 | OTC names | no source, by the registered rule (44.72% against 80%) | §10, Q1 |
 | bytes of a payload | measured: 1,134,652 to 1,390,686 B for the three `include_otc=false` answers with rows (10,743 to 12,717 rows), as the probe saved them; file sizes only, read 2026-12-26. Stored (zstd) bytes **unknown** | §10, Q1 and Q7 |
 | whether the bar's `c` is the official closing-auction price, and whether `v` counts overnight trades | **unknown** | — |
@@ -15298,8 +15299,8 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 | table | one row per | producer | reader | step |
 |---|---|---|---|---|
-| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2); an attempt's outcome is one of the table "What an answer does" below | `marketvault collect` | `marketvault ledger check`; `collect`, to compute what is missing | 3 |
-| `sessions` | session held: the attempt that holds it, its row count | the commit of a `held` answer | `ledger check`; the bar reader | 3 |
+| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2), with §3.2's outcome and verdict | `marketvault collect` | `marketvault ledger check` | 3 |
+| `sessions` | session closed: `held` with its attempt and row count, or `outside_history` | the commit of the answer that closes it | `collect`, to compute what is missing; `ledger check`; the bar reader | 3 |
 | `actions` and its corrections | a split or a dividend by the vendor's `id`, first sighting | the actions commit | the adjuster | 4 |
 | `corrections` | (session, ticker) whose row in a second fetch differs from the first, was added or was removed | the second fetch of the sessions a study names | the bar reader | 5 |
 | `identities` | (ticker, session): `cik` | the as-of lookup | the bar reader | 5 |
@@ -15310,39 +15311,45 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | rule | value | why |
 |---|---|---|
 | earliest fetch | 08:00 UTC on the calendar day after the third later session | at least 78.7 h after the bar is first served (20:17 New York, §10 probe A), for every session of 2026 and 2027 (computed 2026-12-26); both measured +3 d fetches came earlier (73.2 and 78.2 h). Counting sessions keeps 3 trading days after a weekend or a holiday too |
-| order | oldest missing session first; `--from <session>` starts later | the served range is assumed to move forward (§13.2) |
+| order | oldest missing session first | the served range is assumed to move forward (§13.2) |
 | start | 2025-01-15 (§10, Q7), or the first session served when the backfill runs, if later | — |
-| pace | 13 s between requests, one at a time | the probes' pace; the plan allows 5 a minute |
+| pace | 13 s as the profile's per-host interval, one request at a time | the probes' pace; the plan allows 5 a minute. `Wire` keeps a `Retry-After` only for a profile that paces hosts |
 | cadence | by hand, at any interval; no timer | each run asks everything missing, so a late run loses nothing inside the served range |
 
 - So the backfill and every later run are one command. 489 sessions from 2025-01-15 to 2026-12-24 take about 1.8 h at 13 s and 0.55 to 0.68 GB before zstd (489 × 1.13 to 1.39 MB).
-- One fetch per session. The registered rule "the first-served bar is the observation, every later change a correction row" (§10, probe A) holds from the first bar served to `marketvault`: a change before that fetch is not recorded.
+- One fetch per session.
+- The registered rule "the first-served bar is the observation, every later change a correction row" (§10, probe A) holds from the first bar served to `marketvault`.
+- A change before that fetch is not recorded.
   - Rejected: also fetching on the session's own evening. 992 and 1,098 tickers of the two sessions differed from their settled bars (OTC rows included), and no reader needs a price younger than 3 days.
-  - Rejected: a second fetch of every session at 7 days. Simulated 2026-12-26 over the 2026 and 2027 calendar: run once a week on a Saturday it reaches 88 of the 230 sessions of 2027, all of them Mondays and Tuesdays, the two weekdays already measured.
+  - Rejected: a second fetch of every session at 7 days. Simulated 2026-12-26 over the 2026 and 2027 calendar: run each Saturday at 12:00 UTC it reaches 95 of the 251 sessions of 2027, all of them Mondays and Tuesdays, the two weekdays already measured.
   - A second fetch arrives with the reader (step 5), for the sessions a study names. Where it differs, the reader takes the later row and the first stays stored: a new choice, modelled on the registered +7 d rule.
 - Two payloads with equal rows have different digests (§10, Q2), so a second fetch compares rows, never digests.
 
 **What an answer does.**
 
-| answer | attempt outcome | session | run |
+| answer | attempt (§3.2 outcome, verdict) | session | run |
 |---|---|---|---|
-| 200 that parses and holds at least 5,000 rows | `held` | held | goes on |
-| 200 that does not parse, holds under 5,000 rows, or exceeds 8 MiB | `refused`, the body kept | missing; asked once in each later run | goes on; ends exit 8 |
-| 403 whose body names "past historical entitlements" | `outside_history` | closed; never asked again | goes on |
-| 401, or any other 403 | `vendor_refused` | missing | stops, `vendor_refused`, exit 8; the error names the session and the status, never the body |
-| 429, 5xx, a timeout, a transport error | `failed` | missing | stops, `vendor_unreachable`, exit 7; the wire keeps a stated `Retry-After` for the next run (§8 row R19) |
+| 200 that parses and holds at least 5,000 rows | `ok`, `usable` | `held` | goes on |
+| 200 that does not parse or holds under 5,000 rows | `failed`, `transient_failure`; the body kept | missing; asked once in each later run | goes on |
+| a body over 8 MiB | `failed`, `permanent_failure`; its first 8 MiB kept, marked truncated (§8 row R23) | missing; asked once in each later run | goes on |
+| 403 with status `NOT_AUTHORIZED` | `failed`, `permanent_failure` | `outside_history` once a later session has answered `usable` in the same run; never asked again | until one has, the run asks the newest missing session next, and stops if that is refused too |
+| 401, or any other 403 | `failed`, `permanent_failure` | missing | stops; the error names the session and the status, never the body |
+| 429, 5xx, a timeout, a transport error | `failed`, `transient_failure` | missing | stops |
 
+- A run's code and exit are §5.1's: `partial_collect` (8) when it held something and something failed, `vendor_unreachable` (7) when it held nothing and every failure was transient, `vendor_refused_all` (8) when it held nothing and a failure was permanent.
+- After a 429 with a `Retry-After`, `Wire` holds the host for that long, at most 24 h (`HOLD_CEILING`, §8 row R19). `collect` takes a deadline, so a run started inside a hold ends instead of sleeping.
 - 5,000 is the predecessor's floor for the same request, where the smallest of 523 real sessions had 10,579 rows (its count of 2026-10-14).
 - 8 MiB is 6 times the largest body measured (§13.2).
-- `collect` exits 0 when no session that may be asked is missing. `ledger check --at` exits 1 when one is, and names it. Nothing else tells the owner of a gap (`MV-Q2`).
+- `collect` exits 0 when no session that may be asked is missing.
+- `ledger check --at` exits 1 when one is, and names it. Nothing else tells the owner of a gap (`MV-Q2`).
 - Lease, the sweep of attempts left open and the refusal of another schema version: as `filingvault`'s (§12.2).
 
 **The session calendar.**
 
-- Sessions come from a committed `calendar/1` file (the list of sessions `Calendar` reads, §2), never from an empty answer.
+- Sessions come from a committed `calendar/1` file (the list of sessions `Calendar` reads), never from an empty answer.
 - It covers 2025-01-02 to 2027-12-31: weekdays less the NYSE's full-day closures. A test rebuilds it from that rule and a list of closures, each with its source.
 - A run that needs a session after the file's last one stops with `calendar_uncovered`, exit 2.
-- A closure the file does not hold reads as a session under 5,000 rows in every run, until the file gains it.
+- A closure the file does not hold is asked in every run until the file gains it. What the vendor answers for such a day is unknown (§13.2).
 - `filingvault`'s holiday list does not serve: it is the federal one, and the NYSE trades on Columbus Day and Veterans Day and closes on Good Friday.
 - Half-days and close times are not in `calendar/1` (§3.0). They arrive with the reader that needs a close time.
 
@@ -15383,22 +15390,25 @@ What the terms say:
 
 - §3.9 says no number expires the payload as received. A licensed payload is the exception `MV-Q2` asks for: a licence can end it, a count of days still cannot.
 - A bar older than the served 2 years stays. A reading: §8 keeps what was "obtained while previously on that plan", and a bar's age is not among what ends a licence. If Massive says otherwise, the old sessions go.
-- A paid plan is not bought before the owner decides how its sessions are told apart: after a return to the free plan, they are outside the licence.
+- A paid plan is not bought before the owner decides how its sessions are told apart: after a return to the free plan, those outside its range on that day are outside the licence.
 
-**One licence, one directory.** Everything licensed sits under one root, `~/.bellwether/licensed/massive/`, mode 700, and nothing else sits there. Rejected: licensed rows beside other data in one SQLite file; deleted rows stay in free pages, in the log and in every backup of the file.
+**One licence, one directory.**
+
+- Everything licensed sits under one root, `~/.bellwether/licensed/massive/`, mode 700, and nothing else sits there.
+- Rejected: licensed rows beside other data in one SQLite file; deleted rows stay in free pages, in the log and in every backup of the file.
 
 | data | where | when the licence ends |
 |---|---|---|
 | payloads, SQLite file, its log, the lease | the licensed root | deleted with the root |
 | per-stock derived values: adjusted prices, returns, a yes/no made from one, an export for the statistics tier, its working files | the licensed root only | deleted with the root |
 | the vendor's splits, dividends and ticker-to-CIK rows | the licensed root | deleted with the root |
-| the two probe folders of 2026-12-07 (`probe-massive/`, `probe-revisions/`, §10) | development Mac | deleted by hand the same day |
+| the two probe folders of 2026-12-07 (`probe-massive/`, `probe-revisions/`; the probes of §10) | development Mac | deleted by hand the same day |
 | agent transcripts and shell history | development Mac | they never receive a value; one that did is deleted by hand the same day. State unknown for sessions before this rule |
 | results over many stocks: counts, shares, means, test statistics | where the study keeps them; publishing is the next list | kept |
-| the record of the collection: per session the receive time, status, row count and payload sha256 | written outside the root before the deletion | kept. A reading: a digest identifies a payload nobody holds any more and cannot replace it |
+| the record of the collection: per session the receive time, status, row count and payload sha256 | `~/.bellwether/licensed/massive.ended.json`, written before the deletion | kept. A reading: a digest identifies a payload nobody holds any more and cannot replace it |
 | roster copies, SEC facts, the calendar file | their own stores | kept: not Massive's |
 
-- Not covered: rows the predecessor received from the same vendor under its own account (the `polygon` rows of its news lake, §10, "Optional projects, outside `vault`"). Their licence state is not read here, and `licence end` does not reach them.
+- Not covered: rows the predecessor received from the same vendor under its own account (the `polygon` rows of its news lake, and its grouped-daily price files, wherever a copy of its data directory remains: §10, "Optional projects, outside `vault`"). Their licence state is not read here, and `licence end` does not reach them.
 
 **What may leave the root, and what may be published.**
 
@@ -15406,7 +15416,10 @@ What the terms say:
 - A mean or a test statistic of prices, volumes or returns is not published before `MV-Q5` is answered. §8 grants keeping such results for personal purposes, not publishing them, and Schedule 2 may forbid it.
 - If published: it covers at least 10 stocks and names none, and two published groups that share members differ by at least 10 stocks. 10 is our choice, made before any result; the terms name no number. Unguarded: no code checks it.
 - A panel, snapshot, brief or model request never holds a per-stock value from this source, a yes/no made from one included.
-- A mean over a study's events is a result. A mean of a fixed group per session that is kept as a series or subtracted from returns is treated as a benchmark (§5(d)) and is not made without the owner's yes; market adjustment uses an index fund's own row (SPY, QQQ). `probes/panel_power.py:87` subtracts such a mean, so it is not run on this data.
+- A mean over a study's events is a result.
+- A mean of a fixed group per session that is kept as a series or subtracted from returns is treated as a benchmark (§5(d)) and is not made without the owner's yes.
+- Market adjustment uses an index fund's own row (SPY, QQQ).
+- `probes/panel_power.py:87` subtracts such a mean, so it is not run on this data.
 - No licensed value reaches a language model (owner-accepted rule of 2026-12-07, §10). So every command prints counts and session dates only; prices leave a command only as a file under the licensed root.
 - A study that fits a predictive model on these prices names §5(g) in its registration and asks the owner first. A reading: means, tests and an event-study estimate are not training.
 
@@ -15424,13 +15437,13 @@ What the terms say:
 
 **The end of the licence.**
 
-1. The notice may be an e-mail or only a post in the vendor's documentation. Nothing here watches either: unguarded. Both documents' "Last Updated" dates are read by hand before each `collect` run; a changed date goes to the owner before any request.
-2. `marketvault licence end --confirm=massive` writes the collection record outside the root, under a temporary name and then renamed, before it deletes anything. Then it deletes the root.
+1. The notice may be an e-mail or only a post in the vendor's documentation. Nothing here watches either: unguarded. The "Last Updated" dates of the Individuals Terms and the MDT are read by hand before each `collect` run; a changed date goes to the owner before any request. That shows a revision of the terms, not a notice posted in the documentation.
+2. `marketvault licence end --confirm=massive` writes the collection record (the path above), under a temporary name and then renamed, before it deletes anything. Then it deletes the root.
 3. Run again, it leaves an existing record byte for byte and finishes the deletion. Exit 0 says the root is gone, not that no copy exists.
 4. While the record exists, every command but `licence` refuses with `licence_ended`. A new licence starts by the owner moving the record away.
 5. By hand, the same day: the two probe folders and the transcripts row above.
 6. A written confirmation is the owner's act.
-7. A suspension: `marketvault licence suspend` writes a flag file beside the record's place, and every command but `licence` refuses with `licence_suspended`. `licence resume` removes it. Nothing is deleted.
+7. A suspension: `marketvault licence suspend` writes the flag file `~/.bellwether/licensed/massive.suspended`, and every command but `licence` refuses with `licence_suspended`. `licence resume` removes it. Nothing is deleted.
 
 - `licence end`, `suspend` and `resume` ship in the same change as the first stored byte.
 
@@ -15450,7 +15463,7 @@ What the terms say:
 ### 13.7 Splitting `news-provider` (`FV-Q10`)
 
 - `marketvault` is the third client `FV-Q10` waits for, so the split comes before its first vendor call.
-- Counted 2026-12-26 at `e1a8e55`, as CI's size step counts (lines before a file's first `#[cfg(test)]` line): the nine modules that move hold 3,507 source lines; `collect`, `provider` and `conformance` keep 2,846.
+- Counted 2026-12-26 at `e1a8e55`, as CI's size step counts (lines before a file's first `#[cfg(test)]` line): the nine modules that move hold 3,507 source lines; `collect`, `provider` and `conformance` hold 2,846 today, before `Exchange`, `Provenance` and `Calendar` leave them.
 - PR 1 was built twice as a throw-away prototype in the review of this section (2026-12-26, at `72acad4`): `cargo check --locked --workspace --all-targets` finished, and no other production type had to move. `Calendar` was not part of it. Not run: clippy, the whole suite in one command, any build of PR 2.
 
 | PR | kind | content | shown by |
@@ -15464,12 +15477,12 @@ What the terms say:
 |---|---|
 | gates that move to `vendor-wire` | `CLIENT_ALLOWLIST`, row N1's `SEAM_CRATE`, the clock scan's exemption of `wire.rs` and `clock.rs` |
 | gates that name both crates afterwards | row MG10's `NEWS_SIDE`, row FV1's `STORE_FREE`, the clock scan's scanned set. Moved instead of added, each stays green under its own mutation: a clock read in `news-provider`, a store dependency of `news-provider`, `vendor-wire` as a dependency of `modelgate` (prototype, 96 of 96 passed each) |
-| `loopback-only` | the feature leaves `news-provider`; the dev-dependency lines of `edgar-press`, `open-web-feed`, `newsvault` and `news-provider` name `vendor-wire`'s. Kept as a forwarding feature, a release build can turn the guard on through `news-provider` and row N1 stays green (prototype) |
-| 7 of `wire`'s 90 tests | they drive the news queue (`HostQueue`, `Turns`, `Queued`), which is private to `news-provider`, so they stay there. They need three things across the crate: the constructor with a replaceable sleeper, the test clocks of `clock::testing` and a loopback server |
-| those three things | offered by `vendor-wire` only under `loopback-only`, which row N1 keeps out of every release build. The server reads `Instant::now`, so it sits in a file the clock scan exempts, or counts its polls. Not prototyped |
-| fixtures | the 12 robots bodies move with `robots`: one path line in each of `newsvault`'s `tests/robots_refresh.rs` and `tests/open_web_collect.rs`, and `.gitattributes` names `vendor-wire/tests/fixtures/**` (row `line_ends` is red without it) |
-| `tests/shared_bucket.rs` | moves with `wire`; 5 lines of `gate-measure.yml` and the command in the file's own header name the crate |
-| paths no manifest shows | `robots`' 6 tests keep reading `providers/open-web-feed/tests/fixtures`; `filingvault`'s tests read the lag policy file by path. Both unguarded (§12.6) |
+| `loopback-only` | the feature leaves `news-provider`; the dev-dependency lines of `edgar-press`, `open-web-feed`, `newsvault` and `news-provider` name `vendor-wire`'s. Kept as a forwarding feature, a release build can turn the guard on through `news-provider` and row N1 stays green (prototype). Unguarded either way: N1 reads dependency edges only, so a member's own feature that forwards to `vendor-wire/loopback-only` is not seen |
+| 7 of `wire`'s 90 tests | 6 drive the news queue (`HostQueue`, `Turns`, `Queued`), which is private to `news-provider`, and 1 reads `Payload::stored`; they stay there. They need four things across the crate: the constructor with a replaceable sleeper, the test clocks of `clock::testing`, the ledger's test sink (`ledger::tests`: `Recorder`, `at`) and a loopback server |
+| those four things | offered by `vendor-wire` only under `loopback-only`, which row N1 keeps out of every release build. The server reads `Instant::now`, so it sits in a file the clock scan exempts, or counts its polls. Not prototyped |
+| fixtures | the 12 robots bodies move with `robots`: one path line in each of `newsvault`'s `tests/robots_refresh.rs` and `tests/open_web_collect.rs`, and `.gitattributes` names `vendor-wire/tests/fixtures/**` (row G2's `line_ends` test is red without it) |
+| `tests/shared_bucket.rs` | moves with `wire`; 5 lines of `gate-measure.yml` and the command in the doc comment of its `measure` name the crate |
+| paths no manifest shows | `robots`' 6 tests keep reading `providers/open-web-feed/tests/fixtures`; `filingvault`'s tests read the lag policy file by path. Both unguarded; §12.6 lists the first only |
 
 - Rejected: making the sleeper constructor public. Measured 2026-11-13 while the sleeper was a parameter: a sleeper that does not sleep, wired into production, left clippy and the whole suite green.
 
@@ -15515,14 +15528,15 @@ What the terms say:
 | `MV-Q1` | use Massive for listed common stock although the registered 95% line was missed | yes, always labelled post-hoc | 0 USD; the label on every result; a licence that can end on 30 days' notice, and at once on a breach or an exchange's demand |
 | `MV-Q2` | let a licence end expire licensed payloads (an exception to §3.9), and keep the one copy on the development Mac with no backup, no timer and no alert | yes to both | after a disk loss, sessions that have left the served range and the first observation times are gone; a gap, or the licence's end, is seen only when someone looks |
 | `MV-Q3` | when to build | steps 1 to 3 now; steps 4 to 6 when a study that reads prices is registered | three PRs no research question needs today; PR 2 changes what the news collector writes |
-| `MV-Q4` | the roster stays in `newsvault`; this amends the decision of 2026-11-24 that it moves when this context is built | yes | none. Moving it needs a second store on the VPS with its own backup, lease, units and alerts, since the licence forbids one store with prices (§10 rejected such a store for one file a day) |
+| `MV-Q4` | the roster stays in `newsvault`; this amends the decision of 2026-11-24 that it moves when this context is built | yes | none. Moving it needs a second store on the VPS with its own backup, lease, units and alerts, since §13.5 keeps nothing else in the licensed root (§10 rejected such a store for one file a day) |
 | `MV-Q5` | may means and test statistics from this source be published | not needed for steps 1 to 3; ask Massive in writing before the first such result | until answered, such results stay private |
 
 - `MV-Q3`, the other answers:
 
 | answer | what it loses |
 |---|---|
-| steps 1 and 2 now, step 3 with the first study | sessions of early 2025, one per session waited from about 2027-01-15 |
+| steps 1 and 2 now, step 3 with the first study | §13.1's first row |
 | nothing until a study is registered | the same, and the study then waits for three PRs |
 
+- Not read, and the owner's to answer outside this design: whether the predecessor's vendor account or plan is still active, and under which agreement (§13.5, "Not covered").
 - Not asked, taken by default and changeable here: the crate name `vendor-wire`; the 13 s pace; `include_otc=false`; one fetch per session, at 3 sessions or later, which narrows the registered correction rule (§13.4); at least 10 stocks behind a published number.
