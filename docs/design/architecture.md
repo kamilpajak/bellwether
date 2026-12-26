@@ -15295,13 +15295,15 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 ### 13.4 What is stored, and when a session is asked
 
 - Raw only. A split-adjusted price depends on every later split, so a stored adjusted series is adjusted as of many different days. Rejected on the predecessor's case (its split-adjustment memo of 2026-09): a store never fetched again kept an unadjusted step after a 1-for-4 reverse split of 2026-07-01.
-- Adjustment is computed by the reader from raw bars and `actions`, and is never stored.
+- Adjustment is a derived value, so its rule is not `marketvault`'s (§1: `vault` owns facts we did not derive). It is a pure function over raw bars and `actions` in the export's contract crate (§13.8 step 4), under an `adjust_version` that every number computed from adjusted prices cites.
+- `marketvault` calls that function and stores no adjusted price, as `filingvault` calls `filing-contract`'s section cut (§12.1).
+- Rejected: an adjuster inside `services/marketvault`; the rule would have no version of its own and a second reader could not check it.
 
 | table | one row per | producer | reader | step |
 |---|---|---|---|---|
-| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2), with §3.2's outcome and verdict | `marketvault collect` | `marketvault ledger check` |3a |
-| `sessions` | session closed: `held` with its attempt and row count, or `outside_history` | the commit of the answer that closes it | `collect`, to compute what is missing; `ledger check`; the bar reader |3a |
-| `actions` and its corrections | a split or a dividend by the vendor's `id`, first sighting | the actions commit | the adjuster | 4 |
+| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2), with §3.2's outcome and verdict | `marketvault collect` | `marketvault ledger check` | 3a |
+| `sessions` | session closed: `held` with its attempt and row count, or `outside_history` | the commit of the answer that closes it | `collect`, to compute what is missing; `ledger check`; the bar reader | 3a |
+| `actions` and its corrections | a split or a dividend by the vendor's `id`, first sighting | the actions commit | the contract crate's adjuster, through the bar reader | 4 |
 | `corrections` | (session, ticker) whose row in a second fetch differs from the first, was added or was removed | the second fetch of the sessions a study names | the bar reader | 5 |
 | `identities` | (ticker, session): `cik` | the as-of lookup | the bar reader | 5 |
 
@@ -15346,14 +15348,18 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 **The session calendar.**
 
-- Sessions come from a committed file, never from an empty answer. The file and its reader are `marketvault`'s: which days the market trades is market reference data.
-- Schema `marketvault.sessions/1`: a first day, a last day and the NYSE's full-day closures between them, each with its source. A session is a weekday in that range that is no closure.
-- It covers 2025-01-02 to 2027-12-31. A test rebuilds the closures from the NYSE's holiday rule.
+- Sessions come from a committed file, never from an empty answer.
+- The file and its reader are `marketvault`'s: which days the market trades is market reference data.
+- Schema `marketvault.sessions/1`: a first day, a last day and the NYSE's full-day closures between them. A session is a weekday in that range that is no closure.
+- It covers 2025-01-02 to 2027-12-31.
+- Closures are of two kinds, as `filingvault`'s list splits them (§12.2): those the NYSE's holiday rule gives, which a test rebuilds from the rule, and listed exceptions, each with its source (2025-01-09, the National Day of Mourning).
 - A run that needs a day after the file's last one stops with `calendar_uncovered`, exit 2.
 - A closure the file does not hold is asked in every run until the file gains it. What the vendor answers for such a day is unknown (§13.2).
-- Rejected: `news-provider`'s `Calendar` (`calendar/1`). It lists sessions with no covered range and no source, and it lives with the news skeleton, which this context may not link (§13.6).
+- Rejected: `news-provider`'s `Calendar` (`calendar/1`). It lists days with no covered range and no source, it lives with the news skeleton, which this context may not link (§13.6), and its one reader, `edgar-press`, lists SEC's days with it: its fixture omits 2026-11-11, Veterans Day, a trading day.
 - Rejected: `filingvault`'s holiday list. It is the federal one: the NYSE trades on Columbus Day and Veterans Day and closes on Good Friday.
 - Half-days and close times arrive with the reader that needs a close time.
+- Open, named debt: §2's `calendar_version` is the digest of a `calendar/1` file today (`newsvault collect` writes it). Which file a panel's `calendar_version` names is decided with the first panel that labels a `session`; `derive` has no code.
+- When a reader outside `marketvault` needs the session calendar, its reader moves to a crate both sides link (CONTRIBUTING, the contract-crate rule).
 
 **Times.**
 
@@ -15364,9 +15370,9 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 **Identity.**
 
-- `marketvault` returns bars by (ticker, session) and reads no roster.
-- The reader that holds both outputs joins a bar to a CIK through the roster copy visible on the bar's session, `-` read as `.` (§10, Q1), as it joins filings (§12.6).
-- Before the first roster copy (2026-11-23): `identities` rows from `GET /v3/reference/tickers?ticker=<ticker>&date=<session>`, then the same with `active=false` if it answers no row (§10, probe B). Asked for the tickers a study names, not for the whole market.
+- Until the roster moves (§13.8 step 7) `marketvault` returns bars by (ticker, session) and reads no roster: the roster is a sibling's, and the reader that holds both outputs joins by CIK, as it joins filings (§12.6).
+- From step 7 the bar reader resolves (ticker, session) to a CIK inside the context: through the roster copy visible on the session, `-` read as `.` (§10, Q1), and through `identities` before the first copy (2026-11-23).
+- `identities` rows come from `GET /v3/reference/tickers?ticker=<ticker>&date=<session>`, then the same with `active=false` if it answers no row (§10, probe B). Asked for the tickers a study names, not for the whole market.
 
 ### 13.5 The licence
 
@@ -15395,12 +15401,14 @@ What the terms say:
 - `marketvault` is an ordinary store of the `vault` deployable: on the VPS, in the deployable's backup, its payloads kept as §3.9 keeps every payload.
 - No command of it deletes data, and the context owns what its charter says, the roster included.
 - Rejected, this section as written on 2026-12-26: one copy under a licensed directory on the development Mac with no backup; `licence end`, `suspend` and `resume` commands; the roster kept in `newsvault` so that it never shares a store with prices. Symptom: one clause of a vendor's terms decided where a context's data lives and which context owns the roster (owner: components follow their responsibilities).
+- The third rule accepted on 2026-12-07 (§10: raw responses stay on the development Mac, outside any backup copied to the VPS) holds for the two probes' folders. For the store this decision replaces it.
 - Deletion stays possible by hand. Not run, no code:
 
 | copy | how it goes |
 |---|---|
-| the store on the VPS | its root directory is removed, the collect and backup timers stopped first |
-| its log archives and packs in Nextcloud | named for the store (§13.6), removed as §10's "Packs" runbook removes a pack |
+| the store on the VPS | the collect and backup timers stopped first; then its root directory removed. Once the roster is in the store (step 7), the roster's copies are copied out first: they are SEC's |
+| every `bellwether-marketvault-*` file in the backup folder (log archives, packs, manifests) | after the row above, with the `rm` and `occ files:scan` of §10's "Packs" repair. A pack removed while the store and its backup timer remain is packed again the next night |
+| the Mac's Nextcloud sync of that folder, if one is set up (not checked) | it follows the server's removal |
 | the VPS provider's backup | not ours to delete: it rotates on the provider's schedule, which is not read here (§10) |
 | the two probe folders of 2026-12-07 on the development Mac (the probes of §10) | removed by hand |
 
@@ -15427,14 +15435,16 @@ What the terms say:
 
 | crate or unit | holds | must never contain |
 |---|---|---|
-| `vendor-wire` (new, from `news-provider`) | the vendor conversation: `wire`, `budget`, `clock`, `ledger`, `request`, `lag_policy`, `robots`, `contact`, `pace_root`, `Exchange`, `Provenance` | a news field; a store |
+| `vendor-wire` (new, from `news-provider`) | the vendor conversation: `wire`, `budget`, `clock`, `ledger`, `request`, `robots`, `contact`, `pace_root`, `Exchange`, `Provenance`; and `lag_policy`, the lag file's reader | a news field; a store |
 | `news-provider` | the news skeleton: `provider`, `collect`, `conformance`, and the news part of a request | an HTTP client; a store |
-| `providers/massive` (new) | what is true of the vendor for every caller: host, url builders, pace, body limit, how an answer reads | a store; an HTTP dependency |
-| `services/marketvault` (new) | the market context: its schema, collection, `ledger check`, the readers, the session calendar and its reader; the roster's commands once moved | a dependency on `newsvault`, `filingvault`, `news-provider` or a news adapter |
-| `deploy/systemd/marketvault-*` (new) | the collect and backup units and their timers; the roster's unit once moved | another store's lock |
+| `providers/massive` (new) | what is true of the vendor: host, url builders, the pace table, the body parsers, how a status reads (the 403 `NOT_AUTHORIZED` test) | a store; an HTTP dependency; a session rule, a row floor, a body limit |
+| `services/marketvault` (new) | the market context: its schema, collection with its body limit, row floor, session states and stop rules (§13.4), `ledger check`, `snapshot`, `blobs pack` and `blobs verify` for the backup, the readers, the session calendar and its reader; the roster's commands once moved | a dependency on `newsvault`, `filingvault`, `news-provider` or a news adapter |
+| `deploy/systemd/marketvault-*` (new) | the collect and backup units and their timers; the collect unit's gauge writer; the roster's unit once moved | another store's lock |
 | the deployable-level files (§12.1) | a `marketvault` case of the backup script, its unit-result labels, the `Marketvault` rules in the one rules file (`FV-Q11`) | — |
 
-- `vault-core` serves it unchanged: the opener, the lease, the blob store with `WritePolicy::PlainZstd`, the pack.
+- `vault-core` serves it unchanged: the opener, the lease, the log copy, the blob store with `WritePolicy::PlainZstd`, the verify walk, the pack.
+- `providers/massive` is a crate apart from its one caller so that the scans which read every `providers/*` member (clock reads, sinks: §8 row R4) cover the vendor's parsers with no new rule.
+- `lag_policy` rides with the conversation crate. Rejected: `pit`, whose subject it is; `pit` has no workspace dependency, and the reader needs `canon` and a JSON reader. `marketvault` does not use it (§13.4, "Times").
 - One image, four binaries: `marketvault` is built and copied as `filingvault` is (§12.1).
 
 | path | what |
@@ -15447,12 +15457,17 @@ What the terms say:
 | `%t/bellwether-marketvault.lock` | the units' own host lock, never the news or the filings lock (§8 row FV8's shape) |
 
 - Timer: daily at 10:10 UTC, after the earliest fetch of §13.4 (08:00 UTC) and after the filings units of 06:10, 08:50 and 09:10.
-- The first run asks the whole backfill (about 1.8 h, §13.4) and is started by hand. The unit's bound is set in step 3b's plan.
-- Backup: its own log archive and packs in the backup folder, named for the store as the filings case names its own (§10, "Packs").
+- The first run asks the whole backfill (about 1.8 h, §13.4) and is started by hand.
+- The unit's bound and the backup timer's time are set in step 3b's plan.
+- Backup: its own log archive and packs in the backup folder, named for the store as the filings case names its own (§12.2, "Backup").
 - Alerts, with the units: a failed collect, a failed backup, a session `ledger check` reports missing.
 - The key goes as an `Authorization` header through `HeaderValue::FromCredential`, which `Wire` already fills in, so no request row, url or log holds it. `Wire` sends the credential's value as the whole header, so the value handed to it is `Bearer ` and the key.
-- Its name is `MASSIVE_API_KEY`. On the VPS it is a file the owner places and the unit mounts, as the feed contact is; never in this repository or a fixture.
-- robots.txt is asked first in each run, as `roster fetch` does. An answer that disallows the path stops the run and goes to the owner, since the licence allows the access the file would refuse.
+- Its name is `MASSIVE_API_KEY`.
+- On the VPS it is a file the owner places and the unit mounts, as the feed contact is; never in this repository or a fixture.
+- It is read by a credential reader in `vendor-wire` beside `contact`, under the same variable-or-file rule; its errors name the variable and never the value (step 3a).
+- robots.txt is asked first in each run, as `filings collect` asks it. An answer that disallows the path stops the run and goes to the owner, since the licence allows the access the file would refuse.
+- How a robots.txt answer reads for a run (404: no rules; unparseable, unanswered or a Crawl-delay over the interval: stop; the path check) is written twice today, in `newsvault` (`cmd_robots`) and in `filingvault` (`discover`). Step 3a puts the context-neutral reading into `vendor-wire`'s `robots` and `marketvault` calls it.
+- Named debt: the two older copies move to it, each in a change PR of its own.
 - Unmeasured: free disk on the VPS against 0.55 to 0.68 GB of backfill before zstd (§13.4), stored once in the store and once in the packs.
 
 ### 13.7 Splitting `news-provider` (`FV-Q10`)
@@ -15494,14 +15509,16 @@ What the terms say:
 |---|---|---|
 | 1 | the move PR (§13.7) | — |
 | 2 | the change PR (§13.7), after a plan and a review of its own | 1 |
-| 3a | `providers/massive`, `services/marketvault`: the store, `collect`, `ledger check`, the session calendar | 2 |
+| 3a | `providers/massive`, `services/marketvault`: the store, `collect`, `ledger check`, `snapshot`, `blobs pack`, `blobs verify`, the session calendar; in `vendor-wire`, the robots reading and the credential reader (§13.6) | 2 |
 | 3b | the units, the backup case, the rules, the image line, the runbook; then the first run on the VPS | 3a; the owner places the key |
-| 4 | `actions` and the adjuster | a registered study that reads prices |
+| 4 | `actions`, and the export's contract crate with the adjuster that reads them | a registered study that reads prices |
 | 5 | the bar reader, the second fetch with `corrections`, and `identities` | the same |
-| 6 | the export to the statistics tier, with its contract crate | the same, and `MV-Q5` before a result is published |
-| 7 | the roster moves in (owner decisions 2026-11-24 and 2026-12-27): `roster fetch`, `roster show` and their tests as a move PR, the unit renamed, the stored copies copied once by attempt and blob digest; `newsvault` keeps its rows | 3b; a plan of its own |
+| 6 | the export to the statistics tier, through that contract crate | the same, and `MV-Q5` before a result is published |
+| 7 | the roster moves in (owner decisions 2026-11-24 and 2026-12-27): `roster fetch` and `roster show` rebuilt on this store and `vendor-wire` as a change PR, the unit renamed, the stored copies copied once by attempt and blob digest; `newsvault` keeps its rows | 3b; a plan of its own; not dated by the owner |
 
-- Step 7's plan names every reader of roster copies in the news store first. One is known: `probes/chain_census/export.py` reads them from `commit.sqlite3`.
+- Step 7 is no move: `cmd_roster` is written against `newsvault`'s store, run envelope, robots fetch and collect modules, which a sibling may not link.
+- Its plan settles: those four modules' replacements here; the pace-root scan's entry for the command; the unit-result label and the two roster alerts; the lines of §1 and §4 that name `newsvault roster`; which store answers `roster show --at` for a copy made before the move.
+- It names every reader of roster copies in the news store first. One is known: `probes/chain_census/export.py` reads them from `commit.sqlite3`.
 - Not planned: shares outstanding and market cap. No code reads them. Known limits for that day: SEC's `companyfacts` gives no count per share class (from a search, not measured), and shares × close is wrong for a depositary receipt, whose price is per receipt.
 - Not planned: minute bars. They are served (§10, Q5); no reader needs them.
 
@@ -15509,25 +15526,27 @@ What the terms say:
 
 | invariant | test |
 |---|---|
-| `services/marketvault` reaches no sibling context, no news adapter and not `news-provider` | row FV1's context clause, one more context |
+| `services/marketvault` reaches no sibling context, no news adapter and not `news-provider`; `newsvault` and `filingvault` reach neither it nor `massive` | row FV1's context clause, one more context |
+| `massive` declares no store | row FV1's store clause, one more name |
+| `modelgate` reaches neither `marketvault` nor `massive` | row MG10's list, two more names |
 | a `marketvault` unit holds its own host lock and no other store's | row FV8's scan, one more store |
 | no command prints a price | each command run over a store with marked values; none appears on stdout or stderr |
-| committed fixtures hold no vendor row | every ticker in a fixture of the two new crates starts with `ZZ` |
+| committed fixtures of `providers/massive` and `services/marketvault` hold no vendor row | in `repo-invariants`: every ticker in a fixture of the two crates starts with `ZZ` |
 
-- Unguarded: an agent, the statistics tier's scripts, or any program of the same user, that opens the files directly; a person pasting a value into a document.
+- Unguarded: an agent, the statistics tier's scripts, or any program of the same user, that opens the files directly; a person pasting a value into a document; a vendor row in a fixture of any other crate.
 
 ### 13.10 Owner decisions
 
-Decided 2026-12-27:
+**Decided 2026-12-27.**
 
 | id | decision | rejected | what it leaves |
 |---|---|---|---|
 | `MV-Q1` | Massive is used for listed common stock although the registered 95% line was missed; every result is labelled post-hoc | no price source | 0 USD; a licence that can end on 30 days' notice, and at once on a breach or an exchange's demand |
 | `MV-Q2` | the deletion clause does not shape the components: an ordinary store on the VPS with the deployable's backup, no licence command, deletion by hand if wanted (§13.5) | a licensed directory on the development Mac with its own commands | after a licence end the copies stay until someone removes them; the provider's backup is not ours to remove |
-| `MV-Q3` | steps 1 to 3 are built now; steps 4 to 6 when a study that reads prices is registered | building nothing until then | three PRs no research question needs today; PR 2 changes what the news collector writes |
-| `MV-Q4` | the roster moves to `marketvault`: the decision of 2026-11-24 stands | keeping it in `newsvault` | a move with a plan of its own (§13.8 step 7) |
+| `MV-Q3` | steps 1 to 3 are built now; steps 4 to 6 when a study that reads prices is registered | building nothing until then: it loses §13.1's first row | four PRs (1, 2, 3a, 3b) no research question needs today; PR 2 changes what the news collector writes |
+| `MV-Q4` | the roster moves to `marketvault`: the decision of 2026-11-24 stands | keeping it in `newsvault` | a change with a plan of its own, after step 3b and not dated (§13.8 step 7) |
 
-Open:
+**Open.**
 
 | id | question | proposal |
 |---|---|---|
