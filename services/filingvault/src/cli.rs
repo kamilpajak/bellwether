@@ -54,7 +54,7 @@ pub enum Command {
         #[command(subcommand)]
         action: LedgerAction,
     },
-    /// Cut each held primary document's business section, or count the cuts' structural checks.
+    /// Cut the business section of each held document a rule reads, or count the cuts' structural checks.
     Sections {
         #[command(subcommand)]
         action: SectionsAction,
@@ -89,7 +89,7 @@ pub enum LedgerAction {
 
 #[derive(Subcommand, Debug)]
 pub enum SectionsAction {
-    /// Write a sections row for each held primary document with none under the binary's extract_version.
+    /// Write a sections row for each held document a rule reads with none under the binary's extract_version.
     Extract(ExtractArgs),
     /// The trust file with this version's rows replaced by the working pool's structural counts.
     Check(SectionsCheckArgs),

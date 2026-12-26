@@ -1149,3 +1149,376 @@ fn the_renderer_skips_a_comment_and_reads_a_lone_less_than_sign_as_text() {
         ]
     );
 }
+
+/// A real 40-F manifest page: the primary at `SEQUENCE` 1, `EX-97`, then `EX-99.1` to `EX-99.13`.
+const AGNICO_PAGE: &str = include_str!("../../../filing-contract/tests/fixtures/40-f_agnico.html");
+const AGNICO: &str = "0001104659-26-032153";
+const AGNICO_CIK: &str = "2809";
+const AGNICO_PRIMARY: &str = "aem-20251231x40f.htm";
+const AGNICO_AIF: &str = "aem-20251231xex99d1.htm";
+const AGNICO_MDA: &str = "aem-20251231xex99d2.htm";
+const INDEX_DAY: &str = "2026-11-10";
+const BITMINE_ACCESSION: &str = "0001628280-26-072846";
+const FORTY_F: [&str; 3] = ["10-K", "10-K/A", "40-F"];
+
+/// A synthetic Annual Information Form: its business section holds [`SECTION_WORDS`] words and
+/// 4 of heading. `marker` makes its bytes its own.
+fn aif(marker: &str) -> String {
+    format!(
+        "<html><body><p>{marker}</p><p>CORPORATE STRUCTURE</p>{}<p>DESCRIPTION OF THE BUSINESS</p>{}<p>RISK FACTORS</p>{}</body></html>",
+        prose("c", 200),
+        prose("d", SECTION_WORDS),
+        prose("r", 300)
+    )
+}
+
+/// The fill's rules with the 40-F and its `EX-99` list, as the committed rules file has them.
+fn forty_f_rules() -> filingvault::rules::Rules {
+    let mut read = rules(10);
+    read.forms = FORTY_F.map(str::to_owned).to_vec();
+    read.exhibits
+        .by_family
+        .insert("40-F".to_owned(), vec!["EX-99".to_owned()]);
+    read
+}
+
+/// The index row of Agnico Eagle's 40-F, in [`INDEX`]'s columns, Bitmine's row its template.
+fn with_agnico_row(index: &str) -> String {
+    let template = index
+        .lines()
+        .find(|line| line.contains(BITMINE))
+        .unwrap_or_default();
+    let row = template
+        .replace(
+            "BITMINE IMMERSION TECHNOLOGIES, INC.",
+            "AGNICO EAGLE MINES LTD              ",
+        )
+        .replace("10-K ", "40-F ")
+        .replace("1829311     ", "2809        ")
+        .replace(
+            &format!("1829311/{BITMINE_ACCESSION}"),
+            &format!("2809/{AGNICO}"),
+        );
+    format!("{index}{row}\n")
+}
+
+/// A store holding the 10-K filings of [`mixed`], Bitmine's with its real page and so its
+/// `EX-21`, and Agnico Eagle's 40-F, whose primary is a wrapper, `EX-99.1` the form `aif`,
+/// `EX-99.2` `mda` and every other `EX-99` file [`DOCUMENT`].
+fn forty_f_store(store: &Path, mda: &str) -> TestResult {
+    let index = with_agnico_row(&String::from_utf8_lossy(&index_of(INDEX_DAY)));
+    let url = |file: &str| sec_edgar::document_url(AGNICO_CIK, AGNICO, file).unwrap_or_default();
+    let stub = annual_filings()
+        .iter()
+        .fold(manifests(), |stub, (cik, accession)| {
+            let primary = if accession.starts_with("0000004127") {
+                format!("<html><body>{}</body></html>", prose("none", 500))
+            } else {
+                ten_k(accession)
+            };
+            stub.replacing(
+                &document_url(cik, accession),
+                Reply::Status(OK, primary.into_bytes()),
+            )
+        })
+        .replacing(&index_url(INDEX_DAY), Reply::Status(OK, index.into_bytes()))
+        .replacing(
+            &manifest_url(AGNICO_CIK, AGNICO),
+            Reply::Status(OK, AGNICO_PAGE.as_bytes().to_vec()),
+        )
+        .replacing(
+            &url(AGNICO_PRIMARY),
+            Reply::Status(OK, b"<html><body><p>FORM 40-F</p></body></html>".to_vec()),
+        )
+        .replacing(&url(AGNICO_AIF), Reply::Status(OK, aif("aif").into_bytes()))
+        .replacing(&url(AGNICO_MDA), Reply::Status(OK, mda.as_bytes().to_vec()))
+        .replacing(
+            &manifest_url(BITMINE_CIK, BITMINE_ACCESSION),
+            Reply::Status(OK, BITMINE_PAGE.as_bytes().to_vec()),
+        )
+        .replacing(
+            &bitmine_url(BITMINE_PRIMARY),
+            Reply::Status(OK, ten_k("bitmine").into_bytes()),
+        )
+        .replacing(
+            &bitmine_url(BITMINE_EX21),
+            Reply::Status(
+                OK,
+                b"<html><body><p>Subsidiaries</p></body></html>".to_vec(),
+            ),
+        );
+    let ask = filingvault::collect::Ask {
+        rules: forty_f_rules(),
+        ..ask(store)
+    };
+    run_ask(&ask, &stub, RUN)??;
+    Ok(())
+}
+
+fn agnico_business(
+    store: &Path,
+    version: Option<String>,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let mut read = asked(store, LATE)?;
+    read.rules = forty_f_rules();
+    read.ciks = vec![AGNICO_CIK.to_owned()];
+    read.extract_version = version;
+    read.section_text = true;
+    read.accept_unmeasured_cut = true;
+    Ok(record(&shown(&read)?, AGNICO_CIK)["latest"]["business"].clone())
+}
+
+const MDA: &str = "<html><body><p>MANAGEMENT'S DISCUSSION AND ANALYSIS</p></body></html>";
+
+/// A 40-F is cut from the Annual Information Form in its `EX-99.1` (section 12.4, version 4): the
+/// extract reads its primary and each `EX-99` file, and the reader names the one cut file. Its
+/// `EX-97` is never fetched, so never read; a 10-K's held `EX-21` is not read.
+#[test]
+fn a_40_f_is_cut_from_its_annual_information_form_exhibit() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    let report = extracted(temp.path(), None, false)?;
+    let read = count(
+        temp.path(),
+        "SELECT d.type, s.verdict, coalesce(s.refusal, s.method)
+           FROM documents d JOIN attempts a ON a.seq = d.seq
+           JOIN sections s ON s.raw_blob = a.raw_blob AND s.form = '40-F'
+          WHERE d.accession = '0001104659-26-032153' AND d.type IN ('40-F', 'EX-99.1', 'EX-99.2')
+          ORDER BY d.sequence",
+    )?;
+    let exhibit_21 = count(
+        temp.path(),
+        "SELECT count(*) FROM documents d JOIN attempts a ON a.seq = d.seq
+           JOIN sections s ON s.raw_blob = a.raw_blob WHERE d.type = 'EX-21'",
+    )?;
+    let held_21 = count(
+        temp.path(),
+        "SELECT count(*) FROM documents WHERE type = 'EX-21' AND seq IS NOT NULL",
+    )?;
+    let business = agnico_business(temp.path(), None)?;
+    let text = business["text"].as_str().unwrap_or_default();
+    assert_eq!(
+        (
+            report["planned"].clone(),
+            read,
+            (held_21, exhibit_21),
+            business["verdict"].clone(),
+            business["file"].clone(),
+            business["words"].clone(),
+            text.starts_with("DESCRIPTION OF THE BUSINESS\nd0 "),
+            text.ends_with(&format!("d{}", SECTION_WORDS - 1)),
+        ),
+        (
+            json!(10 + 4),
+            vec![
+                "40-F|refused|heading_not_found".to_owned(),
+                "EX-99.1|cut|heading".to_owned(),
+                "EX-99.2|refused|heading_not_found".to_owned(),
+            ],
+            (vec!["1".to_owned()], vec!["0".to_owned()]),
+            json!("cut"),
+            json!(AGNICO_AIF),
+            json!(SECTION_WORDS + 4),
+            true,
+            true,
+        )
+    );
+    Ok(())
+}
+
+/// A read file with no row under the binary's version is `not_extracted`, never the primary's
+/// refusal: "not cut yet" and "refused" stay apart. Another version's rules are unknown, so
+/// there only files holding a row are read.
+#[test]
+fn a_40_f_whose_exhibit_has_no_row_reads_not_extracted_under_the_binarys_version() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    extracted(temp.path(), None, false)?;
+    let before = agnico_business(temp.path(), None)?["verdict"].clone();
+    let db = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?;
+    db.execute(
+        "DELETE FROM sections WHERE verdict = 'cut' AND form = '40-F'",
+        [],
+    )?;
+    let own = agnico_business(temp.path(), None)?;
+    let other = "a".repeat(64);
+    db.execute("UPDATE sections SET extract_version = ?1", [&other])?;
+    let other_read = agnico_business(temp.path(), Some(other))?;
+    assert_eq!(
+        (
+            before,
+            own["verdict"].clone(),
+            other_read["refusal"].clone(),
+            other_read["file"].clone(),
+        ),
+        (
+            json!("cut"),
+            json!("not_extracted"),
+            json!("heading_not_found"),
+            json!(AGNICO_PRIMARY),
+        )
+    );
+    Ok(())
+}
+
+/// Two cut files of one filing are an `ambiguous_document`, and the filer then has no
+/// description: no file is chosen over the other. Measured 2026-12-19: 1 of 150 40-F filings.
+#[test]
+fn two_cut_files_of_one_filing_are_an_ambiguous_document() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), &aif("a second form"))?;
+    extracted(temp.path(), None, false)?;
+    let business = agnico_business(temp.path(), None)?;
+    let mut read = asked(temp.path(), LATE)?;
+    read.rules = forty_f_rules();
+    read.ciks = vec![AGNICO_CIK.to_owned()];
+    let description = record(&shown(&read)?, AGNICO_CIK)["description_from"].clone();
+    assert_eq!(
+        (
+            business["verdict"].clone(),
+            business["refusal"].clone(),
+            business["file"].clone(),
+            description,
+        ),
+        (
+            json!("refused"),
+            json!("ambiguous_document"),
+            Value::Null,
+            Value::Null
+        )
+    );
+    Ok(())
+}
+
+/// `ledger check` waits for every file the rules read, the 40-F's exhibits among them: 10 10-K
+/// primaries and 4 distinct 40-F blobs, the wrapper, the form, the analysis and [`DOCUMENT`].
+#[test]
+fn ledger_check_waits_for_a_40_fs_exhibits_too() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    let waiting = || -> Result<Value, Box<dyn std::error::Error>> {
+        let asked = filingvault::ledger::Asked {
+            at: NOW.parse()?,
+            store: temp.path().to_path_buf(),
+            rules: forty_f_rules(),
+            holidays: holidays()?,
+            limit: 0,
+        };
+        Ok(filingvault::ledger::check(&asked, NOW.parse()?)?.report["sections_waiting"].clone())
+    };
+    let before = waiting()?;
+    extracted(temp.path(), None, false)?;
+    assert_eq!((before, waiting()?), (json!(14), json!(0)));
+    Ok(())
+}
+
+/// The structural checks read item headings, so a 40-F row, here its primary's refusal, is never
+/// counted, though the filer is in the working pool (sha256 of `2809` is 1 modulo 10).
+#[test]
+fn the_structural_check_counts_no_40_f_row() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    extracted(temp.path(), None, false)?;
+    let (file, _) = checked_pool(temp.path())?;
+    let forms: Vec<Value> = file["rows"]
+        .as_array()
+        .map(|rows| rows.iter().map(|row| row["form"].clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        (in_pool(AGNICO_CIK), forms.contains(&json!("40-F"))),
+        (true, false)
+    );
+    Ok(())
+}
+
+/// One blob held by two read files of a filing is one document: the same bytes cut twice are
+/// no second candidate.
+#[test]
+fn the_same_bytes_in_two_read_files_are_one_document() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), &aif("aif"))?;
+    extracted(temp.path(), None, false)?;
+    let business = agnico_business(temp.path(), None)?;
+    assert_eq!(
+        (business["verdict"].clone(), business["file"].clone()),
+        (json!("cut"), json!(AGNICO_AIF))
+    );
+    Ok(())
+}
+
+/// A blob held by several read files (`EX-99.3` to `EX-99.13` hold [`DOCUMENT`]) is planned once:
+/// truncated when any of its attempts is, and waiting since the earliest of them closed.
+#[test]
+fn a_blob_of_several_read_files_is_planned_once_with_their_truncation_and_earliest_close(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    let db = rusqlite::Connection::open(temp.path().join(filingvault::store::LOG))?;
+    let shared = "(SELECT a.raw_blob FROM documents d JOIN attempts a ON a.seq = d.seq
+                    WHERE d.accession = '0001104659-26-032153' AND d.type = 'EX-99.13')";
+    db.execute(
+        "UPDATE attempts SET truncated = 1
+          WHERE seq = (SELECT seq FROM documents WHERE accession = '0001104659-26-032153'
+                                                AND type = 'EX-99.13')",
+        [],
+    )?;
+    extracted(temp.path(), None, false)?;
+    db.execute(
+        &format!("DELETE FROM sections WHERE raw_blob = {shared}"),
+        [],
+    )?;
+    let earliest: String = db.query_row(
+        &format!("SELECT min(closed_at) FROM attempts WHERE raw_blob = {shared}"),
+        [],
+        |row| row.get(0),
+    )?;
+    let asked = filingvault::ledger::Asked {
+        at: NOW.parse()?,
+        store: temp.path().to_path_buf(),
+        rules: forty_f_rules(),
+        holidays: holidays()?,
+        limit: 0,
+    };
+    let ledger = filingvault::ledger::check(&asked, NOW.parse()?)?.report;
+    let again = extracted(temp.path(), None, false)?;
+    assert_eq!(
+        (
+            ledger["sections_waiting"].clone(),
+            ledger["sections_cut_through_timestamp_seconds"].clone(),
+            again["verdicts"].clone(),
+        ),
+        (
+            json!(1),
+            json!(chrono::DateTime::parse_from_rfc3339(&earliest)?.timestamp()),
+            json!({"document_truncated": 1}),
+        )
+    );
+    Ok(())
+}
+
+/// Under a bound that holds the form's file and not yet the filing's last read file, the
+/// filing reads `not_extracted`, never a refusal or a cut that could still change: "not fetched
+/// yet" and "refused" stay apart. At the last file's own attempt it reads the cut.
+#[test]
+fn a_40_f_read_before_its_last_read_file_closes_reads_not_extracted() -> TestResult {
+    let temp = TempDir::new()?;
+    forty_f_store(temp.path(), MDA)?;
+    extracted(temp.path(), None, false)?;
+    let last: Vec<String> = count(
+        temp.path(),
+        "SELECT max(seq) FROM documents WHERE accession = '0001104659-26-032153'",
+    )?;
+    let last: i64 = last.first().map_or(Ok(0), |seq| seq.parse())?;
+    let bound = |through: i64| -> Result<Value, Box<dyn std::error::Error>> {
+        let mut read = asked(temp.path(), LATE)?;
+        read.rules = forty_f_rules();
+        read.ciks = vec![AGNICO_CIK.to_owned()];
+        read.through_seq = Some(through);
+        Ok(record(&shown(&read)?, AGNICO_CIK)["latest"]["business"]["verdict"].clone())
+    };
+    assert_eq!(
+        (bound(last - 1)?, bound(last)?),
+        (json!("not_extracted"), json!("cut"))
+    );
+    Ok(())
+}

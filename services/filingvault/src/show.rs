@@ -21,6 +21,7 @@ use crate::rules::Rules;
 use crate::sections;
 use crate::store::{self, FilingRow, Kind, Known, ListingRow, SectionRow};
 use crate::trust::Trust;
+use filing_contract::section::Rules as SectionRules;
 
 pub const FILINGS_SCHEMA: &str = "filingvault.filings/1";
 /// The record fields `--fields` may name beside [`KEPT`], which every record keeps.
@@ -42,6 +43,8 @@ pub const KEPT: [&str; 2] = ["cik", "state"];
 const CIK_DIGITS: usize = 10;
 const AMENDMENT: &str = "/A";
 const USABLE: &str = "usable";
+/// A filing two or more of whose read documents are cut: none is its description (section 12.4).
+pub const AMBIGUOUS_DOCUMENT: &str = "ambiguous_document";
 /// Exit 8 on stdout: a record listed and not held or a window not fully asked, and none held.
 pub const NOT_WHOLE: u8 = 8;
 
@@ -228,6 +231,7 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         )));
     }
     let (ciks, forms) = validated(asked)?;
+    let (own_version, section_rules) = sections::version_and_rules()?;
     let version = match &asked.extract_version {
         Some(named) => {
             let digest = named.len() == DIGEST_DIGITS
@@ -246,7 +250,7 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
             }
             named.clone()
         }
-        None => sections::version_and_rules()?.0,
+        None => own_version.clone(),
     };
     if asked.section_text && !asked.accept_unmeasured_cut {
         return Err(FilingsError::UnmeasuredCut {
@@ -332,6 +336,7 @@ pub fn show(asked: &Asked, now: DateTime<Utc>) -> Result<Shown, FilingsError> {
         filings: &filings,
         window: window.is_some(),
         version: &version,
+        reads: (version == own_version).then_some(&section_rules),
         section_text: asked.section_text,
         trust: &asked.trust,
     };
@@ -401,6 +406,9 @@ struct Reading<'a> {
     filings: &'a BTreeMap<String, (FilingRow, Datedness)>,
     window: bool,
     version: &'a str,
+    /// The binary's section rules when `version` is its own: which documents the version reads.
+    /// For another version they are unknown, and only documents holding a row are read.
+    reads: Option<&'a SectionRules>,
     section_text: bool,
     trust: &'a Trust,
 }
@@ -417,23 +425,70 @@ fn filing_order(
 }
 
 impl Reading<'_> {
-    /// The cut of a filing's held primary document under the version read: `null` when no
-    /// primary document is held under the bound, `not_extracted` when the version has no row.
+    /// The cut of a filing under the version read, from its held primary and the files the version
+    /// reads: `null` with no primary held; else `not_extracted`, the one cut, the primary's row or
+    /// `ambiguous_document` (section 12.5, `latest.business`).
     fn business(&self, filing: &FilingRow) -> Result<Value, FilingsError> {
         let documents = store::documents_through(self.db, &filing.accession, self.through)?;
-        let blob = documents
+        let held: Vec<(&str, &str, String)> = documents
             .iter()
-            .find(|document| document.kind == filing.form)
-            .and_then(|document| document.closed.as_ref())
-            .filter(|closed| closed.verdict.as_deref() == Some(USABLE))
-            .and_then(|closed| closed.raw_blob.clone());
-        let Some(blob) = blob else {
+            .filter_map(|document| {
+                let closed = document.closed.as_ref()?;
+                let blob = closed.raw_blob.clone()?;
+                (closed.verdict.as_deref() == Some(USABLE)).then_some((
+                    document.file.as_str(),
+                    document.kind.as_str(),
+                    blob,
+                ))
+            })
+            .collect();
+        let Some(primary) = held.iter().position(|(_, kind, _)| *kind == filing.form) else {
             return Ok(Value::Null);
         };
-        let found = store::section_of(self.db, &blob, &filing.form, self.version)?;
-        let Some(row) = found else {
+        let rule = self.reads.and_then(|rules| rules.rule_for(&filing.form));
+        let unclosed = documents.iter().any(|document| {
+            document.closed.is_none()
+                && rule.is_some_and(|rule| rule.reads(&filing.form, &document.kind))
+        });
+        if unclosed {
             return Ok(json!({"verdict": "not_extracted"}));
+        }
+        let mut ordered = held;
+        let first = ordered.remove(primary);
+        ordered.insert(0, first);
+        let mut read: Vec<(&str, String, SectionRow)> = Vec::new();
+        for (index, (file, kind, blob)) in ordered.into_iter().enumerate() {
+            if read.iter().any(|(_, seen, _)| *seen == blob) {
+                continue;
+            }
+            let row = store::section_of(self.db, &blob, &filing.form, self.version)?;
+            let named = rule.is_some_and(|rule| rule.reads(&filing.form, kind));
+            match row {
+                Some(row) => read.push((file, blob, row)),
+                None if index == 0 || named => return Ok(json!({"verdict": "not_extracted"})),
+                None => {}
+            }
+        }
+        let cut: Vec<usize> = (0..read.len())
+            .filter(|at| read[*at].2.verdict == CUT)
+            .collect();
+        let chosen = match cut.as_slice() {
+            [] => 0,
+            [only] => *only,
+            _ => {
+                return Ok(json!({
+                    "verdict": "refused",
+                    "refusal": AMBIGUOUS_DOCUMENT,
+                    "method": null,
+                    "start_byte": null,
+                    "end_byte": null,
+                    "words": null,
+                    "text_sha256": null,
+                    "file": null,
+                }));
+            }
         };
+        let (file, blob, row) = read.swap_remove(chosen);
         let mut business = json!({
             "verdict": row.verdict,
             "refusal": row.refusal,
@@ -442,6 +497,7 @@ impl Reading<'_> {
             "end_byte": row.end_byte,
             "words": row.words,
             "text_sha256": row.text_sha256,
+            "file": file,
         });
         if self.section_text && row.verdict == CUT {
             business["text"] = json!(self.text(&blob, &row)?);

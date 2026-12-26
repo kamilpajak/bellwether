@@ -1,6 +1,6 @@
-//! `section(bytes, form, truncated, rules)`: a primary document's business section as a byte span
-//! over its raw bytes, or a named refusal (architecture.md section 12.4, method version 2). The
-//! text is never stored: [`render`] gives it back from the bytes and the span.
+//! `section(bytes, form, truncated, rules)`: a document's business section as a byte span over
+//! its raw bytes, or a named refusal (architecture.md section 12.4, method version 4). The text is
+//! never stored: [`render`] gives it back from the bytes and the span.
 
 mod tokens;
 mod version;
@@ -29,6 +29,10 @@ const ONE_A: &str = "1a";
 const ITEM: &str = "item";
 const LETTERED: &str = "lettered";
 const HTML_TAG: &[u8] = b"<html";
+const ROMAN_DIGITS: &str = "ivx";
+/// `xviii` is the longest numeral of an item 1 to 20 written in roman digits.
+const ROMAN_LETTERS: usize = 5;
+const EXHIBIT_SUFFIX: char = '.';
 
 /// One form family's rule: the item the section is, its headings and the items that may follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +48,12 @@ pub struct Rule {
     /// A next item's number and title with no `Item` before them (`1A. Risk Factors`), each as
     /// [`normalized`] words joined by one space.
     pub titles: Vec<String>,
+    /// A rule with no item numbers (the 40-F's Annual Information Form): the headings that end
+    /// the section, each as [`normalized`] words joined by one space. Empty in a numbered rule.
+    pub ends: Vec<String>,
+    /// Exhibit types read besides the primary document: the type and every `<type>.<suffix>`,
+    /// ignoring ASCII case, as `filingvault`'s exhibit list selects them.
+    pub exhibits: Vec<String>,
 }
 
 impl Rule {
@@ -51,6 +61,26 @@ impl Rule {
         self.headings
             .iter()
             .any(|heading| *heading == words.join(" "))
+    }
+
+    /// A rule whose section and ends are item numbers (10-K, 20-F); else its ends are `ends`.
+    #[must_use]
+    pub fn is_numbered(&self) -> bool {
+        !self.item.is_empty()
+    }
+
+    /// Whether a document of a filing of `form` is read: its primary document, typed exactly as
+    /// the form, or an exhibit of a listed type.
+    #[must_use]
+    pub fn reads(&self, form: &str, kind: &str) -> bool {
+        let upper = kind.to_ascii_uppercase();
+        kind == form
+            || self.exhibits.iter().any(|listed| {
+                let listed = listed.to_ascii_uppercase();
+                upper.strip_prefix(&listed).is_some_and(|rest| {
+                    rest.is_empty() || rest.len() > 1 && rest.starts_with(EXHIBIT_SUFFIX)
+                })
+            })
     }
 }
 
@@ -99,6 +129,8 @@ impl Rules {
                     next: Vec::new(),
                     lettered_parts: false,
                     titles: Vec::new(),
+                    ends: Vec::new(),
+                    exhibits: Vec::new(),
                 });
                 continue;
             }
@@ -111,16 +143,29 @@ impl Rules {
                 "next" if rule.next.is_empty() => rule.next = words,
                 "parts" if rest == LETTERED && !rule.lettered_parts => rule.lettered_parts = true,
                 "title" if words.len() >= 2 => rule.titles.push(normalized(rest).join(" ")),
+                "end" if !normalized(rest).is_empty() => {
+                    rule.ends.push(normalized(rest).join(" "));
+                }
+                "exhibit" if words.len() == 1 && !rule.exhibits.contains(&words[0]) => {
+                    rule.exhibits.push(rest.to_owned());
+                }
                 _ => return Err(refused("an unknown or repeated directive")),
             }
         }
-        let whole = |rule: &Rule| {
-            !rule.item.is_empty() && !rule.headings.is_empty() && !rule.next.is_empty()
+        let numbered =
+            |rule: &Rule| !rule.item.is_empty() && !rule.next.is_empty() && rule.ends.is_empty();
+        let unnumbered = |rule: &Rule| {
+            rule.item.is_empty()
+                && rule.next.is_empty()
+                && rule.titles.is_empty()
+                && !rule.lettered_parts
+                && !rule.ends.is_empty()
         };
+        let whole = |rule: &Rule| !rule.headings.is_empty() && (numbered(rule) || unnumbered(rule));
         if rules.is_empty() || !rules.iter().all(whole) {
             return Err(RulesUnreadable {
                 line: 0,
-                why: "a form with no item, heading or next list",
+                why: "a form with no heading, or neither an item with a next list nor ends alone",
             });
         }
         Ok(Self { rules })
@@ -301,6 +346,41 @@ fn heading_words(text: &str, rule: &Rule) -> Vec<String> {
     words
 }
 
+fn is_roman(word: &str) -> bool {
+    (1..=ROMAN_LETTERS).contains(&word.len())
+        && word.chars().all(|letter| ROMAN_DIGITS.contains(letter))
+}
+
+/// A block's [`normalized`] words in a rule with no item numbers, a leading label dropped:
+/// `Item 4:`, `Item III.` or `4.` before `Description of the Business`.
+fn unlabelled(text: &str) -> Vec<String> {
+    let mut words = normalized(text);
+    let label = match words.as_slice() {
+        [first, number, _, ..]
+            if is_item_word(first) && (is_item_number(number) || is_roman(number)) =>
+        {
+            2
+        }
+        [number, _, ..]
+            if is_item_number(number) && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            1
+        }
+        _ => 0,
+    };
+    words.drain(..label);
+    words
+}
+
+/// A block's words as the rule compares them.
+fn words_of(text: &str, rule: &Rule) -> Vec<String> {
+    if rule.is_numbered() {
+        heading_words(text, rule)
+    } else {
+        unlabelled(text)
+    }
+}
+
 /// A block that is an item label and nothing else: `Item 1.`, `Items 1 and 2.`
 fn is_label(words: &[String]) -> bool {
     matches!(words, [first, number, more @ ..]
@@ -380,7 +460,7 @@ impl<'a> Read<'a> {
         let words = tokens
             .blocks
             .iter()
-            .map(|block| heading_words(&block.text, rule))
+            .map(|block| words_of(&block.text, rule))
             .collect();
         Self {
             tokens,
@@ -411,10 +491,19 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The first block after `after` heading an item other than the section's.
+    /// Words heading what follows the section: an item other than the section's, or an `end`.
+    fn is_other(&self, words: &[String]) -> bool {
+        if self.rule.is_numbered() {
+            item_of(words).is_some_and(|item| item != self.rule.item)
+        } else {
+            self.rule.ends.contains(&words.join(" "))
+        }
+    }
+
+    /// The first block after `after` heading what follows the section.
     fn following_heading(&self, after: usize) -> Option<usize> {
         (after + 1..self.words.len())
-            .find(|index| item_of(&self.words[*index]).is_some_and(|item| item != self.rule.item))
+            .find(|index| self.is_other(&self.words[*index]))
             .map(|index| self.tokens.blocks[index].start)
     }
 
@@ -507,20 +596,49 @@ impl<'a> Read<'a> {
         runs
     }
 
-    /// Method step 3: exactly one block whose whole text is the heading and no contents line.
+    /// In a rule with no item numbers, a heading is a contents line when another heading or an
+    /// `end` of the rule comes before [`MIN_WORDS`] more words: a span that short is refused.
+    fn in_contents(&self, at: usize) -> bool {
+        let mut words = 0;
+        (at + 1..self.words.len())
+            .take_while(|index| {
+                let before = words;
+                words += word_count(&self.tokens.blocks[*index].text);
+                before < MIN_WORDS
+            })
+            .any(|index| {
+                self.names_section(&self.words[index]) || self.is_other(&self.words[index])
+            })
+    }
+
+    /// Method step 3: exactly one block whose whole text is the heading and no contents line. A
+    /// rule with no item numbers reads its headings in file order: the first that names a block.
     fn by_heading(&self) -> Result<Span, Refusal> {
         let page = |index: usize| is_page_number(&self.words[index]);
         let runs = self.runs();
-        let candidates: Vec<usize> = (0..self.words.len())
-            .filter(|index| self.names_section(&self.words[*index]))
-            .filter(|index| {
-                !self.tokens.blocks[*index]
-                    .text
-                    .starts_with(|first: char| QUOTES.contains(&first))
-            })
-            .filter(|index| !(index + 1 < self.words.len() && page(index + 1)))
-            .filter(|index| runs[*index] < CONTENTS_RUN)
-            .collect();
+        let named = |headings: &[String]| -> Vec<usize> {
+            (0..self.words.len())
+                .filter(|index| headings.contains(&self.words[*index].join(" ")))
+                .filter(|index| {
+                    !self.tokens.blocks[*index]
+                        .text
+                        .starts_with(|first: char| QUOTES.contains(&first))
+                })
+                .filter(|index| !(index + 1 < self.words.len() && page(index + 1)))
+                .filter(|index| runs[*index] < CONTENTS_RUN)
+                .filter(|index| self.rule.is_numbered() || !self.in_contents(*index))
+                .collect()
+        };
+        let candidates = if self.rule.is_numbered() {
+            named(&self.rule.headings)
+        } else {
+            self.rule
+                .headings
+                .chunks(1)
+                .map(named)
+                .find(|found| !found.is_empty())
+                .unwrap_or_default()
+        };
         let start = match candidates.as_slice() {
             [] => return Err(Refusal::HeadingNotFound),
             [only] => *only,
@@ -568,7 +686,11 @@ fn read<'a>(
 pub fn methods(bytes: &[u8], form: &str, rules: &Rules) -> Result<Methods, Refusal> {
     let (rule, tokens) = read(bytes, form, false, rules)?;
     let first = Read::over(&tokens, rule);
-    let contents_anchor = first.by_contents().and_then(Result::ok);
+    let contents_anchor = rule
+        .is_numbered()
+        .then(|| first.by_contents())
+        .flatten()
+        .and_then(Result::ok);
     let heading = place(&tokens, rule)
         .ok()
         .filter(|span| span.method == Method::Heading)
@@ -580,9 +702,13 @@ pub fn methods(bytes: &[u8], form: &str, rules: &Rules) -> Result<Methods, Refus
 }
 
 /// Method steps 2 and 3, and step 3a, the heading rule over [`joined`] blocks, only when they
-/// find no heading: a document the first pass places is never read by the second.
+/// find no heading: a document the first pass places is never read by the second. A rule with
+/// no item numbers is read by step 3 alone.
 fn place(tokens: &Tokens, rule: &Rule) -> Result<Span, Refusal> {
     let first = Read::over(tokens, rule);
+    if !rule.is_numbered() {
+        return first.by_heading();
+    }
     match first.by_contents().unwrap_or_else(|| first.by_heading()) {
         Err(Refusal::HeadingNotFound) => Read::over(&joined(tokens, rule), rule).by_heading(),
         placed => placed,
