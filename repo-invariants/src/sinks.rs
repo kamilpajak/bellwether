@@ -129,16 +129,16 @@ mod tests {
     #[test]
     fn the_seam_crate_may_name_its_own_trait() {
         let tree = seam_and_provider();
-        tree.write("news-provider/src/ledger.rs", &a_sink_use());
+        tree.write("vendor-wire/src/ledger.rs", &a_sink_use());
         assert_eq!(sink_failure(&tree.root_manifest()), None);
     }
 
     const TWO_MEMBERS: &str =
-        "[workspace]\nmembers = [\"news-provider\", \"providers/edgar-press\"]\nresolver = \"2\"\n";
+        "[workspace]\nmembers = [\"vendor-wire\", \"providers/edgar-press\"]\nresolver = \"2\"\n";
 
     fn seam_and_provider() -> Tree {
         Tree::new(TWO_MEMBERS)
-            .crate_at("news-provider", &manifest("news-provider", INHERITS))
+            .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS))
             .crate_at("providers/edgar-press", &manifest("edgar-press", INHERITS))
     }
 }

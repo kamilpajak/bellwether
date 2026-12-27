@@ -14,27 +14,7 @@ use crate::request::{Request, TargetWindow};
 use crate::wire::{RawResponse, TransportError, TransportProfile};
 use crate::{SourceId, Verdict};
 
-/// How an item reached us, which is architecture.md section 3.1's own enum: two sources with
-/// different retrieval models are two populations and must never be silently pooled (R10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provenance {
-    LiveIngest,
-    VendorArchive,
-    /// No producer here. It stays because the enum is architecture.md section 3.1's contract and
-    /// not this crate's; the first bulk dataset is its producer.
-    BulkDataset,
-}
-
-impl Provenance {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::LiveIngest => "live_ingest",
-            Self::VendorArchive => "vendor_archive",
-            Self::BulkDataset => "bulk_dataset",
-        }
-    }
-}
+pub use vendor_wire::Provenance;
 
 /// Where a publication value came from (architecture.md section 11.1's `ValidSource` per host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -507,8 +487,8 @@ pub fn probed_lag<'a>(
 pub trait Provider: Send + Sync {
     fn source(&self) -> SourceId;
 
-    /// The User-Agent template, the nine ureq timeouts and the body limit. The transport is this
-    /// crate's; the profile is the provider's.
+    /// The User-Agent template, the nine ureq timeouts and the body limit. The transport is
+    /// `vendor-wire`'s; the profile is the provider's.
     fn transport(&self) -> TransportProfile;
 
     /// Per REQUEST, not per adapter: the same EDGAR adapter reading today's index is `live_ingest`

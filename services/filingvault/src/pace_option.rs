@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use news_provider::{PaceRoot, PaceRootError};
+use vendor_wire::{PaceRoot, PaceRootError};
 
 #[derive(clap::Args, Debug)]
 pub struct Pace {

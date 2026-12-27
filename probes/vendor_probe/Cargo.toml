@@ -1,5 +1,5 @@
 # Its own workspace (the empty [workspace] below), outside bellwether's: repo_invariants::clients
-# forbids an HTTP client in any member but news-provider. Run as PREREGISTRATION.md "Running it" says.
+# forbids an HTTP client in any member but vendor-wire and modelgate. Run as PREREGISTRATION.md "Running it" says.
 [package]
 name = "vendor_probe"
 version = "0.1.0"

@@ -38,7 +38,7 @@ fn text(path: &Path) -> &str {
 #[test]
 fn the_binary_the_tests_spawn_sends_to_loopback_only() -> TestResult {
     let binary = std::fs::read(env!("CARGO_BIN_EXE_filingvault"))?;
-    let guard = news_provider::LOOPBACK_ONLY_REFUSAL.as_bytes();
+    let guard = vendor_wire::LOOPBACK_ONLY_REFUSAL.as_bytes();
     assert!(binary.windows(guard.len()).any(|bytes| bytes == guard));
     Ok(())
 }

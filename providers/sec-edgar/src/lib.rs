@@ -12,9 +12,9 @@ use chrono::{
     Utc,
 };
 use chrono_tz::Tz;
-use news_provider::request::HeaderValue;
-use news_provider::wire::{RawResponse, Timeouts, TransportError, TransportKind, TransportProfile};
-use news_provider::{CredentialRef, RequestBudget, Verdict};
+use vendor_wire::request::HeaderValue;
+use vendor_wire::wire::{RawResponse, Timeouts, TransportError, TransportKind, TransportProfile};
+use vendor_wire::{CredentialRef, RequestBudget, Verdict};
 
 /// The `SourceId` every SEC caller builds its `Wire` under, which names the per-IP pace file. SEC
 /// counts requests per address, so the callers share one; the value is the file on disk since the
@@ -809,7 +809,7 @@ mod tests {
     #[test]
     fn a_traffic_403_is_told_from_access_denied() {
         let at = pit::ObservationTime::new(DateTime::UNIX_EPOCH);
-        let attempt = || news_provider::AttemptId::recorded("a");
+        let attempt = || vendor_wire::AttemptId::recorded("a");
         let answer = |status: u16, body: &[u8]| -> Result<RawResponse, TransportError> {
             Ok(RawResponse::new(attempt(), status, body.to_vec(), at, at))
         };

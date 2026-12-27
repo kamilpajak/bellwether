@@ -19,12 +19,12 @@ use std::time::Duration;
 
 use canon::FileDigest;
 use chrono::{DateTime, SecondsFormat, Utc};
-use news_provider::{
+use pit::ObservationTime;
+use vendor_wire::{
     AttemptEvent, AttemptSlot, Clock, Credentials, HeaderValue, LedgerError, PaceRoot, Provenance,
     Request, RequestBudget, RequestPhase, RunId, SendFailure, Sink, SourceId, SystemClock,
     TargetWindow, Timeouts, TransportProfile, Wire,
 };
-use pit::ObservationTime;
 
 type Checked<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -523,7 +523,7 @@ fn smallest_gap(mut instants: Vec<i64>) -> Option<(i64, i64)> {
 
 /// The instrument behind section 12.6's tables. Run again when the gate, the pace or SEC's margin
 /// changes: `SHARED_BUCKET_MEASURE=a:100:300:0:true:127.0.0.1,b:100:300:0:true:127.0.0.1 cargo test
-/// --release -p news-provider --test shared_bucket -- --ignored --nocapture measure`. Rule L5's
+/// --release -p vendor-wire --test shared_bucket -- --ignored --nocapture measure`. Rule L5's
 /// longest shape takes 1,350 s, so each sender is given 1,800 s.
 #[test]
 #[ignore = "a measurement: it prints numbers and asserts nothing"]

@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use news_provider::{contact, Clock, SystemClock};
 use serde_json::{json, Value};
+use vendor_wire::{contact, Clock, SystemClock};
 
 use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, FilingsError};

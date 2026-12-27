@@ -8,16 +8,16 @@ use std::time::Duration;
 use canon::FileDigest;
 use chrono::{DateTime, NaiveDate, Utc};
 use filing_contract::{Document, Manifest};
-use news_provider::robots::Robots;
-use news_provider::{
-    Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError,
-    TransportKind, Verdict,
-};
 use pit::datedness::{archive_observation, Published};
 use pit::{MeasuredLag, ObservationTime, ValidTime};
 use sec_edgar::{
     acceptance_instant, body_of_200, bytes_of_200, filing_of, listed_writes, DailyIndex, Quarter,
     ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
+};
+use vendor_wire::robots::Robots;
+use vendor_wire::{
+    Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError,
+    TransportKind, Verdict,
 };
 
 use crate::error::FilingsError;
@@ -810,7 +810,7 @@ mod tests {
 
     fn answered(body: &str) -> Result<RawResponse, TransportError> {
         let at = pit::ObservationTime::new(chrono::DateTime::UNIX_EPOCH);
-        let attempt = news_provider::AttemptId::recorded("a");
+        let attempt = vendor_wire::AttemptId::recorded("a");
         Ok(RawResponse::new(
             attempt,
             OK,

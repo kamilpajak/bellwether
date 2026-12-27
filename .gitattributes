@@ -1,5 +1,5 @@
 * text=auto eol=lf
-news-provider/tests/fixtures/** -text
+vendor-wire/tests/fixtures/** -text
 providers/*/tests/fixtures/** -text
 services/*/tests/fixtures/** -text
 filing-contract/tests/fixtures/** -text

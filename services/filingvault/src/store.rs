@@ -10,9 +10,6 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use news_provider::{
-    abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
-};
 use pit::datedness::Published;
 use pit::{MeasuredLag, ObservationTime};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -20,6 +17,9 @@ use vault_core::blobs::{BlobStore, Stored, WritePolicy};
 use vault_core::lease::Lease;
 use vault_core::sqlite::{connect, read_only};
 use vault_core::LeaseError;
+use vendor_wire::{
+    abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
+};
 
 use crate::error::FilingsError;
 
@@ -487,7 +487,7 @@ impl Writer {
     fn finalised(
         &mut self,
         attempt_id: &AttemptId,
-        outcome: &news_provider::Outcome,
+        outcome: &vendor_wire::Outcome,
         closed_at: ObservationTime,
     ) -> Result<(), rusqlite::Error> {
         let staged = self.staged.take().unwrap_or_default();
@@ -518,7 +518,7 @@ impl Writer {
             params![
                 attempt_id.hex(),
                 outcome.kind().name(),
-                outcome.verdict().map(news_provider::Verdict::name),
+                outcome.verdict().map(vendor_wire::Verdict::name),
                 stamp(closed_at.inner()),
                 raw_blob,
                 truncated,
@@ -548,7 +548,7 @@ impl Writer {
         }
         let closes = matches!(
             outcome.verdict(),
-            Some(news_provider::Verdict::Usable | news_provider::Verdict::PermanentFailure)
+            Some(vendor_wire::Verdict::Usable | vendor_wire::Verdict::PermanentFailure)
         );
         if let (Some(document), true) = (&staged.held, closes) {
             close_document(&transaction, attempt_id, document)?;
@@ -885,7 +885,7 @@ pub fn stored_last_modified(headers: Option<&str>) -> Result<Option<String>, Fil
         return Ok(None);
     };
     let headers =
-        news_provider::Headers::from_json(headers).map_err(|why| FilingsError::Unparseable {
+        vendor_wire::Headers::from_json(headers).map_err(|why| FilingsError::Unparseable {
             what: "stored response headers".to_owned(),
             why: why.to_string(),
         })?;
@@ -1988,7 +1988,7 @@ mod tests {
         ]
         .map(refused);
         let listing = crate::discover::listing_ask(sec_edgar::Quarter::of(NaiveDate::MIN));
-        let sent = crate::discover::request(&listing, news_provider::Provenance::LiveIngest);
+        let sent = crate::discover::request(&listing, vendor_wire::Provenance::LiveIngest);
         let at = ObservationTime::new(DateTime::UNIX_EPOCH);
         let other = writer
             .open_slot(crate::discover::robots_ask(), &sent, 0, at)

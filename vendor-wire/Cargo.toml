@@ -1,0 +1,46 @@
+[package]
+name = "vendor-wire"
+version = "0.1.0"
+edition = "2021"
+description = "The vendor conversation: the coverage ledger's write half, the pace, and the only HTTP client that talks to a data vendor."
+publish = false
+
+# `ureq` is here and in `services/modelgate` only (here since 2026-12-27, in `news-provider` before),
+# which is what makes the HTTP allowlist a question `cargo metadata` can answer completely
+# (docs/design/architecture.md section 8 row R4's first hole). Cost, measured 2026-11-13 by
+# `cargo tree -e normal,build --workspace --prefix none | sed 's/ (\*)$//' | sort -u | wc -l`
+# when `news-provider` held the client: 130 build units before that member, 151 after - the crate
+# plus 20 packages, which is exactly the +20 the design measured for ureq alone. `ring` and
+# `httparse` are the only C or build-script compiles among them.
+[dependencies]
+canon = { path = "../canon" }
+chrono = "0.4.45"
+pit = { path = "../pit" }
+# JSON only: the lag policy is a hashed JSON file this crate reads (`LagPolicy::read`).
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+# Exactly `ureq`'s gzip decoder (`flate2::read::MultiGzDecoder`), run by `Wire::exchange` itself:
+# with ureq's `gzip` feature on, ureq 3.5.2 deletes `Content-Encoding` before the caller sees the
+# head (`run.rs`, `is_decompressing`), and P9 keeps that header (architecture.md section 3.9).
+flate2 = "1.1.11"
+# `rustls` (over ring) only: `gzip` is off for the reason above. `http_status_as_error` is turned
+# OFF in `Wire::new`, because a 403 carrying the vendor's own body is an answer the classifier reads.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+# The pace file is shared state, so every test that touches it needs a store root of its own.
+# Cost measured 2026-11-13 with `cargo tree -e normal,build,dev --workspace --prefix none |
+# sed 's/ (\*)$//' | sort -u | wc -l`: 165 before and after, because `repo-invariants` and
+# `newsvault` already pull it; without `dev` the figure is 160 either way.
+[dev-dependencies]
+tempfile = "3.27.0"
+# The integration tests link this crate without `cfg(test)`; this turns the guard on for them.
+vendor-wire = { path = ".", features = ["loopback-only"] }
+
+# Sends to loopback only: architecture.md section 8 row N1. A dev-dependency's feature, never a
+# normal one's, so a release build never holds it. It also opens the `testing` modules of `clock`,
+# `ledger` and `wire`, the last of which builds a `Wire` over a sleeper that does not sleep.
+[features]
+loopback-only = []
+
+[lints]
+workspace = true

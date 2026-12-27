@@ -60,7 +60,8 @@ keep passing.
 | `docs/inherited/` | two documents carried from the predecessor: the mandatory research gates, and the postmortem of eleven closed strategy paradigms |
 | `pit/` | the point-in-time contract: two instants that are separate types, and the arm that keeps a publication **date** from being assumed into an instant |
 | `canon/` | the canonical form every identity is hashed over, with the vectors a second reader in another language must reproduce |
-| `news-provider/` | the provider seam: the coverage ledger's write half, the one HTTP client that talks to a news vendor — a send consumes a permit that only a written attempt row hands out — and the driver that opens and closes every slot |
+| `vendor-wire/` | the vendor conversation: the coverage ledger's write half, the pace, and the one HTTP client that talks to a data vendor — a send consumes a permit that only a written attempt row hands out |
+| `news-provider/` | the news skeleton over it: the adapter trait, the driver that opens and closes every slot, and the conformance checks an adapter runs. It holds no HTTP client and re-exports `vendor-wire` |
 | `providers/` | one crate per vendor adapter, and `sec-edgar`: what is true of SEC's host for every caller. Each declares no HTTP dependency at all |
 | `vault-core/` | store mechanics every archive needs, whatever it stores: the content-addressed blob store and its error type. It depends on no other crate of this repository |
 | `services/newsvault/` | the archive: the commit log, the coverage reader and the segment export, in Rust |

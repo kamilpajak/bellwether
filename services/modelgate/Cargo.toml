@@ -6,7 +6,7 @@ description = "The only exit to a language model: decide calls behind an attempt
 publish = false
 
 # `ureq` here is the second and last name on `repo_invariants::clients::CLIENT_ALLOWLIST`
-# (docs/design/architecture.md section 8 row R4). Same version and features as `news-provider`,
+# (docs/design/architecture.md section 8 row R4). Same version and features as `vendor-wire`,
 # so Cargo.lock gains this crate alone (`git diff Cargo.lock`, 2026-11-23). The body is sent as
 # bytes this crate serialised, so ureq's `json` feature stays off.
 [dependencies]

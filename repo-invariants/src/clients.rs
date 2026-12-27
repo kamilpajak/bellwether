@@ -41,28 +41,28 @@ pub const CLIENT_CRATES: [&str; 20] = [
 ];
 
 /// The members allowed to declare one: one per kind of conversation, each sending only through
-/// a permit its own ledger hands out. `news-provider::wire` talks to news vendors and
+/// a permit its own ledger hands out. `vendor-wire::wire` talks to data vendors and
 /// `modelgate::wire` to a model (decision D7 of section 3.5, 2026-11-23). A third name is an
 /// edit to R4.
-pub const CLIENT_ALLOWLIST: [&str; 2] = ["modelgate", "news-provider"];
+pub const CLIENT_ALLOWLIST: [&str; 2] = ["modelgate", "vendor-wire"];
 
-/// The model's owner, and the crates it may not reach: the news seam, its adapters and the
-/// vault. It reads news only as a snapshot file (section 3.5).
+/// The model's owner, and the crates it may not reach: the vendor conversation, the news
+/// skeleton, its adapters and the vault. It reads news only as a snapshot file (section 3.5).
 pub const MODEL_OWNER: &str = "modelgate";
-const NEWS_SIDE: [&str; 2] = ["news-provider", "newsvault"];
+const NEWS_SIDE: [&str; 3] = ["news-provider", "newsvault", "vendor-wire"];
 const PROVIDER_DIR: &str = "providers/";
 const ROW_MG10: &str = "docs/design/architecture.md section 8 row MG10";
 /// The crate of store mechanics, which every context may link and which links none of them.
 pub const STORE_CORE: &str = "vault-core";
 const ROW_FV1: &str = "docs/design/architecture.md section 8 row FV1";
 /// The members section 12.1 says hold no store, and the two crates a store is reached through.
-pub const STORE_FREE: [&str; 2] = ["news-provider", "sec-edgar"];
+pub const STORE_FREE: [&str; 3] = ["news-provider", "sec-edgar", "vendor-wire"];
 const STORE_CRATES: [&str; 2] = ["rusqlite", STORE_CORE];
 /// Each context, and what it may not reach (architecture.md section 12.1, "Dependency rules").
 pub const CONTEXTS: [(&str, &[&str]); 2] = [
     (
         "filingvault",
-        &["newsvault", "edgar-press", "open-web-feed"],
+        &["newsvault", "edgar-press", "open-web-feed", "news-provider"],
     ),
     ("newsvault", &["filingvault", "filing-contract"]),
 ];
@@ -257,8 +257,8 @@ pub fn context_isolation_failure(root_manifest: &Path) -> Option<String> {
         Ok(problems) if problems.is_empty() => None,
         Ok(problems) => Some(format!(
             "A context reaches a sibling ({ROW_FV1}):\n\n{}\n\nThe shared mechanics are \
-             `vault-core`, `news-provider` and `sec-edgar`; a context links neither the other \
-             context nor its adapters.\n",
+             `vault-core`, `vendor-wire` and `sec-edgar`; a context links neither the other \
+             context nor its adapters, and the filings context not the news skeleton.\n",
             problems.join("\n")
         )),
     }
@@ -334,7 +334,8 @@ pub fn store_free_failure(root_manifest: &Path) -> Option<String> {
         Ok(problems) if problems.is_empty() => None,
         Ok(problems) => Some(format!(
             "A crate that holds no store declares one ({ROW_FV1}):\n\n{}\n\nThese crates decide \
-             what may be sent and what is true of a host. What is stored is a context's.\n",
+             what may be sent, how a news run is driven and what is true of a host. What is \
+             stored is a context's.\n",
             problems.join("\n")
         )),
     }
@@ -386,7 +387,7 @@ pub fn filing_contract_failure(root_manifest: &Path) -> Option<String> {
 
 /// The seam's feature that refuses every host but the loopback before the socket (row N1).
 pub const LOOPBACK_ONLY: &str = "loopback-only";
-const SEAM_CRATE: &str = "news-provider";
+const SEAM_CRATE: &str = "vendor-wire";
 const ROW_N1: &str = "docs/design/architecture.md section 8 row N1";
 
 /// Row N1: `None` when the seam states [`LOOPBACK_ONLY`] outside its defaults, every member that
@@ -475,11 +476,12 @@ mod tests {
 
     const A_CLIENT: &str = "\n[dependencies]\nureq = \"3.5.2\"\n";
     const A_CLIENT_IN_TESTS: &str = "\n[dev-dependencies]\nreqwest = \"0.12\"\n";
-    const SEAM: &str = "news-provider";
+    const SEAM: &str = "vendor-wire";
 
     /// Row R4 over this workspace. The mutation is in the architecture's own cell: adding
     /// `ureq` to `panel-contract/Cargo.toml` turns this red, measured 2026-11-13 and again
-    /// 2026-11-23 with two names allowed.
+    /// 2026-11-23 with two names allowed. Mutation 2026-12-27, `ureq` added to
+    /// `news-provider/Cargo.toml`: red here.
     #[test]
     fn only_the_seam_crate_declares_an_http_client() {
         let failure = http_client_allowlist_failure(&root_manifest()).unwrap_or_default();
@@ -501,7 +503,8 @@ mod tests {
     }
 
     /// Row MG10 over this workspace. Re-run 2026-11-27 after the walk became [`reached_from`]:
-    /// the three manifest mutations of the test below, each red here.
+    /// the three manifest mutations of the test below, each red here. Mutation 2026-12-27,
+    /// `vendor-wire` added to `services/modelgate/Cargo.toml`: red here.
     #[test]
     fn the_model_owner_depends_on_nothing_of_the_news_side_and_nothing_depends_on_it() {
         assert_eq!(model_owner_isolation_failure(&root_manifest()), None);
@@ -509,6 +512,9 @@ mod tests {
 
     /// Row N1 over this workspace. Mutations 2026-11-27, each red here: `loopback-only` dropped
     /// from `services/filingvault/Cargo.toml`'s dev-dependency; moved to its normal dependency.
+    /// Mutations 2026-12-27 with `vendor-wire` the seam, each red here: the feature on
+    /// `services/filingvault`'s or `news-provider`'s normal edge; dropped from `news-provider`'s
+    /// dev-dependency.
     #[test]
     fn every_member_that_reaches_the_seam_tests_against_the_loopback_only() {
         let failure = loopback_only_failure(&root_manifest()).unwrap_or_default();
@@ -525,9 +531,10 @@ mod tests {
 
     /// Row FV1's store clause over this workspace. Mutations 2026-11-25, each red here and 0 red
     /// of 74 before this test: `rusqlite`, then `vault-core`, added to `news-provider/Cargo.toml`
-    /// and to `providers/sec-edgar/Cargo.toml`.
+    /// and to `providers/sec-edgar/Cargo.toml`. Mutations 2026-12-27, each red here: `vault-core`
+    /// added to `news-provider/Cargo.toml`; `rusqlite` added to `vendor-wire/Cargo.toml`.
     #[test]
-    fn the_seam_and_the_sec_facts_crate_declare_no_store() {
+    fn the_seam_the_news_skeleton_and_the_sec_facts_crate_declare_no_store() {
         assert_eq!(store_free_failure(&root_manifest()), None);
     }
 
@@ -594,7 +601,8 @@ mod tests {
     /// Row FV1's context clause over this workspace. Mutations 2026-11-27, each red here:
     /// `newsvault`, then `edgar-press`, added to `services/filingvault/Cargo.toml`;
     /// `open-web-feed` added to its `[dev-dependencies]`; `filingvault` added to
-    /// `services/newsvault/Cargo.toml`; the first context named `filingvaults`.
+    /// `services/newsvault/Cargo.toml`; the first context named `filingvaults`. Mutation
+    /// 2026-12-27, `news-provider` added back to `services/filingvault/Cargo.toml`: red here.
     #[test]
     fn the_filings_context_and_the_news_context_reach_each_other_through_no_member() {
         assert_eq!(context_isolation_failure(&root_manifest()), None);
@@ -684,23 +692,25 @@ mod tests {
         );
     }
 
-    /// Each adapter section 12.1 keeps from `filingvault` is named when reached, and a context
-    /// missing from the members is a failure. Mutations 2026-11-27, each red here: `CONTEXTS`
-    /// without `open-web-feed`, or without `edgar-press`; a missing context skipped.
+    /// Each adapter section 12.1 keeps from `filingvault`, and the news skeleton, is named when
+    /// reached, and a context missing from the members is a failure. Mutations 2026-11-27, each
+    /// red here: `CONTEXTS` without `open-web-feed`, or without `edgar-press`; a missing context
+    /// skipped. Mutation 2026-12-27, `CONTEXTS` without `news-provider`: red here.
     #[test]
-    fn each_news_adapter_reached_from_filingvault_is_named_and_a_missing_context_fails() {
-        const FOUR: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"edgar-press\", \"open-web-feed\"]\nresolver = \"2\"\n";
-        let reaching = Tree::new(FOUR)
+    fn each_news_crate_reached_from_filingvault_is_named_and_a_missing_context_fails() {
+        const FIVE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"edgar-press\", \"open-web-feed\", \"news-provider\"]\nresolver = \"2\"\n";
+        let reaching = Tree::new(FIVE)
             .crate_at(
                 "services/filingvault",
                 &manifest(
                     "filingvault",
-                    "\n[dependencies]\nedgar-press = { path = \"../../edgar-press\" }\n\n[dev-dependencies]\nopen-web-feed = { path = \"../../open-web-feed\" }\n\n[lints]\nworkspace = true\n",
+                    "\n[dependencies]\nedgar-press = { path = \"../../edgar-press\" }\nnews-provider = { path = \"../../news-provider\" }\n\n[dev-dependencies]\nopen-web-feed = { path = \"../../open-web-feed\" }\n\n[lints]\nworkspace = true\n",
                 ),
             )
             .crate_at("services/newsvault", &manifest("newsvault", INHERITS))
             .crate_at("edgar-press", &manifest("edgar-press", INHERITS))
-            .crate_at("open-web-feed", &manifest("open-web-feed", INHERITS));
+            .crate_at("open-web-feed", &manifest("open-web-feed", INHERITS))
+            .crate_at("news-provider", &manifest("news-provider", INHERITS));
         let failure = context_isolation_failure(&reaching.root_manifest()).unwrap_or_default();
         let without = Tree::new(TWO_MEMBERS)
             .crate_at("gate", &manifest("gate", INHERITS))
@@ -710,9 +720,10 @@ mod tests {
             (
                 failure.contains("filingvault depends on `edgar-press`"),
                 failure.contains("filingvault depends on `open-web-feed`"),
+                failure.contains("filingvault depends on `news-provider`"),
                 missing.contains("no workspace member is named `filingvault`"),
             ),
-            (true, true, true),
+            (true, true, true, true),
             "{failure}\n{missing}"
         );
     }

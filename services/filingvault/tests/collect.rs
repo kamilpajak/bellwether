@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use filingvault::error::FilingsError;
 use filingvault::store::{Writer, LOCK};
-use news_provider::RunId;
 use support::*;
 use tempfile::TempDir;
 use vault_core::lease::Lease;
+use vendor_wire::RunId;
 
 const TRAFFIC_403: &[u8] = b"<html><body>Request Rate Threshold Exceeded</body></html>";
 const ACCESS_DENIED: &[u8] =
