@@ -110,21 +110,28 @@ mod tests {
 
     const NOW: &str = "2026-11-10T13:00:00Z";
     const FIVE_MINUTES_ON: &str = "2026-11-10T13:05:00Z";
+    const TEN_MINUTES_ON: &str = "2026-11-10T13:10:00Z";
     const SOURCE: &str = "edgar_press";
     /// The host of `request()`'s url.
     const HOST: &str = "127.0.0.1";
 
     /// States `reserve` and `send` alone, as an exchange that cannot tell an open slot does.
-    struct ReservesOnly(Reservation);
+    /// Its `reserve` stops at the deadline it is handed and refuses when handed none.
+    struct ReservesOnly;
 
     impl Exchange for ReservesOnly {
         fn reserve(
             &self,
             _request: &Request,
             _clock: &dyn Clock,
-            _deadline: Option<DateTime<Utc>>,
+            deadline: Option<DateTime<Utc>>,
         ) -> Result<Reservation, Unreserved> {
-            Ok(self.0)
+            deadline
+                .map(|go_at| Reservation::PastDeadline {
+                    go_at,
+                    by_server: false,
+                })
+                .ok_or(Unreserved::Budget(BudgetError::NoPace))
         }
 
         fn send(
@@ -137,16 +144,24 @@ mod tests {
         }
     }
 
-    /// The default `reserve_if_open` asks `reserve`, so a request `reserve` stops is not `Go`.
+    /// The default `reserve_if_open` asks `reserve` with the deadline it was handed and answers
+    /// what `reserve` did, a stop or a refusal: neither comes out as `Go`.
     #[test]
     fn an_exchange_stating_no_reserve_if_open_answers_it_with_its_own_reserve() -> Checked {
-        let stopped = Reservation::PastDeadline {
-            go_at: FIVE_MINUTES_ON.parse()?,
-            by_server: true,
-        };
+        let deadline: DateTime<Utc> = FIVE_MINUTES_ON.parse()?;
         let clock = WaitedClock::at(NOW)?;
-        let answered = ReservesOnly(stopped).reserve_if_open(&request(), &clock, None);
-        assert_eq!(answered, Ok(IfOpen::Answered(stopped)));
+        let stopped = ReservesOnly.reserve_if_open(&request(), &clock, Some(deadline));
+        let refused = ReservesOnly.reserve_if_open(&request(), &clock, None);
+        assert_eq!(
+            (stopped, refused),
+            (
+                Ok(IfOpen::Answered(Reservation::PastDeadline {
+                    go_at: deadline,
+                    by_server: false
+                })),
+                Err(Unreserved::Budget(BudgetError::NoPace))
+            )
+        );
         Ok(())
     }
 
@@ -173,6 +188,28 @@ mod tests {
                 held_until: Some(held_until)
             }
         );
+        Ok(())
+    }
+
+    /// Two holds read for one host in one run: `slowed` reports the later, as its doc comment says.
+    #[test]
+    fn a_wire_reports_the_latest_hold_it_read_for_a_host() -> Checked {
+        let store = tempfile::tempdir()?;
+        let later: DateTime<Utc> = TEN_MINUTES_ON.parse()?;
+        let hold = Hold::beside_the_store(store.path(), &HostKey::new(HOST)?);
+        hold.raise(FIVE_MINUTES_ON.parse()?)?;
+        let clock = WaitedClock::at(NOW)?;
+        let wire = with_sleeper(
+            polite_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        wire.reserve(&request(), &clock, None)?;
+        hold.raise(later)?;
+        wire.reserve(&request(), &clock, None)?;
+        assert_eq!(wire.slowed(HOST).held_until, Some(later));
         Ok(())
     }
 }

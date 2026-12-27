@@ -2538,7 +2538,8 @@ pub(crate) mod tests {
                 clock.elapse(ELAPSED);
             }
             answered_by(served)?;
-            Ok((wire.slowed("127.0.0.1"), wire.slowed("localhost")))
+            let exchange: &dyn Exchange = &wire;
+            Ok((exchange.slowed("127.0.0.1"), exchange.slowed("localhost")))
         };
         let held_until = instant_of("2026-11-10T13:05:00Z")?;
         assert_eq!(
@@ -3270,6 +3271,24 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// A reservation is spent by the next send, whatever its url: the reserved url, sent after
+    /// another one, is paced again. That last pace is a zero wait, once the floor has elapsed.
+    #[test]
+    fn a_reservation_is_spent_by_the_send_of_another_url_and_its_own_url_is_paced_again() -> Checked
+    {
+        let (_store, clock, wire) = after_one_answer(None)?;
+        let asked = Request {
+            url: LOCALHOST.to_owned(),
+            ..request()
+        };
+        wire.reserve(&asked, &clock, None)?;
+        send_to(&wire, &clock, SECOND_ATTEMPT, LOCALHOST_OTHER_PAGE)?;
+        clock.elapse(FLOOR);
+        send_to(&wire, &clock, SECOND_ATTEMPT + 1, LOCALHOST)?;
+        assert_eq!(clock.waits(), vec![NO_WAIT, NO_WAIT, FLOOR, NO_WAIT]);
+        Ok(())
+    }
+
     /// Only a `Go` is kept: a url answered `PastDeadline` is paced by its send as one never
     /// reserved, where the deadline kept with it would refuse that send at the gate.
     #[test]
@@ -3280,6 +3299,44 @@ pub(crate) mod tests {
         assert_eq!(
             (stopped, sent, clock.waits()),
             (past(FLOOR_LATER, false)?, Ok(()), vec![NO_WAIT, FLOOR])
+        );
+        Ok(())
+    }
+
+    /// `RETRY_AFTER_SECONDS`' 120 s, which the send of a host held at `RESERVED_AT` waits in full.
+    const THE_HOLD_IN_FULL: Duration = Duration::from_secs(120);
+
+    /// A stop by the server's hold is not kept either: the send waits the hold out, where the
+    /// kept answer would skip the pace and leave `FLOOR` later, inside the hold.
+    #[test]
+    fn a_reservation_held_past_the_deadline_is_not_kept_for_the_send_of_its_url() -> Checked {
+        let (_store, clock, wire) = after_one_answer(Some(RETRY_AFTER_SECONDS))?;
+        let stopped = wire.reserve(&request(), &clock, Some(A_MINUTE_LATER.parse()?))?;
+        let before_the_send = clock.waits().len();
+        let sent = send_to(&wire, &clock, SECOND_ATTEMPT, REFUSED).map_err(|why| why.to_string());
+        assert_eq!(
+            (stopped, sent, clock.waits().split_off(before_the_send)),
+            (past(HOLD_LATER, true)?, Ok(()), vec![THE_HOLD_IN_FULL])
+        );
+        Ok(())
+    }
+
+    /// A `NotYet` is not kept as a `Go`: the send of its url paces, a zero wait once the floor
+    /// has elapsed, where a kept answer asks the sleeper nothing.
+    #[test]
+    fn a_slot_answered_not_yet_is_not_kept_for_the_send_of_its_url() -> Checked {
+        let (_store, clock, wire) = after_one_answer(None)?;
+        let closed = wire.reserve_if_open(&request(), &clock, None)?;
+        clock.elapse(FLOOR);
+        send_to(&wire, &clock, SECOND_ATTEMPT, REFUSED)?;
+        assert_eq!(
+            (closed, clock.waits()),
+            (
+                IfOpen::NotYet {
+                    go_at: FLOOR_LATER.parse()?
+                },
+                vec![NO_WAIT, NO_WAIT]
+            )
         );
         Ok(())
     }
@@ -3328,8 +3385,36 @@ pub(crate) mod tests {
     #[test]
     fn a_slot_opening_past_the_deadline_is_answered_so_if_open_and_not_as_not_yet() -> Checked {
         let (_store, clock, wire) = after_one_answer(None)?;
-        let answered = wire.reserve_if_open(&request(), &clock, Some(FIVE_S_LATER.parse()?))?;
+        let exchange: &dyn Exchange = &wire;
+        let answered = exchange.reserve_if_open(&request(), &clock, Some(FIVE_S_LATER.parse()?))?;
         assert_eq!(answered, IfOpen::Answered(past(FLOOR_LATER, false)?));
+        Ok(())
+    }
+
+    /// A slot open now is past a deadline already behind the clock, to `reserve` and to
+    /// `reserve_if_open` alike: stopped at the clock's instant, nothing waited.
+    #[test]
+    fn a_slot_open_now_asked_after_the_deadline_is_past_it_whichever_way_it_is_asked() -> Checked {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let deadline = Some(BEFORE_IT_WAS_REQUESTED.parse()?);
+        let waited = wire.reserve(&request(), &clock, deadline)?;
+        let if_open = wire.reserve_if_open(&request(), &clock, deadline)?;
+        assert_eq!(
+            (waited, if_open, clock.waits()),
+            (
+                past(RESERVED_AT, false)?,
+                IfOpen::Answered(past(RESERVED_AT, false)?),
+                Vec::new()
+            )
+        );
         Ok(())
     }
 
@@ -3737,6 +3822,44 @@ pub(crate) mod tests {
                     THREE_S_LATER_STAMPED.to_owned()
                 )
             ]
+        );
+        Ok(())
+    }
+
+    /// `reserve_if_open`'s `Go` is kept with its deadline, as `reserve`'s is in the test above:
+    /// the row written 1 µs after it is refused at the free gate by the deadline's name.
+    #[test]
+    fn a_send_granted_if_open_whose_free_gate_is_reached_after_the_deadline_is_refused() -> Checked
+    {
+        let store = tempfile::tempdir()?;
+        let clock = WaitedClock::at(RESERVED_AT)?;
+        let wire = Wire::with_sleeper(
+            hosts_only_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let asked = Request {
+            url: LOCALHOST.to_owned(),
+            ..request()
+        };
+        let granted = wire.reserve_if_open(&asked, &clock, Some(THREE_S_LATER.parse()?))?;
+        clock.elapse(WHAT_THE_RUN_HAS_LEFT + ONE_MICROSECOND);
+        let mut sink = Recorder::default();
+        let Some(permit) = permit(&mut sink, FIRST_ATTEMPT) else {
+            return Err("no permit".into());
+        };
+        let sent = wire.send(permit, &asked, &clock).err();
+        assert_eq!(
+            (granted, sent),
+            (
+                IfOpen::Answered(Reservation::Go),
+                Some(SendFailure::Budget(BudgetError::PastDeadline {
+                    owed: NO_WAIT,
+                    left: NO_WAIT
+                }))
+            )
         );
         Ok(())
     }
