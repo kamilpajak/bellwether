@@ -3560,3 +3560,113 @@ fn an_edgar_run_reads_its_contact_from_its_own_file_variable() -> TestResult {
     );
     Ok(())
 }
+
+/// `(source, filter_params, universe_version, hosts_version, extract_version, story_id, listed_by,
+/// listing_unusable, robots_disallowed)`; the last four of the six texts as "is it written".
+type NewsPart = (
+    String,
+    String,
+    String,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn news_parts(store: &Path) -> Result<Vec<NewsPart>, Box<dyn Error>> {
+    let db = Connection::open_with_flags(store.join(COMMIT_LOG), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut statement = db.prepare(
+        "SELECT source, filter_params, universe_version, hosts_version IS NOT NULL,
+                extract_version IS NOT NULL, story_id IS NOT NULL, listed_by IS NOT NULL,
+                listing_unusable, robots_disallowed
+           FROM attempts ORDER BY story_id IS NOT NULL, attempt_id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+            ))
+        })?
+        .collect::<Result<Vec<NewsPart>, _>>()?;
+    Ok(rows)
+}
+
+const EDGAR_FILTER_PARAMS: &str =
+    "5e4c40604589c72d4e2e6fc422807b68f600c5692f1636f4694cc03e8c8c4b4b";
+const EDGAR_UNIVERSE_VERSION: &str =
+    "8ef5f0dd6f092c64dd8d79abe27c99b7c119e3178b3fb6a11bb7458a45d301da";
+const OPEN_WEB_FILTER_PARAMS: &str =
+    "9e1dd819415f16f5b61bb06f5a70538c9efbddeeb4e711af9e0c414a81577cb2";
+const OPEN_WEB_UNIVERSE_VERSION: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// The news part of every attempt row of one edgar run and one open-web run, committed before
+/// the news fields left the conversation core (architecture.md section 13.7, PR 2): a real roster
+/// digest inside `filter_params`, and a roster of zero bytes.
+#[test]
+fn an_edgar_run_and_an_open_web_run_write_the_committed_news_part_of_each_attempt() -> TestResult {
+    let root = TempDir::new()?;
+    collected(root.path(), A_LISTED_SESSION, &Payloads::a_good_day()?)?;
+    let edgar = |written: (bool, bool)| {
+        (
+            SOURCE.to_owned(),
+            EDGAR_FILTER_PARAMS.to_owned(),
+            EDGAR_UNIVERSE_VERSION.to_owned(),
+            false,
+            false,
+            written.0,
+            written.1,
+            Some(0),
+            Some(0),
+        )
+    };
+    assert_eq!(
+        news_parts(root.path())?,
+        vec![
+            edgar((false, false)),
+            edgar((true, true)),
+            edgar((true, true))
+        ]
+    );
+    let web = TempDir::new()?;
+    seed_robots(web.path())?;
+    let ask = open_web_ask(web.path(), SATURDAY_AT);
+    let opened = cmd_collect::open_provider(&ask)?;
+    let exchange = gnw_payloads(&[
+        (GNW_INDEX, OK, "synthetic_index_one_release.xml"),
+        (GNW_RELEASE, OK, "synthetic_canonical_differs.html"),
+    ])?;
+    cmd_collect::run(&ask, &opened, &exchange, &At(instant(SATURDAY_AT)))?;
+    let open_web = |written: (bool, bool)| {
+        (
+            OPEN_WEB.to_owned(),
+            OPEN_WEB_FILTER_PARAMS.to_owned(),
+            OPEN_WEB_UNIVERSE_VERSION.to_owned(),
+            true,
+            true,
+            written.0,
+            written.1,
+            Some(0),
+            Some(0),
+        )
+    };
+    let parts: Vec<NewsPart> = news_parts(web.path())?
+        .into_iter()
+        .filter(|part| part.0 == OPEN_WEB)
+        .collect();
+    assert_eq!(
+        parts,
+        vec![open_web((false, false)), open_web((true, true))]
+    );
+    Ok(())
+}

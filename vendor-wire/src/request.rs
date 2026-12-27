@@ -180,7 +180,9 @@ pub fn days_of(window: &TargetWindow) -> Option<Vec<NaiveDate>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{days_of, HeaderValue, Param, Request, RequestPhase, SourceId, TargetWindow};
+    use super::{
+        days_of, CredentialRef, HeaderValue, Param, Request, RequestPhase, SourceId, TargetWindow,
+    };
     use crate::provenance::Provenance;
     use canon::FileDigest;
     use chrono::NaiveDate;
@@ -194,6 +196,13 @@ mod tests {
     const A_LATER_ROSTER: &[u8] = b"{\"320193\":\"AAPL\",\"789019\":\"MSFT\"}";
     const HOSTS: &[u8] = b"{\"hosts\":[]}";
     const A_LATER_HOSTS: &[u8] = b"{\"hosts\":[{}]}";
+    const NO_ROSTER: &[u8] = b"";
+    const NO_PARAMETER_NO_ROSTER: &str =
+        "9e1dd819415f16f5b61bb06f5a70538c9efbddeeb4e711af9e0c414a81577cb2";
+    const KEYED_NO_ROSTER: &str =
+        "e462eb755fb13c090dd2e408c709f56641ddf0c42aa93d5f3235690ce1114897";
+    const KEYED_ONE_ROSTER: &str =
+        "3552665372d56d1a7c712737082b7d342c5d4408d737387d80ae379ab574b6b7";
 
     fn day(text: &str) -> Option<NaiveDate> {
         text.parse().ok()
@@ -248,6 +257,39 @@ mod tests {
         assert_ne!(
             request(ROSTER).filter_params(),
             request(A_LATER_ROSTER).filter_params()
+        );
+    }
+
+    /// The bytes `attempts.filter_params` holds, committed before the roster left the core request
+    /// (architecture.md section 13.7, PR 2): a robots or roster request (no parameter, a roster
+    /// of zero bytes), and a request with a literal and a credential under each of two rosters.
+    #[test]
+    fn filter_params_of_three_committed_requests_are_the_committed_digests() {
+        let keyed = |roster: &[u8]| Request {
+            params: vec![
+                Param {
+                    name: "action".to_owned(),
+                    value: HeaderValue::Literal("getcompany".to_owned()),
+                },
+                Param {
+                    name: "apiKey".to_owned(),
+                    value: HeaderValue::FromCredential(CredentialRef::new("A_VENDOR_KEY")),
+                },
+            ],
+            ..request(roster)
+        };
+        let bare = Request {
+            params: Vec::new(),
+            ..request(NO_ROSTER)
+        };
+        let hex = |asked: &Request| asked.filter_params().ok().map(|d| d.hex().to_owned());
+        assert_eq!(
+            [hex(&bare), hex(&keyed(NO_ROSTER)), hex(&keyed(ROSTER))],
+            [
+                Some(NO_PARAMETER_NO_ROSTER.to_owned()),
+                Some(KEYED_NO_ROSTER.to_owned()),
+                Some(KEYED_ONE_ROSTER.to_owned())
+            ]
         );
     }
 

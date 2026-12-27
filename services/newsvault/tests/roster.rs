@@ -1335,3 +1335,52 @@ fn roster_show_exits_1_before_the_first_copy_and_0_after() -> TestResult {
     );
     Ok(())
 }
+
+const NO_PARAMETER_NO_ROSTER: &str =
+    "9e1dd819415f16f5b61bb06f5a70538c9efbddeeb4e711af9e0c414a81577cb2";
+const A_ROSTER_OF_ZERO_BYTES: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// `(source, filter_params, universe_version)` and, as "is it NULL", `hosts_version`,
+/// `extract_version`, `story_id` and `listed_by`, then `listing_unusable`, `robots_disallowed`.
+type NewsPart = (String, String, String, [bool; 4], Option<i64>, Option<i64>);
+
+/// The news part of a roster run's two attempt rows, committed before the news fields left the
+/// conversation core (architecture.md section 13.7, PR 2): no parameter, a roster of zero bytes.
+#[test]
+fn a_roster_run_writes_the_committed_news_part_on_its_robots_and_its_file_attempt() -> TestResult {
+    let root = TempDir::new()?;
+    let stub = Stub::sec(ROBOTS_BODY, ROSTER_BODY);
+    cmd_roster::run(&ask(root.path()), &stub, &Set::at(FIRST_RUN)?)?;
+    let db = read_only(root.path())?;
+    let mut statement = db.prepare(
+        "SELECT source, filter_params, universe_version, hosts_version IS NULL,
+                extract_version IS NULL, story_id IS NULL, listed_by IS NULL,
+                listing_unusable, robots_disallowed
+           FROM attempts ORDER BY opened_at, attempt_id",
+    )?;
+    let parts = statement
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?],
+                row.get(7)?,
+                row.get(8)?,
+            ))
+        })?
+        .collect::<Result<Vec<NewsPart>, _>>()?;
+    let part = |source: &str| {
+        (
+            source.to_owned(),
+            NO_PARAMETER_NO_ROSTER.to_owned(),
+            A_ROSTER_OF_ZERO_BYTES.to_owned(),
+            [true; 4],
+            Some(0),
+            Some(0),
+        )
+    };
+    assert_eq!(parts, vec![part(ROBOTS_SOURCE), part(ROSTER_SOURCE)]);
+    Ok(())
+}
