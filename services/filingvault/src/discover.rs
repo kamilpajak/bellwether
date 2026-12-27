@@ -13,7 +13,9 @@ use sec_edgar::{
     acceptance_instant, body_of_200, bytes_of_200, filing_of, listed_writes, DailyIndex, Quarter,
     ACCEPTANCE_FORMAT, ACCEPTANCE_ZONE, HOST,
 };
-use vendor_wire::robots::Robots;
+/// Why robots.txt stops a run; `details.reason` of `robots_stopped`.
+pub use vendor_wire::robots::RunStop as RobotsStop;
+use vendor_wire::robots::{allows_url, rules_for_a_run, Robots};
 use vendor_wire::{
     Provenance, RawResponse, Request, RequestPhase, SourceId, TargetWindow, TransportError,
     TransportKind, Verdict,
@@ -372,27 +374,6 @@ pub fn filed(
     })
 }
 
-/// Why robots.txt stops a run; `details.reason` of `robots_stopped`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RobotsStop {
-    Disallowed,
-    Unparseable,
-    CrawlDelayOverInterval,
-    NotAnswered,
-}
-
-impl RobotsStop {
-    #[must_use]
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::Disallowed => "disallowed",
-            Self::Unparseable => "unparseable",
-            Self::CrawlDelayOverInterval => "crawl_delay_over_interval",
-            Self::NotAnswered => "not_answered",
-        }
-    }
-}
-
 /// 200 is usable and 404 empty (no rules); a [`traffic_page`] transient; every other answer as
 /// SEC's statuses read.
 #[must_use]
@@ -411,23 +392,16 @@ pub fn robots_rules(
     answer: &Result<RawResponse, TransportError>,
     interval: Duration,
 ) -> Result<Option<Robots>, RobotsStop> {
-    let response = match answer {
-        Ok(response) if response.status() == NOT_FOUND => return Ok(None),
-        Ok(response) if response.status() == OK && !traffic_page(answer) => response,
-        _ => return Err(RobotsStop::NotAnswered),
-    };
-    let rules = Robots::parse(response.body()).map_err(|_| RobotsStop::Unparseable)?;
-    if rules.crawl_delay().is_some_and(|delay| delay > interval) {
-        return Err(RobotsStop::CrawlDelayOverInterval);
+    if traffic_page(answer) {
+        return Err(RobotsStop::NotAnswered);
     }
-    Ok(Some(rules))
+    rules_for_a_run(answer, interval)
 }
 
 /// Whether `url`'s path may be asked under `rules`; no rules allow every path.
 #[must_use]
 pub fn allowed(rules: Option<&Robots>, url: &str) -> bool {
-    let path = url.split_once(HOST).map_or(url, |(_, path)| path);
-    rules.is_none_or(|rules| rules.allows(path))
+    allows_url(rules, url)
 }
 
 /// A listed day and the instant the listing says its index was last written.
