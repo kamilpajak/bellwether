@@ -598,6 +598,29 @@ mod tests {
         );
     }
 
+    /// Each entry of `NEWS_SIDE` on a tree of its own, no member under `providers/`. Mutations
+    /// 2026-12-27, each red here: `NEWS_SIDE` without `vendor-wire`, without `news-provider`,
+    /// without `newsvault`.
+    #[test]
+    fn each_crate_of_the_news_side_the_model_owner_depends_on_is_named() {
+        const FOUR: &str = "[workspace]\nmembers = [\"modelgate\", \"news-provider\", \"newsvault\", \"vendor-wire\"]\nresolver = \"2\"\n";
+        let tree = Tree::new(FOUR)
+            .crate_at(
+                "modelgate",
+                &manifest(
+                    "modelgate",
+                    "\n[dependencies]\nnews-provider = { path = \"../news-provider\" }\nnewsvault = { path = \"../newsvault\" }\nvendor-wire = { path = \"../vendor-wire\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("news-provider", &manifest("news-provider", INHERITS))
+            .crate_at("newsvault", &manifest("newsvault", INHERITS))
+            .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS));
+        let failure = model_owner_isolation_failure(&tree.root_manifest()).unwrap_or_default();
+        let named = ["news-provider", "newsvault", "vendor-wire"]
+            .map(|name| failure.contains(&format!("modelgate depends on `{name}`")));
+        assert_eq!(named, [true, true, true], "{failure}");
+    }
+
     /// Row FV1's context clause over this workspace. Mutations 2026-11-27, each red here:
     /// `newsvault`, then `edgar-press`, added to `services/filingvault/Cargo.toml`;
     /// `open-web-feed` added to its `[dev-dependencies]`; `filingvault` added to
@@ -722,6 +745,52 @@ mod tests {
                 failure.contains("filingvault depends on `open-web-feed`"),
                 failure.contains("filingvault depends on `news-provider`"),
                 missing.contains("no workspace member is named `filingvault`"),
+            ),
+            (true, true, true, true),
+            "{failure}\n{missing}"
+        );
+    }
+
+    /// Each entry of [`STORE_FREE`] on a tree of its own, and a tree holding none of them.
+    /// Mutations 2026-12-27, each red here: `STORE_FREE` without `vendor-wire`, without
+    /// `news-provider`, without `sec-edgar`.
+    #[test]
+    fn each_store_free_crate_that_declares_a_store_is_named_and_a_missing_one_fails() {
+        const FOUR: &str = "[workspace]\nmembers = [\"news-provider\", \"providers/sec-edgar\", \"vendor-wire\", \"vault-core\"]\nresolver = \"2\"\n";
+        let declaring = Tree::new(FOUR)
+            .crate_at(
+                "news-provider",
+                &manifest(
+                    "news-provider",
+                    "\n[dependencies]\nrusqlite = \"0.42.0\"\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at(
+                "providers/sec-edgar",
+                &manifest(
+                    "sec-edgar",
+                    "\n[dev-dependencies]\nvault-core = { path = \"../../vault-core\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at(
+                "vendor-wire",
+                &manifest(
+                    "vendor-wire",
+                    "\n[dependencies]\nvault-core = { path = \"../vault-core\" }\n\n[lints]\nworkspace = true\n",
+                ),
+            )
+            .crate_at("vault-core", &manifest("vault-core", INHERITS));
+        let failure = store_free_failure(&declaring.root_manifest()).unwrap_or_default();
+        let without = Tree::new(TWO_MEMBERS)
+            .crate_at("gate", &manifest("gate", INHERITS))
+            .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
+        let missing = store_free_failure(&without.root_manifest()).unwrap_or_default();
+        assert_eq!(
+            (
+                failure.contains("news-provider depends on `rusqlite`"),
+                failure.contains("sec-edgar depends on `vault-core`"),
+                failure.contains("vendor-wire depends on `vault-core`"),
+                missing.contains("no workspace member is named"),
             ),
             (true, true, true, true),
             "{failure}\n{missing}"

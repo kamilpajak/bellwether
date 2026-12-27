@@ -11,7 +11,7 @@ use crate::clocks::rust_files;
 
 /// The marker the size step stops counting source at, as that step's own `awk` matches it:
 /// the attribute at the start of a line, with any leading indentation.
-const MARKER: &str = "#[cfg(test)]";
+pub(crate) const MARKER: &str = "#[cfg(test)]";
 const ROW: &str = "CONTRIBUTING.md rule 1, measured by the size step of .github/workflows/ci.yml";
 
 /// A file and how many markers it holds. Only the ones above one are reported.
