@@ -92,3 +92,124 @@ impl Exchange for Wire {
         Wire::slowed(self, host)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Exchange;
+    use crate::budget::{BudgetError, Hold, HostKey};
+    use crate::clock::testing::WaitedClock;
+    use crate::clock::Clock;
+    use crate::ledger::SendPermit;
+    use crate::request::{Request, SourceId};
+    use crate::wire::testing::with_sleeper;
+    use crate::wire::tests::{held, polite_profile, request};
+    use crate::wire::{IfOpen, RawResponse, Reservation, SendFailure, Slowed, Unreserved};
+    use chrono::{DateTime, Utc};
+
+    type Checked = Result<(), Box<dyn std::error::Error>>;
+
+    const NOW: &str = "2026-11-10T13:00:00Z";
+    const FIVE_MINUTES_ON: &str = "2026-11-10T13:05:00Z";
+    const TEN_MINUTES_ON: &str = "2026-11-10T13:10:00Z";
+    const SOURCE: &str = "edgar_press";
+    /// The host of `request()`'s url.
+    const HOST: &str = "127.0.0.1";
+
+    /// States `reserve` and `send` alone, as an exchange that cannot tell an open slot does.
+    /// Its `reserve` stops at the deadline it is handed and refuses when handed none.
+    struct ReservesOnly;
+
+    impl Exchange for ReservesOnly {
+        fn reserve(
+            &self,
+            _request: &Request,
+            _clock: &dyn Clock,
+            deadline: Option<DateTime<Utc>>,
+        ) -> Result<Reservation, Unreserved> {
+            deadline
+                .map(|go_at| Reservation::PastDeadline {
+                    go_at,
+                    by_server: false,
+                })
+                .ok_or(Unreserved::Budget(BudgetError::NoPace))
+        }
+
+        fn send(
+            &self,
+            _permit: SendPermit,
+            _request: &Request,
+            _clock: &dyn Clock,
+        ) -> Result<RawResponse, SendFailure> {
+            Err(SendFailure::Budget(BudgetError::NoPace))
+        }
+    }
+
+    /// The default `reserve_if_open` asks `reserve` with the deadline it was handed and answers
+    /// what `reserve` did, a stop or a refusal: neither comes out as `Go`.
+    #[test]
+    fn an_exchange_stating_no_reserve_if_open_answers_it_with_its_own_reserve() -> Checked {
+        let deadline: DateTime<Utc> = FIVE_MINUTES_ON.parse()?;
+        let clock = WaitedClock::at(NOW)?;
+        let stopped = ReservesOnly.reserve_if_open(&request(), &clock, Some(deadline));
+        let refused = ReservesOnly.reserve_if_open(&request(), &clock, None);
+        assert_eq!(
+            (stopped, refused),
+            (
+                Ok(IfOpen::Answered(Reservation::PastDeadline {
+                    go_at: deadline,
+                    by_server: false
+                })),
+                Err(Unreserved::Budget(BudgetError::NoPace))
+            )
+        );
+        Ok(())
+    }
+
+    /// `impl Exchange for Wire`: the trait's `slowed` is the `Wire`'s own and not the default.
+    #[test]
+    fn a_wire_asked_through_the_trait_reports_the_hold_it_read_for_a_host() -> Checked {
+        let store = tempfile::tempdir()?;
+        let held_until: DateTime<Utc> = FIVE_MINUTES_ON.parse()?;
+        Hold::beside_the_store(store.path(), &HostKey::new(HOST)?).raise(held_until)?;
+        let clock = WaitedClock::at(NOW)?;
+        let wire = with_sleeper(
+            polite_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        let exchange: &dyn Exchange = &wire;
+        exchange.reserve(&request(), &clock, None)?;
+        assert_eq!(
+            exchange.slowed(HOST),
+            Slowed {
+                doublings: 0,
+                held_until: Some(held_until)
+            }
+        );
+        Ok(())
+    }
+
+    /// Two holds read for one host in one run: `slowed` reports the later, as its doc comment says.
+    #[test]
+    fn a_wire_reports_the_latest_hold_it_read_for_a_host() -> Checked {
+        let store = tempfile::tempdir()?;
+        let later: DateTime<Utc> = TEN_MINUTES_ON.parse()?;
+        let hold = Hold::beside_the_store(store.path(), &HostKey::new(HOST)?);
+        hold.raise(FIVE_MINUTES_ON.parse()?)?;
+        let clock = WaitedClock::at(NOW)?;
+        let wire = with_sleeper(
+            polite_profile(),
+            held(),
+            store.path(),
+            &SourceId::new(SOURCE),
+            Box::new(clock.clone()),
+        );
+        wire.reserve(&request(), &clock, None)?;
+        hold.raise(later)?;
+        wire.reserve(&request(), &clock, None)?;
+        assert_eq!(wire.slowed(HOST).held_until, Some(later));
+        Ok(())
+    }
+}
