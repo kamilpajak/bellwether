@@ -15548,26 +15548,25 @@ What the terms say:
 | in the gate, the problem for a seam with no constructor removed | `a_seam_with_no_sleeper_constructor_or_no_seam_at_all_fails_and_a_clean_one_passes` |
 | in the gate, the constructor scan not stopped at the `#[cfg(test)]` line | all five tests of the module |
 
-**Held only outside `vendor-wire`** (2026-12-27, each mutation alone, the file restored after each; under each, `cargo test --locked --no-fail-fast -p vendor-wire` exits 0 with 178 passed).
+**Held inside `vendor-wire`** (2026-12-27, each mutation alone over `cargo test --locked --no-fail-fast -p vendor-wire`, 187 passed unmutated, the file restored after each).
 
-| mutation of `vendor-wire` code | the tests that go red |
-|---|---|
-| `wire.rs`, `reserve_if_open`: `let waits = if_open.is_none();` made `let waits = true;` | `-p news-provider`: 5 of `collect::tests::over_a_wire`, `round_robin_by_host_overlaps_the_host_floors_through_a_real_wire` one of them |
-| `wire.rs`, `reserve_if_open`: `self.remember(request, reserved, deadline);` removed | `-p news-provider`: 5 of `collect::tests::over_a_wire` |
-| `budget.rs`: `if_open.filter(\|_\| go_at > now)` made `>=` | `-p news-provider`: 5 of `collect::tests::over_a_wire` |
-| `wire.rs`, `reserve_if_open`: the deadline handed to `pace` made `None` | `-p news-provider`: `…::a_request_in_flight_past_the_deadline_leaves_every_waiting_lane_run_deadline` and `…::a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on` |
-| `budget.rs`, `read_reserve_write`: the deadline block and the `if_open` block swapped | `-p news-provider`: `…::a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on` alone |
-| `exchange.rs`: the default of `Exchange::reserve_if_open` made `Ok(IfOpen::Answered(Reservation::Go))` | none under `-p news-provider` (54 passed); 12 of `newsvault`'s `tests/collect.rs` and `tests/open_web_collect.rs` |
+| mutation of `vendor-wire` code | red test of `vendor_wire` | red outside the crate (measured again 2026-12-27, each alone, `cargo test --locked --no-fail-fast` with the `-p` named) |
+|---|---|---|
+| `wire.rs`, `wait_out_the_host`: `let waits = if_open.is_none();` made `let waits = true;` | `wire::tests::a_slot_granted_if_open_asks_the_sleeper_for_no_wait` | `-p news-provider`: 5 of `collect::tests::over_a_wire`, `round_robin_by_host_overlaps_the_host_floors_through_a_real_wire` one of them |
+| `wire.rs`, `reserve_if_open`: `self.remember(request, reserved, deadline);` removed | `wire::tests::a_slot_granted_if_open_is_not_paced_a_second_time_by_its_send` | `-p news-provider`: the same 5 |
+| `budget.rs`: `if_open.filter(\|_\| go_at > now)` made `>=` | `budget::tests::a_slot_one_microsecond_from_open_is_closed_to_an_if_open_caller_and_one_open_is_granted`, and the `wire::tests` test of each of the two rows above | `-p news-provider`: the same 5 |
+| `wire.rs`, `reserve_if_open`: the deadline handed to `pace` made `None` | `wire::tests::a_slot_opening_past_the_deadline_is_answered_so_if_open_and_not_as_not_yet` | `-p news-provider`: `…::a_request_in_flight_past_the_deadline_leaves_every_waiting_lane_run_deadline` and `…::a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on` |
+| `budget.rs`, `read_reserve_write`: the deadline block and the `if_open` block swapped | `budget::tests::a_slot_past_the_deadline_is_late_to_an_if_open_caller_and_not_closed`, and the `wire::tests` test of the row above | `-p news-provider`: `…::a_slot_past_the_deadline_stops_its_lane_at_the_first_look_and_the_other_hosts_go_on` alone |
+| `exchange.rs`: the default of `Exchange::reserve_if_open` made `Ok(IfOpen::Answered(Reservation::Go))` | `exchange::tests::an_exchange_stating_no_reserve_if_open_answers_it_with_its_own_reserve` | none under `-p news-provider` (54 passed); 12 of `newsvault`'s `tests/collect.rs` (1) and `tests/open_web_collect.rs` (11) |
+| `exchange.rs`, `impl Exchange for Wire`: `Wire::slowed(self, host)` made `Slowed::default()` | `exchange::tests::a_wire_asked_through_the_trait_reports_the_hold_it_read_for_a_host` | not measured alone: the first bullet below |
+| `wire.rs`, `send`: `Some((url, deadline)) if url == request.url` made to match any url | `wire::tests::a_send_of_another_url_than_the_one_reserved_is_paced_as_its_own` | not measured alone: the first bullet below |
+| `wire.rs`, `reserve_if_open`: `self.headers_for(request)?;` removed | `wire::tests::a_reservation_whose_credential_is_absent_is_refused_before_any_pace` | not measured alone: the first bullet below |
+| `wire.rs`, `remember`: `if reserved == Reservation::Go` made always true | `wire::tests::a_reservation_past_the_deadline_is_not_kept_for_the_send_of_its_url` | not measured alone: the first bullet below |
 
-- `cargo test --locked --no-fail-fast` over the workspace turns each of the six red; a run of `-p vendor-wire`, or a client that links `vendor-wire` alone, does not.
-- Held by no test: four mutations applied together left `cargo test --locked --no-fail-fast` at exit 0 with 1,907 passed, the unmutated count (2026-12-27).
-  - `exchange.rs`, `impl Exchange for Wire`: `Wire::slowed(self, host)` made `Slowed::default()`.
-  - `wire.rs`: `Some((url, deadline)) if url == request.url` made to match any url.
-  - `wire.rs`, `reserve_if_open`: `self.headers_for(request)?;` removed.
-  - `wire.rs`, `remember`: `if reserved == Reservation::Go` made always true.
-- Those four lines are unchanged from `0b9faec`, so the gaps predate the move.
+- The last four rows, applied together before the tests of this table existed, left `cargo test --locked --no-fail-fast` at exit 0 with 1,907 passed, the unmutated count then (2026-12-27).
+- With these tests `cargo test --locked --no-fail-fast` exits 0 with 1,923 passed unmutated (2026-12-27).
+- `a_reservation_whose_credential_is_absent_is_refused_before_any_pace` asks `reserve` and `reserve_if_open`: `self.headers_for(request)?;` removed from `reserve` turns it red too (2026-12-27).
 - Unguarded: a raw socket in `news-provider`, which `sockets::SOCKET_FREE` does not name. A function returning `std::net::TcpStream::connect(…)`, appended to `news-provider/src/collect.rs`, left `cargo test -p repo-invariants` at 97 of 97 green (2026-12-27).
-- Named debt: `Wire`-level tests in `vendor-wire` for the six rows and the four gaps above are written in a follow-up before PR 2.
 
 **PR 1 as built: where each changed gate's mutations of 2026-12-27 and their red tests are written.**
 
