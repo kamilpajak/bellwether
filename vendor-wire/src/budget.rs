@@ -739,8 +739,8 @@ mod tests {
     use chrono::{DateTime, Utc};
 
     use super::{
-        open_for_update, BudgetError, BudgetScope, GateLock, Gates, Hold, HostKey, Pace, SendGate,
-        Stamped,
+        open_for_update, BudgetError, BudgetScope, GateLock, Gates, Hold, HostKey, Pace, Reserved,
+        SendGate, Slotted, Stamped,
     };
     use crate::clock::ThreadSleeper;
     use crate::request::SourceId;
@@ -1065,6 +1065,56 @@ mod tests {
                 Ok(Stamped::Sent(at(ONE_INTERVAL_ON)?))
             )
         );
+        Ok(())
+    }
+
+    /// A per-host pace of `GATE_INTERVAL` granted once, at `LAST_SEND`: its next slot opens at
+    /// `ONE_INTERVAL_ON`.
+    fn granted_at_the_last_send(store: &std::path::Path) -> Result<Pace, String> {
+        let host = HostKey::new(SEC).map_err(|why| why.to_string())?;
+        let pace = Pace::beside_the_store(store, &BudgetScope::PerHost(host), GATE_INTERVAL);
+        let last_send = LAST_SEND
+            .parse::<DateTime<Utc>>()
+            .map_err(|why| why.to_string())?;
+        pace.reserve(last_send).map_err(|why| why.to_string())?;
+        Ok(pace)
+    }
+
+    /// `if_open` closes a slot that opens after the instant asked and grants one opening at it.
+    #[test]
+    fn a_slot_one_microsecond_from_open_is_closed_to_an_if_open_caller_and_one_open_is_granted(
+    ) -> Result<(), String> {
+        let store = tempfile::tempdir().map_err(|why| why.to_string())?;
+        let pace = granted_at_the_last_send(store.path())?;
+        let at = |read: &str| read.parse::<DateTime<Utc>>().map_err(|why| why.to_string());
+        let opens = at(ONE_INTERVAL_ON)?;
+        let if_open = (None, None, Some(()));
+        let short = pace.reserve_as(at(ONE_MICROSECOND_SHORT)?, if_open, GATE_INTERVAL);
+        let on_it = pace.reserve_as(opens, if_open, GATE_INTERVAL);
+        assert!(matches!(
+            (short, on_it),
+            (
+                Ok(Slotted::Closed(go_at, ())),
+                Ok(Slotted::Reserved(Reserved::Wait(Duration::ZERO)))
+            ) if go_at == opens
+        ));
+        Ok(())
+    }
+
+    /// The deadline is read before `if_open`: a slot opening after it is late, never closed.
+    #[test]
+    fn a_slot_past_the_deadline_is_late_to_an_if_open_caller_and_not_closed() -> Result<(), String>
+    {
+        let store = tempfile::tempdir().map_err(|why| why.to_string())?;
+        let pace = granted_at_the_last_send(store.path())?;
+        let at = |read: &str| read.parse::<DateTime<Utc>>().map_err(|why| why.to_string());
+        let opens = at(ONE_INTERVAL_ON)?;
+        let bounds = (None, Some(at(ONE_MICROSECOND_SHORT)?), Some(()));
+        let asked = pace.reserve_as(at(LAST_SEND)?, bounds, GATE_INTERVAL);
+        assert!(matches!(
+            asked,
+            Ok(Slotted::Reserved(Reserved::PastDeadline { go_at, .. })) if go_at == opens
+        ));
         Ok(())
     }
 
