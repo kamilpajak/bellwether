@@ -12,7 +12,7 @@ use crate::resolve_members;
 /// The path segment of `std::net` and of `std::os::unix::net`, matched as a whole word.
 pub const SOCKET_MODULE: &str = "net";
 const ROW: &str = "docs/design/architecture.md section 8 row FV1";
-/// The filings context: it sends through `news-provider`'s `Wire` alone, and `filings show`
+/// The filings context: it sends through `vendor-wire`'s `Wire` alone, and `filings show`
 /// sends nothing (section 12.5).
 pub const FILINGS_CONTEXT: &str = "services/filingvault";
 /// The members that open no socket: store mechanics, pure functions over stored bytes, and a
@@ -88,7 +88,7 @@ pub fn socket_failure(root_manifest: &Path) -> Option<String> {
                 "Why this matters: the store core holds store mechanics, the filing contract ",
                 "pure functions\nand the filings context sends through the seam, so no socket is ",
                 "opened from any of them; transport is ",
-                "`news-provider`'s. A TEXT scan of whole words: a ",
+                "`vendor-wire`'s. A TEXT scan of whole words: a ",
                 "local so named is a finding too,\nand a socket reached through a dependency is ",
                 "not seen. The invariant is {}.\n",
             ),
@@ -113,7 +113,7 @@ mod tests {
     use crate::tests::{manifest, root_manifest, Tree, INHERITS};
 
     const CORE_AND_SEAM: &str = "[workspace]\nmembers = [\"vault-core\", \"filing-contract\", \
-         \"services/filingvault\", \"news-provider\"]\nresolver = \"2\"\n";
+         \"services/filingvault\", \"vendor-wire\"]\nresolver = \"2\"\n";
     /// Written out, never built from [`SOCKET_MODULE`]: a changed constant must not change the
     /// fixture. Lines 1 to 3 are findings; 4 is a comment and 5 holds longer words only.
     const FIVE_LINES: &str = "use std::net::TcpStream;\n\
@@ -127,7 +127,7 @@ mod tests {
             .crate_at("vault-core", &manifest("vault-core", INHERITS))
             .crate_at("filing-contract", &manifest("filing-contract", INHERITS))
             .crate_at("services/filingvault", &manifest("filingvault", INHERITS))
-            .crate_at("news-provider", &manifest("news-provider", INHERITS))
+            .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS))
     }
 
     /// §8 row FV1's socket clause over this workspace. Mutations 2026-11-25, each red here:
@@ -144,7 +144,7 @@ mod tests {
     fn each_spelling_of_the_socket_module_is_seen_and_a_comment_or_a_longer_word_is_not() {
         let tree = core_and_seam();
         tree.write("vault-core/src/wire.rs", FIVE_LINES);
-        tree.write("news-provider/src/wire.rs", FIVE_LINES);
+        tree.write("vendor-wire/src/wire.rs", FIVE_LINES);
         tree.write("vault-core/build.rs", FIVE_LINES);
         tree.write("vault-core/tests/wire.rs", FIVE_LINES);
         tree.write("filing-contract/src/manifest/mod.rs", FIVE_LINES);
@@ -159,7 +159,7 @@ mod tests {
         ]
         .map(|place| failure.contains(place));
         assert_eq!(
-            (named, outside_src, failure.contains("news-provider/src")),
+            (named, outside_src, failure.contains("vendor-wire/src")),
             (
                 [true, true, true, false, false],
                 [true, true, true, true],
@@ -172,8 +172,8 @@ mod tests {
     #[test]
     fn a_workspace_whose_store_core_is_absent_is_a_failure_and_a_clean_one_passes() {
         let clean = core_and_seam();
-        let absent = Tree::new("[workspace]\nmembers = [\"news-provider\"]\nresolver = \"2\"\n")
-            .crate_at("news-provider", &manifest("news-provider", INHERITS));
+        let absent = Tree::new("[workspace]\nmembers = [\"vendor-wire\"]\nresolver = \"2\"\n")
+            .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS));
         let failure = socket_failure(&absent.root_manifest()).unwrap_or_default();
         assert_eq!(
             (

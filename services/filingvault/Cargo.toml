@@ -11,7 +11,7 @@ canon = { path = "../../canon" }
 chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive"] }
 filing-contract = { path = "../../filing-contract" }
-news-provider = { path = "../../news-provider" }
+vendor-wire = { path = "../../vendor-wire" }
 pit = { path = "../../pit" }
 # As `newsvault` declares it: the system library, opened only through `vault-core` (row T1).
 rusqlite = { version = "0.42.0", features = ["backup"] }
@@ -26,4 +26,4 @@ workspace = true
 [dev-dependencies]
 tempfile = "3.27.0"
 # Every test, and the binary the tests spawn, sends to loopback only: section 8 row N1.
-news-provider = { path = "../../news-provider", features = ["loopback-only"] }
+vendor-wire = { path = "../../vendor-wire", features = ["loopback-only"] }

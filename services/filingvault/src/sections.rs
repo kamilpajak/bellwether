@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use filing_contract::section::{self, Methods, Outcome, Rule, Rules};
-use news_provider::{Clock, RunId};
 use serde_json::{json, Value};
 use vault_core::blobs::BlobStore;
+use vendor_wire::{Clock, RunId};
 
 use crate::error::FilingsError;
 use crate::ledger::ANSWER_IS_NO;

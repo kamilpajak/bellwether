@@ -2,7 +2,7 @@
 //! stability, Q3 body, Q4 lag) and their decision rules are in `PREREGISTRATION.md` beside this crate.
 //!
 //! A standalone crate (its own `[workspace]`): `repo_invariants::clients` forbids an HTTP client in
-//! any workspace member but news-provider, and a probe talks to vendor URLs directly.
+//! any workspace member but vendor-wire and modelgate, and a probe talks to vendor URLs directly.
 //!
 //! Reads no outcome and spends only vendor quota.
 

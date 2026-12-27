@@ -9,7 +9,7 @@ use canon::digest::attempt_id;
 use canon::{CanonError, Digest, FileDigest};
 use pit::ObservationTime;
 
-use crate::provider::Provenance;
+use crate::provenance::Provenance;
 use crate::request::{Request, RunId, SourceId, TargetWindow};
 use crate::wire::{RawResponse, TransportError};
 
@@ -177,7 +177,7 @@ impl OutcomeKind {
 pub struct Counts {
     /// Rows the payload held, before any filtering of ours.
     pub vendor_rows: u32,
-    /// Unusable rows whose reason the index row decided ([`crate::DecidedBy::IndexRow`]): a
+    /// Unusable rows whose reason the index row decided (`news_provider::DecidedBy::IndexRow`): a
     /// usable Document attempt with any is not held (architecture.md section 11.1).
     pub listing_unusable: u32,
     /// Index rows not followed because the host's pinned robots.txt disallows their url
@@ -535,18 +535,17 @@ pub fn abandon(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::testing::{at, Recorder};
     use super::{
-        abandon, AttemptEvent, AttemptSlot, Baseline, Cost, Counts, LedgerError, Outcome,
-        OutcomeKind, Sink, Verdict,
+        abandon, AttemptSlot, Baseline, Cost, Counts, LedgerError, Outcome, OutcomeKind, Sink,
+        Verdict,
     };
-    use crate::provider::Provenance;
+    use crate::provenance::Provenance;
     use crate::request::{
         HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId, TargetWindow,
     };
     use crate::wire::RawResponse;
     use canon::FileDigest;
-    use chrono::{DateTime, Utc};
-    use pit::ObservationTime;
 
     const SOURCE: &str = "edgar_press";
     const WINDOW: &str = "2026-11-10";
@@ -584,50 +583,6 @@ pub(crate) mod tests {
             "transient_failure",
         ),
     ];
-
-    /// Every event it was handed, in order, plus an optional refusal at a stated write.
-    #[derive(Debug, Default)]
-    pub(crate) struct Recorder {
-        pub(crate) written: Vec<AttemptEvent>,
-        refuse_write: Option<usize>,
-    }
-
-    impl Recorder {
-        fn refusing(write: usize) -> Self {
-            Self {
-                written: Vec::new(),
-                refuse_write: Some(write),
-            }
-        }
-
-        fn names(&self) -> Vec<&'static str> {
-            self.written.iter().map(AttemptEvent::name).collect()
-        }
-
-        fn cost(&self) -> Option<Cost> {
-            self.written.iter().find_map(|event| match event {
-                AttemptEvent::Finalised { cost, .. } => *cost,
-                _ => None,
-            })
-        }
-    }
-
-    impl Sink for Recorder {
-        fn write(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
-            if self.refuse_write == Some(self.written.len()) {
-                return Err(LedgerError::WriteFailed {
-                    event: event.name(),
-                    detail: "no space left on device".to_owned(),
-                });
-            }
-            self.written.push(event.clone());
-            Ok(())
-        }
-    }
-
-    pub(crate) fn at(text: &str) -> ObservationTime {
-        ObservationTime::new(text.parse().unwrap_or(DateTime::<Utc>::UNIX_EPOCH))
-    }
 
     pub(crate) fn request() -> Request {
         Request {
@@ -936,5 +891,59 @@ pub(crate) mod tests {
             &Baseline::from_trailing_ok(&[]),
         );
         assert_eq!(first_ever.baseline().and_then(|b| b.ratio), None);
+    }
+}
+
+/// The ledger's test sink, below the file's one `#[cfg(test)]` so the CI size step counts it as
+/// test. Public under `loopback-only`, for `news-provider`'s tests over a real `Wire`
+/// (architecture.md section 13.7); row N1 keeps that feature out of every release build.
+#[cfg(any(test, feature = "loopback-only"))]
+pub mod testing {
+    use super::{AttemptEvent, Cost, LedgerError, Sink};
+    use chrono::{DateTime, Utc};
+    use pit::ObservationTime;
+
+    /// Every event it was handed, in order, plus an optional refusal at a stated write.
+    #[derive(Debug, Default)]
+    pub struct Recorder {
+        pub written: Vec<AttemptEvent>,
+        refuse_write: Option<usize>,
+    }
+
+    impl Recorder {
+        pub fn refusing(write: usize) -> Self {
+            Self {
+                written: Vec::new(),
+                refuse_write: Some(write),
+            }
+        }
+
+        pub fn names(&self) -> Vec<&'static str> {
+            self.written.iter().map(AttemptEvent::name).collect()
+        }
+
+        pub fn cost(&self) -> Option<Cost> {
+            self.written.iter().find_map(|event| match event {
+                AttemptEvent::Finalised { cost, .. } => *cost,
+                _ => None,
+            })
+        }
+    }
+
+    impl Sink for Recorder {
+        fn write(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
+            if self.refuse_write == Some(self.written.len()) {
+                return Err(LedgerError::WriteFailed {
+                    event: event.name(),
+                    detail: "no space left on device".to_owned(),
+                });
+            }
+            self.written.push(event.clone());
+            Ok(())
+        }
+    }
+
+    pub fn at(text: &str) -> ObservationTime {
+        ObservationTime::new(text.parse().unwrap_or(DateTime::<Utc>::UNIX_EPOCH))
     }
 }

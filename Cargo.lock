@@ -713,6 +713,7 @@ dependencies = [
  "sec-edgar",
  "serde_json",
  "thiserror",
+ "vendor-wire",
 ]
 
 [[package]]
@@ -780,7 +781,6 @@ dependencies = [
  "chrono",
  "clap",
  "filing-contract",
- "news-provider",
  "pit",
  "rusqlite",
  "sec-edgar",
@@ -788,6 +788,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "vault-core",
+ "vendor-wire",
 ]
 
 [[package]]
@@ -1186,13 +1187,11 @@ version = "0.1.0"
 dependencies = [
  "canon",
  "chrono",
- "flate2",
- "news-provider",
  "pit",
  "serde_json",
  "tempfile",
  "thiserror",
- "ureq",
+ "vendor-wire",
 ]
 
 [[package]]
@@ -1219,6 +1218,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "vault-core",
+ "vendor-wire",
  "zstd",
 ]
 
@@ -1285,6 +1285,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "vendor-wire",
 ]
 
 [[package]]
@@ -1721,10 +1722,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
- "news-provider",
  "pit",
  "serde_json",
  "thiserror",
+ "vendor-wire",
 ]
 
 [[package]]
@@ -2160,6 +2161,21 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "vendor-wire"
+version = "0.1.0"
+dependencies = [
+ "canon",
+ "chrono",
+ "flate2",
+ "pit",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "ureq",
+ "vendor-wire",
+]
 
 [[package]]
 name = "version_check"

@@ -6,7 +6,7 @@ use canon::digest::{filter_params, Param as CanonParam, ParamValue};
 use canon::{CanonError, Digest, FileDigest};
 use chrono::NaiveDate;
 
-use crate::provider::Provenance;
+use crate::provenance::Provenance;
 
 /// The four names a request and its ledger row are keyed by. One macro rather than four identical
 /// impl blocks, and four types rather than `String`, because `canon::digest::attempt_id` takes
@@ -181,7 +181,7 @@ pub fn days_of(window: &TargetWindow) -> Option<Vec<NaiveDate>> {
 #[cfg(test)]
 mod tests {
     use super::{days_of, HeaderValue, Param, Request, RequestPhase, SourceId, TargetWindow};
-    use crate::provider::Provenance;
+    use crate::provenance::Provenance;
     use canon::FileDigest;
     use chrono::NaiveDate;
 

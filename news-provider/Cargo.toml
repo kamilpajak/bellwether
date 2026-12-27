@@ -2,16 +2,11 @@
 name = "news-provider"
 version = "0.1.0"
 edition = "2021"
-description = "The provider seam: the coverage ledger's write half, and the only HTTP client that talks to a news vendor."
+description = "The news skeleton over the vendor conversation: the adapter trait, the driver that opens and closes every attempt, and the conformance checks an adapter runs."
 publish = false
 
-# `ureq` is here and in `services/modelgate` only (since 2026-11-23), which is what makes the
-# HTTP allowlist a question `cargo metadata` can answer completely (docs/design/architecture.md
-# section 8 row R4's first hole). Cost, measured 2026-11-13 by
-# `cargo tree -e normal,build --workspace --prefix none | sed 's/ (\*)$//' | sort -u | wc -l`:
-# 130 build units before this member, 151 after - this crate plus 20 packages, which is exactly the
-# +20 the design measured for ureq alone. `ring` and `httparse` are the only C or build-script
-# compiles among them.
+# No HTTP client since 2026-12-27: the socket, the ledger's write half and the pace are
+# `vendor-wire`'s, re-exported from `src/lib.rs` (docs/design/architecture.md section 13.7).
 [dependencies]
 canon = { path = "../canon" }
 chrono = "0.4.45"
@@ -19,27 +14,14 @@ pit = { path = "../pit" }
 # JSON only: the session calendar is a hashed JSON file this crate reads (`Calendar::read`).
 serde_json = "1.0.154"
 thiserror = "2.0.21"
-# Exactly `ureq`'s gzip decoder (`flate2::read::MultiGzDecoder`), run by `Wire::exchange` itself:
-# with ureq's `gzip` feature on, ureq 3.5.2 deletes `Content-Encoding` before the caller sees the
-# head (`run.rs`, `is_decompressing`), and P9 keeps that header (architecture.md section 3.9).
-flate2 = "1.1.11"
-# `rustls` (over ring) only: `gzip` is off for the reason above. `http_status_as_error` is turned
-# OFF in `Wire::new`, because a 403 carrying the vendor's own body is an answer the classifier reads.
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+vendor-wire = { path = "../vendor-wire" }
 
-# The pace file is shared state, so every test that touches it needs a store root of its own.
-# Cost measured 2026-11-13 with `cargo tree -e normal,build,dev --workspace --prefix none |
-# sed 's/ (\*)$//' | sort -u | wc -l`: 165 before and after, because `repo-invariants` and
-# `newsvault` already pull it; without `dev` the figure is 160 either way.
 [dev-dependencies]
+# The pace file is shared state, so each test over a real `Wire` needs a store root of its own.
 tempfile = "3.27.0"
-# The integration tests link this crate without `cfg(test)`; this turns the guard on for them.
-news-provider = { path = ".", features = ["loopback-only"] }
-
-# Sends to loopback only: architecture.md section 8 row N1. A dev-dependency's feature, never a
-# normal one's, so a release build never holds it.
-[features]
-loopback-only = []
+# Every test sends to loopback only (architecture.md section 8 row N1), and the tests of
+# `src/collect/tests/over_a_wire.rs` build their `Wire` through `vendor_wire::wire::testing`.
+vendor-wire = { path = "../vendor-wire", features = ["loopback-only"] }
 
 [lints]
 workspace = true

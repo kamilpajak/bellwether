@@ -16,13 +16,13 @@ use filingvault::collect::{self, Ask, Report};
 use filingvault::error::FilingsError;
 use filingvault::rules::{Exhibits, Rules};
 use filingvault::store::LOG;
-use news_provider::{
-    BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
-    SendPermit, TransportError, TransportKind, Unreserved,
-};
 use pit::{MeasuredLag, ObservationTime};
 use rusqlite::Connection;
 use vault_core::sqlite::read_only;
+use vendor_wire::{
+    BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
+    SendPermit, TransportError, TransportKind, Unreserved,
+};
 
 pub type TestResult = Result<(), Box<dyn Error>>;
 pub type OnSend = Box<dyn Fn(&str)>;

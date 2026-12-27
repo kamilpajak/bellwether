@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use canon::FileDigest;
 use pit::MeasuredLag;
 
-use crate::provider::Provenance;
+use crate::provenance::Provenance;
 use crate::SourceId;
 
 pub const LAG_POLICY_SCHEMA: &str = "observation_lag_policy/1";
@@ -81,7 +81,7 @@ impl LagPolicy {
     }
 
     /// The lag this (source, provenance) is dated by, or `None`. `None` is not a lag of zero: the
-    /// caller hands it to [`crate::probed_lag`], which refuses the window.
+    /// caller hands it to `news_provider::probed_lag`, which refuses the window.
     #[must_use]
     pub fn lag(&self, source: &SourceId, provenance: Provenance) -> Option<&MeasuredLag> {
         self.lags
@@ -132,7 +132,7 @@ fn provenance_named(named: &str) -> Option<Provenance> {
 #[cfg(test)]
 mod tests {
     use super::{LagPolicy, LagPolicyError, LAG_POLICY_SCHEMA};
-    use crate::provider::Provenance;
+    use crate::provenance::Provenance;
     use crate::SourceId;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

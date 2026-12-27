@@ -11,7 +11,7 @@ use crate::clocks::rust_files;
 
 /// The marker the size step stops counting source at, as that step's own `awk` matches it:
 /// the attribute at the start of a line, with any leading indentation.
-const MARKER: &str = "#[cfg(test)]";
+pub(crate) const MARKER: &str = "#[cfg(test)]";
 const ROW: &str = "CONTRIBUTING.md rule 1, measured by the size step of .github/workflows/ci.yml";
 
 /// A file and how many markers it holds. Only the ones above one are reported.
@@ -64,7 +64,7 @@ pub fn several_cfg_test_markers_failure(root: &Path) -> Option<String> {
             "source\nand the rest as test, so a second marker moves every source line below it ",
             "into the test\ncolumn and the ratio stops meaning what it says. Put the test items ",
             "in one\n`#[cfg(test)] mod` at the end of the file; a helper several modules need can ",
-            "be\n`pub(crate)` inside it, which is what `news-provider/src/clock.rs` does. ",
+            "be\n`pub(crate)` inside it, which is what `services/modelgate/src/wire.rs` does. ",
             "The invariant is\n{}.\n",
         ),
         found.len(),
@@ -97,8 +97,8 @@ mod tests {
             .to_path_buf()
     }
 
-    /// Over this tree. `news-provider/src/clock.rs` held four markers until 2026-11-13 and was
-    /// the only offender; its test items are one `pub(crate) mod testing` now.
+    /// Over this tree. The seam's `clock.rs` held four markers until 2026-11-13 and was the only
+    /// offender; it holds one now, and its test clocks sit below it under `loopback-only`.
     #[test]
     fn every_file_holds_at_most_one_cfg_test_marker_so_the_size_step_measures_right() {
         let failure = several_cfg_test_markers_failure(&workspace_root()).unwrap_or_default();

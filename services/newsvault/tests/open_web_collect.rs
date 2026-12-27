@@ -2336,7 +2336,7 @@ fn pinned_to_index(
 fn robots_fixture(name: &str) -> Result<Vec<u8>, std::io::Error> {
     std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../news-provider/tests/fixtures/robots")
+            .join("../../vendor-wire/tests/fixtures/robots")
             .join(name),
     )
 }

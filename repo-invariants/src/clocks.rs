@@ -1,7 +1,7 @@
 //! The no-clock grep: `docs/design/architecture.md` section 8 row R4's clock clause, over the
-//! provider crates, `pit`, `filing-contract` and the seam crate outside its `wire` and `clock`
-//! modules. A text scan, which is the gate shape this project otherwise refuses - it ships because
-//! it has a named mutation that turns it red
+//! provider crates, `pit`, `filing-contract`, the news skeleton and the seam crate outside its
+//! `wire` and `clock` modules. A text scan, which is the gate shape this project otherwise
+//! refuses - it ships because it has a named mutation that turns it red
 //! (`adding_a_clock_read_to_a_provider_crate_turns_the_grep_red`), and because the thing it
 //! protects is a signature: no `Provider` method is handed an instant it did not receive, so a
 //! provider reading a process clock is a fact outside the type system.
@@ -15,7 +15,9 @@ use crate::{resolve_members, Member, ROW_R4};
 pub const CLOCK_READS: [&str; 4] = ["Utc::now", "Local::now", "SystemTime::now", "Instant::now"];
 
 /// The crate that owns the socket, and therefore the two instants either side of it.
-const SEAM_CRATE: &str = "news-provider";
+const SEAM_CRATE: &str = "vendor-wire";
+/// The news skeleton over it, scanned whole: its driver is handed a `Clock` and reads none.
+const NEWS_CRATE: &str = "news-provider";
 /// The crate of the two time types, which holds the archive observation rule since section 12.8
 /// step 6 and is handed every instant it works from.
 const TIME_CRATE: &str = "pit";
@@ -46,7 +48,7 @@ fn scanned(members: &[Member]) -> Vec<&str> {
         .iter()
         .map(|member| member.path.as_str())
         .filter(|path| {
-            [SEAM_CRATE, TIME_CRATE, CONTRACT_CRATE].contains(path)
+            [SEAM_CRATE, NEWS_CRATE, TIME_CRATE, CONTRACT_CRATE].contains(path)
                 || path.starts_with(PROVIDER_DIR)
         })
         .collect()
@@ -119,8 +121,8 @@ pub fn clock_reads(root: &Path, members: &[Member]) -> Result<Vec<ClockRead>, St
     Ok(found)
 }
 
-/// The check: `None` when no provider and no part of the seam outside its two exempt modules
-/// names a process clock.
+/// The check: `None` when no provider, no part of the news skeleton and no part of the seam
+/// outside its two exempt modules names a process clock.
 pub fn clock_read_failure(root_manifest: &Path) -> Option<String> {
     let members = match resolve_members(root_manifest) {
         Ok(members) => members,
@@ -172,16 +174,17 @@ mod tests {
         format!("pub fn when() {{ let _ = chrono::{}::now(); }}\n", "Utc")
     }
 
-    /// Row R4's clock clause over this workspace.
+    /// Row R4's clock clause over this workspace. Mutations 2026-12-27, each red here: a clock
+    /// read added to `news-provider/src/provider.rs`; one added to `vendor-wire/src/ledger.rs`.
     #[test]
     fn no_provider_and_no_part_of_the_seam_outside_wire_and_clock_reads_a_clock() {
         let failure = clock_read_failure(&root_manifest()).unwrap_or_default();
         assert!(failure.is_empty(), "\n\n{failure}\n");
     }
 
-    /// The gate's reach, asserted rather than assumed: the seam crate, `pit`, `filing-contract`
-    /// and every member under `providers/`, and nothing else. A second provider is covered by
-    /// existing. Mutation 2026-11-28, `filing-contract` left out of the scan: red here.
+    /// The gate's reach, asserted rather than assumed: the seam crate, the news skeleton, `pit`,
+    /// `filing-contract` and every member under `providers/`, and nothing else. A second provider
+    /// is covered by existing. Mutation 2026-11-28, `filing-contract` left out of the scan: red here.
     #[test]
     fn the_scan_covers_the_seam_crate_and_every_provider_member() {
         let members = resolve_members(&root_manifest()).unwrap();
@@ -193,7 +196,8 @@ mod tests {
                 "pit",
                 "providers/edgar-press",
                 "providers/open-web-feed",
-                "providers/sec-edgar"
+                "providers/sec-edgar",
+                "vendor-wire"
             ]
         );
     }
@@ -215,8 +219,8 @@ mod tests {
     #[test]
     fn the_seams_wire_and_clock_modules_may_read_one() {
         let tree = seam_and_provider();
-        tree.write("news-provider/src/clock.rs", &a_clock_read());
-        tree.write("news-provider/src/wire.rs", &a_clock_read());
+        tree.write("vendor-wire/src/clock.rs", &a_clock_read());
+        tree.write("vendor-wire/src/wire.rs", &a_clock_read());
         assert_eq!(clock_read_failure(&tree.root_manifest()), None);
     }
 
@@ -224,10 +228,25 @@ mod tests {
     #[test]
     fn the_rest_of_the_seam_crate_is_scanned() {
         let tree = seam_and_provider();
-        tree.write("news-provider/src/provider.rs", &a_clock_read());
+        tree.write("vendor-wire/src/ledger.rs", &a_clock_read());
         let failure = clock_read_failure(&tree.root_manifest()).expect("expected a failure");
-        assert!(
-            failure.contains("news-provider/src/provider.rs:1"),
+        assert!(failure.contains("vendor-wire/src/ledger.rs:1"), "{failure}");
+    }
+
+    /// The two file names are exempt in the seam alone: the news skeleton is scanned whole.
+    /// Mutation 2026-12-27, `exempt` matching the file name in any scanned member: red here.
+    #[test]
+    fn a_module_named_wire_or_clock_outside_the_seam_crate_is_scanned() {
+        let tree = seam_and_provider();
+        tree.write("news-provider/src/wire.rs", &a_clock_read());
+        tree.write("news-provider/src/clock.rs", &a_clock_read());
+        let failure = clock_read_failure(&tree.root_manifest()).expect("expected a failure");
+        assert_eq!(
+            (
+                failure.contains("news-provider/src/wire.rs:1"),
+                failure.contains("news-provider/src/clock.rs:1")
+            ),
+            (true, true),
             "{failure}"
         );
     }
@@ -244,8 +263,8 @@ mod tests {
         );
     }
 
-    /// A member that is neither the seam nor a provider holds the service code, which reads the
-    /// clock once per run on purpose.
+    /// A member that is neither the seam, the news skeleton nor a provider holds the service code,
+    /// which reads the clock once per run on purpose.
     #[test]
     fn a_service_crate_may_read_the_clock_and_is_not_scanned() {
         let tree = seam_and_provider();
@@ -253,12 +272,13 @@ mod tests {
         assert_eq!(clock_read_failure(&tree.root_manifest()), None);
     }
 
-    const THREE_MEMBERS: &str = "[workspace]\nmembers = [\"news-provider\", \
+    const FOUR_MEMBERS: &str = "[workspace]\nmembers = [\"vendor-wire\", \"news-provider\", \
          \"providers/edgar-press\", \"services/newsvault\"]\nresolver = \"2\"\n";
 
-    /// The real tree's shape in miniature: the seam, one provider, one service.
+    /// The real tree's shape in miniature: the seam, the news skeleton, one provider, one service.
     fn seam_and_provider() -> Tree {
-        Tree::new(THREE_MEMBERS)
+        Tree::new(FOUR_MEMBERS)
+            .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS))
             .crate_at("news-provider", &manifest("news-provider", INHERITS))
             .crate_at("providers/edgar-press", &manifest("edgar-press", INHERITS))
             .crate_at("services/newsvault", &manifest("newsvault", INHERITS))

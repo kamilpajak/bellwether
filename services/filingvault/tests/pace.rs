@@ -11,9 +11,9 @@ use filingvault::cli::{Cli, Command, FilingsAction};
 use filingvault::collect::{transport, wire_for};
 use filingvault::discover::{index_ask, request};
 use filingvault::store::{Ask, Kind};
-use news_provider::{Clock, Credentials, PaceRoot, Provenance, Reservation, SourceId, Wire};
 use sec_edgar::Caller;
 use tempfile::TempDir;
+use vendor_wire::{Clock, Credentials, PaceRoot, Provenance, Reservation, SourceId, Wire};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -53,7 +53,7 @@ fn resolved(store: &Path, root: &Path) -> Result<PaceRoot, Box<dyn std::error::E
     Ok(args.pace.resolve(&args.store)?)
 }
 
-fn filings_request() -> news_provider::Request {
+fn filings_request() -> vendor_wire::Request {
     let forms = ["10-K".to_owned()];
     request(
         &index_ask(

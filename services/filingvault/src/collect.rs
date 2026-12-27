@@ -9,16 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
-use news_provider::robots::Robots;
-use news_provider::{
-    received, AttemptId, Baseline, BudgetError, Clock, Counts, Credentials, Exchange, Outcome,
-    OutcomeKind, PaceRoot, Provenance, RawResponse, Reservation, RunId, SendFailure, SourceId,
-    TransportError, TransportProfile, Unreserved, Verdict, Wire,
-};
 use pit::datedness::Published;
 use pit::{MeasuredLag, ObservationTime};
 use sec_edgar::{listed_writes, Caller, Quarter};
 use serde_json::{json, Value};
+use vendor_wire::robots::Robots;
+use vendor_wire::{
+    received, AttemptId, Baseline, BudgetError, Clock, Counts, Credentials, Exchange, Outcome,
+    OutcomeKind, PaceRoot, Provenance, RawResponse, Reservation, RunId, SendFailure, SourceId,
+    TransportError, TransportProfile, Unreserved, Verdict, Wire,
+};
 
 use crate::discover::{
     allowed, day_states, days_to_ask, document_ask, document_read, filed, index_ask,
@@ -152,7 +152,7 @@ impl Driver<'_> {
     fn abandon(&mut self, attempt_id: &AttemptId) -> Result<(), FilingsError> {
         let at = self.now();
         let run = self.run.clone();
-        drop(news_provider::abandon(
+        drop(vendor_wire::abandon(
             &mut self.writer,
             attempt_id.clone(),
             at,

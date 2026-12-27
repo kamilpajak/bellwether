@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 
-use news_provider::contact::ContactError;
-use news_provider::{BudgetError, LedgerError, PaceRootError};
 use serde_json::{json, Value};
 use vault_core::{BlobError, CopyError};
+use vendor_wire::contact::ContactError;
+use vendor_wire::{BudgetError, LedgerError, PaceRootError};
 
 pub const ERROR_SCHEMA: &str = "filingvault.error/1";
 
@@ -79,7 +79,7 @@ impl ErrorCode {
         self.exit() == 7
     }
 
-    /// The code a `news-provider` error names by its section 5.1 text.
+    /// The code a `vendor-wire` error names by its section 5.1 text.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|code| code.name() == name)

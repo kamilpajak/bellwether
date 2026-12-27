@@ -1,12 +1,12 @@
 //! The observation lag a filing is dated by: the (`edgar_filings`, `vendor_archive`) entry of
-//! `services/filingvault/policy/observation-lag.json`, read by `news-provider`'s `LagPolicy`
+//! `services/filingvault/policy/observation-lag.json`, read by `vendor-wire`'s `LagPolicy`
 //! (architecture.md section 12.3). Read before the store or the network, dry run included.
 
 use std::path::Path;
 
-use news_provider::lag_policy::LagPolicy;
-use news_provider::{Provenance, SourceId};
 use pit::MeasuredLag;
+use vendor_wire::lag_policy::LagPolicy;
+use vendor_wire::{Provenance, SourceId};
 
 use crate::discover::SOURCE;
 use crate::error::FilingsError;

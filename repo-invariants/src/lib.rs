@@ -9,6 +9,7 @@
 //! zstd dictionary, is [`dictionaries`]. Row T1, no SQLite connection opened outside the two
 //! `connect` functions, is [`temp_store`]. Row FV1's socket clause is [`sockets`], its SQL clause
 //! [`sql`]. Row FV10, the structural checks' renderer apart from the cut, is [`renderer`].
+//! Section 13.7's test door of the seam is [`test_support`].
 //!
 //! The member set comes from `cargo metadata`, never from `workspace.members`: measured
 //! 2026-11-12 on cargo 1.99.1, a crate reached only by a `path` dependency from inside the
@@ -32,6 +33,7 @@ pub mod sinks;
 pub mod sockets;
 pub mod sql;
 pub mod temp_store;
+pub mod test_support;
 pub mod unit_locks;
 
 const MANIFEST: &str = "Cargo.toml";
