@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use news_provider::{Clock, Exchange, RawResponse, Request, SendFailure, SendPermit, Wire};
+use news_provider::{Clock, Exchange, RawResponse, SendFailure, SendPermit, Wire, WireRequest};
 
 /// Where the 301 points: a path on the same server, so a followed hop is seen by it.
 pub const REDIRECT_TARGET: &str = "/elsewhere";
@@ -176,13 +176,13 @@ impl Exchange for Relay<'_> {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());
         match self.relayed.get(&request.url) {
             Some(to) => {
-                let relayed = Request {
+                let relayed = WireRequest {
                     url: to.clone(),
                     ..request.clone()
                 };

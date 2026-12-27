@@ -9,8 +9,8 @@ use canon::FileDigest;
 use chrono::{DateTime, SecondsFormat, Utc};
 use news_provider::robots::Robots;
 use news_provider::{
-    AttemptSlot, Baseline, Clock, Counts, Credentials, Exchange, Exit, Headers, LedgerError,
-    Outcome, OutcomeKind, PaceRoot, Payload, Provenance, RawResponse, Request, RequestPhase, RunId,
+    Baseline, Clock, Counts, Credentials, Exchange, Exit, Headers, LedgerError, Outcome,
+    OutcomeKind, PaceRoot, Payload, Provenance, RawResponse, Request, RequestPhase, RunId,
     SourceId, Tally, TargetWindow, TransportError, TransportKind, TransportProfile, Verdict, Wire,
 };
 use pit::{Cutoff, ObservationTime, PitError, ValidTime, Visibility};
@@ -424,7 +424,7 @@ fn fetch_file(
 ) -> Result<FileRow, RosterError> {
     let request = request_of(file);
     let opened_at = ObservationTime::new(clock.now());
-    let mut slot = AttemptSlot::open(store, &request, None, run, ordinal, opened_at)?;
+    let mut slot = news_provider::open_slot(store, &request, None, None, run, ordinal, opened_at)?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let opened = Opened {
         attempt_id: &attempt_id,
@@ -432,7 +432,7 @@ fn fetch_file(
         clock,
     };
     let permit = or_abandon::<_, _, RosterError>(slot.take_permit(), store, &opened)?;
-    let answer = match exchange.send(permit, &request, clock) {
+    let answer = match exchange.send(permit, &request.wire(), clock) {
         Err(news_provider::SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
             return Err(cmd_robots::unsent(slot, store, clock, why).into());
         }

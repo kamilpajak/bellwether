@@ -13,8 +13,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use news_provider::provider::RawBlob;
 use news_provider::{
     Archive, ArchiveError, AttemptEvent, AttemptReceipt, Clock, CollectedItem, Committed, Exchange,
-    Exit, Headers, LedgerError, PlanRefusal, RawResponse, Request, RunId, SendFailure, SendPermit,
-    Sink, SourceId, TargetWindow, TransportError,
+    Exit, Headers, LedgerError, PlanRefusal, RawResponse, RunId, SendFailure, SendPermit, Sink,
+    SourceId, TargetWindow, TransportError, WireRequest,
 };
 use newsvault::cmd_collect::{self, Ask, CollectRunError};
 use newsvault::cmd_items::{self, PerStory};
@@ -265,7 +265,7 @@ const PACE: TimeDelta = TimeDelta::seconds(10);
 impl Paced {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> news_provider::Reservation {
@@ -439,7 +439,7 @@ impl Gnw {
 impl Exchange for Gnw {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
@@ -460,7 +460,7 @@ impl Exchange for Gnw {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());
@@ -3692,6 +3692,18 @@ impl Sink for RefusingTheIndex {
 }
 
 impl Archive for RefusingTheIndex {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &WireRequest,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        self.store
+            .open_described(opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Archive::put_blob(&self.store, payload)
     }
@@ -5685,7 +5697,7 @@ struct Closed {
 impl Exchange for Closed {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         _clock: &dyn Clock,
         _deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
@@ -5697,7 +5709,7 @@ impl Exchange for Closed {
 
     fn reserve_if_open(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         _deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
@@ -5710,7 +5722,7 @@ impl Exchange for Closed {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.events
@@ -6052,6 +6064,18 @@ impl Sink for HoldingToo {
 }
 
 impl Archive for HoldingToo {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &WireRequest,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        self.store
+            .open_described(opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Archive::put_blob(&self.store, payload)
     }
@@ -6716,13 +6740,13 @@ struct Reserving<'stub>(loopback::Relay<'stub>);
 impl Exchange for Reserving<'_> {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
         match self.0.relayed.get(&request.url) {
             Some(to) => {
-                let relayed = Request {
+                let relayed = WireRequest {
                     url: to.clone(),
                     ..request.clone()
                 };
@@ -6734,13 +6758,13 @@ impl Exchange for Reserving<'_> {
 
     fn reserve_if_open(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
         match self.0.relayed.get(&request.url) {
             Some(to) => {
-                let relayed = Request {
+                let relayed = WireRequest {
                     url: to.clone(),
                     ..request.clone()
                 };
@@ -6755,7 +6779,7 @@ impl Exchange for Reserving<'_> {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.0.send(permit, request, clock)
@@ -7186,7 +7210,7 @@ struct RowWrittenLate<'run> {
 impl Exchange for RowWrittenLate<'_> {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
@@ -7196,7 +7220,7 @@ impl Exchange for RowWrittenLate<'_> {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         if self.reserving.0.relayed.contains_key(&request.url) {
@@ -7759,7 +7783,7 @@ impl Ticked {
 impl Exchange for Ticked {
     fn reserve(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
@@ -7775,7 +7799,7 @@ impl Exchange for Ticked {
 
     fn reserve_if_open(
         &self,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::IfOpen, news_provider::Unreserved> {
@@ -7807,7 +7831,7 @@ impl Exchange for Ticked {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         let sent = ObservationTime::new(clock.now());

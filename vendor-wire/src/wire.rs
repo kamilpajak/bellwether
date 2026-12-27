@@ -1253,8 +1253,6 @@ pub(crate) mod tests {
     const HOST_SENT_FILE: &str = "localhost.per-host.sent";
     const SOURCE_SENT_FILE: &str = "edgar_press.per-ip.sent";
     const ANOTHER_SOURCE: &str = "another_source";
-    /// Any roster bytes: these tests are about the socket.
-    const ROSTER: &[u8] = b"{\"320193\":\"AAPL\"}";
 
     fn contact() -> HeaderValue {
         HeaderValue::FromCredential(CredentialRef::new(CONTACT))
@@ -1306,11 +1304,6 @@ pub(crate) mod tests {
             phase: RequestPhase::Index,
             provenance: Provenance::LiveIngest,
             url: REFUSED.to_owned(),
-            universe_version: FileDigest::of(ROSTER),
-            listed_date: None,
-            names_ticker: false,
-            hosts_version: None,
-            extract_version: None,
             headers: vec![(
                 HeaderName::new(ACCEPT),
                 HeaderValue::Literal(PLAIN_TEXT.to_owned()),
@@ -1438,7 +1431,7 @@ pub(crate) mod tests {
 
     fn slot_at(sink: &mut Recorder, ordinal: u32) -> Option<AttemptSlot> {
         let run = RunId::new(RUN);
-        AttemptSlot::open(sink, &request(), None, &run, ordinal, at(OPENED_AT)).ok()
+        AttemptSlot::open(sink, &request(), &run, ordinal, at(OPENED_AT)).ok()
     }
 
     fn permit(sink: &mut Recorder, ordinal: u32) -> Option<SendPermit> {

@@ -4,14 +4,15 @@
 //! and `vendor_wire::Wire` are one type. That a send needs a permit is the pair of doc tests at
 //! the top of `vendor-wire/src/lib.rs`: `docs/design/architecture.md` section 8 row R4.
 
+pub mod attempt;
 pub mod collect;
 pub mod conformance;
 pub mod provider;
+pub mod request;
 
-pub use vendor_wire::{
-    budget, clock, contact, lag_policy, ledger, pace_root, request, robots, wire,
-};
+pub use vendor_wire::{budget, clock, contact, lag_policy, ledger, pace_root, robots, wire};
 
+pub use attempt::{open_slot, Opening};
 pub use budget::{host_of, BudgetError, BudgetScope, Hold, HostKey, Pace, RequestBudget, Reserved};
 pub use clock::{Clock, Sleeper, SystemClock, ThreadSleeper};
 pub use collect::{
@@ -34,7 +35,7 @@ pub use provider::{
 };
 pub use request::{
     days_of, CredentialRef, HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId,
-    TargetWindow,
+    TargetWindow, WireRequest,
 };
 pub use wire::{
     received, CappedHold, Credentials, Headers, IfOpen, RawResponse, Received, Reservation,

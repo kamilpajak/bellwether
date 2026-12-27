@@ -22,8 +22,8 @@
 //! # use canon::digest::{item_id, story_id, ItemFields};
 //! # use canon::Stamp;
 //! # use chrono::DateTime;
-//! # use news_provider::{AttemptSlot, Baseline, Counts, Outcome, Provenance, RawResponse, Request,
-//! #                     RequestPhase, RunId, SourceId, TargetWindow, ValidSource, Verdict};
+//! # use news_provider::{Baseline, Counts, Outcome, Provenance, RawResponse, Request, RequestPhase,
+//! #                     RunId, SourceId, TargetWindow, ValidSource, Verdict};
 //! # use pit::datedness::Published;
 //! # use pit::{ObservationTime, ValidTime};
 //! # fn legal(root: std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
@@ -45,7 +45,7 @@
 //! };
 //! let at = ObservationTime::new(DateTime::UNIX_EPOCH);
 //! let raw = committer.put_blob(b"{}")?;
-//! let mut slot = AttemptSlot::open(&mut committer, &request, None, &run, 0, at)?;
+//! let mut slot = news_provider::open_slot(&mut committer, &request, None, None, &run, 0, at)?;
 //! let answer = RawResponse::new(slot.attempt_id().clone(), 200, b"{}".to_vec(), at, at);
 //! let counts = Counts { vendor_rows: 1, listing_unusable: 0, robots_disallowed: 0 };
 //! let outcome = Outcome::decide(&Verdict::Usable, counts, &Baseline::from_trailing_ok(&[1]));
@@ -84,8 +84,9 @@ use canon::{Digest, FileDigest};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use news_provider::request::RequestPhase;
 use news_provider::{
-    AttemptEvent, AttemptReceipt, Closing, Cost, Deferred, LedgerError, OpenDeferred, OutcomeKind,
-    Payload, ReleasedCut, Relisted, RunId, Sink, SourceId, TargetWindow, ValidSource, Verdict,
+    AttemptEvent, AttemptReceipt, AttemptSlot, Closing, Cost, Deferred, LedgerError, OpenDeferred,
+    Opening, OutcomeKind, Payload, ReleasedCut, Relisted, RunId, Sink, SourceId, TargetWindow,
+    ValidSource, Verdict, WireRequest,
 };
 use pit::datedness::{Datedness, Published};
 use pit::{ObservationTime, Visibility};
@@ -1668,6 +1669,8 @@ pub struct Committer {
     /// that commits them with the item and blob rows. `Opened` does not wait: it is durable
     /// before the socket, which is what records a hang.
     pending: Vec<AttemptEvent>,
+    /// The news part of the one `Opened` that [`Committer::open_described`] is writing.
+    described: Option<Opening>,
     lease: Lease,
 }
 
@@ -1691,8 +1694,26 @@ impl Committer {
             run: run.clone(),
             db,
             pending: Vec::new(),
+            described: None,
             lease,
         })
+    }
+
+    /// Opens `request`'s slot under its news part: `news_provider::open_slot`'s call. The
+    /// description is held for this one `Opened` and dropped whatever the result, so an open that
+    /// fails before its write leaves none for another request's row.
+    pub fn open_described(
+        &mut self,
+        opening: Opening,
+        request: &WireRequest,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<AttemptSlot, LedgerError> {
+        self.described = Some(opening);
+        let opened = AttemptSlot::open(self, request, run, ordinal, at);
+        self.described = None;
+        opened
     }
 
     #[must_use]
@@ -2574,19 +2595,13 @@ impl Committer {
         Ok(Some((seq_lo, seq_hi)))
     }
 
-    fn commit_opened(&self, event: &AttemptEvent) -> Result<(), StoreError> {
+    fn commit_opened(&self, event: &AttemptEvent, opening: &Opening) -> Result<(), StoreError> {
         if let AttemptEvent::Opened {
             attempt_id,
             run,
             source,
             target_window,
-            filter_params,
-            universe_version,
-            hosts_version,
-            extract_version,
             provenance,
-            story_id,
-            listed_by,
             opened_at,
         } = event
         {
@@ -2601,13 +2616,13 @@ impl Committer {
                     run.as_str(),
                     source.as_str(),
                     target_window.as_str(),
-                    filter_params.hex(),
-                    universe_version.hex(),
+                    opening.filter_params.hex(),
+                    opening.universe_version.hex(),
                     stamp(opened_at.inner()),
-                    hosts_version.as_ref().map(FileDigest::hex),
-                    story_id.as_ref().map(Digest::hex),
-                    extract_version.as_ref().map(Digest::hex),
-                    listed_by,
+                    opening.hosts_version.as_ref().map(FileDigest::hex),
+                    opening.story_id.as_ref().map(Digest::hex),
+                    opening.extract_version.as_ref().map(Digest::hex),
+                    opening.listed_by,
                     provenance.name()
                 ],
             )?;
@@ -2616,13 +2631,23 @@ impl Committer {
     }
 }
 
+/// Why an `Opened` is refused: the roster, hosts and extraction versions, the story, `listed_by`
+/// and `filter_params` of its row reach the store through `news_provider::open_slot` alone.
+const UNDESCRIBED: &str = "the news store was not told what this attempt asks (open_slot)";
+
 impl Sink for Committer {
     /// `Opened` commits here, under the `synchronous = FULL` of [`CONNECTION`], so it is on disk
     /// before the socket; the other three wait for [`Committer::record`]'s one transaction.
     fn write(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
         match event {
             AttemptEvent::Opened { .. } => {
-                self.commit_opened(event)
+                let Some(opening) = self.described.as_ref() else {
+                    return Err(LedgerError::WriteFailed {
+                        event: event.name(),
+                        detail: UNDESCRIBED.to_owned(),
+                    });
+                };
+                self.commit_opened(event, opening)
                     .map_err(|failure| LedgerError::WriteFailed {
                         event: event.name(),
                         detail: failure.to_string(),
@@ -2969,7 +2994,7 @@ mod tests {
         first_observed, fs, newest_visible_publication, params, stamp, user_version, BTreeMap,
         BlobDigest, Committer, ItemRow, LedgerError, MigrationStep, ObservationTime, Payload,
         PayloadRow, RobotsAnswer, RobotsLedger, RunId, Sink, StoreError, WalkRecord, COMMIT_LOG,
-        MIGRATIONS, SCHEMA_V0, SCHEMA_VERSION,
+        MIGRATIONS, SCHEMA_V0, SCHEMA_VERSION, UNDESCRIBED,
     };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -3091,6 +3116,17 @@ mod tests {
 
     fn request() -> Request {
         request_from(SOURCE)
+    }
+
+    /// A slot of a request that names no story and no listing: `news_provider::open_slot`.
+    fn opened(
+        store: &mut Committer,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<AttemptSlot, LedgerError> {
+        news_provider::open_slot(store, request, None, None, run, ordinal, at)
     }
 
     /// One vendor row as a fixture states it. `source_item_id` fixes the story and `title` and
@@ -3249,10 +3285,9 @@ mod tests {
         ordinal: u32,
         verdict: Verdict,
     ) -> Result<news_provider::AttemptReceipt, Box<dyn std::error::Error>> {
-        let slot = AttemptSlot::open(
+        let slot = opened(
             store,
             &request_from(source),
-            None,
             &RunId::new(RUN),
             ordinal,
             at(1),
@@ -3287,10 +3322,9 @@ mod tests {
         ordinal: u32,
         vendor_rows: u32,
     ) -> Result<news_provider::AttemptReceipt, Box<dyn std::error::Error>> {
-        let slot = AttemptSlot::open(
+        let slot = opened(
             store,
             &request_from(SOURCE),
-            None,
             &RunId::new(RUN),
             ordinal,
             at(1),
@@ -3413,7 +3447,7 @@ mod tests {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
         let request = request();
-        let slot = AttemptSlot::open(&mut store, &request, None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request, &RunId::new(RUN), 0, at(1))?;
         let stored: String = store.db.query_row(
             "SELECT universe_version FROM attempts WHERE attempt_id = ?1",
             params![slot.attempt_id().hex()],
@@ -3432,7 +3466,7 @@ mod tests {
             hosts_version: Some(FileDigest::of(HOSTS)),
             ..request()
         };
-        let slot = AttemptSlot::open(&mut store, &request, None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request, &RunId::new(RUN), 0, at(1))?;
         let stored: Option<String> = store.db.query_row(
             "SELECT hosts_version FROM attempts WHERE attempt_id = ?1",
             params![slot.attempt_id().hex()],
@@ -3869,7 +3903,7 @@ mod tests {
             target_window: TargetWindow::new(ROBOTS_HOST),
             ..request()
         };
-        let slot = AttemptSlot::open(store, &request, None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(store, &request, &RunId::new(RUN), 0, at(1))?;
         let answer = RawResponse::new(
             slot.attempt_id().clone(),
             STATUS_OK,
@@ -4290,7 +4324,7 @@ mod tests {
             extract_version: Some(version.clone()),
             ..request()
         };
-        let slot = AttemptSlot::open(&mut store, &request, None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request, &RunId::new(RUN), 0, at(1))?;
         let attempt = slot.attempt_id().hex().to_owned();
         assert_eq!(
             (
@@ -4840,10 +4874,9 @@ mod tests {
         let temp = TempDir::new()?;
         a_store_at_user_version_eight(&temp)?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(
+        let slot = opened(
             &mut store,
             &request_from(SOURCE),
-            None,
             &RunId::new(RUN),
             0,
             at(1),
@@ -5652,12 +5685,12 @@ mod tests {
         a_store_at_user_version_fourteen(&temp)?;
         let mut store = open(&temp)?;
         let run = RunId::new(RUN);
-        let index = AttemptSlot::open(&mut store, &request(), None, &run, 1, at(1))?;
+        let index = opened(&mut store, &request(), &run, 1, at(1))?;
         let listing = index.attempt_id().hex().to_owned();
         let listed =
-            AttemptSlot::open_listed(&mut store, &request(), None, Some(&listing), &run, 2, at(2))?;
+            news_provider::open_slot(&mut store, &request(), None, Some(&listing), &run, 2, at(2))?;
         let unlisted =
-            AttemptSlot::open_listed(&mut store, &request(), None, Some("none"), &run, 3, at(3))
+            news_provider::open_slot(&mut store, &request(), None, Some("none"), &run, 3, at(3))
                 .is_err();
         let url = "https://www.newswire.ca/news-releases/a-805423040.html";
         let deferred = |listed_by: &str| news_provider::Deferred {
@@ -5826,7 +5859,7 @@ mod tests {
             provenance: Provenance::VendorArchive,
             ..request()
         };
-        let _opened = AttemptSlot::open(&mut store, &archive, None, &RunId::new(RUN), 0, at(1))?;
+        let _opened = opened(&mut store, &archive, &RunId::new(RUN), 0, at(1))?;
         let live = Some("live_ingest".to_owned());
         assert_eq!(
             (
@@ -6133,8 +6166,7 @@ mod tests {
                 provenance,
                 ..request()
             };
-            let _opened =
-                AttemptSlot::open(&mut store, &planned, None, &RunId::new(RUN), ordinal, at(1))?;
+            let _opened = opened(&mut store, &planned, &RunId::new(RUN), ordinal, at(1))?;
         }
         let stored: Vec<Option<String>> = sources_and_provenance(&store.db)?
             .into_iter()
@@ -6183,7 +6215,7 @@ mod tests {
     ) -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let recorded = slot.attempt_id().hex().to_owned();
         store.db.execute_batch(
             "INSERT INTO attempts (attempt_id, run_id, source, target_window, filter_params,
@@ -6553,7 +6585,7 @@ mod tests {
     fn an_abandoned_attempt_may_not_carry_a_payload() -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let in_flight = slot.attempt_id().clone();
         drop(slot);
         let closed = abandon(&mut store, in_flight, at(9), &RunId::new(SWEEPING_RUN))?;
@@ -6717,10 +6749,9 @@ mod tests {
             store.record(closed, None, &[], at(5))?;
             stored.push(verdict_of(&store, &attempt)?);
         }
-        let slot = AttemptSlot::open(
+        let slot = opened(
             &mut store,
             &request(),
-            None,
             &RunId::new(RUN),
             u32::try_from(EVERY_VERDICT.len())?,
             at(1),
@@ -6796,7 +6827,7 @@ mod tests {
     fn every_verdict_name_is_one_the_verdict_check_admits() -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let attempt = slot.attempt_id().hex().to_owned();
         drop(slot);
         let admitted = |name: &str| {
@@ -7188,10 +7219,11 @@ mod tests {
         ordinal: u32,
     ) -> Result<AttemptSlot, Box<dyn std::error::Error>> {
         let story = story_id(source, source_item_id).map_err(|failure| failure.to_string())?;
-        Ok(AttemptSlot::open(
+        Ok(news_provider::open_slot(
             store,
             &document_request(source, window),
             Some(&story),
+            None,
             &RunId::new(RUN),
             ordinal,
             at(1),
@@ -7270,7 +7302,7 @@ mod tests {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
         let document = document_slot(&mut store, (SOURCE, WINDOW), STORY, 0)?;
-        let index = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 1, at(1))?;
+        let index = opened(&mut store, &request(), &RunId::new(RUN), 1, at(1))?;
         let named = (
             story_of_row(&store, document.attempt_id().hex())?,
             story_of_row(&store, index.attempt_id().hex())?,
@@ -7471,7 +7503,7 @@ mod tests {
             target_window: TargetWindow::new(window),
             ..request_from(source)
         };
-        let slot = AttemptSlot::open(store, &request, None, &RunId::new(RUN), ordinal, at(1))?;
+        let slot = opened(store, &request, &RunId::new(RUN), ordinal, at(1))?;
         let answer = RawResponse::new(
             slot.attempt_id().clone(),
             STATUS_OK,
@@ -8182,7 +8214,7 @@ mod tests {
     ) -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let answer = RawResponse::new(
             slot.attempt_id().clone(),
             STATUS_OK,
@@ -8232,7 +8264,7 @@ mod tests {
     fn an_abandoned_attempt_records_its_interrupted_outcome_and_no_items() -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let in_flight = slot.attempt_id().clone();
         drop(slot);
         let closed = abandon(&mut store, in_flight, at(9), &RunId::new(SWEEPING_RUN))?;
@@ -8251,7 +8283,7 @@ mod tests {
     fn an_abandoned_attempt_may_not_carry_items_even_though_it_was_closed() -> TestResult {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
-        let slot = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1))?;
+        let slot = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1))?;
         let in_flight = slot.attempt_id().clone();
         drop(slot);
         let closed = abandon(&mut store, in_flight, at(9), &RunId::new(SWEEPING_RUN))?;
@@ -8264,6 +8296,66 @@ mod tests {
         Ok(())
     }
 
+    fn attempts_written(store: &Committer) -> Result<i64, rusqlite::Error> {
+        store
+            .db
+            .query_row("SELECT COUNT(*) FROM attempts", [], |row| row.get(0))
+    }
+
+    /// The store's own refusal, told by its text: a failed `INSERT` is the same variant.
+    fn undescribed(opened: &Result<AttemptSlot, LedgerError>) -> bool {
+        matches!(
+            opened,
+            Err(LedgerError::WriteFailed { event: "opened", detail }) if detail == UNDESCRIBED
+        )
+    }
+
+    /// Section 13.7, PR 2: the news part of a row reaches the store with its request, through
+    /// `open_slot`. A slot opened on the store directly is refused and writes nothing, before a
+    /// described open and after one.
+    #[test]
+    fn an_opened_event_the_store_was_not_told_about_is_refused_and_writes_no_row() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut store = open(&temp)?;
+        let run = RunId::new(RUN);
+        let before = AttemptSlot::open(&mut store, &request().wire(), &run, 0, at(1));
+        let after_refusal = attempts_written(&store)?;
+        let _described = opened(&mut store, &request(), &run, 1, at(1))?;
+        let after = AttemptSlot::open(&mut store, &request().wire(), &run, 2, at(1));
+        assert_eq!(
+            (
+                undescribed(&before),
+                after_refusal,
+                undescribed(&after),
+                attempts_written(&store)?
+            ),
+            (true, 0, true, 1),
+            "{before:?} {after:?}"
+        );
+        Ok(())
+    }
+
+    /// An open that fails before its write (a run id with no canonical form) leaves its
+    /// description for no later `Opened`.
+    #[test]
+    fn a_description_whose_open_failed_before_its_write_describes_no_later_opened() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut store = open(&temp)?;
+        let unnameable = RunId::new(format!("{RUN}\u{1f}"));
+        let failed = opened(&mut store, &request(), &unnameable, 0, at(1));
+        let later = AttemptSlot::open(&mut store, &request().wire(), &RunId::new(RUN), 1, at(1));
+        assert_eq!(
+            (
+                matches!(failed, Err(LedgerError::Identity(_))),
+                undescribed(&later),
+                attempts_written(&store)?
+            ),
+            (true, true, 0),
+            "{failed:?} {later:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_ledger_write_the_store_refuses_reaches_the_caller_as_a_named_error() -> TestResult {
         let temp = TempDir::new()?;
@@ -8271,7 +8363,7 @@ mod tests {
         store
             .db
             .execute_batch("DROP TABLE items; DROP TABLE attempts;")?;
-        let refused = AttemptSlot::open(&mut store, &request(), None, &RunId::new(RUN), 0, at(1));
+        let refused = opened(&mut store, &request(), &RunId::new(RUN), 0, at(1));
         assert!(
             matches!(
                 refused,

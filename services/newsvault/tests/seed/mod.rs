@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use news_provider::{
-    Clock, Exchange, RawResponse, Request, SendFailure, SendPermit, TransportError,
+    Clock, Exchange, RawResponse, SendFailure, SendPermit, TransportError, WireRequest,
 };
 use newsvault::cmd_robots::{self, Ask};
 use pit::ObservationTime;
@@ -91,7 +91,7 @@ impl Exchange for Answers {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         let attempt = permit.attempt_id().clone();

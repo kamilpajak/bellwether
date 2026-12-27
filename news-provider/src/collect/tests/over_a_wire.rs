@@ -135,7 +135,7 @@ fn held() -> Credentials {
 
 fn permit(sink: &mut Recorder, ordinal: u32) -> Option<SendPermit> {
     let run = RunId::new(RUN);
-    AttemptSlot::open(sink, &request(), None, &run, ordinal, at(OPENED_AT))
+    AttemptSlot::open(sink, &request().wire(), &run, ordinal, at(OPENED_AT))
         .ok()?
         .take_permit()
         .ok()
@@ -152,12 +152,15 @@ fn a_429_s_retry_after_is_kept_in_the_payload_headers() -> Checked {
     };
     let asked = Request { url, ..request() };
     let clock = StepClock::over(&[RESERVED_AT, REQUESTED_AT, RECEIVED_AT]);
-    let answer =
-        match wire(held(), store.path(), &WaitRecorder::default()).send(permit, &asked, &clock) {
-            Ok(answer) => Ok(answer),
-            Err(SendFailure::Transport(failed)) => Err(failed),
-            Err(other) => return Err(format!("{other:?}").into()),
-        };
+    let answer = match wire(held(), store.path(), &WaitRecorder::default()).send(
+        permit,
+        &asked.wire(),
+        &clock,
+    ) {
+        Ok(answer) => Ok(answer),
+        Err(SendFailure::Transport(failed)) => Err(failed),
+        Err(other) => return Err(format!("{other:?}").into()),
+    };
     let stored = Payload::stored(&asked, &answer, |_| Ok::<_, String>(String::new()))?;
     assert_eq!(
         (
@@ -260,7 +263,7 @@ fn driven(
             return Err("no permit".into());
         };
         ordinal += 1;
-        let (status, requested_at) = match wire.send(permit, &sending, &clock) {
+        let (status, requested_at) = match wire.send(permit, &sending.wire(), &clock) {
             Ok(answer) => (Some(answer.status()), answer.requested_at()),
             Err(SendFailure::Transport(failed)) => (failed.status(), failed.requested_at()),
             Err(other) => return Err(format!("{other:?}").into()),
@@ -484,9 +487,9 @@ fn a_wait_for_the_earliest_slot_claims_it_before_it_sleeps() -> Checked {
             seen: std::rc::Rc::clone(&seen),
         }),
     );
-    another.reserve(&request(), &clock, None)?;
+    another.reserve(&request().wire(), &clock, None)?;
     clock.elapse(TWO_SECONDS);
-    another.reserve(&request(), &clock, None)?;
+    another.reserve(&request().wire(), &clock, None)?;
     let mut queue = HostQueue::of(vec![request()], None);
     let step = Turns::default().turn(&mut queue, &ours, &clock, None)?;
     assert_eq!(

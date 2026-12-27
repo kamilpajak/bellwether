@@ -9,7 +9,8 @@
 //! zstd dictionary, is [`dictionaries`]. Row T1, no SQLite connection opened outside the two
 //! `connect` functions, is [`temp_store`]. Row FV1's socket clause is [`sockets`], its SQL clause
 //! [`sql`]. Row FV10, the structural checks' renderer apart from the cut, is [`renderer`].
-//! Section 13.7's test door of the seam is [`test_support`].
+//! Section 13.7's test door of the seam is [`test_support`]; its core without the eight news
+//! fields is [`core_fields`].
 //!
 //! The member set comes from `cargo metadata`, never from `workspace.members`: measured
 //! 2026-11-12 on cargo 1.99.1, a crate reached only by a `path` dependency from inside the
@@ -23,6 +24,7 @@ use std::process::Command;
 
 pub mod clients;
 pub mod clocks;
+pub mod core_fields;
 pub mod dictionaries;
 pub mod doctests;
 pub mod layout;

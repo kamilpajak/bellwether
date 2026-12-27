@@ -2149,6 +2149,17 @@ fn text<'a>(of: &'a Value, key: &str) -> &'a str {
 /// The store side of the driver. This is where a provider's row becomes an archive row, which is
 /// the first production caller of `canon`'s three item digests (architecture.md section 8 row R7).
 impl Archive for Committer {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &news_provider::WireRequest,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, news_provider::LedgerError> {
+        Committer::open_described(self, opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Committer::put_blob(self, payload)
             .map(|digest| digest.hex().to_owned())
@@ -2408,8 +2419,8 @@ mod tests {
     use canon::FileDigest;
     use news_provider::provider::CollectedItem;
     use news_provider::{
-        AttemptReceipt, AttemptSlot, Baseline, Counts, Headers, Outcome, Payload, RawResponse,
-        Request, RequestPhase, RunId, SourceId, TargetWindow, ValidSource, Verdict,
+        AttemptReceipt, Baseline, Counts, Headers, Outcome, Payload, RawResponse, Request,
+        RequestPhase, RunId, SourceId, TargetWindow, ValidSource, Verdict,
     };
     use pit::datedness::Published;
     use pit::{ObservationTime, ValidTime};
@@ -2566,7 +2577,8 @@ mod tests {
             extract_version: None,
         };
         let at = ObservationTime::new(instant(FETCHED_AT));
-        let slot = AttemptSlot::open(&mut store, &request, None, &RunId::new(RUN), 0, at)?;
+        let slot =
+            news_provider::open_slot(&mut store, &request, None, None, &RunId::new(RUN), 0, at)?;
         let answer = RawResponse::new(slot.attempt_id().clone(), 200, b"payload".to_vec(), at, at);
         let outcome = Outcome::decide(
             &Verdict::Usable,
@@ -2618,7 +2630,8 @@ mod tests {
         store: &mut Committer,
     ) -> Result<AttemptReceipt, Box<dyn std::error::Error>> {
         let at = ObservationTime::new(instant(FETCHED_AT));
-        let slot = AttemptSlot::open(store, &live_request(), None, &RunId::new(RUN), 0, at)?;
+        let slot =
+            news_provider::open_slot(store, &live_request(), None, None, &RunId::new(RUN), 0, at)?;
         let answer = RawResponse::new(slot.attempt_id().clone(), 200, b"payload".to_vec(), at, at);
         let outcome = Outcome::decide(
             &Verdict::Usable,

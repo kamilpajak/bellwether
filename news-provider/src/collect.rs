@@ -13,6 +13,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use pit::datedness::Published;
 use pit::ObservationTime;
 
+use crate::attempt::{open_slot, Opening};
 use crate::budget::{host_of, HostKey};
 use crate::clock::Clock;
 use crate::ledger::{
@@ -20,7 +21,7 @@ use crate::ledger::{
     OutcomeKind, Sink, Verdict,
 };
 use crate::provider::{CollectedItem, DecidedBy, Plan, Provenance, Provider, RawBlob};
-use crate::request::{Request, RequestPhase, RunId, SourceId, TargetWindow};
+use crate::request::{Request, RequestPhase, RunId, SourceId, TargetWindow, WireRequest};
 use crate::wire::{
     CappedHold, Headers, IfOpen, RawResponse, Reservation, SendFailure, Slowed, TransportError,
     Unreserved,
@@ -278,6 +279,18 @@ pub struct Relisted {
 /// The store side of the driver, in the terms this crate can name: a `CollectedItem` is a
 /// provider's row and the archive's own row type is the archive's business.
 pub trait Archive: Sink {
+    /// Opens `request`'s slot with its news part: the archive holds `opening` for exactly the
+    /// `Opened` event of this call, so the pairing is the store's and no caller's. Reached through
+    /// [`crate::open_slot`]; a news store refuses an `Opened` written to it any other way.
+    fn open_described(
+        &mut self,
+        opening: Opening,
+        request: &WireRequest,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<AttemptSlot, LedgerError>;
+
     /// Stores a payload under its own digest, BEFORE anything parses it (architecture.md section 3.1, `raw_blob_ref`).
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError>;
 
@@ -1409,7 +1422,7 @@ impl Turns {
             };
             let asked_at = clock.now();
             match exchange
-                .reserve_if_open(&sending, clock, deadline)
+                .reserve_if_open(&sending.wire(), clock, deadline)
                 .map_err(unreserved)?
             {
                 IfOpen::NotYet { go_at } => {
@@ -1431,7 +1444,7 @@ impl Turns {
         };
         let asked_at = clock.now();
         let answered = exchange
-            .reserve(&sending, clock, deadline)
+            .reserve(&sending.wire(), clock, deadline)
             .map_err(unreserved)?;
         let reserved_at = clock.now();
         self.slept += elapsed(asked_at, reserved_at);
@@ -1578,7 +1591,7 @@ fn attempt_once<A: Archive>(
     let story = (request.phase == RequestPhase::Document)
         .then(|| provider.story_of(request))
         .flatten();
-    let mut slot = AttemptSlot::open_listed(
+    let mut slot = open_slot(
         archive,
         sending,
         story.as_ref(),
@@ -1589,7 +1602,7 @@ fn attempt_once<A: Archive>(
     )?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let permit = slot.take_permit()?;
-    let answer = match exchange.send(permit, sending, clock) {
+    let answer = match exchange.send(permit, &sending.wire(), clock) {
         Ok(response) => Ok(response),
         Err(SendFailure::Transport(failed)) => Err(failed),
         Err(SendFailure::CredentialMissing(name)) => return Err(CollectError::Credential(name)),
@@ -1955,7 +1968,7 @@ mod tests {
     use crate::clock::Clock;
     use crate::ledger::SendPermit;
     use crate::provider::Provenance;
-    use crate::request::{Request, RequestPhase, SourceId, TargetWindow};
+    use crate::request::{Request, RequestPhase, SourceId, TargetWindow, WireRequest};
     use crate::wire::{IfOpen, RawResponse, Reservation, SendFailure, Unreserved};
     use canon::FileDigest;
     use chrono::{DateTime, TimeDelta, Utc};
@@ -2073,7 +2086,7 @@ mod tests {
         /// Waits for the host's slot, as `Wire::reserve` does.
         fn reserve(
             &self,
-            request: &Request,
+            request: &WireRequest,
             clock: &dyn Clock,
             _deadline: Option<DateTime<Utc>>,
         ) -> Result<Reservation, Unreserved> {
@@ -2089,7 +2102,7 @@ mod tests {
 
         fn reserve_if_open(
             &self,
-            request: &Request,
+            request: &WireRequest,
             clock: &dyn Clock,
             _deadline: Option<DateTime<Utc>>,
         ) -> Result<IfOpen, Unreserved> {
@@ -2112,7 +2125,7 @@ mod tests {
         fn send(
             &self,
             _permit: SendPermit,
-            _request: &Request,
+            _request: &WireRequest,
             _clock: &dyn Clock,
         ) -> Result<RawResponse, SendFailure> {
             Err(SendFailure::CredentialMissing("never sent".to_owned()))

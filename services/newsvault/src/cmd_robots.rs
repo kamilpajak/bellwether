@@ -479,7 +479,7 @@ pub(crate) fn fetch(
         interval,
     } = *asked;
     let opened_at = ObservationTime::new(clock.now());
-    let mut slot = AttemptSlot::open(store, request, None, run, ordinal, opened_at)?;
+    let mut slot = news_provider::open_slot(store, request, None, None, run, ordinal, opened_at)?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let opened = Opened {
         attempt_id: &attempt_id,
@@ -487,7 +487,7 @@ pub(crate) fn fetch(
         clock,
     };
     let permit = or_abandon::<_, _, RobotsError>(slot.take_permit(), store, &opened)?;
-    let answer = match exchange.send(permit, request, clock) {
+    let answer = match exchange.send(permit, &request.wire(), clock) {
         Err(SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
             return Err(unsent(slot, store, clock, why));
         }

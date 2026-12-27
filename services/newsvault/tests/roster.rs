@@ -11,8 +11,8 @@ use canon::FileDigest;
 use chrono::{DateTime, Utc};
 use chrono::{SecondsFormat, TimeDelta};
 use news_provider::{
-    BudgetError, Clock, Exchange, Exit, Headers, PaceRoot, RawResponse, Request, RunId,
-    SendFailure, SendPermit, TransportError, TransportKind,
+    BudgetError, Clock, Exchange, Exit, Headers, PaceRoot, RawResponse, RunId, SendFailure,
+    SendPermit, TransportError, TransportKind, WireRequest,
 };
 use newsvault::cmd_collect::Registered;
 use newsvault::cmd_ledger;
@@ -157,7 +157,7 @@ impl Exchange for Stub {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());

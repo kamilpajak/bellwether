@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use canon::FileDigest;
 use chrono::{DateTime, NaiveDate, Utc};
 use filing_contract::{Document, Manifest};
 use pit::datedness::{archive_observation, Published};
@@ -42,8 +41,7 @@ const ROBOTS_PATH: &str = "/robots.txt";
 const OK: u16 = 200;
 const NOT_FOUND: u16 = 404;
 
-/// A request of the filings context: `<kind>/<target>` is the only field that carries the kind;
-/// the news-only fields hold the constants section 12.1's table names.
+/// A request of the filings context: `<kind>/<target>` is the only field that carries the kind.
 #[must_use]
 pub fn request(ask: &Ask, provenance: Provenance) -> Request {
     Request {
@@ -57,11 +55,6 @@ pub fn request(ask: &Ask, provenance: Provenance) -> Request {
         url: ask.url.clone(),
         headers: Vec::new(),
         params: Vec::new(),
-        universe_version: FileDigest::of(&[]),
-        listed_date: None,
-        names_ticker: false,
-        hosts_version: None,
-        extract_version: None,
     }
 }
 

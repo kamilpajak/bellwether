@@ -30,7 +30,7 @@
 //! # fn legal(wire: &Wire, request: &Request, clock: &dyn Clock, run: &RunId,
 //! #          at: ObservationTime) -> Result<(), LedgerError> {
 //! let mut sink = Nowhere;
-//! let mut slot = AttemptSlot::open(&mut sink, request, None, run, 0, at)?;
+//! let mut slot = AttemptSlot::open(&mut sink, request, run, 0, at)?;
 //! let permit = slot.take_permit()?;
 //! let _answer = wire.send(permit, request, clock);
 //! # Ok(())
@@ -60,7 +60,7 @@ pub use ledger::{
 pub use pace_root::{PaceRoot, PaceRootError};
 pub use provenance::Provenance;
 pub use request::{
-    days_of, CredentialRef, HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId,
+    CredentialRef, HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId,
     TargetWindow,
 };
 pub use wire::{

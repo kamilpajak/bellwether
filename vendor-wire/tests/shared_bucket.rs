@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use canon::FileDigest;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pit::ObservationTime;
 use vendor_wire::{
@@ -117,11 +116,6 @@ fn request(url: String) -> Request {
         phase: RequestPhase::Index,
         provenance: Provenance::LiveIngest,
         url,
-        universe_version: FileDigest::of(b"{}"),
-        listed_date: None,
-        names_ticker: false,
-        hosts_version: None,
-        extract_version: None,
         headers: Vec::new(),
         params: Vec::new(),
     }
@@ -150,7 +144,7 @@ fn sender() -> Checked {
     for seq in 0..sends.parse::<u32>()? {
         let asked = request(format!("{url}/{id}/{seq}"));
         let opened = ObservationTime::new(clock.now());
-        let mut slot = AttemptSlot::open(&mut Nowhere, &asked, None, &run, seq, opened)?;
+        let mut slot = AttemptSlot::open(&mut Nowhere, &asked, &run, seq, opened)?;
         let _go = wire.reserve(&asked, &clock, None)?;
         thread::sleep(delay);
         let entered = clock.now().timestamp_micros();
