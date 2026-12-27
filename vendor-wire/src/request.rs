@@ -54,7 +54,7 @@ pub enum HeaderValue {
     FromCredential(CredentialRef),
 }
 
-/// One parameter as sent.
+/// One parameter a request names. `Wire` sends none: it sends the url and the headers alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Param {
     pub name: String,

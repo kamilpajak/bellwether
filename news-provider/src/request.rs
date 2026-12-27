@@ -54,7 +54,7 @@ pub struct Request {
 }
 
 impl Request {
-    /// What the conversation core opens a slot for, paces and sends: its seven fields as written.
+    /// The core's seven fields as written. Of them `Wire` sends `url` and `headers`, not `params`.
     #[must_use]
     pub fn wire(&self) -> WireRequest {
         WireRequest {
@@ -193,22 +193,35 @@ mod tests {
     }
 
     /// Mutation 2026-12-27, `headers: Vec::new()` in `wire`: every other test of the four news
-    /// crates stayed green (section 13.7, PR 2).
+    /// crates stayed green (section 13.7, PR 2). Two of each, out of name order, since the review
+    /// of that day: `headers` or `params` reversed in `wire` was green with one of each (M7c).
     #[test]
     fn the_request_the_core_is_handed_carries_each_of_its_seven_fields_as_written() {
-        let header = (
-            HeaderName::new("User-Agent"),
-            HeaderValue::FromCredential(CredentialRef::new("A_CONTACT")),
-        );
-        let param = Param {
-            name: "apiKey".to_owned(),
-            value: HeaderValue::FromCredential(CredentialRef::new("A_VENDOR_KEY")),
-        };
+        let headers = vec![
+            (
+                HeaderName::new("User-Agent"),
+                HeaderValue::FromCredential(CredentialRef::new("A_CONTACT")),
+            ),
+            (
+                HeaderName::new("Accept"),
+                HeaderValue::Literal("text/plain".to_owned()),
+            ),
+        ];
+        let params = vec![
+            Param {
+                name: "apiKey".to_owned(),
+                value: HeaderValue::FromCredential(CredentialRef::new("A_VENDOR_KEY")),
+            },
+            Param {
+                name: "action".to_owned(),
+                value: HeaderValue::Literal("getcompany".to_owned()),
+            },
+        ];
         let asked = Request {
             phase: RequestPhase::Document,
             provenance: Provenance::VendorArchive,
-            headers: vec![header.clone()],
-            params: vec![param.clone()],
+            headers: headers.clone(),
+            params: params.clone(),
             ..request(ROSTER)
         };
         assert_eq!(
@@ -219,8 +232,8 @@ mod tests {
                 phase: RequestPhase::Document,
                 provenance: Provenance::VendorArchive,
                 url: "https://example.test/form.20261110.idx".to_owned(),
-                headers: vec![header],
-                params: vec![param],
+                headers,
+                params,
             }
         );
     }

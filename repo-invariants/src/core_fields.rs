@@ -139,11 +139,17 @@ mod tests {
 
     const SEAM_ALONE: &str = "[workspace]\nmembers = [\"vendor-wire\"]\nresolver = \"2\"\n";
 
-    fn failure_over(request: &str) -> String {
+    fn failure_of(files: &[(&str, &str)]) -> String {
         let tree =
             Tree::new(SEAM_ALONE).crate_at("vendor-wire", &manifest("vendor-wire", INHERITS));
-        tree.write("vendor-wire/src/request.rs", request);
+        for (file, body) in files {
+            tree.write(&format!("vendor-wire/src/{file}"), body);
+        }
         core_fields_failure(&tree.root_manifest()).unwrap_or_default()
+    }
+
+    fn failure_over(request: &str) -> String {
+        failure_of(&[("request.rs", request)])
     }
 
     /// Section 13.7, PR 2, over this workspace. Mutations 2026-12-27, each red here: `pub
@@ -178,7 +184,9 @@ mod tests {
         );
     }
 
-    /// The list, written a second time so a name dropped from [`NEWS_FIELDS`] is red here.
+    /// The list, written a second time so a name dropped from [`NEWS_FIELDS`] is red here. The
+    /// three names only `Opened` carried are also planted in the events' file, so a scan that
+    /// lists `ledger.rs` and does not read it is red here too (section 13.7, mutation M8d).
     #[test]
     fn each_of_the_eight_names_on_a_code_line_is_named_with_its_line() {
         let eight = [
@@ -191,19 +199,40 @@ mod tests {
             "listed_by",
             "filter_params",
         ];
-        let fields: String = eight
-            .iter()
-            .map(|field| format!("    pub {field}: u32,\n"))
-            .collect();
-        let failure = failure_over(&format!("pub struct Request {{\n{fields}}}\n"));
-        let named: Vec<bool> = eight
-            .iter()
-            .enumerate()
-            .map(|(index, field)| {
-                failure.contains(&format!("request.rs:{} names `{field}`", index + 2))
-            })
-            .collect();
-        assert_eq!(named, vec![true; eight.len()], "{failure}");
+        let on_opened = ["story_id", "listed_by", "filter_params"];
+        let lines = |names: &[&str]| -> String {
+            names
+                .iter()
+                .map(|field| format!("    pub {field}: u32,\n"))
+                .collect()
+        };
+        let failure = failure_of(&[
+            (
+                "request.rs",
+                &format!("pub struct Request {{\n{}}}\n", lines(&eight)),
+            ),
+            (
+                "ledger.rs",
+                &format!("pub struct Opened {{\n{}}}\n", lines(&on_opened)),
+            ),
+        ]);
+        let named_in = |file: &str, names: &[&str]| -> Vec<bool> {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    failure.contains(&format!("{file}:{} names `{field}`", index + 2))
+                })
+                .collect()
+        };
+        assert_eq!(
+            (
+                named_in("request.rs", &eight),
+                named_in("ledger.rs", &on_opened)
+            ),
+            (vec![true; eight.len()], vec![true; on_opened.len()]),
+            "{failure}"
+        );
     }
 
     /// The narrowing, held: a comment, a longer identifier and the two counts the core still
