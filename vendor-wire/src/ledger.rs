@@ -511,7 +511,6 @@ pub(crate) mod tests {
         HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId, TargetWindow,
     };
     use crate::wire::RawResponse;
-    use canon::FileDigest;
 
     const SOURCE: &str = "edgar_press";
     const WINDOW: &str = "2026-11-10";
@@ -525,8 +524,6 @@ pub(crate) mod tests {
     const CLOSED_AT: &str = "2026-11-10T13:00:03Z";
     const NOTICED_AT: &str = "2026-11-11T13:00:00Z";
     const OK_STATUS: u16 = 200;
-    /// Any roster bytes: these tests are about the ledger, and the digest only has to be one value.
-    const ROSTER: &[u8] = b"{\"320193\":\"AAPL\"}";
     /// architecture.md section 3.9's attempt-count paragraph, which carries the caveat.
     const VENDOR_ROWS: u32 = 348;
     /// The incident the collapse outcome exists for: 59 items against a median of 181.
@@ -557,11 +554,6 @@ pub(crate) mod tests {
             phase: RequestPhase::Index,
             provenance: Provenance::LiveIngest,
             url: URL.to_owned(),
-            universe_version: FileDigest::of(ROSTER),
-            listed_date: None,
-            names_ticker: false,
-            hosts_version: None,
-            extract_version: None,
             headers: vec![(
                 HeaderName::new("Accept"),
                 HeaderValue::Literal("text/plain".to_owned()),

@@ -21,7 +21,7 @@ use crate::ledger::{
     OutcomeKind, Sink, Verdict,
 };
 use crate::provider::{CollectedItem, DecidedBy, Plan, Provenance, Provider, RawBlob};
-use crate::request::{Request, RequestPhase, RunId, SourceId, TargetWindow};
+use crate::request::{Request, RequestPhase, RunId, SourceId, TargetWindow, WireRequest};
 use crate::wire::{
     CappedHold, Headers, IfOpen, RawResponse, Reservation, SendFailure, Slowed, TransportError,
     Unreserved,
@@ -285,7 +285,7 @@ pub trait Archive: Sink {
     fn open_described(
         &mut self,
         opening: Opening,
-        request: &Request,
+        request: &WireRequest,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,
@@ -1422,7 +1422,7 @@ impl Turns {
             };
             let asked_at = clock.now();
             match exchange
-                .reserve_if_open(&sending, clock, deadline)
+                .reserve_if_open(&sending.wire(), clock, deadline)
                 .map_err(unreserved)?
             {
                 IfOpen::NotYet { go_at } => {
@@ -1444,7 +1444,7 @@ impl Turns {
         };
         let asked_at = clock.now();
         let answered = exchange
-            .reserve(&sending, clock, deadline)
+            .reserve(&sending.wire(), clock, deadline)
             .map_err(unreserved)?;
         let reserved_at = clock.now();
         self.slept += elapsed(asked_at, reserved_at);
@@ -1602,7 +1602,7 @@ fn attempt_once<A: Archive>(
     )?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let permit = slot.take_permit()?;
-    let answer = match exchange.send(permit, sending, clock) {
+    let answer = match exchange.send(permit, &sending.wire(), clock) {
         Ok(response) => Ok(response),
         Err(SendFailure::Transport(failed)) => Err(failed),
         Err(SendFailure::CredentialMissing(name)) => return Err(CollectError::Credential(name)),
@@ -1968,7 +1968,7 @@ mod tests {
     use crate::clock::Clock;
     use crate::ledger::SendPermit;
     use crate::provider::Provenance;
-    use crate::request::{Request, RequestPhase, SourceId, TargetWindow};
+    use crate::request::{Request, RequestPhase, SourceId, TargetWindow, WireRequest};
     use crate::wire::{IfOpen, RawResponse, Reservation, SendFailure, Unreserved};
     use canon::FileDigest;
     use chrono::{DateTime, TimeDelta, Utc};
@@ -2086,7 +2086,7 @@ mod tests {
         /// Waits for the host's slot, as `Wire::reserve` does.
         fn reserve(
             &self,
-            request: &Request,
+            request: &WireRequest,
             clock: &dyn Clock,
             _deadline: Option<DateTime<Utc>>,
         ) -> Result<Reservation, Unreserved> {
@@ -2102,7 +2102,7 @@ mod tests {
 
         fn reserve_if_open(
             &self,
-            request: &Request,
+            request: &WireRequest,
             clock: &dyn Clock,
             _deadline: Option<DateTime<Utc>>,
         ) -> Result<IfOpen, Unreserved> {
@@ -2125,7 +2125,7 @@ mod tests {
         fn send(
             &self,
             _permit: SendPermit,
-            _request: &Request,
+            _request: &WireRequest,
             _clock: &dyn Clock,
         ) -> Result<RawResponse, SendFailure> {
             Err(SendFailure::CredentialMissing("never sent".to_owned()))

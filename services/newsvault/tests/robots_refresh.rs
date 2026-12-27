@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use canon::FileDigest;
 use chrono::{DateTime, Utc};
 use news_provider::{
-    Clock, Exchange, Provider, RawResponse, Request, SendFailure, SendPermit, TransportError,
+    Clock, Exchange, Provider, RawResponse, SendFailure, SendPermit, TransportError, WireRequest,
 };
 use newsvault::cmd_collect::Registered;
 use newsvault::cmd_ledger;
@@ -148,7 +148,7 @@ impl Exchange for Robots {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());

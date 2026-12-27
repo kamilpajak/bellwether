@@ -487,7 +487,7 @@ pub(crate) fn fetch(
         clock,
     };
     let permit = or_abandon::<_, _, RobotsError>(slot.take_permit(), store, &opened)?;
-    let answer = match exchange.send(permit, request, clock) {
+    let answer = match exchange.send(permit, &request.wire(), clock) {
         Err(SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
             return Err(unsent(slot, store, clock, why));
         }

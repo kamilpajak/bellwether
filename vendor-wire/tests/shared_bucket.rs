@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use canon::FileDigest;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pit::ObservationTime;
 use vendor_wire::{
@@ -117,11 +116,6 @@ fn request(url: String) -> Request {
         phase: RequestPhase::Index,
         provenance: Provenance::LiveIngest,
         url,
-        universe_version: FileDigest::of(b"{}"),
-        listed_date: None,
-        names_ticker: false,
-        hosts_version: None,
-        extract_version: None,
         headers: Vec::new(),
         params: Vec::new(),
     }

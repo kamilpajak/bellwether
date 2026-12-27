@@ -85,8 +85,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use news_provider::request::RequestPhase;
 use news_provider::{
     AttemptEvent, AttemptReceipt, AttemptSlot, Closing, Cost, Deferred, LedgerError, OpenDeferred,
-    Opening, OutcomeKind, Payload, ReleasedCut, Relisted, Request, RunId, Sink, SourceId,
-    TargetWindow, ValidSource, Verdict,
+    Opening, OutcomeKind, Payload, ReleasedCut, Relisted, RunId, Sink, SourceId, TargetWindow,
+    ValidSource, Verdict, WireRequest,
 };
 use pit::datedness::{Datedness, Published};
 use pit::{ObservationTime, Visibility};
@@ -1705,7 +1705,7 @@ impl Committer {
     pub fn open_described(
         &mut self,
         opening: Opening,
-        request: &Request,
+        request: &WireRequest,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,
@@ -8318,10 +8318,10 @@ mod tests {
         let temp = TempDir::new()?;
         let mut store = open(&temp)?;
         let run = RunId::new(RUN);
-        let before = AttemptSlot::open(&mut store, &request(), &run, 0, at(1));
+        let before = AttemptSlot::open(&mut store, &request().wire(), &run, 0, at(1));
         let after_refusal = attempts_written(&store)?;
         let _described = opened(&mut store, &request(), &run, 1, at(1))?;
-        let after = AttemptSlot::open(&mut store, &request(), &run, 2, at(1));
+        let after = AttemptSlot::open(&mut store, &request().wire(), &run, 2, at(1));
         assert_eq!(
             (
                 undescribed(&before),
@@ -8343,7 +8343,7 @@ mod tests {
         let mut store = open(&temp)?;
         let unnameable = RunId::new(format!("{RUN}\u{1f}"));
         let failed = opened(&mut store, &request(), &unnameable, 0, at(1));
-        let later = AttemptSlot::open(&mut store, &request(), &RunId::new(RUN), 1, at(1));
+        let later = AttemptSlot::open(&mut store, &request().wire(), &RunId::new(RUN), 1, at(1));
         assert_eq!(
             (
                 matches!(failed, Err(LedgerError::Identity(_))),

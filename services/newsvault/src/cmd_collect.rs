@@ -2152,7 +2152,7 @@ impl Archive for Committer {
     fn open_described(
         &mut self,
         opening: news_provider::Opening,
-        request: &news_provider::Request,
+        request: &news_provider::WireRequest,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,

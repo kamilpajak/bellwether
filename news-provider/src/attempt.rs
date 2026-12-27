@@ -27,8 +27,8 @@ pub struct Opening {
 }
 
 /// The one way a news attempt opens: reads the news part off `request` and hands it to the
-/// archive together with the request ([`Archive::open_described`]). `ordinal` is the attempt's
-/// position within its run; `listed_by` the index attempt that listed the request.
+/// archive with the request the core opens ([`Archive::open_described`]). `ordinal` is the
+/// attempt's position within its run; `listed_by` the index attempt that listed the request.
 pub fn open_slot<A: Archive>(
     archive: &mut A,
     request: &Request,
@@ -46,5 +46,5 @@ pub fn open_slot<A: Archive>(
         story_id: story.cloned(),
         listed_by: listed_by.map(str::to_owned),
     };
-    archive.open_described(opening, request, run, ordinal, at)
+    archive.open_described(opening, &request.wire(), run, ordinal, at)
 }

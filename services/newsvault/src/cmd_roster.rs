@@ -432,7 +432,7 @@ fn fetch_file(
         clock,
     };
     let permit = or_abandon::<_, _, RosterError>(slot.take_permit(), store, &opened)?;
-    let answer = match exchange.send(permit, &request, clock) {
+    let answer = match exchange.send(permit, &request.wire(), clock) {
         Err(news_provider::SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
             return Err(cmd_robots::unsent(slot, store, clock, why).into());
         }

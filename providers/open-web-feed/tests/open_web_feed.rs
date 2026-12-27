@@ -779,7 +779,7 @@ fn verdict(
     let mut sink = RecordingSink::default();
     let slot = AttemptSlot::open(
         &mut sink,
-        request,
+        &request.wire(),
         &RunId::new(RUN),
         FIRST_ATTEMPT,
         at(RUN_AT),
@@ -1073,7 +1073,7 @@ fn a_lost_connection_is_transient() -> Outcome {
     let mut sink = RecordingSink::default();
     let slot = AttemptSlot::open(
         &mut sink,
-        &request,
+        &request.wire(),
         &RunId::new(RUN),
         FIRST_ATTEMPT,
         at(RUN_AT),
@@ -1099,7 +1099,7 @@ fn a_body_over_the_limit_is_permanent() -> Outcome {
     let mut sink = RecordingSink::default();
     let slot = AttemptSlot::open(
         &mut sink,
-        &request,
+        &request.wire(),
         &RunId::new(RUN),
         FIRST_ATTEMPT,
         at(RUN_AT),

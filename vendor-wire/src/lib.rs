@@ -60,7 +60,7 @@ pub use ledger::{
 pub use pace_root::{PaceRoot, PaceRootError};
 pub use provenance::Provenance;
 pub use request::{
-    days_of, CredentialRef, HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId,
+    CredentialRef, HeaderName, HeaderValue, Param, Request, RequestPhase, RunId, SourceId,
     TargetWindow,
 };
 pub use wire::{

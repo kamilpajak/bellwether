@@ -168,7 +168,7 @@ impl Payloads {
 impl Exchange for Payloads {
     fn reserve(
         &self,
-        _request: &Request,
+        _request: &news_provider::WireRequest,
         _clock: &dyn Clock,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<news_provider::Reservation, news_provider::Unreserved> {
@@ -179,7 +179,7 @@ impl Exchange for Payloads {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &news_provider::WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());
@@ -236,7 +236,7 @@ impl Exchange for Flaky {
     fn send(
         &self,
         permit: SendPermit,
-        request: &Request,
+        request: &news_provider::WireRequest,
         clock: &dyn Clock,
     ) -> Result<RawResponse, SendFailure> {
         self.asked.borrow_mut().push(request.url.clone());
@@ -290,7 +290,7 @@ impl Archive for Refusing {
     fn open_described(
         &mut self,
         opening: news_provider::Opening,
-        request: &Request,
+        request: &news_provider::WireRequest,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,
@@ -850,7 +850,7 @@ impl Archive for Untouched {
     fn open_described(
         &mut self,
         _opening: news_provider::Opening,
-        request: &Request,
+        request: &news_provider::WireRequest,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,
