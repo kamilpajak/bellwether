@@ -15854,7 +15854,7 @@ What the terms say:
 | 6 | the export to the statistics tier, through that contract crate | the same, and `MV-Q5` before a result is published |
 | 7 | the roster moves in (owner decisions 2026-11-24 and 2026-12-27): `roster fetch` and `roster show` rebuilt on this store and `vendor-wire` as a change PR, the unit renamed, the stored copies copied once by attempt and blob digest; `newsvault` keeps its rows | 3b; a plan of its own; not dated by the owner |
 
-- Not decided: whether step 3a waits for the part of step 2 that is not built.
+- Step 3a does not wait for the part of step 2 that is not built: the state after variant A is transitional (owner decision 2026-12-27), and until the rest leaves the core `marketvault` writes constants into it, as `filingvault` does (§12.1).
 - Step 7 is no move: `cmd_roster` is written against `newsvault`'s store, run envelope, robots fetch and collect modules, which a sibling may not link.
 - Its plan settles: those four modules' replacements here; the pace-root scan's entry for the command; the unit-result label and the two roster alerts; the lines of §1 and §4 that name `newsvault roster`; which store answers `roster show --at` for a copy made before the move.
 - It names every reader of roster copies in the news store first. One is known: `probes/chain_census/export.py` reads them from `commit.sqlite3`.
