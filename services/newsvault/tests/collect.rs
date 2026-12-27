@@ -10,9 +10,9 @@ use std::process::{Command, Stdio};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use news_provider::{
-    Archive, ArchiveError, AttemptEvent, AttemptReceipt, AttemptSlot, Clock, CollectedItem,
-    Committed, CredentialRef, Exchange, Exit, HeaderValue, LedgerError, Provenance, RawResponse,
-    Request, RequestPhase, RunId, SendFailure, SendPermit, Sink, SourceId, TargetWindow,
+    Archive, ArchiveError, AttemptEvent, AttemptReceipt, Clock, CollectedItem, Committed,
+    CredentialRef, Exchange, Exit, HeaderValue, LedgerError, Provenance, RawResponse, Request,
+    RequestPhase, RunId, SendFailure, SendPermit, Sink, SourceId, TargetWindow,
 };
 use news_provider::{CollectError, PlanRefusal, Run};
 use newsvault::cmd_collect::{self, Ask, CollectRunError};
@@ -287,6 +287,18 @@ impl Sink for Refusing {
 }
 
 impl Archive for Refusing {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        self.store
+            .open_described(opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Archive::put_blob(&self.store, payload)
     }
@@ -835,6 +847,17 @@ impl Sink for Untouched {
 }
 
 impl Archive for Untouched {
+    fn open_described(
+        &mut self,
+        _opening: news_provider::Opening,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        news_provider::AttemptSlot::open(self, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, _payload: &[u8]) -> Result<String, ArchiveError> {
         Err(self.touched("put_blob"))
     }
@@ -1308,9 +1331,10 @@ fn an_attempt_a_dead_run_left_open_is_closed_interrupted_by_the_next_run() -> Te
         hosts_version: None,
         extract_version: None,
     };
-    let orphan = AttemptSlot::open(
+    let orphan = news_provider::open_slot(
         &mut store,
         &abandoned,
+        None,
         None,
         &dead,
         0,

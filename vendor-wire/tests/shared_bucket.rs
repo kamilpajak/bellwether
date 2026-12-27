@@ -150,7 +150,7 @@ fn sender() -> Checked {
     for seq in 0..sends.parse::<u32>()? {
         let asked = request(format!("{url}/{id}/{seq}"));
         let opened = ObservationTime::new(clock.now());
-        let mut slot = AttemptSlot::open(&mut Nowhere, &asked, None, &run, seq, opened)?;
+        let mut slot = AttemptSlot::open(&mut Nowhere, &asked, &run, seq, opened)?;
         let _go = wire.reserve(&asked, &clock, None)?;
         thread::sleep(delay);
         let entered = clock.now().timestamp_micros();

@@ -6,7 +6,7 @@
 //! A provider never holds a `Sink`: the driver opens and closes every slot.
 
 use canon::digest::attempt_id;
-use canon::{CanonError, Digest, FileDigest};
+use canon::CanonError;
 use pit::ObservationTime;
 
 use crate::provenance::Provenance;
@@ -66,23 +66,9 @@ pub enum AttemptEvent {
         run: RunId,
         source: SourceId,
         target_window: TargetWindow,
-        filter_params: Digest,
-        /// Read off the request rather than passed in beside it, so the roster a run filtered by
-        /// is on every `Opened` row and no caller can leave it off.
-        universe_version: FileDigest,
-        /// Read off the request for the same reason; never inside `filter_params`.
-        hosts_version: Option<FileDigest>,
-        /// Read off the request for the same reason; never inside `filter_params`.
-        extract_version: Option<Digest>,
-        /// Read off the request for the same reason: the attempt's own label, which every item it
-        /// commits must carry (architecture.md section 3.2's `provenance` row).
+        /// Read off the request rather than passed in beside it: the attempt's own label, which
+        /// every item it commits must carry (architecture.md section 3.2's `provenance` row).
         provenance: Provenance,
-        /// The story a Document request fetches, named before the socket so a swept attempt still
-        /// says what it was fetching; None for an index or robots request (section 11.1).
-        story_id: Option<Digest>,
-        /// The index attempt whose answer listed this Document's story, by this run or, carried,
-        /// by an earlier one: the start of §8 row R22's latency. None for any other request.
-        listed_by: Option<String>,
         opened_at: ObservationTime,
     },
     Answered {
@@ -369,20 +355,6 @@ impl AttemptSlot {
     pub fn open(
         sink: &mut dyn Sink,
         request: &Request,
-        story: Option<&Digest>,
-        run: &RunId,
-        ordinal: u32,
-        at: ObservationTime,
-    ) -> Result<Self, LedgerError> {
-        Self::open_listed(sink, request, story, None, run, ordinal, at)
-    }
-
-    /// [`AttemptSlot::open`] naming `listed_by`, the index attempt that listed the request.
-    pub fn open_listed(
-        sink: &mut dyn Sink,
-        request: &Request,
-        story: Option<&Digest>,
-        listed_by: Option<&str>,
         run: &RunId,
         ordinal: u32,
         at: ObservationTime,
@@ -402,13 +374,7 @@ impl AttemptSlot {
             run: run.clone(),
             source: request.source.clone(),
             target_window: request.target_window.clone(),
-            filter_params: request.filter_params()?,
-            universe_version: request.universe_version.clone(),
-            hosts_version: request.hosts_version.clone(),
-            extract_version: request.extract_version.clone(),
             provenance: request.provenance,
-            story_id: story.cloned(),
-            listed_by: listed_by.map(str::to_owned),
             opened_at: at,
         })?;
         Ok(Self {
@@ -624,14 +590,7 @@ pub(crate) mod tests {
     }
 
     fn slot(sink: &mut dyn Sink, ordinal: u32) -> Result<AttemptSlot, LedgerError> {
-        AttemptSlot::open(
-            sink,
-            &request(),
-            None,
-            &RunId::new(RUN),
-            ordinal,
-            at(OPENED_AT),
-        )
+        AttemptSlot::open(sink, &request(), &RunId::new(RUN), ordinal, at(OPENED_AT))
     }
 
     fn answer(slot: &AttemptSlot) -> RawResponse {

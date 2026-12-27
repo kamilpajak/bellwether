@@ -3692,6 +3692,18 @@ impl Sink for RefusingTheIndex {
 }
 
 impl Archive for RefusingTheIndex {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        self.store
+            .open_described(opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Archive::put_blob(&self.store, payload)
     }
@@ -6052,6 +6064,18 @@ impl Sink for HoldingToo {
 }
 
 impl Archive for HoldingToo {
+    fn open_described(
+        &mut self,
+        opening: news_provider::Opening,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<news_provider::AttemptSlot, LedgerError> {
+        self.store
+            .open_described(opening, request, run, ordinal, at)
+    }
+
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError> {
         Archive::put_blob(&self.store, payload)
     }

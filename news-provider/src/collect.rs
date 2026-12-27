@@ -13,6 +13,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use pit::datedness::Published;
 use pit::ObservationTime;
 
+use crate::attempt::{open_slot, Opening};
 use crate::budget::{host_of, HostKey};
 use crate::clock::Clock;
 use crate::ledger::{
@@ -278,6 +279,18 @@ pub struct Relisted {
 /// The store side of the driver, in the terms this crate can name: a `CollectedItem` is a
 /// provider's row and the archive's own row type is the archive's business.
 pub trait Archive: Sink {
+    /// Opens `request`'s slot with its news part: the archive holds `opening` for exactly the
+    /// `Opened` event of this call, so the pairing is the store's and no caller's. Reached through
+    /// [`crate::open_slot`]; a news store refuses an `Opened` written to it any other way.
+    fn open_described(
+        &mut self,
+        opening: Opening,
+        request: &Request,
+        run: &RunId,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<AttemptSlot, LedgerError>;
+
     /// Stores a payload under its own digest, BEFORE anything parses it (architecture.md section 3.1, `raw_blob_ref`).
     fn put_blob(&self, payload: &[u8]) -> Result<String, ArchiveError>;
 
@@ -1578,7 +1591,7 @@ fn attempt_once<A: Archive>(
     let story = (request.phase == RequestPhase::Document)
         .then(|| provider.story_of(request))
         .flatten();
-    let mut slot = AttemptSlot::open_listed(
+    let mut slot = open_slot(
         archive,
         sending,
         story.as_ref(),

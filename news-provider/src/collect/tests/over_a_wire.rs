@@ -135,7 +135,7 @@ fn held() -> Credentials {
 
 fn permit(sink: &mut Recorder, ordinal: u32) -> Option<SendPermit> {
     let run = RunId::new(RUN);
-    AttemptSlot::open(sink, &request(), None, &run, ordinal, at(OPENED_AT))
+    AttemptSlot::open(sink, &request(), &run, ordinal, at(OPENED_AT))
         .ok()?
         .take_permit()
         .ok()

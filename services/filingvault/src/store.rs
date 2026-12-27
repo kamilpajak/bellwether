@@ -329,7 +329,7 @@ impl Writer {
     ) -> Result<AttemptSlot, LedgerError> {
         self.pending = Some(ask);
         let run = self.run.clone();
-        let opened = AttemptSlot::open(self, request, None, &run, ordinal, at);
+        let opened = AttemptSlot::open(self, request, &run, ordinal, at);
         self.pending = None;
         opened
     }

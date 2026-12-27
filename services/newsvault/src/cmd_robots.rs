@@ -479,7 +479,7 @@ pub(crate) fn fetch(
         interval,
     } = *asked;
     let opened_at = ObservationTime::new(clock.now());
-    let mut slot = AttemptSlot::open(store, request, None, run, ordinal, opened_at)?;
+    let mut slot = news_provider::open_slot(store, request, None, None, run, ordinal, opened_at)?;
     let attempt_id = slot.attempt_id().hex().to_owned();
     let opened = Opened {
         attempt_id: &attempt_id,

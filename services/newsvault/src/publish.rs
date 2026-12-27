@@ -511,8 +511,8 @@ pub(crate) mod tests {
     use canon::{FileDigest, Stamp};
     use chrono::DateTime;
     use news_provider::{
-        AttemptSlot, Baseline, Counts, Outcome, Provenance, RawResponse, Request, RequestPhase,
-        RunId, SourceId, TargetWindow, ValidSource, Verdict,
+        Baseline, Counts, Outcome, Provenance, RawResponse, Request, RequestPhase, RunId, SourceId,
+        TargetWindow, ValidSource, Verdict,
     };
     use pit::datedness::{Minute, Published};
     use pit::{ObservationTime, ValidTime};
@@ -601,7 +601,7 @@ pub(crate) mod tests {
             hosts_version: None,
             extract_version: None,
         };
-        let slot = AttemptSlot::open(store, &request, None, &run, 0, at(observed))?;
+        let slot = news_provider::open_slot(store, &request, None, None, &run, 0, at(observed))?;
         let answer = RawResponse::new(
             slot.attempt_id().clone(),
             STATUS_OK,

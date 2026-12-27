@@ -12,8 +12,8 @@ use canon::digest::{item_id, snapshot_id, story_id, ItemFields};
 use canon::{FileDigest, Stamp};
 use chrono::{DateTime, NaiveDate, Utc};
 use news_provider::{
-    AttemptSlot, Baseline, Counts, Outcome, Provenance, RawResponse, Request, RequestPhase, RunId,
-    SourceId, TargetWindow, ValidSource, Verdict,
+    Baseline, Counts, Outcome, Provenance, RawResponse, Request, RequestPhase, RunId, SourceId,
+    TargetWindow, ValidSource, Verdict,
 };
 use newsvault::cmd_cut::{self, Ask, CutError, Report};
 use newsvault::cmd_items::{self, PerStory};
@@ -101,9 +101,10 @@ fn request(provenance: Provenance) -> Request {
 fn commit(store: &mut Committer, ordinal: u32, seed: &Seed) -> TestResult {
     let run = RunId::new(store.run().as_str());
     let observed = ObservationTime::new(at(seed.observed)?);
-    let slot = AttemptSlot::open(
+    let slot = news_provider::open_slot(
         store,
         &request(seed.provenance),
+        None,
         None,
         &run,
         ordinal,
@@ -833,9 +834,10 @@ fn open_attempts_counts_only_attempts_still_open_at_the_cutoff() -> TestResult {
         "2026-07-03T00:00:00Z",
     ];
     for (ordinal, when) in (base..).zip(opened) {
-        let _left_open = AttemptSlot::open(
+        let _left_open = news_provider::open_slot(
             &mut store,
             &request(Provenance::LiveIngest),
+            None,
             None,
             &run,
             ordinal,
@@ -864,9 +866,10 @@ fn an_open_attempt_whose_opened_at_does_not_parse_stops_the_cut_by_its_id() -> T
     let mut store = five(root.path())?;
     let run = RunId::new(store.run().as_str());
     let ordinal = ordinals(root.path())?;
-    let slot = AttemptSlot::open(
+    let slot = news_provider::open_slot(
         &mut store,
         &request(Provenance::LiveIngest),
+        None,
         None,
         &run,
         ordinal,
