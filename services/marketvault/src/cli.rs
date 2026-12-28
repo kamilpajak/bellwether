@@ -294,8 +294,8 @@ fn leaf_help(leaf: &Leaf, positional: bool) -> String {
     )
 }
 
-/// The parser, every level's help under the fixed headings. `--help` is help's one spelling:
-/// the manifest lists no `help` command.
+/// The parser, every level's help under the fixed headings. The parser has no `help`
+/// subcommand: `--help` and `-h` print help, and the manifest lists no `help` command.
 #[must_use]
 pub fn command() -> clap::Command {
     let titled =
@@ -383,8 +383,7 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
                 continue;
             }
             let leaf = LEAVES.iter().copied().find(|leaf| leaf.path == path);
-            let variables = leaf.map_or(&[][..], |leaf| leaf.env);
-            read.extend(variables);
+            read.extend(leaf.iter().flat_map(|leaf| leaf.env));
             let options: Vec<Value> = command
                 .get_arguments()
                 .map(|arg| option(arg, leaf))
@@ -396,7 +395,10 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
                 "output": leaf.map(|leaf| leaf.output),
                 "writes_store": leaf.map(|leaf| leaf.writes_store),
                 "sends_requests": leaf.map(|leaf| leaf.sends_requests),
-                "env": variables.iter().map(|(name, _)| *name).collect::<Vec<&str>>(),
+                "env": leaf.map(|leaf| leaf.env
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<&str>>()),
                 "exits": leaf.map(|leaf| exits(leaf)
                     .into_iter()
                     .map(|(code, means)| (code.to_string(), json!(means)))

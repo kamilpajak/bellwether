@@ -491,12 +491,21 @@ fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
     }
 }
 
-/// A reader's connection: read-only, no lease, the version checked and nothing created. No log
-/// is `input_absent`; a directory it may not search is `io_failed`, never "does not exist".
+/// A reader's connection: read-only, no lease, the version checked and nothing created. No log,
+/// and a store path that is a file, are `input_absent`; a log it could not ask for is
+/// `io_failed` with the log's path, never "does not exist".
 pub fn open_read(store: &Path) -> Result<Connection, MarketError> {
     let log = store.join(LOG);
-    if !log.try_exists()? {
-        return Err(MarketError::Absent(log));
+    match log.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return Err(MarketError::Absent(log)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotADirectory => {
+            return Err(MarketError::Absent(log));
+        }
+        Err(why) => {
+            let named = format!("{}: {why}", log.display());
+            return Err(std::io::Error::new(why.kind(), named).into());
+        }
     }
     let db = read_only(&log)?;
     let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;

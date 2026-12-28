@@ -299,7 +299,9 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
 /// 2026-12-28, each red here: the log's absence not asked; the version not asked; the plan's
 /// error read as no session; the store's directory asked for, not its log; a version under
 /// this one read; the connection opened with a writer's flags; a held session that is no day
-/// skipped by the reader; `store::day_of` reading any text as a day.
+/// skipped by the reader; `store::day_of` reading any text as a day; `Path::exists` asking for
+/// the log; a store path that is a file read as any other error; the log's path left out of
+/// the error's text.
 #[test]
 fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_nothing_is_made(
 ) -> TestResult {
@@ -322,6 +324,13 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
          INSERT INTO sessions (session, seq) SELECT target, seq FROM attempts",
     )?;
     drop(writer);
+    let (looped, file) = (temp.path().join("looped"), temp.path().join("file"));
+    std::fs::create_dir(&looped)?;
+    std::os::unix::fs::symlink(store::LOG, looped.join(store::LOG))?;
+    std::fs::write(&file, b"")?;
+    let named = checked(&looped, BETWEEN)?
+        .err()
+        .map(|why| why.to_string().contains(store::LOG));
     let code = |store: &Path, at: &str| -> Result<_, Box<dyn std::error::Error>> {
         Ok(checked(store, at)?
             .err()
@@ -336,7 +345,9 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
             code(temp.path(), BETWEEN)?,
             code(&older, BETWEEN)?,
             store::open_read(&no_day)?.is_readonly("main")?,
-            code(&no_day, BETWEEN)?
+            code(&no_day, BETWEEN)?,
+            (code(&looped, BETWEEN)?, named),
+            code(&file, BETWEEN)?
         ),
         (
             Some(("input_absent", 4)),
@@ -346,7 +357,9 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
             Some(("input_absent", 4)),
             Some(("input_schema_mismatch", 2)),
             true,
-            Some(("input_unparseable", 2))
+            Some(("input_unparseable", 2)),
+            (Some(("io_failed", 2)), Some(true)),
+            Some(("input_absent", 4))
         )
     );
     Ok(())
