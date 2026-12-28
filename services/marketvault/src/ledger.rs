@@ -19,13 +19,13 @@ use crate::store::{self, Kind, State, INTERRUPTED};
 pub const LEDGER_SCHEMA: &str = "marketvault.ledger/1";
 pub const ANSWER_IS_NO: u8 = 1;
 
-/// Every session attempt opened by `?2`, oldest first; for the one that answered its session,
-/// the session's state and when the attempt that decided it closed.
+/// Every session attempt opened by `?2`, oldest first, with its session's state and when the
+/// attempt that decided that state closed.
 const SESSION_ATTEMPTS: &str = "
 SELECT a.target, a.requested_at, a.received_at, a.status, a.outcome, a.verdict, a.closed_at,
        a.truncated, a.rows, a.refusal, s.state, d.closed_at
   FROM attempts a
-  LEFT JOIN sessions s ON s.session = a.target AND s.answer_seq = a.seq
+  LEFT JOIN sessions s ON s.session = a.target
   LEFT JOIN attempts d ON d.seq = s.decided_seq
  WHERE a.kind = ?1 AND a.opened_at <= ?2
  ORDER BY a.seq";

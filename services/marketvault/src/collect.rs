@@ -632,12 +632,12 @@ fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option
 /// read only. No store is made, no lease taken, nothing reserved and nothing sent.
 pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
-    let whole = plan::missing(&ask.calendar, &BTreeSet::new(), started)?;
-    let planned = match store::open_read(&ask.store) {
-        Ok(db) => plan::missing(&ask.calendar, &store::closed_sessions(&db)?, started)?,
-        Err(MarketError::Absent(_)) => whole,
+    let closed = match store::open_read(&ask.store) {
+        Ok(db) => store::closed_sessions(&db)?,
+        Err(MarketError::Absent(_)) => BTreeSet::new(),
         Err(other) => return Err(other),
     };
+    let planned = plan::missing(&ask.calendar, &closed, started)?;
     Ok(Report {
         value: report(ask, started, &planned, &Done::default()),
         exit: 0,
