@@ -482,10 +482,10 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
 /// The liveness rule: the run goes on after an answer that leaves its own session missing and
-/// stops at the third in a row; a session held between them starts the count again. `--limit`
-/// bounds the attempts listed, not the run. Mutations 2026-12-28, each red here:
-/// `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not reset by a held session; the
-/// limit not read for the attempts.
+/// stops at the third in a row; a session held or closed `outside_history` between them starts
+/// the count again. `--limit` bounds the attempts listed, not the run. Mutations 2026-12-28,
+/// each red here: `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not reset by a held
+/// session, and by a closed one; the limit not read for the attempts.
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
 {
@@ -509,13 +509,22 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-17", absent),
         ("2025-01-21", cut),
     ]);
-    let (first, second) = (TempDir::new()?, TempDir::new()?);
+    let around_a_close = failing(&[
+        ("2025-01-15", not_served()),
+        ("2025-01-16", under_floor()),
+        ("2025-01-17", under_floor()),
+        ("2025-01-21", not_served()),
+        ("2025-01-22", under_floor()),
+        ("2025-01-23", under_floor()),
+    ]);
+    let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let two_listed = Ask {
         limit: 2,
         ..ask(first.path())?
     };
     let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
     let stopped = run(second.path(), &together, LATER_RUN)??;
+    let closed_between = run(third.path(), &around_a_close, LATER_RUN)??;
     let told = |report: &marketvault::collect::Report| {
         (
             report.value["sessions"].clone(),
@@ -531,7 +540,9 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         (
             told(&went_on),
             told(&stopped),
-            sessions_asked(&together).last().cloned()
+            sessions_asked(&together).last().cloned(),
+            closed_between.value["sessions"].clone(),
+            closed_between.value["stopped_by"].clone()
         ),
         (
             (
@@ -548,7 +559,9 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 3,
                 json!("partial_collect")
             ),
-            Some("2025-01-21".to_owned())
+            Some("2025-01-21".to_owned()),
+            json!({"planned": 7, "asked": 7, "held": 1, "closed_outside": 2, "left_missing": 4}),
+            json!(null)
         )
     );
     Ok(())
@@ -579,40 +592,53 @@ fn after_the_first_403_not_authorized_the_run_asks_the_newest_missing_session_ne
     Ok(())
 }
 
-/// Rules 3 and 1: the newest session's usable close closes the pending one, a later refused
-/// session closes in its own attempt, the run exits 0 with both counted apart from the held,
-/// and the next run asks neither again. Mutations 2026-12-28, each red here: the pending
-/// session not staged with the usable close; a later refused session left missing;
+/// Rules 3 and 1, over two runs: the newest session's usable close closes the pending one, a
+/// later refused session closes in its own attempt, and the deadline stops the run; the next
+/// run asks neither again, proves the key anew for the next refused session, and exits 0 with
+/// the closed sessions counted apart from the held. Mutations 2026-12-28, each red here: the
+/// pending session not staged with the usable close; a later refused session left missing;
 /// `closed_outside` not counted at either close; `left_missing` counting a closed session; the
-/// plan ignoring `outside_history` rows; `runs.closed_outside` not written.
+/// plan ignoring `outside_history` rows; `runs.closed_outside` not written; a session closed
+/// `outside_history` read as held by the next run.
 #[test]
 fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_run_and_is_never_asked_again(
 ) -> TestResult {
     let temp = TempDir::new()?;
-    let stub = refusing(&SEVEN, &["2025-01-15", "2025-01-16"]);
-    let report = run(temp.path(), &stub, LATER_RUN)??;
-    let next = refusing(&["2025-01-27"], &["2025-01-15", "2025-01-16"]);
+    let refused = ["2025-01-15", "2025-01-16", "2025-01-17"];
+    let stub = late(refusing(&SEVEN, &refused), &session_url("2025-01-17"));
+    let within_the_hour = Ask {
+        deadline: Some(Deadline::After(3_600)),
+        ..ask(temp.path())?
+    };
+    let report = run_asking(&within_the_hour, &stub, LATER_RUN)??;
+    let next = refusing(&SEVEN[3..], &refused).answering(&session_url("2025-01-27"), usable());
     let again = run(temp.path(), &next, "2025-01-31T10:10:00Z")??;
     assert_eq!(
         (
-            report.exit,
-            report.value["sessions"].clone(),
+            (report.exit, report.value["sessions"].clone()),
+            (again.exit, again.value["sessions"].clone()),
             rows(temp.path(), SESSION_ROWS)?[..3].to_vec(),
             rows(temp.path(), "SELECT closed_outside, left_missing FROM runs")?,
-            sessions_asked(&next),
-            again.value["sessions"].clone()
+            sessions_asked(&next)
         ),
         (
-            0,
-            json!({"planned": 7, "asked": 7, "held": 5, "closed_outside": 2, "left_missing": 0}),
+            (
+                8,
+                json!({"planned": 7, "asked": 3, "held": 1, "closed_outside": 2, "left_missing": 4})
+            ),
+            (
+                0,
+                json!({"planned": 5, "asked": 5, "held": 4, "closed_outside": 1, "left_missing": 0})
+            ),
             vec![
                 "2025-01-15|outside_history|2025-01-15|2025-01-24".to_owned(),
                 "2025-01-16|outside_history|2025-01-16|2025-01-16".to_owned(),
-                "2025-01-17|held|2025-01-17|2025-01-17".to_owned(),
+                "2025-01-17|outside_history|2025-01-17|2025-01-27".to_owned(),
             ],
-            vec!["2|0".to_owned(), "0|0".to_owned()],
-            vec!["2025-01-27".to_owned()],
-            json!({"planned": 1, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 0})
+            vec!["2|4".to_owned(), "1|0".to_owned()],
+            ["01-17", "01-27", "01-21", "01-22", "01-23"]
+                .map(|day| format!("2025-{day}"))
+                .to_vec()
         )
     );
     Ok(())
@@ -670,9 +696,10 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
 }
 
 /// Rule 5: a refused session that a held one precedes stays missing, and the run goes on with
-/// no probe, whether this run or an earlier one holds the older session. Mutations 2026-12-28,
-/// each red here: the held sessions of the store not read; a session this run holds not
-/// counted as older; the condition dropped.
+/// no probe, whether this run or an earlier one holds the older session, and also in a run
+/// that has proved its key. Mutations 2026-12-28, each red here: the held sessions of the store
+/// not read; a session this run holds not counted as older; the condition dropped; the newest
+/// held session kept where the oldest is asked.
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
     let temp = TempDir::new()?;
@@ -680,6 +707,12 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
     let report = run(temp.path(), &stub, RUN)??;
     let next = refusing(&["2025-01-17", "2025-01-21"], &["2025-01-16"]);
     let again = run(temp.path(), &next, NEXT_RUN)??;
+    let proved = TempDir::new()?;
+    let after_proof = run(
+        proved.path(),
+        &refusing(&SEVEN, &["2025-01-15", "2025-01-17"]),
+        LATER_RUN,
+    )??;
     assert_eq!(
         (
             sessions_asked(&stub),
@@ -691,7 +724,12 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
             report.value["attempts"][0]["refusal"].clone(),
             sessions_asked(&next),
             again.value["sessions"].clone(),
-            rows(temp.path(), "SELECT session, state FROM sessions")?
+            rows(temp.path(), "SELECT session, state FROM sessions")?,
+            after_proof.value["sessions"].clone(),
+            rows(
+                proved.path(),
+                "SELECT session FROM sessions WHERE state = 'outside_history'"
+            )?
         ),
         (
             PLANNED.map(str::to_owned).to_vec(),
@@ -704,7 +742,9 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
                 "2025-01-15|held".to_owned(),
                 "2025-01-17|held".to_owned(),
                 "2025-01-21|held".to_owned()
-            ]
+            ],
+            json!({"planned": 7, "asked": 7, "held": 5, "closed_outside": 1, "left_missing": 1}),
+            vec!["2025-01-15".to_owned()]
         )
     );
     Ok(())

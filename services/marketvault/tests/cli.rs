@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
+use chrono::{DateTime, Utc};
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
 use marketvault::store::{Writer, LOCK};
@@ -684,7 +685,8 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
 /// would have turned into `robots_stopped`. The two deadline options exclude each other and
 /// `--deadline-after` takes no 0. Mutations 2026-12-28, each red here: the key not read under
 /// `--dry-run`; `--dry-run` not read, so the run starts; `--limit` not read; `--deadline` not
-/// read; the two deadline options accepted together; `--deadline-after 0` accepted.
+/// read; `--deadline-after` not read; the two deadline options accepted together;
+/// `--deadline-after 0` accepted.
 #[test]
 fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
     let (temp, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
@@ -705,6 +707,10 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
         Some(&key),
     )?;
     let report: Value = serde_json::from_slice(&dry.stdout)?;
+    let counted = with(&["--dry-run", "--deadline-after", "60"], Some(&key))?;
+    let counted: Value = serde_json::from_slice(&counted.stdout)?;
+    let instant = |member: &Value| member.as_str().unwrap_or_default().parse::<DateTime<Utc>>();
+    let after = (instant(&counted["deadline"])? - instant(&counted["at"])?).num_seconds();
     let both = with(
         &[
             "--deadline",
@@ -720,6 +726,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             refusal(&keyless)?,
             (dry.status.code(), dry.stderr.len()),
             json!([report["dry_run"], report["run_id"], report["deadline"]]),
+            after,
             report["planned"].as_array().map(Vec::len),
             report["sessions"]["planned"]
                 .as_u64()
@@ -733,6 +740,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             (Some(2), 0, json!("credential_key_missing")),
             (Some(0), 0),
             json!([true, null, "2030-01-01T00:00:00.000000Z"]),
+            60,
             Some(3),
             true,
             false,

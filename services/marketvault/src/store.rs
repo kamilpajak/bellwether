@@ -93,7 +93,7 @@ INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?3, 'outside_history', a.seq, d.seq
   FROM attempts a JOIN attempts d ON d.run_id = a.run_id
  WHERE d.attempt_id = ?1 AND a.attempt_id = ?2
-   AND a.kind = 'grouped_daily' AND a.target = ?3 AND a.refusal = 'not_authorized'
+   AND a.target = ?3 AND a.refusal = 'not_authorized'
    AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.state = 'held' AND h.session < ?3)
    AND EXISTS (SELECT 1 FROM sessions h JOIN attempts p ON p.seq = h.answer_seq
                 WHERE h.state = 'held' AND h.session > ?3 AND p.run_id = d.run_id)";
