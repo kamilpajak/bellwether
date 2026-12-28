@@ -545,20 +545,21 @@ pub fn oldest_answered(db: &Connection) -> Result<Option<NaiveDate>, MarketError
 }
 
 /// Each session with a closed `grouped_daily` attempt and its latest close: what orders the plan.
+/// Rejected: `GROUP BY target`; it plans a temp b-tree (section 13.8, "Step 3a-3b as built").
 pub fn last_asked(db: &Connection) -> Result<Asked, MarketError> {
-    let listed: Vec<(String, String)> = db
-        .prepare(
-            "SELECT target, max(closed_at) FROM attempts
-              WHERE kind = ?1 AND closed_at IS NOT NULL GROUP BY target",
-        )?
-        .query_map([Kind::GroupedDaily.name()], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    listed
-        .into_iter()
-        .map(|(session, closed_at)| Ok((day_of(&session)?, closed_at)))
-        .collect()
+    let mut statement = db.prepare(
+        "SELECT target, closed_at FROM attempts WHERE kind = ?1 AND closed_at IS NOT NULL",
+    )?;
+    let mut rows = statement.query([Kind::GroupedDaily.name()])?;
+    let mut asked = Asked::new();
+    while let Some(row) = rows.next()? {
+        let (session, closed_at): (String, String) = (row.get(0)?, row.get(1)?);
+        let latest = asked.entry(day_of(&session)?).or_default();
+        if closed_at > *latest {
+            *latest = closed_at;
+        }
+    }
+    Ok(asked)
 }
 
 fn mismatch(log: &Path, found: i64) -> MarketError {

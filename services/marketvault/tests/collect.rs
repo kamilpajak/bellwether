@@ -1496,8 +1496,8 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
 }
 
 /// `--dry-run`: the whole plan over no store, and no directory; over a live writer's store what
-/// it has not closed, nothing leased or written; another version refused; `--limit` on the list.
-/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+/// it has not closed, the session of its open attempt in its place, nothing leased or written;
+/// another version refused; `--limit` on the list. Mutations: section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -1505,6 +1505,13 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
     let whole = dry_run(&ask(&absent)?, &Tick::at(RUN)?)?;
     drop(run(&store, &refusing(&SEVEN, &["2025-01-15"]), LATER_RUN)?);
     let live = Writer::open(&store, &RunId::new("sessions-live"))?;
+    live.start_run("2025-02-04T10:00:00Z".parse()?, "a digest")?;
+    live.db().execute(
+        "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+         VALUES ('open', 'sessions-live', 'grouped_daily', '2025-01-27', 'u',
+                 '2025-02-04T10:00:01.000000Z')",
+        [],
+    )?;
     let before = files_under(&store)?;
     let two_listed = ask_by(&store, Some(Deadline::After(60)), 2)?;
     let planned = dry_run(&two_listed, &Tick::at("2025-02-04T10:10:00Z")?)?;
@@ -1557,7 +1564,7 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
             json!({"planned": 3, "asked": 0, "held": 0, "closed_outside": 0, "left_missing": 3}),
             json!("2025-02-04T10:11:00.000000Z"),
             true,
-            vec!["1".to_owned()]
+            vec!["2".to_owned()]
         )
     );
     Ok(())
