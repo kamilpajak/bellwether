@@ -86,7 +86,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                 "in_flight": false,
             }),
             1,
-            json!({"may_be_asked": 4, "held": 1, "missing": 3}),
+            json!({"may_be_asked": 4, "held": 1, "outside_history": 0, "missing": 3}),
             json!([
                 {
                     "session": "2025-01-16",
@@ -124,7 +124,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
             ]),
             json!(4),
             0,
-            json!({"may_be_asked": 4, "held": 4, "missing": 0}),
+            json!({"may_be_asked": 4, "held": 4, "outside_history": 0, "missing": 0}),
             json!([])
         )
     );
@@ -153,9 +153,78 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
         (
             1,
             before.value,
-            json!({"may_be_asked": 3, "held": 0, "missing": 3}),
+            json!({"may_be_asked": 3, "held": 0, "outside_history": 0, "missing": 3}),
             json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": true})
         )
+    );
+    Ok(())
+}
+
+/// Section 13.4's `outside_history` as of an instant: a refused session is missing, named by
+/// its 403, until the attempt that decided it closed, the newest session's for the first and
+/// its own for a later one; from then it is counted apart from the held and is not missing.
+/// Mutations 2026-12-28, each red here: a session bound by the attempt that answered it;
+/// `outside_history` counted as held; an `outside_history` session left in the missing list;
+/// the count 0; `last_run.closed_outside` read from `held`.
+#[test]
+fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = ["2025-01-15", "2025-01-16"]
+        .iter()
+        .fold(Stub::serving(&SEVEN), |stub, text| {
+            stub.replacing(&session_url(text), not_served())
+        });
+    run(temp.path(), &stub, LATER_RUN)??;
+    let closed_at = |target: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let closed = rows(
+            temp.path(),
+            &format!("SELECT closed_at FROM attempts WHERE target = '{target}'"),
+        )?;
+        Ok(closed.concat())
+    };
+    let mut seen = Vec::new();
+    for at in [
+        closed_at("2025-01-15")?,
+        closed_at("2025-01-24")?,
+        closed_at("2025-01-16")?,
+        "2025-01-30T12:00:00Z".to_owned(),
+    ] {
+        let read = checked(temp.path(), &at)??;
+        seen.push((
+            read.exit,
+            read.value["sessions"].clone(),
+            json!([
+                read.value["missing"][0]["session"],
+                read.value["missing"][0]["last_attempt"]["refusal"]
+            ]),
+            read.value["last_run"]["closed_outside"].clone(),
+        ));
+    }
+    let counted = |held: u32, outside: u32, missing: u32| json!({"may_be_asked": 7, "held": held, "outside_history": outside, "missing": missing});
+    assert_eq!(
+        seen,
+        vec![
+            (
+                1,
+                counted(0, 0, 7),
+                json!(["2025-01-15", "not_authorized"]),
+                json!(null)
+            ),
+            (
+                1,
+                counted(1, 1, 5),
+                json!(["2025-01-16", null]),
+                json!(null)
+            ),
+            (
+                1,
+                counted(1, 2, 4),
+                json!(["2025-01-17", null]),
+                json!(null)
+            ),
+            (0, counted(5, 2, 0), json!([null, null]), json!(2)),
+        ]
     );
     Ok(())
 }
@@ -163,8 +232,8 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
 /// Mutations 2026-12-28, each red here: `exit` read from `planned`; `calendar_sha256` read
 /// from another column; `bytes` summed from `stored_bytes`; the `closed_at` bound dropped from
 /// the blob read; the blob read bound by `opened_at`; `exit`, `planned`, `held` or
-/// `left_missing` of a run shown before its close; `at` null, or not the stored form; `schema`
-/// another version.
+/// `closed_outside` or `left_missing` of a run shown before its close; `at` null, or not the
+/// stored form; `schema` another version.
 #[test]
 fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_hold() -> TestResult {
     let temp = TempDir::new()?;
@@ -184,8 +253,15 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
             read.value["blobs"].clone(),
             during.value["blobs"]["count"].clone(),
             during.value["blobs"]["bytes"].clone(),
-            ["in_flight", "exit", "planned", "held", "left_missing"]
-                .map(|member| during.value["last_run"][member].clone()),
+            [
+                "in_flight",
+                "exit",
+                "planned",
+                "held",
+                "closed_outside",
+                "left_missing"
+            ]
+            .map(|member| during.value["last_run"][member].clone()),
             answering.value["blobs"]["count"].clone(),
             (cut.value["schema"].clone(), cut.value["at"].clone())
         ),
@@ -200,6 +276,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
                 "calendar_sha256": digest.hex(),
                 "planned": 3,
                 "held": 1,
+                "closed_outside": 0,
                 "left_missing": 2,
             }),
             json!({"started": 1, "in_flight": 0, "interrupted": 0}),
@@ -213,6 +290,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
             json!(bodies),
             [
                 json!(true),
+                json!(null),
                 json!(null),
                 json!(null),
                 json!(null),
@@ -282,6 +360,7 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
                 "calendar_sha256": "a digest",
                 "planned": null,
                 "held": null,
+                "closed_outside": null,
                 "left_missing": null,
             }),
             true,

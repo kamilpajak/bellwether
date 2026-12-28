@@ -618,9 +618,8 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
             (no.status.code(), no.stderr.len(), missing(&no)?),
             (yes.status.code(), yes.stderr.len(), missing(&yes)?),
             human.status.code(),
-            shown
-                .lines()
-                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#)),
+            shown.lines().any(|line| line.starts_with("sessions ")
+                && line.ends_with(r#""missing":3,"outside_history":0}"#)),
             named == members,
             plain.stdout == human.stdout,
             refusal(&check("not-an-instant", "--json")?)?
