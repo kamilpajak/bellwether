@@ -26,11 +26,8 @@ use crate::store::{
     self, Ask as Described, Body, Commit, Kind, Outside, Refusal, RunCounts, Writer,
 };
 
-/// The report's schema. `sessions.asked` counts the sessions a request was sent for, `changed`
-/// says whether the run wrote a session row, `robots.reading` names how the robots.txt body
-/// read (`vendor_wire::robots::Reading`), null when no body was read as rules, and `attempts`
-/// lists the first `--limit` session attempts whose answer held nothing, as `planned` lists the
-/// first `--limit` sessions of the plan. A dry run states the same members and no `run_id`.
+/// The report's schema, a run's and a dry run's alike. What each member states: architecture.md
+/// section 13.8, "Step 3a-2 as built".
 pub const COLLECT_SCHEMA: &str = "marketvault.collect/1";
 /// The ledger's source of every request of this context.
 pub const SOURCE: &str = "massive_daily";
@@ -408,10 +405,9 @@ impl Driver<'_> {
         }))
     }
 
-    /// robots.txt first, then each planned session, oldest first. A plan of no session asks
-    /// nothing. After a 403 `NOT_AUTHORIZED` the run cannot prove, the newest missing session is
-    /// asked next: usable, it closes the refused one in its own close and the run goes on; any
-    /// other answer, or no other session, stops the run with nothing closed.
+    /// robots.txt first, then each planned session, oldest first; a plan of no session asks
+    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest missing
+    /// session: held, it closes the refused one; anything else, or no session left, stops the run.
     fn collect(&mut self, planned: &[NaiveDate]) -> Result<Option<Stop>, MarketError> {
         if planned.is_empty() {
             return Ok(None);
@@ -465,9 +461,8 @@ impl Driver<'_> {
     }
 
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
-    /// and closes each of `pending` in the transaction that closes the attempt. A 403
-    /// `NOT_AUTHORIZED` closes its own session there when no held session is older and this run
-    /// holds a later one.
+    /// and closes `pending` in its attempt's close; a 403 `NOT_AUTHORIZED` closes its own session
+    /// there when no held session is older and this run holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
