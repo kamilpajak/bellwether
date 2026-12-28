@@ -895,10 +895,8 @@ mod tests {
         Ok(())
     }
 
-    /// Each row the schema excludes is refused, and the control beside each is taken. Mutations
-    /// 2026-12-28, each red here: on this schema, the `CHECK`s of `state`, of a held row's two
-    /// attempts, of `refusal` and of `stopped_by`, and `decided_seq`'s foreign key, each dropped
-    /// alone; on version 1, the `foreign_keys` pragma and the six other `CHECK`s.
+    /// Each row the schema excludes is refused, and the control beside each is taken.
+    /// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
     #[test]
     fn the_store_refuses_a_row_its_schema_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;
@@ -929,6 +927,18 @@ mod tests {
                     "INSERT INTO sessions (session, state, answer_seq, decided_seq)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![day, state, answer, decided],
+                )
+                .is_ok()
+        };
+        let raw = |values: &str| {
+            writer
+                .db()
+                .execute(
+                    &format!(
+                        "INSERT INTO sessions (session, state, answer_seq, decided_seq)
+                         VALUES ({values})"
+                    ),
+                    [],
                 )
                 .is_ok()
         };
@@ -967,8 +977,11 @@ mod tests {
             session("2025-01-17", "pending", 1, 1),
             session("2025-01-21", "held", 1, 2),
             session("2025-01-22", "outside_history", 1, 99),
+            session("2025-01-23", "outside_history", 99, 1),
+            raw("'2025-01-24', 'outside_history', 1, NULL"),
+            raw("'2025-01-27', NULL, 1, 1"),
         ];
-        assert_eq!((taken, refused), ([true; 7], [false; 13]));
+        assert_eq!((taken, refused), ([true; 7], [false; 16]));
         Ok(())
     }
 }

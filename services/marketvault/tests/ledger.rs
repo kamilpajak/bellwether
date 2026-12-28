@@ -156,8 +156,8 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
 }
 
 /// Section 13.4's `outside_history` as of an instant: a refused session is missing, named by
-/// its 403, until the attempt that decided it closed, the newest session's for the first and
-/// its own for a later one; from then it is counted apart from the held and is not missing.
+/// its 403, until the attempt that decided it closed, not opened; from then it is counted apart
+/// from the held, inside the span the report names, and is not missing.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(
@@ -175,6 +175,11 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
     let mut seen = Vec::new();
     for at in [
         closed_at("2025-01-15")?,
+        rows(
+            temp.path(),
+            "SELECT opened_at FROM attempts WHERE target = '2025-01-24'",
+        )?
+        .concat(),
         closed_at("2025-01-24")?,
         closed_at("2025-01-16")?,
         "2025-01-30T12:00:00Z".to_owned(),
@@ -198,6 +203,13 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
     assert_eq!(
         seen,
         vec![
+            (
+                1,
+                counted(0, 0, 7),
+                json!(["2025-01-15", "not_authorized"]),
+                json!(null),
+                span(None, None)
+            ),
             (
                 1,
                 counted(0, 0, 7),

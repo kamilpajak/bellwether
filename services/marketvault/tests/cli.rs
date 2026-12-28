@@ -685,10 +685,9 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
     Ok(())
 }
 
-/// `--dry-run` from the binary: the key is read first, the plan is the result with exit 0, no
-/// store is made, the pace root is left empty and nothing is sent, which the loopback guard
-/// would have turned into `robots_stopped`. The two deadline options exclude each other and
-/// `--deadline-after` takes no 0.
+/// `--dry-run` from the binary: the key is read first and the pace root resolved; the plan is
+/// the result, exit 0; no store is made, the pace root is left empty and nothing is sent. The
+/// two deadline options exclude each other and `--deadline-after` takes 1 and no 0.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
@@ -710,7 +709,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
         Some(&key),
     )?;
     let report: Value = serde_json::from_slice(&dry.stdout)?;
-    let counted = with(&["--dry-run", "--deadline-after", "60"], Some(&key))?;
+    let counted = with(&["--dry-run", "--deadline-after", "1"], Some(&key))?;
     let counted: Value = serde_json::from_slice(&counted.stdout)?;
     let instant = |member: &Value| member.as_str().unwrap_or_default().parse::<DateTime<Utc>>();
     let after = (instant(&counted["deadline"])? - instant(&counted["at"])?).num_seconds();
@@ -724,6 +723,9 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
         Some(&key),
     )?;
     let none = with(&["--deadline-after", "0"], Some(&key))?;
+    let no_root = keys.path().join("no-root");
+    let nowhere = collect(&store, &no_root, text(&calendar));
+    let rootless = marketvault(&[&nowhere[..], &["--dry-run"]].concat(), Some(&key))?;
     assert_eq!(
         (
             refusal(&keyless)?,
@@ -737,37 +739,39 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             store.exists(),
             files_under(root.path())?.len(),
             refusal(&both)?,
-            refusal(&none)?
+            refusal(&none)?,
+            refusal(&rootless)?
         ),
         (
             (Some(2), 0, json!("credential_key_missing")),
             (Some(0), 0),
             json!([true, null, "2030-01-01T00:00:00.000000Z"]),
-            60,
+            1,
             Some(3),
             true,
             false,
             0,
             (Some(2), 0, json!("invalid_argument")),
-            (Some(2), 0, json!("invalid_argument"))
+            (Some(2), 0, json!("invalid_argument")),
+            (Some(4), 0, json!("input_absent"))
         )
     );
     Ok(())
 }
 
 /// The loopback guard refuses the vendor's host, so a run of the binary with a key ends
-/// `robots_stopped` with its rows written. Mutations 2026-12-28, each red here: the key printed
-/// beside the error; the key written into the error's text.
+/// `robots_stopped` with its rows written, under the `--deadline-after` and `--limit` given.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
     let (store, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let key = key_file(keys.path(), 0o600)?;
     let calendar = far_calendar(keys.path())?;
-    let out = marketvault(
-        &collect(store.path(), root.path(), text(&calendar)),
-        Some(&key),
-    )?;
+    let argv = collect(store.path(), root.path(), text(&calendar));
+    let bounded = [&argv[..], &["--deadline-after", "60", "--limit", "1"]].concat();
+    let out = marketvault(&bounded, Some(&key))?;
     let object: Value = serde_json::from_slice(&out.stderr)?;
+    let report = &object["details"]["report"];
     let mut written = files_under(store.path())?;
     written.extend(files_under(root.path())?);
     let leaks = [&out.stdout, &out.stderr]
@@ -781,7 +785,9 @@ fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
             out.stdout.len(),
             object["code"].clone(),
             object["details"]["reason"].clone(),
-            object["details"]["report"]["robots"]["outcome"].clone(),
+            report["robots"]["outcome"].clone(),
+            report["deadline"].is_string(),
+            report["planned"].as_array().map(Vec::len),
             written.len() >= 2,
             leaks
         ),
@@ -791,6 +797,8 @@ fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
             json!("robots_stopped"),
             json!("not_answered"),
             json!("failed"),
+            true,
+            Some(1),
             true,
             0
         )

@@ -424,8 +424,8 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
 /// The liveness rule: the run goes on after an answer that leaves its own session missing and
-/// stops at the third in a row; a session held or closed `outside_history` between them starts
-/// the count again. `--limit` bounds the attempts listed, not the run.
+/// stops at the third in a row, whatever the refusal; a session held or closed between them
+/// starts the count again. `--limit` bounds the attempts listed, not the run or its stop.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
@@ -461,8 +461,31 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let two_listed = ask_by(first.path(), None, 2)?;
     let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
-    let stopped = run(second.path(), &together, LATER_RUN)??;
+    let two_of_three = ask_by(second.path(), None, 2)?;
+    let stopped = run_asking(&two_of_three, &together, LATER_RUN)??;
     let closed_between = run(third.path(), &around_a_close, LATER_RUN)??;
+    let saying = |adjusted: &str, status: &str| {
+        Reply::Status(
+            OK,
+            grouped_body_saying(FLOOR, FLOOR, ("", 1), adjusted, status),
+        )
+    };
+    let mut last_asked = Vec::new();
+    for reply in [
+        not_served(),
+        saying(r#""adjusted":false,"#, "DELAYED"),
+        saying(r#""adjusted":true,"#, "OK"),
+        Reply::Status(OK, NOT_JSON.to_vec()),
+    ] {
+        let temp = TempDir::new()?;
+        let each = failing(&[
+            ("2025-01-16", reply.clone()),
+            ("2025-01-17", reply.clone()),
+            ("2025-01-21", reply),
+        ]);
+        drop(run(temp.path(), &each, LATER_RUN)?);
+        last_asked.push(sessions_asked(&each).last().cloned());
+    }
     let told = |report: &marketvault::collect::Report| {
         (
             report.value["sessions"].clone(),
@@ -472,6 +495,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 .as_array()
                 .map_or(0, std::vec::Vec::len),
             report.value["exit"]["error_code"].clone(),
+            report.value["attempts"][0]["rows"].clone(),
         )
     };
     assert_eq!(
@@ -479,6 +503,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             told(&went_on),
             told(&stopped),
             sessions_asked(&together).last().cloned(),
+            last_asked,
             closed_between.value["sessions"].clone(),
             closed_between.value["stopped_by"].clone()
         ),
@@ -488,16 +513,19 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 json!(null),
                 json!(null),
                 2,
-                json!("partial_collect")
+                json!("partial_collect"),
+                json!(4999)
             ),
             (
                 json!({"planned": 7, "asked": 4, "held": 1, "closed_outside": 0, "left_missing": 6}),
                 json!("refused"),
                 json!("2025-01-21"),
-                3,
-                json!("partial_collect")
+                2,
+                json!("partial_collect"),
+                json!(4999)
             ),
             Some("2025-01-21".to_owned()),
+            vec![Some("2025-01-21".to_owned()); 4],
             json!({"planned": 7, "asked": 7, "held": 1, "closed_outside": 2, "left_missing": 4}),
             json!(null)
         )
@@ -523,6 +551,7 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
     let again = run(temp.path(), &next, "2025-01-31T10:10:00Z")??;
     assert_eq!(
         (
+            report.value["attempts"].as_array().map(Vec::len),
             (report.exit, report.value["sessions"].clone()),
             (again.exit, again.value["sessions"].clone()),
             rows(temp.path(), SESSION_ROWS)?
@@ -533,6 +562,7 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
             sessions_asked(&next)
         ),
         (
+            Some(2),
             (
                 8,
                 json!({"planned": 7, "asked": 3, "held": 1, "closed_outside": 2, "left_missing": 4})
@@ -881,7 +911,8 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
 ) -> TestResult {
     let temp = TempDir::new()?;
     let stub = Stub::serving(&PLANNED)
-        .replacing(&session_url("2025-01-15"), Reply::Status(503, Vec::new()));
+        .replacing(&session_url("2025-01-15"), under_floor())
+        .replacing(&session_url("2025-01-16"), Reply::Status(503, Vec::new()));
     let ended = run(temp.path(), &stub, RUN)?.map(|report| (report.value, report.exit));
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let exit = render(
@@ -920,10 +951,10 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
             json!("vendor_unreachable"),
             json!(true),
             json!(
-                "the run held no session and each of its 1 answers that held none failed \
-                 transiently: the last, session 2025-01-15, status 503"
+                "the run held no session and each of its 2 answers that held none failed \
+                 transiently: the last, session 2025-01-16, status 503"
             ),
-            json!({"planned": 3, "asked": 1, "held": 0, "closed_outside": 0, "left_missing": 3}),
+            json!({"planned": 3, "asked": 2, "held": 0, "closed_outside": 0, "left_missing": 3}),
             json!([["marketvault"]]),
             vec![Some(1), Some(0), Some(0)]
         )
@@ -1050,7 +1081,8 @@ fn the_error_that_ended_a_run_is_returned_when_its_run_row_cannot_be_closed() ->
     Ok(())
 }
 
-/// Mutations 2026-12-28, each red here: the sweep skipped; the dead run's row left open.
+/// A swept run keeps its counts NULL: "we did not look" never reads as "nothing happened".
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn a_dead_writers_open_attempt_and_run_are_swept_interrupted() -> TestResult {
     let temp = TempDir::new()?;
@@ -1074,13 +1106,14 @@ fn a_dead_writers_open_attempt_and_run_are_swept_interrupted() -> TestResult {
             )?,
             rows(
                 temp.path(),
-                "SELECT stopped_by, exit, finished_at FROM runs ORDER BY started_at LIMIT 1"
+                "SELECT stopped_by, exit, finished_at, planned, held, closed_outside, left_missing
+                   FROM runs ORDER BY started_at LIMIT 1"
             )?,
         ),
         (
             json!({"attempts": 1, "runs": 1}),
             vec!["interrupted|null|2025-01-24T10:10:00.000000Z".to_owned()],
-            vec!["interrupted|null|2025-01-24T10:10:00.000000Z".to_owned()],
+            vec!["interrupted|null|2025-01-24T10:10:00.000000Z|null|null|null|null".to_owned()],
         )
     );
     Ok(())
@@ -1278,9 +1311,9 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
     Ok(())
 }
 
-/// `--dry-run`: with no store the whole plan and no directory; over a store whose writer is
-/// live, the sessions it has not closed, held or `outside_history`, with no lease asked, no
-/// row and no file written; `--limit` bounds the list and not the count.
+/// `--dry-run`: with no store the whole plan and no directory; over a live writer's store the
+/// sessions it has not closed, no lease asked and nothing written; another version is refused.
+/// `--limit` bounds the list and not the count.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> TestResult {
@@ -1294,9 +1327,15 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
     let planned = dry_run(&two_listed, &Tick::at("2025-02-04T10:10:00Z")?)?;
     let after = files_under(&store)?;
     drop(live);
+    rusqlite::Connection::open(store.join(LOG))?.execute_batch("PRAGMA user_version = 1")?;
+    let older = dry_run(&ask(&store)?, &Tick::at(RUN)?)
+        .err()
+        .map(|why| why.code().name());
+    rusqlite::Connection::open(store.join(LOG))?.execute_batch("PRAGMA user_version = 2")?;
     let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
     assert_eq!(
         (
+            older,
             whole.exit,
             whole.value,
             absent.exists(),
@@ -1308,6 +1347,7 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
             rows(&store, "SELECT count(*) FROM runs")?
         ),
         (
+            Some("input_schema_mismatch"),
             0,
             json!({
                 "schema": "marketvault.collect/1",

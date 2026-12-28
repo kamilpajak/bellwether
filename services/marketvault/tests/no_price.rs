@@ -58,17 +58,9 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
     texts
 }
 
-/// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
-/// `first_row`; `reason` given the body's text; each report row given a `{:?}` print of its
-/// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
-/// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; its report
-/// given the first bytes of each stored body, in `ledger::check` or at the dispatch;
-/// `CHECKED_AT` past the calendar, so no report names a closed attempt. A report names one, in
-/// each form, exactly when its run left a session it asked missing.
-/// Since step 3a-3 a run goes on after a marked body, lists each attempt that held nothing and
-/// closes a session `outside_history` on a marked 403; a dry run follows each run. Mutations
-/// 2026-12-28, each red here: each report row given the first bytes of its answer's body; a
-/// dry run's report given the first bytes of each stored body.
+/// Every command over stores of marked bodies, a dry run after each run. A report names an
+/// attempt, in each form, exactly when its run left a session it asked missing.
+/// Mutations: architecture.md section 13.8, "Step 3a-2", "Step 3a-2b" and "Step 3a-3 as built".
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
@@ -97,6 +89,26 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             marked(r#"{"status":"OK","message":"NAME NUMBER"}"#),
         )),
         after_one_held(Reply::Status(OK, grouped_body(FLOOR - 1, TOKEN, NUMBER))),
+        after_one_held(Reply::Status(
+            OK,
+            grouped_body_saying(
+                FLOOR,
+                FLOOR,
+                (TOKEN, NUMBER),
+                r#""adjusted":false,"#,
+                &format!("ZZ{TOKEN}"),
+            ),
+        )),
+        after_one_held(Reply::Status(
+            OK,
+            grouped_body_saying(
+                FLOOR,
+                FLOOR,
+                (TOKEN, NUMBER),
+                &format!(r#""adjusted":"ZZ{TOKEN}","#),
+                "OK",
+            ),
+        )),
         after_one_held(Reply::Status(
             403,
             marked(r#"{"status":"NOT_AUTHORIZED","message":"NAME NUMBER"}"#),
@@ -206,7 +218,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         (
             vec![true; asking.len() + closing.len() + stopped_at_robots.len()],
             [
-                vec![told(2, 0, 2); 6],
+                vec![told(2, 0, 2); 8],
                 vec![told(1, 0, 2), told(2, 0, 2), told(2, 0, 3), told(1, 0, 3)],
                 vec![told(1, 1, 0)],
                 vec![told(0, 0, 3); 2]
