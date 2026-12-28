@@ -423,9 +423,8 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       FROM sessions s JOIN attempts a ON a.seq = s.answer_seq
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
-/// The liveness rule: the run goes on after an answer that leaves its own session missing and
-/// stops at the third in a row, whatever the refusal; a session held or closed between them
-/// starts the count again. `--limit` bounds the attempts listed, not the run or its stop.
+/// The run stops at the third answer in a row that left its session missing, whatever the
+/// refusal; a session held or closed starts the count again; `--limit` bounds only the list.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
@@ -533,11 +532,8 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     Ok(())
 }
 
-/// Rules 2, 3 and 1 of section 13.4's `outside_history` rule, over two runs: the first refused
-/// session is followed by the newest missing one, whose usable close closes it; a later
-/// refused session closes in its own attempt; the deadline stops the run. The next run asks
-/// neither again, proves the key anew, in the order of its urls, and exits 0 with the closed
-/// sessions counted apart from the held.
+/// Rules 2, 3 and 1 of section 13.4 over two runs: the newest missing session is asked after
+/// the first refusal and closes it; a later refusal closes itself; the next run asks neither.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_run_and_is_never_asked_again(
@@ -585,9 +581,8 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
     Ok(())
 }
 
-/// Rule 4: a run that cannot hold the newest missing session closes nothing and stops there,
-/// whatever that session answered, and so does a run with no other session to ask; the next
-/// run asks the refused session again.
+/// Rule 4: a run that cannot hold its newest missing session, or has no other to ask, closes
+/// nothing and stops there; the next run asks the refused session again.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
@@ -1311,9 +1306,8 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
     Ok(())
 }
 
-/// `--dry-run`: with no store the whole plan and no directory; over a live writer's store the
-/// sessions it has not closed, no lease asked and nothing written; another version is refused.
-/// `--limit` bounds the list and not the count.
+/// `--dry-run`: the whole plan over no store, and no directory; over a live writer's store what
+/// it has not closed, nothing leased or written; another version refused; `--limit` on the list.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> TestResult {

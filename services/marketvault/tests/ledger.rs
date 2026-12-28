@@ -155,9 +155,8 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
     Ok(())
 }
 
-/// Section 13.4's `outside_history` as of an instant: a refused session is missing, named by
-/// its 403, until the attempt that decided it closed, not opened; from then it is counted apart
-/// from the held, inside the span the report names, and is not missing.
+/// `outside_history` as of an instant: a refused session is missing, named by its 403, until the
+/// attempt that decided it closed; then it is counted apart, inside the span the report names.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(

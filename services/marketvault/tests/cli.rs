@@ -685,9 +685,8 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
     Ok(())
 }
 
-/// `--dry-run` from the binary: the key is read first and the pace root resolved; the plan is
-/// the result, exit 0; no store is made, the pace root is left empty and nothing is sent. The
-/// two deadline options exclude each other and `--deadline-after` takes 1 and no 0.
+/// `--dry-run` from the binary: the key is read, the pace root resolved and left empty, the plan
+/// is the result, no store is made, nothing is sent; the deadline options exclude each other.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
