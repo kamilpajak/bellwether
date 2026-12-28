@@ -3,7 +3,7 @@
 //! crates that read the price vendor's answers is JSON, and every element of an array under a
 //! `results` member holds at least one string, each starting with `ZZ`. Assumed, not checked:
 //! no listed ticker starts with `ZZ`. A member with no `tests/fixtures` directory holds no
-//! fixture; a scan that read no file at all is a failure.
+//! fixture; a scan that read no row at all is a failure.
 //! Not seen: a row committed outside `results` or stripped of its strings, a value written in a
 //! `.rs` file, and a fixture of any other crate.
 
@@ -34,15 +34,17 @@ fn strings_of<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     }
 }
 
-/// What is wrong with each row of every `results` array anywhere in `value`.
-fn row_problems(value: &serde_json::Value, problems: &mut Vec<String>) {
+/// What is wrong with each row of every `results` array anywhere in `value`, and how many
+/// rows were read.
+fn row_problems(value: &serde_json::Value, problems: &mut Vec<String>, read: &mut usize) {
     match value {
-        serde_json::Value::Array(items) => {
-            items.iter().for_each(|item| row_problems(item, problems))
-        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .for_each(|item| row_problems(item, problems, read)),
         serde_json::Value::Object(members) => {
             for (name, member) in members {
                 if let (ROWS, serde_json::Value::Array(rows)) = (name.as_str(), member) {
+                    *read += rows.len();
                     for (index, row) in rows.iter().enumerate() {
                         let mut strings = Vec::new();
                         strings_of(row, &mut strings);
@@ -55,14 +57,14 @@ fn row_problems(value: &serde_json::Value, problems: &mut Vec<String>) {
                         }
                     }
                 }
-                row_problems(member, problems);
+                row_problems(member, problems, read);
             }
         }
         _ => {}
     }
 }
 
-/// `file: problem` for every fixture of [`MARKET_CRATES`], and how many files were read. `Err`
+/// `file: problem` for every fixture of [`MARKET_CRATES`], and how many rows were read. `Err`
 /// when one of the crates is no member.
 pub fn fixture_problems(root: &Path, members: &[Member]) -> Result<(Vec<String>, usize), String> {
     let (mut problems, mut read) = (Vec::new(), 0);
@@ -78,12 +80,11 @@ pub fn fixture_problems(root: &Path, members: &[Member]) -> Result<(Vec<String>,
             let file = format!("{market}/{FIXTURES}/{relative}");
             let bytes = std::fs::read(fixtures.join(&relative))
                 .map_err(|why| format!("{file} could not be read: {why}"))?;
-            read += 1;
             match serde_json::from_slice::<serde_json::Value>(&bytes) {
                 Err(_) => problems.push(format!("{file}: is not JSON")),
                 Ok(value) => {
                     let mut found = Vec::new();
-                    row_problems(&value, &mut found);
+                    row_problems(&value, &mut found, &mut read);
                     problems.extend(
                         found
                             .into_iter()
@@ -96,16 +97,19 @@ pub fn fixture_problems(root: &Path, members: &[Member]) -> Result<(Vec<String>,
     Ok((problems, read))
 }
 
-/// The check: `None` when at least one fixture was read and none holds a problem.
+/// The check: `None` when at least one row was read and no fixture holds a problem.
 pub fn market_fixture_failure(root_manifest: &Path) -> Option<String> {
     let root = root_manifest.parent().unwrap_or(Path::new("."));
     let scan = resolve_members(root_manifest).and_then(|members| fixture_problems(root, &members));
     let problems = match scan {
         Err(why) => vec![why],
-        Ok((_, 0)) => vec![format!(
-            "no file under `{FIXTURES}` of `{}` was read",
-            MARKET_CRATES.join("` or `")
-        )],
+        Ok((mut problems, 0)) => {
+            problems.push(format!(
+                "no `{ROWS}` row under `{FIXTURES}` of `{}` was read",
+                MARKET_CRATES.join("` or `")
+            ));
+            problems
+        }
         Ok((problems, _)) => problems,
     };
     (!problems.is_empty()).then(|| {
@@ -188,28 +192,30 @@ mod tests {
         );
     }
 
-    /// A scan that read nothing found nothing: no fixture at all, and a crate that is no member,
-    /// each fail. Mutations 2026-12-28, each red here: a file that is no JSON skipped; a scan of
-    /// no file passing; a crate that is no member skipped.
+    /// A scan that read no row found nothing: no fixture at all, a fixture with no `results`
+    /// row, and a crate that is no member, each fail. Mutations 2026-12-28, each red here: a file
+    /// that is no JSON skipped; a scan of no row passing; a crate that is no member skipped.
     #[test]
     fn a_fixture_that_is_no_json_and_a_tree_holding_no_fixture_fail() {
         let unread = both();
         unread.write(MASSIVE_FIXTURE, "T,o,h,l,c\n");
+        let rowless = both();
+        rowless.write(MASSIVE_FIXTURE, r#"{"status": "ZZ", "results": []}"#);
         let one = Tree::new("[workspace]\nmembers = [\"providers/massive\"]\nresolver = \"2\"\n")
             .crate_at("providers/massive", &manifest("massive", INHERITS));
         let clean = both();
         clean.write(MARKET_FIXTURE, r#"{"results": [{"T": "ZZA"}]}"#);
-        let [unread, none, one] = [unread, both(), one]
+        let [unread, none, rowless, one] = [unread, both(), rowless, one]
             .map(|tree| market_fixture_failure(&tree.root_manifest()).unwrap_or_default());
         assert_eq!(
             (
                 unread.contains(&format!("{MASSIVE_FIXTURE}: is not JSON")),
-                none.contains("no file under `tests/fixtures`"),
+                [&none, &rowless].map(|failure| failure.contains("no `results` row under")),
                 one.contains("no workspace member is at `services/marketvault`"),
                 market_fixture_failure(&clean.root_manifest()),
             ),
-            (true, true, true, None),
-            "{unread}\n{none}\n{one}"
+            (true, [true; 2], true, None),
+            "{unread}\n{none}\n{rowless}\n{one}"
         );
     }
 }
