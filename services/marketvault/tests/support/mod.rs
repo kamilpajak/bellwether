@@ -19,8 +19,8 @@ use pit::ObservationTime;
 use rusqlite::Connection;
 use vault_core::sqlite::read_only;
 use vendor_wire::{
-    BudgetError, Clock, Exchange, Headers, RawResponse, Request, SendFailure, SendPermit,
-    TransportError, TransportKind,
+    BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
+    SendPermit, TransportError, TransportKind, Unreserved,
 };
 
 pub type TestResult = Result<(), Box<dyn Error>>;
@@ -117,6 +117,7 @@ pub fn ask(store: &Path) -> Result<Ask, MarketError> {
     Ok(Ask {
         store: store.to_path_buf(),
         calendar: calendar()?,
+        deadline: None,
         limit: collect::DEFAULT_LIMIT,
     })
 }
@@ -145,6 +146,8 @@ pub enum Reply {
     /// A 200 whose body is over the limit, cut at it.
     OverLimit(Vec<u8>),
     GateHeld,
+    /// The gate owed a wait longer than the run had left before its deadline.
+    DeadlineOwed,
     /// A pace file the gate cannot read: a budget error that is no gate refusal.
     Budget,
     NoCredential,
@@ -158,6 +161,10 @@ pub struct Stub {
     pub sent: RefCell<Vec<Request>>,
     /// Called at each send with the attempt id, before the answer is made.
     pub on_send: Option<OnSend>,
+    /// The deadline each reservation was handed, in order.
+    pub reserved: RefCell<Vec<Option<DateTime<Utc>>>>,
+    /// The url whose slot opens after any deadline handed over.
+    pub late: Option<String>,
 }
 
 impl Stub {
@@ -196,6 +203,24 @@ impl Stub {
 }
 
 impl Exchange for Stub {
+    fn reserve(
+        &self,
+        request: &Request,
+        _clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<Reservation, Unreserved> {
+        self.reserved.borrow_mut().push(deadline);
+        Ok(match deadline {
+            Some(by) if self.late.as_deref() == Some(request.url.as_str()) => {
+                Reservation::PastDeadline {
+                    go_at: by + TimeDelta::seconds(1),
+                    by_server: false,
+                }
+            }
+            _ => Reservation::Go,
+        })
+    }
+
     fn send(
         &self,
         permit: SendPermit,
@@ -239,6 +264,10 @@ impl Exchange for Stub {
                 path: "pace/api.massive.com.per-host.sent".into(),
                 waited: std::time::Duration::from_secs(416),
             })),
+            Some(Reply::DeadlineOwed) => Err(SendFailure::Budget(BudgetError::PastDeadline {
+                owed: std::time::Duration::from_secs(13),
+                left: std::time::Duration::from_secs(1),
+            })),
             Some(Reply::Budget) => Err(SendFailure::Budget(BudgetError::NoPace)),
             Some(Reply::NoCredential) => Err(SendFailure::CredentialMissing(
                 massive::KEY_CREDENTIAL.to_owned(),
@@ -253,7 +282,16 @@ pub fn run(
     stub: &Stub,
     at: &str,
 ) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
-    Ok(collect::run(&ask(store)?, stub, &Tick::at(at)?))
+    run_asking(&ask(store)?, stub, at)
+}
+
+/// A run under an `Ask` a test changed.
+pub fn run_asking(
+    ask: &Ask,
+    stub: &Stub,
+    at: &str,
+) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
+    Ok(collect::run(ask, stub, &Tick::at(at)?))
 }
 
 /// `ledger check --at` over the committed calendar.

@@ -5,11 +5,15 @@
 mod support;
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::rc::Rc;
 
+use chrono::{DateTime, Utc};
 use marketvault::cli::{render, Format};
+use marketvault::collect::{dry_run, Ask, Deadline};
 use marketvault::error::MarketError;
-use marketvault::store::{Writer, BLOBS, LOG, WRITE_POLICY};
+use marketvault::store::{stamp, Writer, BLOBS, LOG, WRITE_POLICY};
 use serde_json::{json, Value};
 use support::*;
 use tempfile::TempDir;
@@ -449,6 +453,12 @@ fn an_answer_that_is_not_held_keeps_its_body_names_why_and_stops_the_run_or_not_
     Ok(())
 }
 
+/// `stub`, with the slot of `url` opening after any deadline handed over.
+fn late(mut stub: Stub, url: &str) -> Stub {
+    stub.late = Some(url.to_owned());
+    stub
+}
+
 /// Each of `sessions` answered 403 `NOT_AUTHORIZED`, every other one of `served` usable.
 fn refusing(served: &[&str], sessions: &[&str]) -> Stub {
     sessions.iter().fold(Stub::serving(served), |stub, text| {
@@ -472,9 +482,10 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
 /// The liveness rule: the run goes on after an answer that leaves its own session missing and
-/// stops at the third in a row; a session held between them starts the count again. Mutations
-/// 2026-12-28, each red here: `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not
-/// reset by a held session.
+/// stops at the third in a row; a session held between them starts the count again. `--limit`
+/// bounds the attempts listed, not the run. Mutations 2026-12-28, each red here:
+/// `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not reset by a held session; the
+/// limit not read for the attempts.
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
 {
@@ -499,7 +510,11 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-21", cut),
     ]);
     let (first, second) = (TempDir::new()?, TempDir::new()?);
-    let went_on = run(first.path(), &apart, LATER_RUN)??;
+    let two_listed = Ask {
+        limit: 2,
+        ..ask(first.path())?
+    };
+    let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
     let stopped = run(second.path(), &together, LATER_RUN)??;
     let told = |report: &marketvault::collect::Report| {
         (
@@ -523,7 +538,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 json!({"planned": 7, "asked": 7, "held": 3, "closed_outside": 0, "left_missing": 4}),
                 json!(null),
                 json!(null),
-                4,
+                2,
                 json!("partial_collect")
             ),
             (
@@ -816,7 +831,8 @@ fn a_401_another_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
 /// each red here: `vendor_unreachable` given exit 8; a permanent failure read as transient in
 /// `Stop`; `held > 0` made `held > 1`; `vendor_refused_all` named `partial_collect`; `changed`
 /// from `asked`; `changed` from `planned`; exit 0 for a run no answer stopped; the failures
-/// read from the stopping answer alone.
+/// read from the stopping answer alone; a run the deadline stopped before any answer failed
+/// given exit 0; every run the deadline stopped named `partial_collect`.
 #[test]
 fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
     let [first, second, third] = PLANNED.map(session_url);
@@ -838,11 +854,20 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
             .answering(&third, under_floor()),
         Stub::serving(&PLANNED).replacing(&first, Reply::GateHeld),
         Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(500, Vec::new())),
+        late(Stub::serving(&PLANNED), &first),
+        late(
+            Stub::serving(&PLANNED).replacing(&first, under_floor()),
+            &second,
+        ),
     ];
     let mut seen = Vec::new();
     for stub in &buckets {
         let temp = TempDir::new()?;
-        let ended = run(temp.path(), stub, RUN)?;
+        let asking = Ask {
+            deadline: Some(Deadline::After(3_600)),
+            ..ask(temp.path())?
+        };
+        let ended = run_asking(&asking, stub, RUN)?;
         let exit = match &ended {
             Ok(report) => report.exit,
             Err(why) => why.code().exit(),
@@ -878,6 +903,8 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
             bucket(json!("vendor_unreachable"), 7, None, "transient"),
             bucket(json!("gate_refused"), 7, None, "gate_refused"),
             bucket(json!("robots_stopped"), 7, None, "robots"),
+            bucket(json!("partial_collect"), 8, Some(false), "deadline"),
+            bucket(json!("vendor_unreachable"), 7, None, "deadline"),
         ]
     );
     Ok(())
@@ -1163,6 +1190,205 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestRes
             json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
             vec!["not_sent|null|null|null".to_owned()],
             vec!["7|gate_refused".to_owned()],
+        )
+    );
+    Ok(())
+}
+
+/// Section 13.4's deadline, on the stub's reservations of a run that asks robots.txt, seven
+/// sessions and the newest one out of its place. Mutations 2026-12-28, each red here: `reserve`
+/// handed `None`; `--deadline-after` counted from the clock's read at each reservation; an
+/// instant given as `--deadline` moved by the run's start.
+#[test]
+fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_the_runs_start(
+) -> TestResult {
+    let at: DateTime<Utc> = "2025-01-30T11:00:00Z".parse()?;
+    let mut seen = Vec::new();
+    for deadline in [None, Some(Deadline::At(at)), Some(Deadline::After(600))] {
+        let temp = TempDir::new()?;
+        let stub = refusing(&SEVEN, &["2025-01-15"]);
+        let asking = Ask {
+            deadline,
+            ..ask(temp.path())?
+        };
+        let report = run_asking(&asking, &stub, LATER_RUN)??;
+        let handed: BTreeSet<Option<String>> = stub
+            .reserved
+            .borrow()
+            .iter()
+            .map(|by| by.map(stamp))
+            .collect();
+        seen.push((
+            stub.reserved.borrow().len(),
+            handed.into_iter().collect::<Vec<Option<String>>>(),
+            report.value["deadline"].clone(),
+        ));
+    }
+    let handed = |by: Option<&str>| (8, vec![by.map(str::to_owned)], json!(by));
+    assert_eq!(
+        seen,
+        vec![
+            handed(None),
+            handed(Some("2025-01-30T11:00:00.000000Z")),
+            handed(Some("2025-01-30T10:20:00.000000Z")),
+        ]
+    );
+    Ok(())
+}
+
+/// A request whose slot opens after the deadline has no attempt row, robots.txt as a session,
+/// and the run ends `deadline`, exit 8. Mutations 2026-12-28, each red here: a reservation
+/// past the deadline read as `Go`; its attempt opened before the reservation; such a stop
+/// named `gate_refused`.
+#[test]
+fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> TestResult {
+    let mut seen = Vec::new();
+    for url in [robots_url(), session_url("2025-01-16")] {
+        let temp = TempDir::new()?;
+        let stub = late(Stub::serving(&PLANNED), &url);
+        let asking = Ask {
+            deadline: Some(Deadline::After(60)),
+            ..ask(temp.path())?
+        };
+        let report = run_asking(&asking, &stub, RUN)??;
+        seen.push((
+            json!([
+                report.exit,
+                report.value["stopped_by"],
+                report.value["exit"]["error_code"],
+                report.value["sessions"]["asked"],
+                report.value["sessions"]["left_missing"]
+            ]),
+            stub.asked().len(),
+            rows(temp.path(), "SELECT target FROM attempts")?,
+            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
+        ));
+    }
+    let stopped = |asked: usize, left: usize, attempts: &[&str]| {
+        (
+            json!([8, "deadline", "partial_collect", asked, left]),
+            attempts.len(),
+            attempts.iter().map(|target| (*target).to_owned()).collect(),
+            vec!["8|deadline".to_owned()],
+        )
+    };
+    assert_eq!(
+        seen,
+        vec![
+            stopped(0, 3, &[]),
+            stopped(1, 2, &["api.massive.com", "2025-01-15"])
+        ]
+    );
+    Ok(())
+}
+
+/// The send gate owes a wait longer than the run has left: nothing was asked, the attempt
+/// closes `not_sent`, and the run ends `deadline` with its report on stdout, not
+/// `gate_refused`. Mutation 2026-12-28, a wait owed past the deadline read as any other gate
+/// refusal: red here.
+#[test]
+fn a_gate_wait_owed_past_the_deadline_closes_the_attempt_not_sent_and_ends_deadline() -> TestResult
+{
+    let temp = TempDir::new()?;
+    let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), Reply::DeadlineOwed);
+    let report = run(temp.path(), &stub, RUN)??;
+    assert_eq!(
+        (
+            report.exit,
+            report.value["stopped_by"].clone(),
+            report.value["sessions"].clone(),
+            rows(
+                temp.path(),
+                "SELECT outcome, verdict, requested_at, raw_blob FROM attempts
+                  WHERE target = '2025-01-16'"
+            )?,
+            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
+        ),
+        (
+            8,
+            json!("deadline"),
+            json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
+            vec!["not_sent|null|null|null".to_owned()],
+            vec!["8|deadline".to_owned()],
+        )
+    );
+    Ok(())
+}
+
+/// Every file under `dir` with its length, sorted.
+fn files_in(dir: &Path) -> Result<Vec<(String, u64)>, std::io::Error> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files_in(&path)?);
+        } else {
+            found.push((path.display().to_string(), path.metadata()?.len()));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// `--dry-run`: with no store the whole plan and no directory; over a store whose writer is
+/// live, the sessions it has not closed, held or `outside_history`, with no lease asked, no
+/// row and no file written; `--limit` bounds the list and not the count. Mutations 2026-12-28,
+/// each red here: a dry run opening a `Writer`; the store's closed sessions not read; an
+/// absent store an error; the limit not read for the planned list; `dry_run` false; a run id
+/// stated for a dry run.
+#[test]
+fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> TestResult {
+    let temp = TempDir::new()?;
+    let (absent, store) = (temp.path().join("absent"), temp.path().join("store"));
+    let whole = dry_run(&ask(&absent)?, &Tick::at(RUN)?)?;
+    drop(run(&store, &refusing(&SEVEN, &["2025-01-15"]), LATER_RUN)?);
+    let live = Writer::open(&store, &RunId::new("sessions-live"))?;
+    let before = files_in(&store)?;
+    let two_listed = Ask {
+        deadline: Some(Deadline::After(60)),
+        limit: 2,
+        ..ask(&store)?
+    };
+    let planned = dry_run(&two_listed, &Tick::at("2025-02-04T10:10:00Z")?)?;
+    let after = files_in(&store)?;
+    drop(live);
+    let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
+    assert_eq!(
+        (
+            whole.exit,
+            whole.value,
+            absent.exists(),
+            planned.value["planned"].clone(),
+            planned.value["sessions"].clone(),
+            planned.value["deadline"].clone(),
+            before == after,
+            rows(&store, "SELECT count(*) FROM runs")?
+        ),
+        (
+            0,
+            json!({
+                "schema": "marketvault.collect/1",
+                "run_id": null,
+                "at": "2025-01-24T10:10:00.000000Z",
+                "dry_run": true,
+                "deadline": null,
+                "calendar": {"sha256": digest.hex(), "first": "2025-01-02", "last": "2027-12-31"},
+                "planned": PLANNED,
+                "swept": {"attempts": 0, "runs": 0},
+                "robots": null,
+                "sessions": {"planned": 3, "asked": 0, "held": 0, "closed_outside": 0, "left_missing": 3},
+                "attempts": [],
+                "stopped_by": null,
+                "stopped": null,
+                "changed": false,
+                "exit": {"code": 0, "error_code": null, "retryable": false},
+            }),
+            false,
+            json!(["2025-01-27", "2025-01-28"]),
+            json!({"planned": 3, "asked": 0, "held": 0, "closed_outside": 0, "left_missing": 3}),
+            json!("2025-02-04T10:11:00.000000Z"),
+            true,
+            vec!["1".to_owned()]
         )
     );
     Ok(())

@@ -2,11 +2,12 @@
 //! (architecture.md section 13.4). Order: the calendar check, the lease, the sweep, the run row,
 //! robots.txt, then each missing session, oldest first. No in-run retry. What each answer does
 //! to its session and to the run is section 13.4's answer table and its `outside_history` rule.
+//! No request is reserved after the run's deadline. A dry run plans and does nothing else.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use massive::{Grouped, Status};
 use pit::ObservationTime;
 use serde_json::{json, Value};
@@ -28,7 +29,8 @@ use crate::store::{
 /// The report's schema. `sessions.asked` counts the sessions a request was sent for, `changed`
 /// says whether the run wrote a session row, `robots.reading` names how the robots.txt body
 /// read (`vendor_wire::robots::Reading`), null when no body was read as rules, and `attempts`
-/// lists the first `--limit` session attempts whose answer held nothing.
+/// lists the first `--limit` session attempts whose answer held nothing, as `planned` lists the
+/// first `--limit` sessions of the plan. A dry run states the same members and no `run_id`.
 pub const COLLECT_SCHEMA: &str = "marketvault.collect/1";
 /// The ledger's source of every request of this context.
 pub const SOURCE: &str = "massive_daily";
@@ -55,8 +57,27 @@ const STOPPED_BY_ERROR: &str = "error";
 pub struct Ask {
     pub store: PathBuf,
     pub calendar: Calendar,
-    /// How many attempts that held nothing the report lists.
+    /// No request is reserved after it; `None` is no deadline.
+    pub deadline: Option<Deadline>,
+    /// How many planned sessions, and how many attempts that held nothing, the report lists.
     pub limit: usize,
+}
+
+/// The instant after which a run reserves no request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deadline {
+    At(DateTime<Utc>),
+    /// This many seconds after the run's start: a unit's form.
+    After(u32),
+}
+
+impl Deadline {
+    fn of_a_run_started(self, started: DateTime<Utc>) -> DateTime<Utc> {
+        match self {
+            Self::At(at) => at,
+            Self::After(seconds) => started + TimeDelta::seconds(seconds.into()),
+        }
+    }
 }
 
 /// The vendor's profile under this context's body limit.
@@ -135,6 +156,8 @@ enum Stop {
         attempt_id: String,
         why: BudgetError,
     },
+    /// A reservation past the run's deadline, or a gate wait owed past it.
+    Deadline,
     /// An answer the run does not go on after: the table's stop rows, the last of
     /// [`REFUSALS_IN_A_ROW`], and a 403 `NOT_AUTHORIZED` the run could not prove.
     Answer {
@@ -148,6 +171,7 @@ impl Stop {
         match self {
             Self::Robots(_) => "robots",
             Self::Gate { .. } => "gate_refused",
+            Self::Deadline => "deadline",
             Self::Answer { permanent: true } => "refused",
             Self::Answer { permanent: false } => "transient",
         }
@@ -240,6 +264,7 @@ struct Driver<'a> {
     writer: Writer,
     exchange: &'a dyn Exchange,
     clock: &'a dyn Clock,
+    deadline: Option<DateTime<Utc>>,
     run: RunId,
     ordinal: u32,
     limit: usize,
@@ -281,17 +306,18 @@ impl Driver<'_> {
         Ok(())
     }
 
-    /// One request: reserved, its row opened before the socket, sent, its body stored before
-    /// `read` parses it, and closed with what `read` committed. `Err(Stop)` leaves no open row.
+    /// One request: reserved under the deadline, its row opened before the socket, sent, its
+    /// body stored before `read` parses it, and closed with what `read` committed. `Err(Stop)`
+    /// leaves no open row: a reservation past the deadline opens none.
     fn turn<T>(
         &mut self,
         described: Described,
         request: &Request,
         read: impl FnOnce(&Answer) -> (Verdict, Commit, T),
     ) -> Result<Result<Turn<T>, Stop>, MarketError> {
-        match self.exchange.reserve(request, self.clock, None) {
-            // No deadline is handed over, so no reservation is past one.
-            Ok(Reservation::Go | Reservation::PastDeadline { .. }) => {}
+        match self.exchange.reserve(request, self.clock, self.deadline) {
+            Ok(Reservation::Go) => {}
+            Ok(Reservation::PastDeadline { .. }) => return Ok(Err(Stop::Deadline)),
             Err(Unreserved::CredentialMissing(name)) => return Err(MarketError::Credential(name)),
             Err(Unreserved::Budget(why)) => return Err(why.into()),
         }
@@ -308,9 +334,12 @@ impl Driver<'_> {
             Err(SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
                 let at = self.now();
                 drop(slot.close_unsent(&mut self.writer, at)?);
-                return Ok(Err(Stop::Gate {
-                    attempt_id: attempt_id.hex().to_owned(),
-                    why,
+                return Ok(Err(match why.owed_past_the_deadline() {
+                    Some(_) => Stop::Deadline,
+                    None => Stop::Gate {
+                        attempt_id: attempt_id.hex().to_owned(),
+                        why,
+                    },
                 }));
             }
             Err(SendFailure::Budget(why)) => {
@@ -522,18 +551,97 @@ impl Driver<'_> {
     }
 }
 
+/// What a run did, as its report states it. A dry run did nothing: every count 0.
+#[derive(Default)]
+struct Done {
+    /// `None` for a dry run, which writes no run row.
+    run_id: Option<String>,
+    swept: (usize, usize),
+    robots: Value,
+    asked: usize,
+    held: usize,
+    closed_outside: usize,
+    attempts: Vec<Value>,
+    stopped_by: Option<&'static str>,
+    stopped: Value,
+    code: Option<ErrorCode>,
+}
+
+/// The sessions of the plan no close of the run took off it.
+fn left_missing(planned: &[NaiveDate], done: &Done) -> usize {
+    planned
+        .len()
+        .saturating_sub(done.held + done.closed_outside)
+}
+
+/// The report of a run and of a dry run: the same members.
+fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done) -> Value {
+    let deadline = ask
+        .deadline
+        .map(|deadline| deadline.of_a_run_started(started));
+    let listed: Vec<String> = planned
+        .iter()
+        .take(ask.limit)
+        .map(|session| store::day_text(*session))
+        .collect();
+    json!({
+        "schema": COLLECT_SCHEMA,
+        "run_id": done.run_id,
+        "at": store::stamp(started),
+        "dry_run": done.run_id.is_none(),
+        "deadline": deadline.map(store::stamp),
+        "calendar": ask.calendar.named(),
+        "planned": listed,
+        "swept": {"attempts": done.swept.0, "runs": done.swept.1},
+        "robots": done.robots,
+        "sessions": {
+            "planned": planned.len(),
+            "asked": done.asked,
+            "held": done.held,
+            "closed_outside": done.closed_outside,
+            "left_missing": left_missing(planned, done),
+        },
+        "attempts": done.attempts,
+        "stopped_by": done.stopped_by,
+        "stopped": done.stopped,
+        "changed": done.held > 0,
+        "exit": {
+            "code": done.code.map_or(0, ErrorCode::exit),
+            "error_code": done.code.map(ErrorCode::name),
+            "retryable": done.code.is_some_and(ErrorCode::retryable),
+        },
+    })
+}
+
 /// Section 13.4's exit table, read from what the run left: a robots stop and a gate refusal
 /// first, then whether a session is missing, then what the run held and how its answers failed.
-fn exit_code(stop: Option<&Stop>, counts: RunCounts, driver: &Driver<'_>) -> Option<ErrorCode> {
+/// A run the deadline stopped before any answer failed is partial.
+fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option<ErrorCode> {
     match stop {
         Some(Stop::Robots(_)) => Some(ErrorCode::RobotsStopped),
         Some(Stop::Gate { .. }) => Some(ErrorCode::GateRefused),
-        _ if counts.left_missing == 0 => None,
-        _ if counts.held > 0 => Some(ErrorCode::PartialCollect),
+        _ if missing == 0 => None,
+        _ if driver.held > 0 => Some(ErrorCode::PartialCollect),
         _ if driver.permanent > 0 => Some(ErrorCode::VendorRefusedAll),
         _ if driver.transient > 0 => Some(ErrorCode::VendorUnreachable),
         _ => Some(ErrorCode::PartialCollect),
     }
+}
+
+/// `--dry-run`: the sessions a run started now would ask, from the calendar and from the store
+/// read only. No store is made, no lease taken, nothing reserved and nothing sent.
+pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
+    let started = clock.now();
+    let whole = plan::missing(&ask.calendar, &BTreeSet::new(), started)?;
+    let planned = match store::open_read(&ask.store) {
+        Ok(db) => plan::missing(&ask.calendar, &store::closed_sessions(&db)?, started)?,
+        Err(MarketError::Absent(_)) => whole,
+        Err(other) => return Err(other),
+    };
+    Ok(Report {
+        value: report(ask, started, &planned, &Done::default()),
+        exit: 0,
+    })
 }
 
 /// One run. A robots stop, a gate refusal and a run that held nothing and failed transiently are
@@ -545,7 +653,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     let run_id = format!("{RUN_PREFIX}-{}", started.format(RUN_ID_FORMAT));
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
-    let (swept_attempts, swept_runs) = writer.sweep(started)?;
+    let swept = writer.sweep(started)?;
     let closed = store::closed_sessions(writer.db())?;
     let planned = plan::missing(&ask.calendar, &closed, started)?;
     let oldest_held = store::oldest_held(writer.db())?;
@@ -554,6 +662,9 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         writer,
         exchange,
         clock,
+        deadline: ask
+            .deadline
+            .map(|deadline| deadline.of_a_run_started(started)),
         run,
         ordinal: 0,
         limit: ask.limit,
@@ -583,45 +694,30 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             return Err(why);
         }
     };
-    let closed_here = driver.held + driver.closed_outside;
-    let counts = RunCounts {
-        planned: planned.len(),
+    let mut done = Done {
+        run_id: Some(run_id),
+        swept,
+        robots: driver.robots.take(),
+        asked: driver.asked,
         held: driver.held,
         closed_outside: driver.closed_outside,
-        left_missing: planned.len().saturating_sub(closed_here),
+        attempts: std::mem::take(&mut driver.attempts),
+        stopped_by: stop.as_ref().map(Stop::name),
+        stopped: driver.stopped.take(),
+        code: None,
     };
-    let code = exit_code(stop.as_ref(), counts, &driver);
-    let exit = code.map_or(0, ErrorCode::exit);
-    driver.writer.finish_run(
-        clock.now(),
-        exit,
-        stop.as_ref().map(Stop::name),
-        Some(counts),
-    )?;
-    let value = json!({
-        "schema": COLLECT_SCHEMA,
-        "run_id": run_id,
-        "at": store::stamp(started),
-        "calendar": ask.calendar.named(),
-        "swept": {"attempts": swept_attempts, "runs": swept_runs},
-        "robots": driver.robots,
-        "sessions": {
-            "planned": counts.planned,
-            "asked": driver.asked,
-            "held": counts.held,
-            "closed_outside": counts.closed_outside,
-            "left_missing": counts.left_missing,
-        },
-        "attempts": driver.attempts,
-        "stopped_by": stop.as_ref().map(Stop::name),
-        "stopped": driver.stopped,
-        "changed": counts.held > 0,
-        "exit": {
-            "code": exit,
-            "error_code": code.map(ErrorCode::name),
-            "retryable": code.is_some_and(ErrorCode::retryable),
-        },
-    });
+    let counts = RunCounts {
+        planned: planned.len(),
+        held: done.held,
+        closed_outside: done.closed_outside,
+        left_missing: left_missing(&planned, &done),
+    };
+    done.code = exit_code(stop.as_ref(), counts.left_missing, &driver);
+    let exit = done.code.map_or(0, ErrorCode::exit);
+    driver
+        .writer
+        .finish_run(clock.now(), exit, done.stopped_by, Some(counts))?;
+    let value = report(ask, started, &planned, &done);
     match stop {
         Some(Stop::Robots(reason)) => Err(MarketError::RobotsStopped {
             reason: reason.reason(),
@@ -632,7 +728,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             why,
             report: value,
         }),
-        _ if code == Some(ErrorCode::VendorUnreachable) => {
+        _ if done.code == Some(ErrorCode::VendorUnreachable) => {
             let last = driver.last_unusable.as_ref();
             Err(MarketError::VendorUnreachable {
                 failed: driver.transient,

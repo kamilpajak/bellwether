@@ -246,6 +246,9 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["store", true, "path", null, null]),
                 json!(["pace-root", true, "path", null, null]),
                 json!(["calendar", true, "path", null, null]),
+                json!(["deadline", false, "string", null, null]),
+                json!(["deadline-after", false, "integer", null, null]),
+                json!(["dry-run", false, "flag", false, null]),
                 json!(["limit", false, "integer", "50", null]),
                 json!(["non-interactive", false, "flag", false, null]),
                 json!(["format", false, "enum", "human", ["human", "json"]]),
@@ -671,6 +674,71 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
             [true; 3],
             false,
             false
+        )
+    );
+    Ok(())
+}
+
+/// `--dry-run` from the binary: the key is read first, the plan is the result with exit 0, no
+/// store is made, the pace root is left empty and nothing is sent, which the loopback guard
+/// would have turned into `robots_stopped`. The two deadline options exclude each other and
+/// `--deadline-after` takes no 0. Mutations 2026-12-28, each red here: the key not read under
+/// `--dry-run`; `--dry-run` not read, so the run starts; `--limit` not read; `--deadline` not
+/// read; the two deadline options accepted together; `--deadline-after 0` accepted.
+#[test]
+fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
+    let (temp, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
+    let store = temp.path().join("store");
+    let calendar = far_calendar(keys.path())?;
+    let argv = collect(&store, root.path(), text(&calendar));
+    let with = |more: &[&str], key: Option<&Path>| marketvault(&[&argv[..], more].concat(), key);
+    let key = key_file(keys.path(), 0o600)?;
+    let keyless = with(&["--dry-run"], None)?;
+    let dry = with(
+        &[
+            "--dry-run",
+            "--limit",
+            "3",
+            "--deadline",
+            "2030-01-01T00:00:00Z",
+        ],
+        Some(&key),
+    )?;
+    let report: Value = serde_json::from_slice(&dry.stdout)?;
+    let both = with(
+        &[
+            "--deadline",
+            "2030-01-01T00:00:00Z",
+            "--deadline-after",
+            "60",
+        ],
+        Some(&key),
+    )?;
+    let none = with(&["--deadline-after", "0"], Some(&key))?;
+    assert_eq!(
+        (
+            refusal(&keyless)?,
+            (dry.status.code(), dry.stderr.len()),
+            json!([report["dry_run"], report["run_id"], report["deadline"]]),
+            report["planned"].as_array().map(Vec::len),
+            report["sessions"]["planned"]
+                .as_u64()
+                .is_some_and(|planned| planned > 3),
+            store.exists(),
+            files_under(root.path())?.len(),
+            refusal(&both)?,
+            refusal(&none)?
+        ),
+        (
+            (Some(2), 0, json!("credential_key_missing")),
+            (Some(0), 0),
+            json!([true, null, "2030-01-01T00:00:00.000000Z"]),
+            Some(3),
+            true,
+            false,
+            0,
+            (Some(2), 0, json!("invalid_argument")),
+            (Some(2), 0, json!("invalid_argument"))
         )
     );
     Ok(())

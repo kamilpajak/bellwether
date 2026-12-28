@@ -2,6 +2,7 @@
 //! from the parser's own metadata, [`ErrorCode`]'s table and the leaves below, so neither can
 //! drift from the options or from an exit. The group help's exit line is a literal.
 
+use std::any::TypeId;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -71,7 +72,16 @@ pub struct CollectArgs {
     /// The session calendar, a marketvault.sessions/1 file.
     #[arg(long)]
     pub calendar: PathBuf,
-    /// How many attempts that held nothing the report lists.
+    /// No request is reserved after this RFC 3339 instant; without it, no deadline.
+    #[arg(long, conflicts_with = "deadline_after")]
+    pub deadline: Option<DateTime<Utc>>,
+    /// No request is reserved after this many seconds from the run's start: a unit's form.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub deadline_after: Option<u32>,
+    /// Plan from the calendar and the store, read only: nothing is made and nothing sent.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// How many planned sessions, and how many attempts that held nothing, the report lists.
     #[arg(long, default_value_t = collect::DEFAULT_LIMIT)]
     pub limit: usize,
     /// Accepted for scripts: the command never prompts.
@@ -172,7 +182,7 @@ const COLLECT: Leaf = Leaf {
     writes_store: true,
     sends_requests: true,
     env: &[KEY_FILE],
-    done: "no session that may be asked is missing: the run held each or closed it outside_history, or planned none and asked nothing",
+    done: "no session that may be asked is missing: the run held each or closed it outside_history, or planned none and asked nothing; under --dry-run, the plan",
     no: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
@@ -188,7 +198,7 @@ const COLLECT: Leaf = Leaf {
         (ErrorCode::RobotsStopped, "the run's report in details"),
         (ErrorCode::GateRefused, "the run's report in details"),
         (ErrorCode::VendorUnreachable, "a session stays missing, the run held none and each answer that held none was a transient failure; the run's report in details"),
-        (ErrorCode::PartialCollect, "a session stays missing and the run held one"),
+        (ErrorCode::PartialCollect, "a session stays missing, and the run held one or the deadline came before any answer failed"),
         (ErrorCode::VendorRefusedAll, "a session stays missing, the run held none and an answer was a permanent failure"),
     ],
     example: "marketvault sessions collect --store /var/lib/marketvault --pace-root /var/lib/shared --calendar sessions.json --format json",
@@ -335,7 +345,8 @@ fn option(arg: &clap::Arg, leaf: Option<&Leaf>) -> Value {
         .map(|value| value.get_name().to_owned())
         .collect();
     let flag = !arg.get_action().takes_values();
-    let counted = arg.get_value_parser().type_id() == std::any::TypeId::of::<usize>();
+    let parsed = arg.get_value_parser().type_id();
+    let counted = parsed == TypeId::of::<usize>() || parsed == TypeId::of::<u32>();
     let kind = match (flag, values.is_empty(), arg.get_value_hint()) {
         (true, _, _) => "flag",
         (false, false, _) => "enum",
@@ -436,18 +447,23 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
 }
 
 /// Every input is read before the store or the network: the key, the calendar, the pace root.
-/// The key goes to [`collect::wire_for`] and nowhere else.
+/// The key goes to [`collect::wire_for`] and nowhere else; a dry run reads it and builds no wire.
 fn collect(args: &CollectArgs) -> Result<(Value, u8), MarketError> {
     let key = credential::read(KEY_FILE_VARIABLE, |name| std::env::var_os(name))?;
     let calendar = calendar::read(&args.calendar)?;
     let pace_root = args.pace.resolve(&args.store)?;
+    let deadline = args.deadline.map(collect::Deadline::At);
     let ask = collect::Ask {
         store: args.store.clone(),
         calendar,
+        deadline: deadline.or(args.deadline_after.map(collect::Deadline::After)),
         limit: args.limit,
     };
-    let wire = collect::wire_for(&key, &pace_root);
-    let report = collect::run(&ask, &wire, &SystemClock)?;
+    let report = if args.dry_run {
+        collect::dry_run(&ask, &SystemClock)?
+    } else {
+        collect::run(&ask, &collect::wire_for(&key, &pace_root), &SystemClock)?
+    };
     Ok((report.value, report.exit))
 }
 
