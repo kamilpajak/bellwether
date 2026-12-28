@@ -153,8 +153,9 @@ enum Stop {
         attempt_id: String,
         why: BudgetError,
     },
-    /// A reservation past the run's deadline, or a gate wait owed past it.
-    Deadline,
+    /// A reservation past the run's deadline, or a gate wait owed past it: the report's
+    /// `past_deadline`.
+    Deadline(Value),
     /// An answer the run does not go on after: the table's stop rows, the last of
     /// [`REFUSALS_IN_A_ROW`], and a 403 `NOT_AUTHORIZED` the run could not prove.
     Answer {
@@ -168,7 +169,7 @@ impl Stop {
         match self {
             Self::Robots(_) => "robots",
             Self::Gate { .. } => "gate_refused",
-            Self::Deadline => "deadline",
+            Self::Deadline(_) => "deadline",
             Self::Answer { permanent: true } => "refused",
             Self::Answer { permanent: false } => "transient",
         }
@@ -314,7 +315,14 @@ impl Driver<'_> {
     ) -> Result<Result<Turn<T>, Stop>, MarketError> {
         match self.exchange.reserve(request, self.clock, self.deadline) {
             Ok(Reservation::Go) => {}
-            Ok(Reservation::PastDeadline { .. }) => return Ok(Err(Stop::Deadline)),
+            Ok(Reservation::PastDeadline { go_at, by_server }) => {
+                return Ok(Err(Stop::Deadline(json!({
+                    "go_at": store::stamp(go_at),
+                    "by_server": by_server,
+                    "owed_ms": null,
+                    "left_ms": null,
+                }))));
+            }
             Err(Unreserved::CredentialMissing(name)) => return Err(MarketError::Credential(name)),
             Err(Unreserved::Budget(why)) => return Err(why.into()),
         }
@@ -331,9 +339,14 @@ impl Driver<'_> {
             Err(SendFailure::Budget(why)) if why.is_a_gate_refusal() => {
                 let at = self.now();
                 drop(slot.close_unsent(&mut self.writer, at)?);
-                return Ok(Err(match why.owed_past_the_deadline() {
-                    Some(_) => Stop::Deadline,
-                    None => Stop::Gate {
+                return Ok(Err(match why {
+                    BudgetError::PastDeadline { owed, left } => Stop::Deadline(json!({
+                        "go_at": null,
+                        "by_server": null,
+                        "owed_ms": u64::try_from(owed.as_millis()).unwrap_or(u64::MAX),
+                        "left_ms": u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
+                    })),
+                    why => Stop::Gate {
                         attempt_id: attempt_id.hex().to_owned(),
                         why,
                     },
@@ -568,6 +581,7 @@ struct Done {
     attempts: Vec<Value>,
     stopped_by: Option<&'static str>,
     stopped: Value,
+    past_deadline: Value,
     code: Option<ErrorCode>,
 }
 
@@ -595,6 +609,7 @@ fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done)
         "dry_run": done.run_id.is_none(),
         "deadline": deadline.map(store::stamp),
         "calendar": ask.calendar.named(),
+        "limit": ask.limit,
         "planned": listed,
         "swept": {"attempts": done.swept.0, "runs": done.swept.1},
         "robots": done.robots,
@@ -608,6 +623,7 @@ fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done)
         "attempts": done.attempts,
         "stopped_by": done.stopped_by,
         "stopped": done.stopped,
+        "past_deadline": done.past_deadline,
         "changed": done.held > 0,
         "exit": {
             "code": done.code.map_or(0, ErrorCode::exit),
@@ -632,8 +648,9 @@ fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option
     }
 }
 
-/// `--dry-run`: the sessions a run started now would ask, from the calendar and from the store
-/// read only. No store is made, no lease taken, nothing reserved and nothing sent.
+/// `--dry-run`: the plan from the calendar and the store read only; nothing is made, leased,
+/// reserved or sent. Not what a run does in two cases: the deadline is stated and not read, and
+/// a log at `user_version` 0 is refused where a run creates the schema.
 pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
     let closed = match store::open_read(&ask.store) {
@@ -708,6 +725,10 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         attempts: std::mem::take(&mut driver.attempts),
         stopped_by: stop.as_ref().map(Stop::name),
         stopped: driver.stopped.take(),
+        past_deadline: match &stop {
+            Some(Stop::Deadline(late)) => late.clone(),
+            _ => Value::Null,
+        },
         code: None,
     };
     let counts = RunCounts {

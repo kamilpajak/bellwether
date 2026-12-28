@@ -188,9 +188,13 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
                 read.value["missing"][0]["last_attempt"]["refusal"]
             ]),
             read.value["last_run"]["closed_outside"].clone(),
+            read.value["outside_history_span"].clone(),
         ));
     }
     let counted = |held: u32, outside: u32, missing: u32| json!({"may_be_asked": 7, "held": held, "outside_history": outside, "missing": missing});
+    let span =
+        |oldest: Option<&str>, newest: Option<&str>| json!({"oldest": oldest, "newest": newest});
+    let both = span(Some("2025-01-15"), Some("2025-01-16"));
     assert_eq!(
         seen,
         vec![
@@ -198,21 +202,24 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
                 1,
                 counted(0, 0, 7),
                 json!(["2025-01-15", "not_authorized"]),
-                json!(null)
+                json!(null),
+                span(None, None)
             ),
             (
                 1,
                 counted(1, 1, 5),
                 json!(["2025-01-16", null]),
-                json!(null)
+                json!(null),
+                span(Some("2025-01-15"), Some("2025-01-15"))
             ),
             (
                 1,
                 counted(1, 2, 4),
                 json!(["2025-01-17", null]),
-                json!(null)
+                json!(null),
+                both.clone()
             ),
-            (0, counted(5, 2, 0), json!([null, null]), json!(2)),
+            (0, counted(5, 2, 0), json!([null, null]), json!(2), both),
         ]
     );
     Ok(())

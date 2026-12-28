@@ -72,10 +72,12 @@ pub struct CollectArgs {
     /// The session calendar, a marketvault.sessions/1 file.
     #[arg(long)]
     pub calendar: PathBuf,
-    /// No request is reserved after this RFC 3339 instant; without it, no deadline.
+    /// No request is reserved after this RFC 3339 instant; without it, no deadline; not with
+    /// --deadline-after.
     #[arg(long, conflicts_with = "deadline_after")]
     pub deadline: Option<DateTime<Utc>>,
-    /// No request is reserved after this many seconds from the run's start: a unit's form.
+    /// No request is reserved after this many seconds, 1 or more, from the run's start: a unit's
+    /// form; not with --deadline.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub deadline_after: Option<u32>,
     /// Plan from the calendar and the store, read only: nothing is made and nothing sent.

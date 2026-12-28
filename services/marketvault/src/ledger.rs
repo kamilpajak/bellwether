@@ -150,10 +150,11 @@ pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
     let db = store::open_read(&asked.store)?;
     let until = store::stamp(asked.at);
     let (closed, mut asks) = session_attempts(&db, &until)?;
-    let outside = may_be_asked
+    let outside: Vec<String> = may_be_asked
         .iter()
         .filter(|session| closed.outside.contains(session))
-        .count();
+        .map(|session| store::day_text(*session))
+        .collect();
     let missing: Vec<Value> = plan::missing(&asked.calendar, &closed.all, asked.at)?
         .into_iter()
         .map(|session| {
@@ -178,10 +179,11 @@ pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
         "calendar": asked.calendar.named(),
         "sessions": {
             "may_be_asked": may_be_asked.len(),
-            "held": may_be_asked.len().saturating_sub(missing.len() + outside),
-            "outside_history": outside,
+            "held": may_be_asked.len().saturating_sub(missing.len() + outside.len()),
+            "outside_history": outside.len(),
             "missing": missing.len(),
         },
+        "outside_history_span": {"oldest": outside.first(), "newest": outside.last()},
         "missing": missing,
         "runs": runs,
         "last_run": last_run,

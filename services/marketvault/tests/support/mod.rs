@@ -192,6 +192,8 @@ pub struct Stub {
     pub reserved: RefCell<Vec<Option<DateTime<Utc>>>>,
     /// The url whose slot opens after any deadline handed over.
     pub late: Option<String>,
+    /// Whether a server's hold, not the pace, moved that slot past the deadline.
+    pub by_server: bool,
 }
 
 impl Stub {
@@ -241,7 +243,7 @@ impl Exchange for Stub {
             Some(by) if self.late.as_deref() == Some(request.url.as_str()) => {
                 Reservation::PastDeadline {
                     go_at: by + TimeDelta::seconds(1),
-                    by_server: false,
+                    by_server: self.by_server,
                 }
             }
             _ => Reservation::Go,

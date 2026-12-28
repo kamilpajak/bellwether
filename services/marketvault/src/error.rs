@@ -11,6 +11,8 @@ use vendor_wire::credential::CredentialError;
 use vendor_wire::{BudgetError, LedgerError, PaceRootError};
 
 pub const ERROR_SCHEMA: &str = "marketvault.error/1";
+/// An argv holding this option, an instant, is not suggested again: the instant may have passed.
+const ABSOLUTE_DEADLINE: &str = "--deadline";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -191,8 +193,8 @@ impl MarketError {
     }
 
     /// The `marketvault.error/1` object, written to stderr with stdout left empty. A retryable
-    /// error suggests the run's own argv; a refused argument suggests `help`, the argv that
-    /// prints the command's help.
+    /// error suggests the run's own argv unless it holds an absolute deadline; a refused
+    /// argument suggests `help`, the argv that prints the command's help.
     #[must_use]
     pub fn object(&self, argv: &[String], help: &[String]) -> Value {
         let code = self.code();
@@ -209,7 +211,11 @@ impl MarketError {
             ) => json!({"files": files}),
             _ => json!({}),
         };
-        let suggestions: Vec<Vec<String>> = if code.retryable() {
+        let dated = argv.iter().any(|arg| {
+            arg.strip_prefix(ABSOLUTE_DEADLINE)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        });
+        let suggestions: Vec<Vec<String>> = if code.retryable() && !dated {
             vec![argv.to_vec()]
         } else if code == ErrorCode::InvalidArgument {
             vec![help.to_vec()]

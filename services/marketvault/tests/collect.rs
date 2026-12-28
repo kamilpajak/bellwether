@@ -874,8 +874,8 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
 }
 
 /// Exit 7 leaves stdout empty: the report rides the error object's `details`, with the session
-/// and the status in its text (section 5.1). Mutations 2026-12-28, each red here: the report
-/// of an exit-7 run written to stdout; the error's `details` without the report.
+/// and the status in its text (section 5.1); an argv holding `--deadline` is not suggested again.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its_report_in_details(
 ) -> TestResult {
@@ -892,6 +892,17 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
         &mut err,
     );
     let object: Value = serde_json::from_slice(&err)?;
+    let mut suggested = Vec::new();
+    for option in [
+        "--deadline-after=60",
+        "--deadline",
+        "--deadline=2030-01-01T00:00:00Z",
+    ] {
+        let (argv, mut dated) = (["marketvault", option].map(str::to_owned), Vec::new());
+        render(&ended, Format::Json, &argv, &mut Vec::new(), &mut dated);
+        let object: Value = serde_json::from_slice(&dated)?;
+        suggested.push(object["suggestions"].as_array().map(Vec::len));
+    }
     assert_eq!(
         (
             exit,
@@ -900,7 +911,8 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
             object["retryable"].clone(),
             object["message"].clone(),
             object["details"]["report"]["sessions"].clone(),
-            object["suggestions"].clone()
+            object["suggestions"].clone(),
+            suggested
         ),
         (
             7,
@@ -912,7 +924,8 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
                  transiently: the last, session 2025-01-15, status 503"
             ),
             json!({"planned": 3, "asked": 1, "held": 0, "closed_outside": 0, "left_missing": 3}),
-            json!([["marketvault"]])
+            json!([["marketvault"]]),
+            vec![Some(1), Some(0), Some(0)]
         )
     );
     Ok(())
@@ -1159,21 +1172,24 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline(
                   WHERE target = '2025-01-16'",
             )?,
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
+            report["past_deadline"].clone(),
         ));
     }
-    let not_sent = |on_stdout: bool, run_row: &str| {
+    let not_sent = |on_stdout: bool, run_row: &str, past_deadline: Value| {
         (
             on_stdout,
             json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
             vec!["not_sent|null|null|null".to_owned()],
             vec![run_row.to_owned()],
+            past_deadline,
         )
     };
+    let owed = json!({"go_at": null, "by_server": null, "owed_ms": 13_000, "left_ms": 1_000});
     assert_eq!(
         seen,
         vec![
-            not_sent(false, "7|gate_refused"),
-            not_sent(true, "8|deadline")
+            not_sent(false, "7|gate_refused", json!(null)),
+            not_sent(true, "8|deadline", owed)
         ]
     );
     Ok(())
@@ -1222,9 +1238,10 @@ fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_th
 #[test]
 fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> TestResult {
     let mut seen = Vec::new();
-    for url in [robots_url(), session_url("2025-01-16")] {
+    for (url, by_server) in [(robots_url(), true), (session_url("2025-01-16"), false)] {
         let temp = TempDir::new()?;
-        let stub = late(Stub::serving(&PLANNED), &url);
+        let mut stub = late(Stub::serving(&PLANNED), &url);
+        stub.by_server = by_server;
         let asking = ask_by(temp.path(), Some(Deadline::After(60)), DEFAULT_LIMIT)?;
         let report = run_asking(&asking, &stub, RUN)??;
         seen.push((
@@ -1233,16 +1250,19 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
                 report.value["stopped_by"],
                 report.value["exit"]["error_code"],
                 report.value["sessions"]["asked"],
-                report.value["sessions"]["left_missing"]
+                report.value["sessions"]["left_missing"],
+                report.value["past_deadline"]
             ]),
             stub.asked().len(),
             rows(temp.path(), "SELECT target FROM attempts")?,
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
         ));
     }
-    let stopped = |asked: usize, left: usize, attempts: &[&str]| {
+    let stopped = |asked: usize, left: usize, by_server: bool, attempts: &[&str]| {
+        let late = json!({"go_at": "2025-01-24T10:11:01.000000Z", "by_server": by_server,
+                          "owed_ms": null, "left_ms": null});
         (
-            json!([8, "deadline", "partial_collect", asked, left]),
+            json!([8, "deadline", "partial_collect", asked, left, late]),
             attempts.len(),
             attempts.iter().map(|target| (*target).to_owned()).collect(),
             vec!["8|deadline".to_owned()],
@@ -1251,8 +1271,8 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
     assert_eq!(
         seen,
         vec![
-            stopped(0, 3, &[]),
-            stopped(1, 2, &["api.massive.com", "2025-01-15"])
+            stopped(0, 3, true, &[]),
+            stopped(1, 2, false, &["api.massive.com", "2025-01-15"])
         ]
     );
     Ok(())
@@ -1281,6 +1301,7 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
             whole.value,
             absent.exists(),
             planned.value["planned"].clone(),
+            planned.value["limit"].clone(),
             planned.value["sessions"].clone(),
             planned.value["deadline"].clone(),
             before == after,
@@ -1295,6 +1316,7 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
                 "dry_run": true,
                 "deadline": null,
                 "calendar": {"sha256": digest.hex(), "first": "2025-01-02", "last": "2027-12-31"},
+                "limit": 50,
                 "planned": PLANNED,
                 "swept": {"attempts": 0, "runs": 0},
                 "robots": null,
@@ -1302,11 +1324,13 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
                 "attempts": [],
                 "stopped_by": null,
                 "stopped": null,
+                "past_deadline": null,
                 "changed": false,
                 "exit": {"code": 0, "error_code": null, "retryable": false},
             }),
             false,
             json!(["2025-01-27", "2025-01-28"]),
+            json!(2),
             json!({"planned": 3, "asked": 0, "held": 0, "closed_outside": 0, "left_missing": 3}),
             json!("2025-02-04T10:11:00.000000Z"),
             true,

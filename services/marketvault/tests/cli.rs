@@ -385,8 +385,8 @@ fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refuse
     Ok(())
 }
 
-/// Section 5.1's iff rule. Mutations 2026-12-28, each red here: the error object written to
-/// stdout; the human error line written to stdout.
+/// Section 5.1's iff rule; a retryable error suggests its argv unless that holds `--deadline`.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
     let (store, root) = (TempDir::new()?, TempDir::new()?);
@@ -402,15 +402,25 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         &collect(store.path(), root.path(), text(&calendar)),
         Some(&key),
     )?;
+    let argv = collect(store.path(), root.path(), text(&calendar));
+    let dated = marketvault(
+        &[&argv[..], &["--deadline", "2030-01-01T00:00:00Z"]].concat(),
+        Some(&key),
+    )?;
     drop(held);
     let human = marketvault(
         &collect(store.path(), root.path(), text(&absent))[..8],
         Some(&key),
     )?;
+    let suggested = |out: &Output| -> Result<Option<usize>, serde_json::Error> {
+        let object: Value = serde_json::from_slice(&out.stderr)?;
+        Ok(object["suggestions"].as_array().map(Vec::len))
+    };
     assert_eq!(
         (
             refusal(&missing)?,
             refusal(&leased)?,
+            (refusal(&dated)?, suggested(&leased)?, suggested(&dated)?),
             human.stdout.len(),
             String::from_utf8_lossy(&human.stderr)
                 .starts_with("error: input_absent (retryable false): ")
@@ -418,6 +428,7 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         (
             (Some(4), 0, json!("input_absent")),
             (Some(7), 0, json!("lease_held")),
+            ((Some(7), 0, json!("lease_held")), Some(1), Some(0)),
             0,
             true
         )
@@ -606,14 +617,18 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
         .lines()
         .filter_map(|line| line.split(' ').next())
         .collect();
+    let sessions: Value = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("sessions "))
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
     assert_eq!(
         (
             (no.status.code(), no.stderr.len(), missing(&no)?),
             (yes.status.code(), yes.stderr.len(), missing(&yes)?),
             human.status.code(),
-            shown.lines().any(|line| line.starts_with("sessions ")
-                && line.contains(r#""missing":3"#)
-                && line.contains(r#""outside_history":0"#)),
+            json!([sessions["missing"], sessions["outside_history"]]),
             named == members,
             plain.stdout == human.stdout,
             refusal(&check("not-an-instant", "--json")?)?
@@ -622,7 +637,7 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
             (Some(1), 0, json!(3)),
             (Some(0), 0, json!(0)),
             Some(1),
-            true,
+            json!([3, 0]),
             true,
             true,
             (Some(2), 0, json!("invalid_argument"))
