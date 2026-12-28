@@ -1,11 +1,12 @@
-//! The command line: one parser, one renderer, and `schema` and each `--help` generated from the
-//! parser's own metadata, [`ErrorCode::ALL`] and the tables below, so neither can drift from the
-//! options.
+//! The command line: one parser, one renderer, and `schema` and each leaf's `--help` generated
+//! from the parser's own metadata, [`ErrorCode`]'s table and the leaves below, so neither can
+//! drift from the options or from an exit. The group help's exit line is a literal.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 
-use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, ValueHint};
 use serde_json::{json, Value};
 use vendor_wire::{credential, SystemClock};
 
@@ -17,6 +18,12 @@ use crate::pace_option::Pace;
 pub const SCHEMA_SCHEMA: &str = "marketvault.schema/1";
 /// The file holding the vendor's key. No variable holds the key itself (section 13.6).
 pub const KEY_FILE_VARIABLE: &str = "MASSIVE_API_KEY_FILE";
+const KEY_FILE: (&str, &str) = (
+    KEY_FILE_VARIABLE,
+    "a file holding the vendor's key, readable by its owner alone",
+);
+/// The one option whose default is a leaf's: [`Leaf::format`].
+const FORMAT_OPTION: &str = "format";
 /// Section 5.1's iff rule: stdout carries the result for these exits only.
 pub const STDOUT_EXITS: [u8; 3] = [0, 1, 8];
 
@@ -98,58 +105,136 @@ pub enum Format {
     Json,
 }
 
+impl Format {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Json => "json",
+        }
+    }
+}
+
 /// What one leaf command's help and its `schema` entry state beside its options.
 struct Leaf {
     path: &'static str,
     output: &'static str,
-    exits: &'static [(u8, &'static str)],
+    /// The format without `--format` and `--json`.
+    format: Format,
+    /// What a run does to the world.
+    writes_store: bool,
+    sends_requests: bool,
+    /// Each variable the command reads, and what it holds.
+    env: &'static [(&'static str, &'static str)],
+    /// What exit 0 means.
+    done: &'static str,
+    /// Each code the command ends under and what it means here; its exit is the table's.
+    codes: &'static [(ErrorCode, &'static str)],
     example: &'static str,
 }
 
-const LEAVES: [Leaf; 2] = [
-    Leaf {
-        path: "sessions collect",
-        output: COLLECT_SCHEMA,
-        exits: &[
-            (0, "no session that may be asked is missing: the run held each, or planned none and asked nothing"),
-            (2, "invalid_argument, input_unparseable (the calendar; a key holding white space or a control character), input_schema_mismatch (another user_version), calendar_uncovered, credential_key_missing, credential_key_exposed, pace_root_split, io_failed"),
-            (4, "input_absent: the calendar file, the key file or the pace root"),
-            (7, "lease_held, robots_stopped, gate_refused, vendor_unreachable (the run held no session and the answer that stopped it was a transient failure): retryable, stdout empty; the last three carry the run's report in details"),
-            (8, "partial_collect (the run held a session and a later answer stopped it), vendor_refused_all (it held none and the answer that stopped it was a permanent failure): the report on stdout, exit.error_code naming which"),
-        ],
-        example: "marketvault sessions collect --store /var/lib/marketvault --pace-root /var/lib/shared --calendar sessions.json --format json",
-    },
-    Leaf {
-        path: "schema",
-        output: SCHEMA_SCHEMA,
-        exits: &[
-            (0, "the schema"),
-            (2, "invalid_argument: no command has the path asked for"),
-        ],
-        example: "marketvault schema sessions collect",
-    },
-];
+const COLLECT: Leaf = Leaf {
+    path: "sessions collect",
+    output: COLLECT_SCHEMA,
+    format: Format::Human,
+    writes_store: true,
+    sends_requests: true,
+    env: &[KEY_FILE],
+    done: "no session that may be asked is missing: the run held each, or planned none and asked nothing",
+    codes: &[
+        (ErrorCode::InvalidArgument, ""),
+        (ErrorCode::InputAbsent, "the calendar file, the key file or the pace root"),
+        (ErrorCode::InputUnparseable, "the calendar; a key holding a character that is not printable ASCII"),
+        (ErrorCode::InputSchemaMismatch, "another user_version"),
+        (ErrorCode::CalendarUncovered, "the calendar ends before the run's day or starts after the backfill's start"),
+        (ErrorCode::CredentialKeyMissing, ""),
+        (ErrorCode::CredentialKeyExposed, ""),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::PaceRootSplit, ""),
+        (ErrorCode::LeaseHeld, ""),
+        (ErrorCode::RobotsStopped, "the run's report in details"),
+        (ErrorCode::GateRefused, "the run's report in details"),
+        (ErrorCode::VendorUnreachable, "the run held no session and the answer that stopped it was a transient failure; the run's report in details"),
+        (ErrorCode::PartialCollect, "the run held a session and a later answer stopped it"),
+        (ErrorCode::VendorRefusedAll, "it held none and the answer that stopped it was a permanent failure"),
+    ],
+    example: "marketvault sessions collect --store /var/lib/marketvault --pace-root /var/lib/shared --calendar sessions.json --format json",
+};
+const SCHEMA: Leaf = Leaf {
+    path: "schema",
+    output: SCHEMA_SCHEMA,
+    format: Format::Json,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "the schema",
+    codes: &[(
+        ErrorCode::InvalidArgument,
+        "no command has the path asked for",
+    )],
+    example: "marketvault schema sessions collect",
+};
+const LEAVES: [&Leaf; 2] = [&COLLECT, &SCHEMA];
+
+/// A leaf's exit lines, from [`ErrorCode`]'s table: under each exit its codes, then what that
+/// exit's class does to the streams.
+fn exits(leaf: &Leaf) -> Vec<(u8, String)> {
+    let listed: BTreeSet<u8> = leaf.codes.iter().map(|(code, _)| code.exit()).collect();
+    let mut exits = vec![(0, leaf.done.to_owned())];
+    for exit in listed {
+        let under = || leaf.codes.iter().filter(|(code, _)| code.exit() == exit);
+        let codes: Vec<String> = under()
+            .map(|(code, means)| match *means {
+                "" => code.name().to_owned(),
+                means => format!("{} ({means})", code.name()),
+            })
+            .collect();
+        let streams = if STDOUT_EXITS.contains(&exit) {
+            "the result on stdout, exit.error_code naming which"
+        } else if under().any(|(code, _)| code.retryable()) {
+            "retryable, stdout empty"
+        } else {
+            "stdout empty"
+        };
+        exits.push((exit, format!("{}: {streams}", codes.join(", "))));
+    }
+    exits
+}
 
 const HEAD: &str = "{about}\n\nUSAGE:\n  {usage}\n";
 const GROUP_HELP: &str = "\nCOMMANDS:\n{subcommands}\n\nOPTIONS:\n{options}\n\nOUTPUT:\n  One JSON value on stdout under --format json; `marketvault schema` names each command's.\n\nEXIT CODES:\n  0 ok   2 usage, input, credential, io   4 not found   7 retryable   8 partial\n\nEXAMPLES:\n  marketvault schema --format json\n";
 
-/// A leaf's help after its options: the fixed headings, filled from its [`Leaf`].
-fn leaf_help(leaf: &Leaf) -> String {
-    let exits: String = leaf
-        .exits
+/// A leaf's help: the fixed headings, filled from its [`Leaf`], with its arguments when it
+/// takes one and its variables when it reads one.
+fn leaf_help(leaf: &Leaf, positional: bool) -> String {
+    let lines: String = exits(leaf)
         .iter()
         .map(|(code, means)| format!("  {code}  {means}\n"))
         .collect();
-    let on_stdout: Vec<String> = leaf
-        .exits
+    let on_stdout: Vec<String> = exits(leaf)
         .iter()
         .filter(|(code, _)| STDOUT_EXITS.contains(code))
         .map(|(code, _)| code.to_string())
         .collect();
+    let arguments = if positional {
+        "ARGUMENTS:\n{positionals}\n\n"
+    } else {
+        ""
+    };
+    let variables: String = leaf
+        .env
+        .iter()
+        .map(|(name, holds)| format!("  {name}  {holds}\n"))
+        .collect();
+    let environment = if variables.is_empty() {
+        variables
+    } else {
+        format!("ENVIRONMENT:\n{variables}\n")
+    };
     format!(
-        "{HEAD}\nOPTIONS:\n{{options}}\n\nOUTPUT:\n  stdout: one {} object for exit {}, nothing otherwise.\n  stderr: one {ERROR_SCHEMA} object for every other exit under --format json; otherwise `error: <code> (retryable <bool>): <text>`.\n  No stream holds a price, a volume or a return.\n\nEXIT CODES:\n{exits}\nEXAMPLES:\n  {}\n",
-        leaf.output,
+        "{HEAD}\n{arguments}OPTIONS:\n{{options}}\n\n{environment}OUTPUT:\n  stdout: for exit {}, one {} object under --format json or its fields, one a line, under --format human; nothing otherwise.\n  stderr: for every other exit, one {ERROR_SCHEMA} object under --format json or `error: <code> (retryable <bool>): <text>` under --format human.\n  Without --format and --json: {}.\n  No stream holds a price, a volume or a return.\n\nEXIT CODES:\n{lines}\nEXAMPLES:\n  {}\n",
         on_stdout.join(" or "),
+        leaf.output,
+        leaf.format.name(),
         leaf.example
     )
 }
@@ -159,7 +244,10 @@ fn leaf_help(leaf: &Leaf) -> String {
 pub fn command() -> clap::Command {
     let titled =
         |path: String, command: clap::Command| match LEAVES.iter().find(|leaf| leaf.path == path) {
-            Some(leaf) => command.help_template(leaf_help(leaf)),
+            Some(leaf) => {
+                let positional = command.get_positionals().next().is_some();
+                command.help_template(leaf_help(leaf, positional))
+            }
             None => command.help_template(format!("{HEAD}{GROUP_HELP}")),
         };
     Cli::command()
@@ -174,6 +262,44 @@ pub fn command() -> clap::Command {
 /// `argv` read by [`command`], so `--help` is the generated one.
 pub fn parse(argv: &[String]) -> Result<Cli, clap::Error> {
     Cli::from_arg_matches(&command().try_get_matches_from(argv)?)
+}
+
+/// One option as the manifest states it: its type and its default, and no value of the parser.
+fn option(arg: &clap::Arg, leaf: Option<&Leaf>) -> Value {
+    let name = arg
+        .get_long()
+        .map_or_else(|| arg.get_id().to_string(), str::to_owned);
+    let values: Vec<String> = arg
+        .get_possible_values()
+        .iter()
+        .map(|value| value.get_name().to_owned())
+        .collect();
+    let flag = !arg.get_action().takes_values();
+    let kind = match (flag, values.is_empty(), arg.get_value_hint()) {
+        (true, _, _) => "flag",
+        (false, false, _) => "enum",
+        (false, true, ValueHint::AnyPath) => "path",
+        (false, true, _) => "string",
+    };
+    let default = if flag {
+        json!(false)
+    } else if name == FORMAT_OPTION {
+        json!(leaf.map(|leaf| leaf.format.name()))
+    } else {
+        json!(arg
+            .get_default_values()
+            .first()
+            .map(|value| value.to_string_lossy()))
+    };
+    json!({
+        "name": name,
+        "positional": arg.is_positional(),
+        "required": arg.is_required_set(),
+        "type": kind,
+        "values": (kind == "enum").then_some(values),
+        "default": default,
+        "doc": arg.get_help().map(ToString::to_string),
+    })
 }
 
 /// The manifest, generated from the parser: every leaf command whose path starts with `asked`,
@@ -197,28 +323,20 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
             {
                 continue;
             }
+            let leaf = LEAVES.iter().copied().find(|leaf| leaf.path == path);
             let options: Vec<Value> = command
                 .get_arguments()
-                .map(|arg| {
-                    json!({
-                        "name": arg.get_long().map_or_else(|| arg.get_id().to_string(), str::to_owned),
-                        "positional": arg.is_positional(),
-                        "required": arg.is_required_set(),
-                        "takes_value": arg.get_action().takes_values(),
-                        "values": arg.get_possible_values().iter().map(|value| value.get_name().to_owned()).collect::<Vec<String>>(),
-                        "doc": arg.get_help().map(ToString::to_string),
-                    })
-                })
+                .map(|arg| option(arg, leaf))
                 .collect();
-            let leaf = LEAVES.iter().find(|leaf| leaf.path == path);
             commands.push(json!({
                 "path": words,
                 "doc": command.get_about().map(ToString::to_string),
                 "options": options,
                 "output": leaf.map(|leaf| leaf.output),
-                "exits": leaf.map(|leaf| leaf
-                    .exits
-                    .iter()
+                "writes_store": leaf.map(|leaf| leaf.writes_store),
+                "sends_requests": leaf.map(|leaf| leaf.sends_requests),
+                "exits": leaf.map(|leaf| exits(leaf)
+                    .into_iter()
                     .map(|(code, means)| (code.to_string(), json!(means)))
                     .collect::<serde_json::Map<String, Value>>()),
                 "example": leaf.map(|leaf| leaf.example.split(' ').collect::<Vec<&str>>()),
@@ -234,9 +352,11 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
     Ok(json!({
         "schema": SCHEMA_SCHEMA,
         "commands": commands,
-        "env": [
-            {"name": KEY_FILE_VARIABLE, "doc": "a file holding the vendor's key, readable by its owner alone"},
-        ],
+        "env": LEAVES
+            .iter()
+            .flat_map(|leaf| leaf.env)
+            .map(|(name, holds)| json!({"name": name, "doc": holds}))
+            .collect::<Vec<Value>>(),
         "error_codes": ErrorCode::ALL.map(|code| json!({
             "code": code.name(),
             "exit": code.exit(),
@@ -267,10 +387,10 @@ pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write)
     let (answered, format) = match &cli.command {
         Command::Sessions {
             action: SessionsAction::Collect(args),
-        } => (collect(args), args.output.or(Format::Human)),
+        } => (collect(args), args.output.or(COLLECT.format)),
         Command::Schema(args) => (
             schema(&args.command).map(|value| (value, 0)),
-            args.output.or(Format::Json),
+            args.output.or(SCHEMA.format),
         ),
     };
     render(&answered, format, argv, out, err)
@@ -288,7 +408,7 @@ pub fn render(
     let written = match (answered, format) {
         (Ok((value, _)), Format::Json) => writeln!(out, "{value}"),
         (Ok((value, _)), Format::Human) => render_human(value, out),
-        (Err(why), Format::Json) => writeln!(err, "{}", why.object(argv)),
+        (Err(why), Format::Json) => writeln!(err, "{}", why.object(argv, &help_of(argv))),
         (Err(why), Format::Human) => writeln!(
             err,
             "error: {} (retryable {}): {}",
@@ -304,37 +424,58 @@ pub fn render(
     }
 }
 
+/// The leaf `argv` names by its leading words.
+fn leaf_of(argv: &[String]) -> Option<&'static Leaf> {
+    LEAVES.iter().copied().find(|leaf| {
+        let words: Vec<&str> = leaf.path.split(' ').collect();
+        argv.get(1..=words.len())
+            .is_some_and(|given| given.iter().map(String::as_str).eq(words.iter().copied()))
+    })
+}
+
+/// The argv that prints the help of the command `argv` names, or of the binary.
+fn help_of(argv: &[String]) -> Vec<String> {
+    let path = leaf_of(argv).map_or("", |leaf| leaf.path);
+    argv.iter()
+        .take(1)
+        .cloned()
+        .chain(path.split_whitespace().map(str::to_owned))
+        .chain(["--help".to_owned()])
+        .collect()
+}
+
 /// A refusal of the parser: help is a result on stdout, exit 0; anything else is
-/// `invalid_argument`, an object on stderr when argv asks for JSON, else clap's text.
+/// `invalid_argument` carrying the parser's whole text, in the format argv asks for, else the
+/// format of the command it names, else human.
 pub fn refused(why: &clap::Error, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     use clap::error::ErrorKind;
-    let json = argv
-        .iter()
-        .any(|arg| arg == "--json" || arg == "--format=json")
-        || argv
-            .windows(2)
-            .any(|pair| pair[0] == "--format" && pair[1] == "json");
-    let written = match why.kind() {
+    let text = why.render().to_string();
+    let text = match why.kind() {
         ErrorKind::DisplayHelp => {
-            return match write!(out, "{}", why.render()) {
+            return match write!(out, "{text}") {
                 Ok(()) => 0,
                 Err(_) => ErrorCode::IoFailed.exit(),
             };
         }
-        _ if json => writeln!(err, "{}", MarketError::Usage(first_line(why)).object(argv)),
-        _ => write!(err, "{}", why.render()),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            format!("a command is required\n\n{text}")
+        }
+        _ => text.strip_prefix("error: ").unwrap_or(&text).to_owned(),
     };
-    match written {
-        Ok(()) => ErrorCode::InvalidArgument.exit(),
-        Err(_) => ErrorCode::IoFailed.exit(),
-    }
-}
-
-/// clap's message without its `error: ` prefix and the usage lines after it.
-fn first_line(why: &clap::Error) -> String {
-    let text = why.to_string();
-    let line = text.lines().next().unwrap_or_default();
-    line.strip_prefix("error: ").unwrap_or(line).to_owned()
+    let asked = [Format::Json, Format::Human].into_iter().find(|format| {
+        let name = format.name();
+        argv.iter()
+            .any(|arg| *arg == format!("--{FORMAT_OPTION}={name}"))
+            || argv
+                .windows(2)
+                .any(|pair| pair[0] == format!("--{FORMAT_OPTION}") && pair[1] == name)
+            || (*format == Format::Json && argv.iter().any(|arg| arg == "--json"))
+    });
+    let format = asked
+        .or_else(|| leaf_of(argv).map(|leaf| leaf.format))
+        .unwrap_or(Format::Human);
+    let refusal = Err(MarketError::Usage(text.trim_end().to_owned()));
+    render(&refusal, format, argv, out, err)
 }
 
 /// The human rendering of a result, the JSON's facts: one field per line, a scalar as itself and

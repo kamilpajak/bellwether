@@ -23,6 +23,9 @@ use crate::error::{ErrorCode, MarketError};
 use crate::plan;
 use crate::store::{self, Ask as Described, Body, Commit, Kind, Refusal, RunCounts, Writer};
 
+/// The report's schema. `sessions.asked` counts the sessions a request was sent for, `changed`
+/// says whether the run wrote a session row, and `robots.reading` names how the robots.txt body
+/// read (`vendor_wire::robots::Reading`), null when no body was read as rules.
 pub const COLLECT_SCHEMA: &str = "marketvault.collect/1";
 /// The ledger's source of every request of this context.
 pub const SOURCE: &str = "massive_daily";
@@ -340,6 +343,8 @@ impl Driver<'_> {
             Err(stop) => return Ok(Some(stop)),
         };
         self.robots = robots.row;
+        let reading = robots.got.as_ref().ok().and_then(Option::as_ref);
+        self.robots["reading"] = json!(reading.map(|rules| rules.reading().name()));
         let rules: Option<Robots> = match robots.got {
             Ok(rules) => rules,
             Err(stop) => return Ok(Some(Stop::Robots(stop))),
@@ -481,7 +486,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         },
         "stopped_by": stop.as_ref().map(Stop::name),
         "stopped": driver.stopped,
-        "changed": true,
+        "changed": counts.held > 0,
         "exit": {
             "code": exit,
             "error_code": code.map(ErrorCode::name),

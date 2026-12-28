@@ -179,9 +179,11 @@ impl MarketError {
         }
     }
 
-    /// The `marketvault.error/1` object, written to stderr with stdout left empty.
+    /// The `marketvault.error/1` object, written to stderr with stdout left empty. A retryable
+    /// error suggests the run's own argv; a refused argument suggests `help`, the argv that
+    /// prints the command's help.
     #[must_use]
-    pub fn object(&self, argv: &[String]) -> Value {
+    pub fn object(&self, argv: &[String], help: &[String]) -> Value {
         let code = self.code();
         let details = match self {
             Self::RobotsStopped { reason, report } => json!({"reason": reason, "report": report}),
@@ -198,6 +200,8 @@ impl MarketError {
         };
         let suggestions: Vec<Vec<String>> = if code.retryable() {
             vec![argv.to_vec()]
+        } else if code == ErrorCode::InvalidArgument {
+            vec![help.to_vec()]
         } else {
             Vec::new()
         };

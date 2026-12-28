@@ -117,8 +117,12 @@ fn the_binary_the_tests_spawn_sends_to_loopback_only() {
     assert!(guarded());
 }
 
-/// Mutations 2026-12-28, each red here: `vendor_unreachable` left out of `ErrorCode::ALL`; no
-/// code retryable; `--pace-root` optional.
+/// Each option states a type and a default and a flag no values; each command states what it
+/// does to the world; each code is listed under its own exit. Mutations 2026-12-28, each red
+/// here: `vendor_unreachable` left out of `ErrorCode::ALL`; no code retryable; `--pace-root`
+/// optional; a flag given the parser's `true` and `false` as values; `--format`'s default not
+/// the command's; a path typed `string`; `sessions collect` stated to send nothing; a code left
+/// out of the command's list.
 #[test]
 fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     let out = marketvault(&["schema"], None)?;
@@ -129,13 +133,26 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         .map(|command| command["path"].clone())
         .collect();
     let collect = commands.first().cloned().unwrap_or_default();
-    let options: Vec<(Value, Value)> = collect["options"]
+    let options: Vec<Value> = collect["options"]
         .as_array()
         .cloned()
         .unwrap_or_default()
         .iter()
-        .map(|option| (option["name"].clone(), option["required"].clone()))
+        .map(|option| {
+            json!([
+                option["name"],
+                option["required"],
+                option["type"],
+                option["default"],
+                option["values"]
+            ])
+        })
         .collect();
+    let effects: Vec<Value> = commands
+        .iter()
+        .map(|command| json!([command["writes_store"], command["sends_requests"]]))
+        .collect();
+    let format_of_schema = commands.get(1).map(|command| command["options"][1].clone());
     let codes: Vec<(String, u64, bool)> = schema["error_codes"]
         .as_array()
         .cloned()
@@ -168,11 +185,19 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     ]
     .map(|(code, exit, retryable)| (code.to_owned(), exit, retryable))
     .to_vec();
+    let under_its_exit = codes.iter().all(|(code, exit, _)| {
+        collect["exits"][exit.to_string()]
+            .as_str()
+            .is_some_and(|line| line.contains(code.as_str()))
+    });
     assert_eq!(
         (
             out.status.code(),
             paths,
             options,
+            effects,
+            format_of_schema.map(|format| json!([format["name"], format["default"]])),
+            under_its_exit,
             collect["output"].clone(),
             collect["exits"]
                 .as_object()
@@ -185,13 +210,16 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             Some(0),
             vec![json!(["sessions", "collect"]), json!(["schema"])],
             vec![
-                (json!("store"), json!(true)),
-                (json!("pace-root"), json!(true)),
-                (json!("calendar"), json!(true)),
-                (json!("non-interactive"), json!(false)),
-                (json!("format"), json!(false)),
-                (json!("json"), json!(false)),
+                json!(["store", true, "path", null, null]),
+                json!(["pace-root", true, "path", null, null]),
+                json!(["calendar", true, "path", null, null]),
+                json!(["non-interactive", false, "flag", false, null]),
+                json!(["format", false, "enum", "human", ["human", "json"]]),
+                json!(["json", false, "flag", false, null]),
             ],
+            vec![json!([true, true]), json!([false, false])],
+            Some(json!(["format", "json"])),
+            true,
             json!("marketvault.collect/1"),
             Some(["0", "2", "4", "7", "8"].map(str::to_owned).to_vec()),
             json!([{"name": "MASSIVE_API_KEY_FILE", "doc": "a file holding the vendor's key, readable by its owner alone"}]),
@@ -267,8 +295,10 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 }
 
 /// Help is a result at every level, under the fixed headings, and a leaf's exits are the
-/// schema's. Mutations 2026-12-28, each red here: a parser refusal written to stdout; the leaf
-/// template without `EXIT CODES`; `parse` reading the derived parser, not `command()`.
+/// schema's; a leaf names the variable it reads and the argument it takes. Mutations
+/// 2026-12-28, each red here: a parser refusal written to stdout; the leaf template without
+/// `EXIT CODES`; `parse` reading the derived parser, not `command()`; the leaf's variables left
+/// out of its help; the leaf's arguments left out of its help.
 #[test]
 fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> TestResult {
     let refused = marketvault(&["sessions", "collect", "--format", "json"], None)?;
@@ -289,6 +319,13 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
     let schema: Value = serde_json::from_slice(&marketvault(&["schema"], None)?.stdout)?;
     let leaf = marketvault(&["sessions", "collect", "--help"], None)?;
     let shown = String::from_utf8_lossy(&leaf.stdout).into_owned();
+    let of_schema = marketvault(&["schema", "--help"], None)?;
+    let names = (
+        shown.contains(&format!(
+            "ENVIRONMENT:\n  {KEY_FILE_VARIABLE}  a file holding"
+        )),
+        String::from_utf8_lossy(&of_schema.stdout).contains("ARGUMENTS:\n  [COMMAND]..."),
+    );
     let exits_shown = schema["commands"][0]["exits"]
         .as_object()
         .is_some_and(|exits| {
@@ -297,12 +334,92 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
             })
         });
     assert_eq!(
-        (refusal(&refused)?, refusal(&unknown)?, headed, exits_shown),
+        (
+            refusal(&refused)?,
+            refusal(&unknown)?,
+            headed,
+            exits_shown,
+            names
+        ),
         (
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0, json!("invalid_argument")),
             vec![(Some(0), 0, [true; 5]); 4],
-            true
+            true,
+            (true, true)
+        )
+    );
+    Ok(())
+}
+
+/// A parser refusal carries the parser's whole text and suggests the command's help, in the
+/// format argv asks for, else the command's own, else human. Mutations 2026-12-28, each red
+/// here: the text cut at its first line; a refusal of `schema` written as text; a refusal
+/// without a format written as the parser's bare text; the suggestion left out.
+#[test]
+fn a_parser_refusal_keeps_the_parsers_whole_text_in_the_format_the_command_would_answer_in(
+) -> TestResult {
+    let binary = env!("CARGO_BIN_EXE_marketvault");
+    let object =
+        |args: &[&str]| -> Result<(Option<i32>, usize, Value), Box<dyn std::error::Error>> {
+            let out = marketvault(args, None)?;
+            Ok((
+                out.status.code(),
+                out.stdout.len(),
+                serde_json::from_slice(&out.stderr)?,
+            ))
+        };
+    let line = |args: &[&str]| -> Result<(Option<i32>, usize, String), std::io::Error> {
+        let out = marketvault(args, None)?;
+        Ok((
+            out.status.code(),
+            out.stdout.len(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ))
+    };
+    let (asked, of_schema) = (
+        object(&["sessions", "collect", "--format", "json"])?,
+        object(&["schema", "--bogus"])?,
+    );
+    let (human, bare, schema_human) = (
+        line(&["sessions", "collect"])?,
+        line(&[])?,
+        line(&["schema", "--bogus", "--format=human"])?,
+    );
+    let head = "error: invalid_argument (retryable false): ";
+    assert_eq!(
+        (
+            (asked.0, asked.1, of_schema.0, of_schema.1),
+            asked.2["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("--store <STORE>")
+                    && text.contains("--calendar <CALENDAR>")),
+            asked.2["suggestions"].clone(),
+            of_schema.2["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("--bogus")),
+            of_schema.2["suggestions"].clone(),
+            (human.0, human.1, bare.0, bare.1, schema_human.0),
+            human
+                .2
+                .starts_with(&format!("{head}the following required arguments"))
+                && human.2.contains("--pace-root <PACE_ROOT>"),
+            bare.2.starts_with(&format!("{head}a command is required"))
+                && bare.2.contains("USAGE:"),
+            schema_human
+                .2
+                .starts_with(&format!("{head}unexpected argument")),
+        ),
+        (
+            (Some(2), 0, Some(2), 0),
+            true,
+            json!([[binary, "sessions", "collect", "--help"]]),
+            true,
+            json!([[binary, "schema", "--help"]]),
+            (Some(2), 0, Some(2), 0, Some(2)),
+            true,
+            true,
+            true,
         )
     );
     Ok(())

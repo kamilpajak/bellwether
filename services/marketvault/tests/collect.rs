@@ -87,7 +87,7 @@ fn an_attempt_is_closed_whatever_came_back() -> TestResult {
     Ok(())
 }
 
-/// Mutation 2026-12-28, the sessions asked newest first: red here.
+/// Mutations 2026-12-28, each red here: the sessions asked newest first; `changed` false.
 #[test]
 fn a_run_asks_robots_first_and_then_each_missing_session_oldest_first() -> TestResult {
     let temp = TempDir::new()?;
@@ -96,17 +96,23 @@ fn a_run_asks_robots_first_and_then_each_missing_session_oldest_first() -> TestR
     let mut expected = vec![robots_url()];
     expected.extend(PLANNED.map(session_url));
     assert_eq!(
-        (stub.asked(), report.value["sessions"].clone()),
+        (
+            stub.asked(),
+            report.value["sessions"].clone(),
+            report.value["changed"].clone()
+        ),
         (
             expected,
-            json!({"planned": 3, "asked": 3, "held": 3, "left_missing": 0})
+            json!({"planned": 3, "asked": 3, "held": 3, "left_missing": 0}),
+            json!(true)
         )
     );
     Ok(())
 }
 
-/// A plan of no session opens no attempt, robots.txt included. Mutation 2026-12-28, robots.txt
-/// asked for a plan of no session: red here.
+/// A plan of no session opens no attempt, robots.txt included, and writes no session, so
+/// `changed` is false. Mutations 2026-12-28, each red here: robots.txt asked for a plan of no
+/// session; `changed` true whatever the run held.
 #[test]
 fn a_run_with_no_session_to_ask_asks_nothing_and_exits_0() -> TestResult {
     let temp = TempDir::new()?;
@@ -117,9 +123,16 @@ fn a_run_with_no_session_to_ask_asks_nothing_and_exits_0() -> TestResult {
             report.exit,
             stub.asked(),
             report.value["robots"].clone(),
+            report.value["changed"].clone(),
             rows(temp.path(), "SELECT exit, stopped_by, planned FROM runs")?
         ),
-        (0, Vec::new(), Value::Null, vec!["0|null|0".to_owned()])
+        (
+            0,
+            Vec::new(),
+            Value::Null,
+            json!(false),
+            vec!["0|null|0".to_owned()]
+        )
     );
     Ok(())
 }
@@ -191,27 +204,42 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
     Ok(())
 }
 
-/// A 404 is no rules, and a Crawl-delay of the interval itself is kept. Mutation 2026-12-28,
-/// the interval handed to the reading 12 s: red here.
+/// A 404 is no rules, and a Crawl-delay of the interval itself is kept. A 200 that is no
+/// robots.txt lets the run go on too, and the report names that reading. Mutations 2026-12-28,
+/// each red here: the interval handed to the reading 12 s; `reading` left out of the report.
 #[test]
 fn a_robots_404_or_a_crawl_delay_of_13_seconds_lets_the_run_go_on() -> TestResult {
     let mut held = Vec::new();
     for reply in [
         Reply::Status(404, Vec::new()),
         Reply::Status(OK, b"User-agent: *\nCrawl-delay: 13\n".to_vec()),
+        Reply::Status(OK, br#"{"status":"NOT_FOUND"}"#.to_vec()),
     ] {
         let temp = TempDir::new()?;
         let stub = Stub::serving(&PLANNED).replacing(&robots_url(), reply);
         let report = run(temp.path(), &stub, RUN)??;
-        held.push((report.exit, report.value["sessions"]["held"].clone()));
+        held.push((
+            report.exit,
+            report.value["sessions"]["held"].clone(),
+            report.value["robots"]["reading"].clone(),
+        ));
     }
-    assert_eq!(held, vec![(0, json!(3)), (0, json!(3))]);
+    assert_eq!(
+        held,
+        vec![
+            (0, json!(3), Value::Null),
+            (0, json!(3), json!("rules")),
+            (0, json!(3), json!("no_rules_no_group")),
+        ]
+    );
     Ok(())
 }
 
 /// The receive instant is the observation (section 13.4, "Times"). Mutations 2026-12-28, each
 /// red here: the session row not written; `rows` left NULL; the stored body left out of the
-/// commit; `blobs.bytes` written from the stored length; the `Answered` row not written.
+/// commit; `blobs.bytes` written from the stored length; the `Answered` row not written;
+/// `response_headers` not written; `blobs.stored_bytes` written from the received length;
+/// `opened_at` written empty; `requested_at` written from the receive instant.
 #[test]
 fn a_usable_answer_holds_its_session_with_its_attempt_its_blob_and_its_row_count() -> TestResult {
     let temp = TempDir::new()?;
