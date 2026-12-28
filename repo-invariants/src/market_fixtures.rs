@@ -1,9 +1,9 @@
 //! No committed fixture of the market context holds a vendor row:
 //! `docs/design/architecture.md` section 8 row MV3. Every file under `tests/fixtures` of the two
 //! crates that read the price vendor's answers is JSON, and every element of an array under a
-//! `results` member holds at least one string, each starting with `ZZ`, which no listed ticker
-//! does. A member with no `tests/fixtures` directory holds no fixture; a scan that read no file
-//! at all is a failure.
+//! `results` member holds at least one string, each starting with `ZZ`. Assumed, not checked:
+//! no listed ticker starts with `ZZ`. A member with no `tests/fixtures` directory holds no
+//! fixture; a scan that read no file at all is a failure.
 //! Not seen: a row committed outside `results` or stripped of its strings, a value written in a
 //! `.rs` file, and a fixture of any other crate.
 

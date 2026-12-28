@@ -206,7 +206,8 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
 
 /// A 404 is no rules, and a Crawl-delay of the interval itself is kept. A 200 that is no
 /// robots.txt lets the run go on too, and the report names that reading. Mutations 2026-12-28,
-/// each red here: the interval handed to the reading 12 s; `reading` left out of the report.
+/// each red here: the interval handed to the reading 12 s; `reading` left out of the report;
+/// reading the constant rules.
 #[test]
 fn a_robots_404_or_a_crawl_delay_of_13_seconds_lets_the_run_go_on() -> TestResult {
     let mut held = Vec::new();
@@ -482,9 +483,11 @@ fn a_401_a_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
     Ok(())
 }
 
-/// Section 13.4's exit table, one run per bucket. Mutations 2026-12-28, each red here:
-/// `vendor_unreachable` given exit 8; a permanent failure read as transient in `Stop`;
-/// `held > 0` made `held > 1`; `vendor_refused_all` named `partial_collect`.
+/// Section 13.4's exit table, one run per bucket, and `changed` false for the run that asked
+/// and held nothing. Mutations 2026-12-28, each red here: `vendor_unreachable` given exit 8; a
+/// permanent failure read as transient in `Stop`; `held > 0` made `held > 1`;
+/// `vendor_refused_all` named `partial_collect`; `changed` from `asked`; `changed` from
+/// `planned`.
 #[test]
 fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
     let second = session_url("2025-01-16");
@@ -509,21 +512,26 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
         seen.push((
             code_of(&ended),
             exit,
-            ended.is_ok(),
+            ended
+                .as_ref()
+                .ok()
+                .map(|report| report.value["changed"].clone()),
             rows(temp.path(), "SELECT exit FROM runs")?.join(","),
         ));
     }
-    let bucket = |code: Value, exit: u8, result: bool| (code, exit, result, exit.to_string());
+    let bucket = |code: Value, exit: u8, changed: Option<bool>| {
+        (code, exit, changed.map(Value::Bool), exit.to_string())
+    };
     assert_eq!(
         seen,
         vec![
-            bucket(Value::Null, 0, true),
-            bucket(json!("partial_collect"), 8, true),
-            bucket(json!("partial_collect"), 8, true),
-            bucket(json!("vendor_refused_all"), 8, true),
-            bucket(json!("vendor_unreachable"), 7, false),
-            bucket(json!("gate_refused"), 7, false),
-            bucket(json!("robots_stopped"), 7, false),
+            bucket(Value::Null, 0, Some(true)),
+            bucket(json!("partial_collect"), 8, Some(true)),
+            bucket(json!("partial_collect"), 8, Some(true)),
+            bucket(json!("vendor_refused_all"), 8, Some(false)),
+            bucket(json!("vendor_unreachable"), 7, None),
+            bucket(json!("gate_refused"), 7, None),
+            bucket(json!("robots_stopped"), 7, None),
         ]
     );
     Ok(())

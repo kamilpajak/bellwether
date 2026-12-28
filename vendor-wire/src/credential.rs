@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use crate::contact::{from_file, shown, FileError};
+use crate::contact::{from_file, FileError};
 
 /// The word the key reader's refusals name the file's value by.
 const NOUN: &str = "key";
@@ -27,7 +27,7 @@ pub enum CredentialError {
     },
     /// A directory, as a container runtime makes at a mount target whose source is missing, or
     /// a device: its mode says nothing about a key.
-    #[error("{file_variable} names {}, which is not a regular file", shown(.path))]
+    #[error("{file_variable} names {}, which is not a regular file", .path.display())]
     NotAFile {
         file_variable: &'static str,
         path: PathBuf,
@@ -123,6 +123,8 @@ mod tests {
     /// A made-up value no other text of this crate holds, so finding it anywhere is a leak.
     const KEY: &str = "zz-made-up-key-5d1f0c7a";
     const OWNER_ONLY: u32 = 0o600;
+    /// On every unix a character device, and of mode 0666.
+    const DEVICE: &str = "/dev/null";
 
     fn named(path: &Path) -> impl Fn(&str) -> Option<OsString> + '_ {
         move |name| (name == FILE_VARIABLE).then(|| path.as_os_str().to_owned())
@@ -207,24 +209,32 @@ mod tests {
     }
 
     /// A directory of mode 0755 answered `credential_key_exposed` and "chmod 600 it" before
-    /// 2026-12-28. Mutation that day, the regular-file check dropped: red here.
+    /// 2026-12-28, and `/dev/null` is a character device of mode 0666. Mutations that day, each
+    /// red here: the regular-file check dropped; the check refusing directories alone.
     #[test]
     fn a_path_that_is_no_regular_file_is_refused_under_its_own_text() -> TestResult {
         let dir = tempfile::TempDir::new()?;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
-        let refused = read(FILE_VARIABLE, named(dir.path())).err();
-        assert_eq!(
+        let refusal = |path: &Path| {
+            let refused = read(FILE_VARIABLE, named(path)).err();
             (
                 refused.as_ref().map(CredentialError::code),
-                refused.map(|why| why.to_string())
-            ),
+                refused.map(|why| why.to_string()),
+            )
+        };
+        let expected = |path: &Path| {
             (
                 Some("io_failed"),
                 Some(format!(
                     "{FILE_VARIABLE} names {}, which is not a regular file",
-                    dir.path().display()
-                ))
+                    path.display()
+                )),
             )
+        };
+        let device = Path::new(DEVICE);
+        assert_eq!(
+            (refusal(dir.path()), refusal(device)),
+            (expected(dir.path()), expected(device))
         );
         Ok(())
     }

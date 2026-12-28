@@ -118,11 +118,14 @@ fn the_binary_the_tests_spawn_sends_to_loopback_only() {
 }
 
 /// Each option states a type and a default and a flag no values; each command states what it
-/// does to the world; each code is listed under its own exit. Mutations 2026-12-28, each red
-/// here: `vendor_unreachable` left out of `ErrorCode::ALL`; no code retryable; `--pace-root`
-/// optional; a flag given the parser's `true` and `false` as values; `--format`'s default not
-/// the command's; a path typed `string`; `sessions collect` stated to send nothing; a code left
-/// out of the command's list.
+/// does to the world; each code is listed under its own exit and no other, and each error exit
+/// ends with what it does to stdout. Mutations 2026-12-28, each red here: `vendor_unreachable`
+/// left out of `ErrorCode::ALL`; no code retryable; `--pace-root` optional; a flag given the
+/// parser's `true` and `false` as values; `--format`'s default not the command's; a path typed
+/// `string`; `sessions collect` stated to send nothing; a code left out of the command's
+/// list; `lease_held` given exit 4 in the error table; an exit line listing the codes of
+/// every exit above it too; the retryable clause on the exits that are not; the stdout clause
+/// on the exits that leave it empty.
 #[test]
 fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     let out = marketvault(&["schema"], None)?;
@@ -185,11 +188,28 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     ]
     .map(|(code, exit, retryable)| (code.to_owned(), exit, retryable))
     .to_vec();
-    let under_its_exit = codes.iter().all(|(code, exit, _)| {
-        collect["exits"][exit.to_string()]
-            .as_str()
-            .is_some_and(|line| line.contains(code.as_str()))
+    let exit_lines: Vec<(String, String)> = collect["exits"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|(exit, line)| (exit.clone(), line.as_str().unwrap_or_default().to_owned()))
+        .collect();
+    let under_its_exit_alone = codes.iter().all(|(code, exit, _)| {
+        exit_lines
+            .iter()
+            .filter(|(_, line)| line.contains(code.as_str()))
+            .map(|(named, _)| named.clone())
+            .eq([exit.to_string()])
     });
+    let streams: Vec<(String, String)> = exit_lines
+        .iter()
+        .skip(1)
+        .map(|(exit, line)| {
+            let clause = line.rsplit(": ").next().unwrap_or_default();
+            (exit.clone(), clause.to_owned())
+        })
+        .collect();
     assert_eq!(
         (
             out.status.code(),
@@ -197,11 +217,13 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             options,
             effects,
             format_of_schema.map(|format| json!([format["name"], format["default"]])),
-            under_its_exit,
+            under_its_exit_alone,
+            streams,
             collect["output"].clone(),
-            collect["exits"]
-                .as_object()
-                .map(|exits| exits.keys().cloned().collect::<Vec<String>>()),
+            exit_lines
+                .iter()
+                .map(|(exit, _)| exit.clone())
+                .collect::<Vec<String>>(),
             schema["env"].clone(),
             codes.len(),
             codes,
@@ -220,8 +242,16 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             vec![json!([true, true]), json!([false, false])],
             Some(json!(["format", "json"])),
             true,
+            [
+                ("2", "stdout empty"),
+                ("4", "stdout empty"),
+                ("7", "retryable, stdout empty"),
+                ("8", "the result on stdout, exit.error_code naming which"),
+            ]
+            .map(|(exit, clause)| (exit.to_owned(), clause.to_owned()))
+            .to_vec(),
             json!("marketvault.collect/1"),
-            Some(["0", "2", "4", "7", "8"].map(str::to_owned).to_vec()),
+            ["0", "2", "4", "7", "8"].map(str::to_owned).to_vec(),
             json!([{"name": "MASSIVE_API_KEY_FILE", "doc": "a file holding the vendor's key, readable by its owner alone"}]),
             ErrorCode::ALL.len(),
             expected,

@@ -1,6 +1,6 @@
 //! The no-print scan: `docs/design/architecture.md` section 8 row MV3. No code line above the
-//! test marker of a file under `src` of the market context or of its vendor's facts crate names
-//! a print macro or one of the process's two streams, `main.rs` excepted. So `cli::render` is
+//! test marker of a file under `src` of the four crates a vendor body passes through names a
+//! print macro or one of the process's two streams, `main.rs` excepted. So `cli::render` is
 //! the one writer, and the no-price test, which reads what `render` wrote, reads every byte.
 //! Measured 2026-12-28: an `eprintln!` of the body in `collect.rs` left that test green.
 //! Not seen: a stream reached under another name (a `use … as`, a function pointer, a device
@@ -13,8 +13,11 @@ use crate::clocks::rust_files;
 use crate::resolve_members;
 use crate::sockets::{MARKET_CONTEXT, MARKET_VENDOR};
 
+/// The seam that receives a vendor's body, and the store's core, which writes it as a blob.
+const SEAM: &str = "vendor-wire";
+const CORE: &str = "vault-core";
 /// The crates whose code is handed the vendor's bodies.
-pub const PRINT_FREE: [&str; 2] = [MARKET_CONTEXT, MARKET_VENDOR];
+pub const PRINT_FREE: [&str; 4] = [MARKET_CONTEXT, MARKET_VENDOR, SEAM, CORE];
 /// Each, called as a macro, writes to a process stream.
 pub const PRINT_MACROS: [&str; 5] = ["print", "println", "eprint", "eprintln", "dbg"];
 /// Each, called as a function, hands out a process stream.
@@ -128,8 +131,8 @@ mod tests {
     use super::*;
     use crate::tests::{manifest, root_manifest, Tree, INHERITS};
 
-    const MARKET_AND_SEAM: &str = "[workspace]\nmembers = [\"services/marketvault\", \
-         \"providers/massive\", \"vendor-wire\"]\nresolver = \"2\"\n";
+    const FOUR_CRATES: &str = "[workspace]\nmembers = [\"services/marketvault\", \
+         \"providers/massive\", \"vendor-wire\", \"vault-core\"]\nresolver = \"2\"\n";
     /// Written out, never built from the constants: a changed constant must not change the
     /// fixture. Lines 1 to 7 are findings; 8 is a comment, 9 holds longer words and a stream
     /// that is not called, and 11 is below the test marker, which shares a source line with 9
@@ -145,16 +148,18 @@ mod tests {
         fn h(o: &mut dyn Write) { writeln!(o, \"stdout: one\").ok(); let _stderr = 0; }\n#[cfg(test)]\n\
         mod tests { fn i() { println!(\"in a test\"); } }\n";
 
-    fn market_and_seam() -> Tree {
-        Tree::new(MARKET_AND_SEAM)
+    fn four_crates() -> Tree {
+        Tree::new(FOUR_CRATES)
             .crate_at("services/marketvault", &manifest("marketvault", INHERITS))
             .crate_at("providers/massive", &manifest("massive", INHERITS))
             .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS))
+            .crate_at("vault-core", &manifest("vault-core", INHERITS))
     }
 
     /// §8 row MV3's stream clause over this workspace. Mutations 2026-12-28, each red here: an
-    /// `eprintln!` of the body in `services/marketvault/src/collect.rs`; `std::io::stderr()`
-    /// written to in `providers/massive/src/lib.rs`.
+    /// `eprintln!` of the body in `services/marketvault/src/collect.rs`, in
+    /// `vendor-wire/src/wire.rs`, in `vault-core/src/blobs.rs`; `std::io::stderr()` written to
+    /// in `providers/massive/src/lib.rs`.
     #[test]
     fn no_code_line_of_the_market_crates_names_a_print_macro_or_a_process_stream() {
         let failure = print_failure(&root_manifest()).unwrap_or_default();
@@ -162,16 +167,19 @@ mod tests {
     }
 
     /// Mutations 2026-12-28, each red here: `PRINT_FREE` without `services/marketvault`, without
-    /// `providers/massive`; `main.rs` scanned; the lines below the test marker scanned; a
-    /// member that is absent skipped; a comment scanned; a longer word taken for the shorter.
+    /// `providers/massive`, without `vendor-wire`, without `vault-core`; `main.rs` scanned; the
+    /// lines below the test marker scanned; a member that is absent skipped; a comment scanned;
+    /// a longer word taken for the shorter; a subdirectory of `src` skipped.
     #[test]
     fn each_print_and_each_stream_is_seen_and_the_entry_a_test_module_and_a_comment_are_not() {
-        let tree = market_and_seam();
+        let tree = four_crates();
         tree.write("services/marketvault/src/collect.rs", ELEVEN_LINES);
+        tree.write("services/marketvault/src/sub/deep.rs", ELEVEN_LINES);
         tree.write("services/marketvault/src/main.rs", ELEVEN_LINES);
         tree.write("services/marketvault/tests/cli.rs", ELEVEN_LINES);
         tree.write("providers/massive/src/lib.rs", ELEVEN_LINES);
         tree.write("vendor-wire/src/wire.rs", ELEVEN_LINES);
+        tree.write("vault-core/src/blobs.rs", ELEVEN_LINES);
         let failure = print_failure(&tree.root_manifest()).unwrap_or_default();
         let words = [
             "println", "eprintln", "print", "eprint", "dbg", "stdout", "stderr",
@@ -191,20 +199,23 @@ mod tests {
             .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS));
         assert_eq!(
             (
-                seen("services/marketvault/src/collect.rs"),
-                seen("providers/massive/src/lib.rs"),
+                [
+                    "services/marketvault/src/collect.rs",
+                    "services/marketvault/src/sub/deep.rs",
+                    "providers/massive/src/lib.rs",
+                    "vendor-wire/src/wire.rs",
+                    "vault-core/src/blobs.rs",
+                ]
+                .map(seen),
                 failure.contains("src/main.rs"),
                 failure.contains("tests/cli.rs"),
-                failure.contains("vendor-wire/src"),
-                failure.contains("on 14 code line(s)"),
-                print_failure(&market_and_seam().root_manifest()),
+                failure.contains("on 35 code line(s)"),
+                print_failure(&four_crates().root_manifest()),
                 print_failure(&absent.root_manifest())
                     .is_some_and(|why| why.contains("no workspace member is at")),
             ),
             (
-                findings.to_vec(),
-                findings.to_vec(),
-                false,
+                [(); 5].map(|()| findings.to_vec()),
                 false,
                 false,
                 true,

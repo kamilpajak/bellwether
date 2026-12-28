@@ -605,9 +605,9 @@ mod tests {
     }
 
     /// A staged session is held by a usable close alone, and a close of no row is refused.
-    /// Mutations 2026-12-28: the verdict not asked, and the UPDATE's count not checked: red
-    /// here each; the INSERT's count not checked: green alone, the UPDATE's check refuses the
-    /// same close first, and red with both dropped.
+    /// Mutations 2026-12-28: the verdict not asked, a permanent failure held, an empty answer
+    /// held, and the UPDATE's count not checked: red here each; the INSERT's count not checked:
+    /// green alone, the UPDATE's check refuses the same close first, and red with both dropped.
     #[test]
     fn a_session_is_held_by_a_usable_close_alone_and_a_close_changes_one_attempt() -> TestResult {
         let temp = TempDir::new()?;
@@ -616,12 +616,19 @@ mod tests {
         let at = ObservationTime::new(DateTime::UNIX_EPOCH);
         let opened = writer.open_slot(a_session(), &request("grouped_daily/2025-01-15"), 0, at)?;
         let unknown = AttemptId::recorded("no such attempt");
-        writer.stage(holding(None));
-        let transient = writer.write(&closing(opened.attempt_id(), Verdict::TransientFailure));
-        let held_by_transient: i64 =
-            writer
+        let mut not_usable = Vec::new();
+        for verdict in [
+            Verdict::PermanentFailure,
+            Verdict::Empty,
+            Verdict::TransientFailure,
+        ] {
+            writer.stage(holding(None));
+            let closed = writer.write(&closing(opened.attempt_id(), verdict));
+            let held: i64 = writer
                 .db()
                 .query_row("SELECT count(*) FROM sessions", [], |row| row.get(0))?;
+            not_usable.push((closed.is_ok(), held));
+        }
         let no_row = writer.write(&closing(&unknown, Verdict::TransientFailure));
         writer.stage(holding(None));
         let no_row_held = writer.write(&closing(&unknown, Verdict::Usable));
@@ -635,14 +642,19 @@ mod tests {
         drop(opened);
         assert_eq!(
             (
-                transient.is_ok(),
-                held_by_transient,
+                not_usable,
                 matches!(no_row, Err(LedgerError::WriteFailed { .. })),
                 matches!(no_row_held, Err(LedgerError::WriteFailed { .. })),
                 usable.is_ok(),
                 held
             ),
-            (true, 0, true, true, true, vec!["2025-01-15".to_owned()])
+            (
+                vec![(true, 0); 3],
+                true,
+                true,
+                true,
+                vec!["2025-01-15".to_owned()]
+            )
         );
         Ok(())
     }
