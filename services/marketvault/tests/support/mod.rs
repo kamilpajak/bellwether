@@ -11,7 +11,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use marketvault::calendar::{self, Calendar};
-use marketvault::collect::{self, Ask, Report, ADJUSTED, INCLUDE_OTC};
+use marketvault::collect::{self, Ask, Deadline, Report, ADJUSTED, INCLUDE_OTC};
 use marketvault::error::MarketError;
 use marketvault::ledger::{self, Checked};
 use marketvault::store::LOG;
@@ -109,17 +109,44 @@ pub fn not_served() -> Reply {
     Reply::Status(403, NOT_SERVED.to_vec())
 }
 
+/// Each of `sessions` answered 403 `NOT_AUTHORIZED`, every other one of `served` usable.
+pub fn refusing(served: &[&str], sessions: &[&str]) -> Stub {
+    sessions.iter().fold(Stub::serving(served), |stub, text| {
+        stub.replacing(&session_url(text), not_served())
+    })
+}
+
 pub fn calendar() -> Result<Calendar, MarketError> {
     calendar::read(Path::new(COMMITTED_CALENDAR))
 }
 
 pub fn ask(store: &Path) -> Result<Ask, MarketError> {
+    ask_by(store, None, collect::DEFAULT_LIMIT)
+}
+
+/// An `Ask` under a deadline, listing `limit` planned sessions and attempts.
+pub fn ask_by(store: &Path, deadline: Option<Deadline>, limit: usize) -> Result<Ask, MarketError> {
     Ok(Ask {
         store: store.to_path_buf(),
         calendar: calendar()?,
-        deadline: None,
-        limit: collect::DEFAULT_LIMIT,
+        deadline,
+        limit,
     })
+}
+
+/// Every file under `dir`, read whole, sorted.
+pub fn files_under(dir: &Path) -> Result<Vec<Vec<u8>>, std::io::Error> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files_under(&path)?);
+        } else {
+            found.push(std::fs::read(&path)?);
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 /// A clock that moves on one second each time it is read.

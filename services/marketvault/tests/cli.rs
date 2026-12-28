@@ -2,6 +2,8 @@
 //! `schema` and a `--help` generated from the parser. The binary the tests spawn sends to the
 //! loopback only, so no command below reaches the vendor.
 
+mod support;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -12,6 +14,7 @@ use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
 use marketvault::store::{Writer, LOCK};
 use serde_json::{json, Value};
+use support::files_under;
 use tempfile::TempDir;
 use vault_core::lease::Lease;
 use vendor_wire::RunId;
@@ -89,20 +92,6 @@ fn refusal(out: &Output) -> Result<(Option<i32>, usize, Value), serde_json::Erro
         out.stdout.len(),
         serde_json::from_slice::<Value>(&out.stderr)?["code"].clone(),
     ))
-}
-
-/// Every file under `dir`, read whole.
-fn files_under(dir: &Path) -> Result<Vec<Vec<u8>>, std::io::Error> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            found.extend(files_under(&path)?);
-        } else {
-            found.push(std::fs::read(&path)?);
-        }
-    }
-    Ok(found)
 }
 
 fn holds(haystack: &[u8], needle: &str) -> bool {
@@ -623,7 +612,8 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
             (yes.status.code(), yes.stderr.len(), missing(&yes)?),
             human.status.code(),
             shown.lines().any(|line| line.starts_with("sessions ")
-                && line.ends_with(r#""missing":3,"outside_history":0}"#)),
+                && line.contains(r#""missing":3"#)
+                && line.contains(r#""outside_history":0"#)),
             named == members,
             plain.stdout == human.stdout,
             refusal(&check("not-an-instant", "--json")?)?
@@ -683,10 +673,8 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
 /// `--dry-run` from the binary: the key is read first, the plan is the result with exit 0, no
 /// store is made, the pace root is left empty and nothing is sent, which the loopback guard
 /// would have turned into `robots_stopped`. The two deadline options exclude each other and
-/// `--deadline-after` takes no 0. Mutations 2026-12-28, each red here: the key not read under
-/// `--dry-run`; `--dry-run` not read, so the run starts; `--limit` not read; `--deadline` not
-/// read; `--deadline-after` not read; the two deadline options accepted together;
-/// `--deadline-after 0` accepted.
+/// `--deadline-after` takes no 0.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
     let (temp, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);

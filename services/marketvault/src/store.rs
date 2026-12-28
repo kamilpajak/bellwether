@@ -776,178 +776,77 @@ mod tests {
         Ok(())
     }
 
-    /// One store and the attempts a case closed on it, in order.
-    struct Case {
-        temp: TempDir,
-        writer: Writer,
-        attempts: Vec<AttemptSlot>,
-    }
-
-    impl Case {
-        fn new() -> Result<Self, Box<dyn std::error::Error>> {
-            let temp = TempDir::new()?;
-            let writer = Writer::open(temp.path(), &run())?;
-            writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
-            Ok(Self {
-                temp,
-                writer,
-                attempts: Vec::new(),
-            })
-        }
-
-        /// A later run on the same store.
-        fn in_another_run(self) -> Result<Self, Box<dyn std::error::Error>> {
-            let Self {
-                temp,
-                writer,
-                attempts,
-            } = self;
-            drop(writer);
-            let writer = Writer::open(temp.path(), &RunId::new("sessions-later"))?;
-            writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
-            Ok(Self {
-                temp,
-                writer,
-                attempts,
-            })
-        }
-
-        /// Closes a new attempt of `day`: a usable one holds it, any other names `refusal`.
-        /// `outside` lists each session the close decides and the attempt that answered it, by
-        /// its place in the case; `None` is this attempt. Returns whether the close was taken.
-        fn close(
-            &mut self,
-            day: &str,
-            refusal: Option<Refusal>,
-            outside: &[(&str, Option<usize>)],
-        ) -> Result<bool, Box<dyn std::error::Error>> {
-            let asked = Ask {
-                kind: Kind::GroupedDaily,
-                target: day.to_owned(),
-                url: "https://host.test/asked".to_owned(),
-            };
-            let window = request(&asked.window());
-            let ordinal = u32::try_from(self.attempts.len())?;
-            let at = ObservationTime::new(DateTime::UNIX_EPOCH);
-            let opened = self.writer.open_slot(asked, &window, ordinal, at)?;
-            let own = opened.attempt_id().clone();
-            let outside = outside
-                .iter()
-                .map(|(session, answered)| {
-                    Ok(Outside {
-                        session: day_of(session)?,
-                        answered: answered
-                            .and_then(|place| self.attempts.get(place))
-                            .map_or_else(|| own.clone(), |slot| slot.attempt_id().clone()),
-                    })
-                })
-                .collect::<Result<Vec<Outside>, MarketError>>()?;
-            let verdict = match refusal {
-                None => Verdict::Usable,
-                Some(_) => Verdict::PermanentFailure,
-            };
-            self.writer.stage(Commit {
-                refusal,
-                held: refusal.is_none().then_some(day_of(day)?),
-                outside,
-                ..Commit::default()
-            });
-            let closed = self.writer.write(&closing(&own, verdict)).is_ok();
-            self.attempts.push(opened);
-            Ok(closed)
-        }
-
-        /// Each session row: its day, its state, and the places of its two attempts.
-        fn sessions(&self) -> Result<Vec<String>, rusqlite::Error> {
-            self.writer
-                .db()
-                .prepare(
-                    "SELECT session || ' ' || state || ' ' || (answer_seq - 1) || ' ' ||
-                            (decided_seq - 1) FROM sessions ORDER BY session",
-                )?
-                .query_map([], |row| row.get(0))?
-                .collect()
-        }
-    }
-
-    const NOT_SERVED: Option<Refusal> = Some(Refusal::NotAuthorized);
-
-    /// Section 13.4's rule as the store holds it: a refused session is closed by the usable
-    /// close of a later session of its run, or by its own close once that run holds a later
-    /// one, and by no other close. Mutations 2026-12-28, each red here: `a.refusal` not asked;
-    /// `a.target` not asked; the two attempts joined whatever their runs; the `NOT EXISTS`
-    /// dropped; the `EXISTS` dropped; `p.run_id` not asked in it.
+    /// Section 13.4's rule as the store holds it, each close over the sessions held at it; a
+    /// close through the writer that the store holds no evidence for fails.
+    /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
     #[test]
     fn a_session_is_closed_outside_history_only_on_the_evidence_of_its_own_run() -> TestResult {
-        let mut proved = Case::new()?;
-        let by_the_later_answer = (
-            proved.close("2025-01-15", NOT_SERVED, &[])?,
-            proved.close("2025-01-24", None, &[("2025-01-15", Some(0))])?,
-            proved.close("2025-01-16", NOT_SERVED, &[("2025-01-16", None)])?,
-            proved.sessions()?,
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        let db = writer.db();
+        db.execute_batch(
+            "INSERT INTO runs (run_id, started_at, calendar_sha256)
+             VALUES ('one', 't', 'c'), ('two', 't', 'c');
+             INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, refusal)
+             VALUES ('n15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'not_authorized'),
+                    ('n16', 'one', 'grouped_daily', '2025-01-16', 'u', 't', 'not_authorized'),
+                    ('r15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'refused'),
+                    ('u14', 'one', 'grouped_daily', '2025-01-14', 'u', 't', NULL),
+                    ('u24', 'one', 'grouped_daily', '2025-01-24', 'u', 't', NULL),
+                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL),
+                    ('n23', 'two', 'grouped_daily', '2025-01-23', 'u', 't', 'not_authorized');",
+        )?;
+        // The only session rows are those of the attempts named, each held.
+        let hold = |attempts: &[&str]| -> rusqlite::Result<()> {
+            db.execute("DELETE FROM sessions", [])?;
+            for attempt in attempts {
+                db.execute(
+                    "INSERT INTO sessions SELECT target, 'held', seq, seq FROM attempts
+                      WHERE attempt_id = ?1",
+                    [*attempt],
+                )?;
+            }
+            Ok(())
+        };
+        // The deciding attempt, the answering one and the session: the rows the close wrote.
+        let close =
+            |by: &str, answered: &str, day: &str| db.execute(CLOSE_OUTSIDE, [by, answered, day]);
+        hold(&["u24"])?;
+        let proved = (
+            close("u24", "n15", "2025-01-15")?,
+            close("n16", "n16", "2025-01-16")?,
         );
-        let mut unproved = Case::new()?;
-        let with_no_later_session_held =
-            unproved.close("2025-01-15", NOT_SERVED, &[("2025-01-15", None)])?;
-        let mut preceded = Case::new()?;
-        let after_a_held_session = (
-            preceded.close("2025-01-15", None, &[])?,
-            preceded.close("2025-01-24", None, &[])?,
-            preceded.close("2025-01-16", NOT_SERVED, &[("2025-01-16", None)])?,
-        );
-        let mut refused = Case::new()?;
-        let of_another_refusal = (
-            refused.close("2025-01-15", Some(Refusal::Refused), &[])?,
-            refused.close("2025-01-24", None, &[("2025-01-15", Some(0))])?,
-        );
-        let mut another = Case::new()?;
-        let of_another_session = (
-            another.close("2025-01-15", NOT_SERVED, &[])?,
-            another.close("2025-01-24", None, &[("2025-01-16", Some(0))])?,
-            another.sessions()?,
-        );
-        let mut earlier = Case::new()?;
-        let first = (
-            earlier.close("2025-01-15", NOT_SERVED, &[])?,
-            earlier.close("2025-01-23", NOT_SERVED, &[])?,
-            earlier.close("2025-01-24", None, &[])?,
-        );
-        let mut later = earlier.in_another_run()?;
-        let by_another_run = (
-            later.close("2025-01-22", None, &[("2025-01-15", Some(0))])?,
-            later.close("2025-01-23", NOT_SERVED, &[("2025-01-23", None)])?,
-            later.sessions()?,
-        );
+        hold(&["u14", "u24"])?;
+        let after_a_held_session = close("n16", "n16", "2025-01-16")?;
+        hold(&["u24"])?;
+        let of_another_refusal = close("u24", "r15", "2025-01-15")?;
+        let of_another_session = close("u24", "n15", "2025-01-16")?;
+        let held_by_another_run = close("n23", "n23", "2025-01-23")?;
+        hold(&["u24", "u22"])?;
+        let answered_in_another_run = close("u22", "n15", "2025-01-15")?;
+        hold(&[])?;
+        let with_no_later_session_held = close("n15", "n15", "2025-01-15")?;
+        let own = AttemptId::recorded("n15");
+        writer.stage(Commit {
+            outside: vec![Outside {
+                session: day_of("2025-01-15")?,
+                answered: own.clone(),
+            }],
+            ..Commit::default()
+        });
+        let through_the_writer = writer.write(&closing(&own, Verdict::PermanentFailure));
         assert_eq!(
             (
-                by_the_later_answer,
-                with_no_later_session_held,
-                unproved.sessions()?,
+                proved,
                 after_a_held_session,
                 of_another_refusal,
                 of_another_session,
-                first,
-                by_another_run
+                held_by_another_run,
+                answered_in_another_run,
+                with_no_later_session_held,
+                matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
             ),
-            (
-                (
-                    true,
-                    true,
-                    true,
-                    vec![
-                        "2025-01-15 outside_history 0 1".to_owned(),
-                        "2025-01-16 outside_history 2 2".to_owned(),
-                        "2025-01-24 held 1 1".to_owned(),
-                    ]
-                ),
-                false,
-                Vec::new(),
-                (true, true, false),
-                (true, false),
-                (true, false, Vec::new()),
-                (true, true, true),
-                (false, false, vec!["2025-01-24 held 2 2".to_owned()])
-            )
+            ((1, 1), 0, 0, 0, 0, 0, 0, true)
         );
         Ok(())
     }

@@ -292,9 +292,8 @@ mod tests {
         assert_eq!(counted, [Some(3), Some(2), Some(0)]);
     }
 
-    /// What a body states of itself is read as two closed values and no text. Mutations
-    /// 2026-12-28, each red here: `adjusted` read as false when absent; a string read as its
-    /// boolean; `status` compared without case; any `status` string read as `OK`.
+    /// What a body states of itself is read as two closed values and no text.
+    /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
     #[test]
     fn a_200_body_states_its_adjusted_member_and_whether_its_status_is_ok() {
         let stated = [
@@ -387,10 +386,8 @@ mod tests {
         );
     }
 
-    /// Section 13.4's 403 row: the committed body, and each body that is not it. Mutations
-    /// 2026-12-28, each red here: every 403 read `NotAuthorized`; the word compared without
-    /// case, and as a prefix; the word found anywhere in the body; the member read under any
-    /// status; the member read from the first element of an array.
+    /// Section 13.4's 403 row: the committed body, and each body that is not it.
+    /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
     #[test]
     fn a_403_reads_not_authorized_only_by_its_bodys_status_member() {
         let read = |status: u16, body: &[u8]| match status_of(&answered(status, body)) {

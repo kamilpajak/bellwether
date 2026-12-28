@@ -6,12 +6,11 @@ mod support;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use marketvault::cli::{render, Format};
-use marketvault::collect::{dry_run, Ask, Deadline};
+use marketvault::collect::{dry_run, Deadline, DEFAULT_LIMIT};
 use marketvault::error::MarketError;
 use marketvault::store::{stamp, Writer, BLOBS, LOG, WRITE_POLICY};
 use serde_json::{json, Value};
@@ -407,13 +406,6 @@ fn late(mut stub: Stub, url: &str) -> Stub {
     stub
 }
 
-/// Each of `sessions` answered 403 `NOT_AUTHORIZED`, every other one of `served` usable.
-fn refusing(served: &[&str], sessions: &[&str]) -> Stub {
-    sessions.iter().fold(Stub::serving(served), |stub, text| {
-        stub.replacing(&session_url(text), not_served())
-    })
-}
-
 /// The sessions asked, in order, as days.
 fn sessions_asked(stub: &Stub) -> Vec<String> {
     stub.asked()
@@ -431,9 +423,8 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
 
 /// The liveness rule: the run goes on after an answer that leaves its own session missing and
 /// stops at the third in a row; a session held or closed `outside_history` between them starts
-/// the count again. `--limit` bounds the attempts listed, not the run. Mutations 2026-12-28,
-/// each red here: `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not reset by a held
-/// session, and by a closed one; the limit not read for the attempts.
+/// the count again. `--limit` bounds the attempts listed, not the run.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
 {
@@ -466,10 +457,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-23", under_floor()),
     ]);
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
-    let two_listed = Ask {
-        limit: 2,
-        ..ask(first.path())?
-    };
+    let two_listed = ask_by(first.path(), None, 2)?;
     let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
     let stopped = run(second.path(), &together, LATER_RUN)??;
     let closed_between = run(third.path(), &around_a_close, LATER_RUN)??;
@@ -519,22 +507,15 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
 /// session is followed by the newest missing one, whose usable close closes it; a later
 /// refused session closes in its own attempt; the deadline stops the run. The next run asks
 /// neither again, proves the key anew, in the order of its urls, and exits 0 with the closed
-/// sessions counted apart from the held. Mutations 2026-12-28, each red here: the newest
-/// session not asked next; the oldest remaining one asked in its place; the newest asked a
-/// second time; the pending session not staged with the usable close; a later refused session
-/// not staged in its own; `closed_outside` not counted at either close; `left_missing`
-/// counting a closed session; the plan ignoring `outside_history` rows; `runs.closed_outside`
-/// not written; a session closed `outside_history` read as held by the next run.
+/// sessions counted apart from the held.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_run_and_is_never_asked_again(
 ) -> TestResult {
     let temp = TempDir::new()?;
     let refused = ["2025-01-15", "2025-01-16", "2025-01-17"];
     let stub = late(refusing(&SEVEN, &refused), &session_url("2025-01-17"));
-    let within_the_hour = Ask {
-        deadline: Some(Deadline::After(3_600)),
-        ..ask(temp.path())?
-    };
+    let within_the_hour = ask_by(temp.path(), Some(Deadline::After(3_600)), DEFAULT_LIMIT)?;
     let report = run_asking(&within_the_hour, &stub, LATER_RUN)??;
     let next = refusing(&SEVEN[3..], &refused).answering(&session_url("2025-01-27"), usable());
     let again = run(temp.path(), &next, "2025-01-31T10:10:00Z")??;
@@ -542,7 +523,10 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
         (
             (report.exit, report.value["sessions"].clone()),
             (again.exit, again.value["sessions"].clone()),
-            rows(temp.path(), SESSION_ROWS)?[..3].to_vec(),
+            rows(temp.path(), SESSION_ROWS)?
+                .into_iter()
+                .take(3)
+                .collect(),
             rows(temp.path(), "SELECT closed_outside, left_missing FROM runs")?,
             sessions_asked(&next)
         ),
@@ -571,10 +555,8 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
 
 /// Rule 4: a run that cannot hold the newest missing session closes nothing and stops there,
 /// whatever that session answered, and so does a run with no other session to ask; the next
-/// run asks the refused session again. Mutations 2026-12-28, each red here: `outside_history`
-/// staged at the first refusal, before any usable answer; the run going on after a probe that
-/// held nothing; a refused session with no other missing not stopping the run; a stop at the
-/// probe named by the pending 403's verdict.
+/// run asks the refused session again.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
     let mut seen = Vec::new();
@@ -623,9 +605,8 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
 
 /// Rule 5: a refused session that a held one precedes stays missing, and the run goes on with
 /// no probe, whether this run or an earlier one holds the older session, and also in a run
-/// that has proved its key. Mutations 2026-12-28, each red here: the held sessions of the store
-/// not read; a session this run holds not counted as older; the condition dropped; the newest
-/// held session kept where the oldest is asked.
+/// that has proved its key.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
     let temp = TempDir::new()?;
@@ -829,10 +810,7 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
     let mut seen = Vec::new();
     for stub in &buckets {
         let temp = TempDir::new()?;
-        let asking = Ask {
-            deadline: Some(Deadline::After(3_600)),
-            ..ask(temp.path())?
-        };
+        let asking = ask_by(temp.path(), Some(Deadline::After(3_600)), DEFAULT_LIMIT)?;
         let ended = run_asking(&asking, stub, RUN)?;
         let exit = match &ended {
             Ok(report) => report.exit,
@@ -1131,41 +1109,51 @@ fn a_log_another_connection_keeps_locked_is_lease_held_for_the_writer() -> TestR
 }
 
 /// Nothing was asked of the vendor: the attempt closes `not_sent` with no verdict and no blob,
-/// and `asked` does not count its session. Mutations 2026-12-28, each red here: a gate refusal
-/// read as a budget error; its attempt abandoned instead of closed `not_sent`; `asked` counted
-/// before the send.
+/// and `asked` does not count its session. A wait owed past the deadline ends the run `deadline`.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
-fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestResult {
-    let temp = TempDir::new()?;
-    let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), Reply::GateHeld);
-    let refused = run(temp.path(), &stub, RUN)?;
-    let Err(MarketError::GateRefused { report, .. }) = refused else {
-        return Err(format!("not refused at the gate: {refused:?}").into());
-    };
-    assert_eq!(
-        (
+fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline() -> TestResult {
+    let mut seen = Vec::new();
+    for reply in [Reply::GateHeld, Reply::DeadlineOwed] {
+        let temp = TempDir::new()?;
+        let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), reply);
+        let (on_stdout, report) = match run(temp.path(), &stub, RUN)? {
+            Ok(report) => (true, report.value),
+            Err(MarketError::GateRefused { report, .. }) => (false, report),
+            Err(other) => return Err(format!("another error: {other:?}").into()),
+        };
+        seen.push((
+            on_stdout,
             report["sessions"].clone(),
             rows(
                 temp.path(),
                 "SELECT outcome, verdict, requested_at, raw_blob FROM attempts
-                  WHERE target = '2025-01-16'"
+                  WHERE target = '2025-01-16'",
             )?,
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
-        ),
+        ));
+    }
+    let not_sent = |on_stdout: bool, run_row: &str| {
         (
+            on_stdout,
             json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
             vec!["not_sent|null|null|null".to_owned()],
-            vec!["7|gate_refused".to_owned()],
+            vec![run_row.to_owned()],
         )
+    };
+    assert_eq!(
+        seen,
+        vec![
+            not_sent(false, "7|gate_refused"),
+            not_sent(true, "8|deadline")
+        ]
     );
     Ok(())
 }
 
 /// Section 13.4's deadline, on the stub's reservations of a run that asks robots.txt, seven
-/// sessions and the newest one out of its place. Mutations 2026-12-28, each red here: `reserve`
-/// handed `None`; `--deadline-after` counted from the clock's read at each reservation; an
-/// instant given as `--deadline` replaced by the run's start; the seconds read as minutes; the
-/// report's `deadline` left null.
+/// sessions and the newest one out of its place.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_the_runs_start(
 ) -> TestResult {
@@ -1174,10 +1162,7 @@ fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_th
     for deadline in [None, Some(Deadline::At(at)), Some(Deadline::After(600))] {
         let temp = TempDir::new()?;
         let stub = refusing(&SEVEN, &["2025-01-15"]);
-        let asking = Ask {
-            deadline,
-            ..ask(temp.path())?
-        };
+        let asking = ask_by(temp.path(), deadline, DEFAULT_LIMIT)?;
         let report = run_asking(&asking, &stub, LATER_RUN)??;
         let handed: BTreeSet<Option<String>> = stub
             .reserved
@@ -1204,19 +1189,15 @@ fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_th
 }
 
 /// A request whose slot opens after the deadline has no attempt row, robots.txt as a session,
-/// and the run ends `deadline`, exit 8. Mutations 2026-12-28, each red here: a reservation
-/// past the deadline read as `Go`; such a stop named `gate_refused`; a run the deadline
-/// stopped before any answer failed given exit 0.
+/// and the run ends `deadline`, exit 8.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> TestResult {
     let mut seen = Vec::new();
     for url in [robots_url(), session_url("2025-01-16")] {
         let temp = TempDir::new()?;
         let stub = late(Stub::serving(&PLANNED), &url);
-        let asking = Ask {
-            deadline: Some(Deadline::After(60)),
-            ..ask(temp.path())?
-        };
+        let asking = ask_by(temp.path(), Some(Deadline::After(60)), DEFAULT_LIMIT)?;
         let report = run_asking(&asking, &stub, RUN)??;
         seen.push((
             json!([
@@ -1249,60 +1230,10 @@ fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> 
     Ok(())
 }
 
-/// The send gate owes a wait longer than the run has left: nothing was asked, the attempt
-/// closes `not_sent`, and the run ends `deadline` with its report on stdout, not
-/// `gate_refused`. Mutation 2026-12-28, a wait owed past the deadline read as any other gate
-/// refusal: red here.
-#[test]
-fn a_gate_wait_owed_past_the_deadline_closes_the_attempt_not_sent_and_ends_deadline() -> TestResult
-{
-    let temp = TempDir::new()?;
-    let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), Reply::DeadlineOwed);
-    let report = run(temp.path(), &stub, RUN)??;
-    assert_eq!(
-        (
-            report.exit,
-            report.value["stopped_by"].clone(),
-            report.value["sessions"].clone(),
-            rows(
-                temp.path(),
-                "SELECT outcome, verdict, requested_at, raw_blob FROM attempts
-                  WHERE target = '2025-01-16'"
-            )?,
-            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
-        ),
-        (
-            8,
-            json!("deadline"),
-            json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
-            vec!["not_sent|null|null|null".to_owned()],
-            vec!["8|deadline".to_owned()],
-        )
-    );
-    Ok(())
-}
-
-/// Every file under `dir` with its length, sorted.
-fn files_in(dir: &Path) -> Result<Vec<(String, u64)>, std::io::Error> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            found.extend(files_in(&path)?);
-        } else {
-            found.push((path.display().to_string(), path.metadata()?.len()));
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
 /// `--dry-run`: with no store the whole plan and no directory; over a store whose writer is
 /// live, the sessions it has not closed, held or `outside_history`, with no lease asked, no
-/// row and no file written; `--limit` bounds the list and not the count. Mutations 2026-12-28,
-/// each red here: a dry run opening a `Writer`; the store's closed sessions not read; an
-/// absent store an error; the limit not read for the planned list; `dry_run` false; a run id
-/// stated for a dry run.
+/// row and no file written; `--limit` bounds the list and not the count.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -1310,14 +1241,10 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
     let whole = dry_run(&ask(&absent)?, &Tick::at(RUN)?)?;
     drop(run(&store, &refusing(&SEVEN, &["2025-01-15"]), LATER_RUN)?);
     let live = Writer::open(&store, &RunId::new("sessions-live"))?;
-    let before = files_in(&store)?;
-    let two_listed = Ask {
-        deadline: Some(Deadline::After(60)),
-        limit: 2,
-        ..ask(&store)?
-    };
+    let before = files_under(&store)?;
+    let two_listed = ask_by(&store, Some(Deadline::After(60)), 2)?;
     let planned = dry_run(&two_listed, &Tick::at("2025-02-04T10:10:00Z")?)?;
-    let after = files_in(&store)?;
+    let after = files_under(&store)?;
     drop(live);
     let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
     assert_eq!(

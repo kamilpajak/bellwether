@@ -18,11 +18,6 @@ const AFTER: &str = "2025-01-25T12:00:00Z";
 /// Every session that may be asked from [`NEXT_RUN`] to the end of 2025-01-27.
 const FOUR: [&str; 4] = ["2025-01-15", "2025-01-16", "2025-01-17", "2025-01-21"];
 
-/// One row under the floor: the answer [`first_run`] goes on after.
-fn under_the_floor() -> Vec<u8> {
-    grouped_body(FLOOR - 1, "", 1)
-}
-
 /// The run of [`RUN`]: 2025-01-15 held, 2025-01-16 answered under the floor, 2025-01-17 lost
 /// in transport, which stops the run.
 fn first_run(store: &Path) -> TestResult {
@@ -163,19 +158,12 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
 /// Section 13.4's `outside_history` as of an instant: a refused session is missing, named by
 /// its 403, until the attempt that decided it closed, the newest session's for the first and
 /// its own for a later one; from then it is counted apart from the held and is not missing.
-/// Mutations 2026-12-28, each red here: a session bound by the attempt that answered it; the
-/// bound on the deciding close dropped; `outside_history` counted as held; every closed
-/// session counted `outside_history`; an `outside_history` session left in the missing list;
-/// the count 0; `last_run.closed_outside` read from `held`.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(
 ) -> TestResult {
     let temp = TempDir::new()?;
-    let stub = ["2025-01-15", "2025-01-16"]
-        .iter()
-        .fold(Stub::serving(&SEVEN), |stub, text| {
-            stub.replacing(&session_url(text), not_served())
-        });
+    let stub = refusing(&SEVEN, &["2025-01-15", "2025-01-16"]);
     run(temp.path(), &stub, LATER_RUN)??;
     let closed_at = |target: &str| -> Result<String, Box<dyn std::error::Error>> {
         let closed = rows(
@@ -284,7 +272,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
             json!(digest.hex()),
             json!({
                 "count": 3,
-                "bytes": bodies + under_the_floor().len(),
+                "bytes": bodies + grouped_body(FLOOR - 1, "", 1).len(),
                 "stored_bytes": stored.parse::<u64>()?,
             }),
             json!(2),
