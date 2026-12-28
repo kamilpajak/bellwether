@@ -18,8 +18,8 @@ use pit::ObservationTime;
 use rusqlite::Connection;
 use vault_core::sqlite::read_only;
 use vendor_wire::{
-    BudgetError, Clock, Exchange, RawResponse, Request, SendFailure, SendPermit, TransportError,
-    TransportKind,
+    BudgetError, Clock, Exchange, Headers, RawResponse, Request, SendFailure, SendPermit,
+    TransportError, TransportKind,
 };
 
 pub type TestResult = Result<(), Box<dyn Error>>;
@@ -48,6 +48,11 @@ pub fn session_url(text: &str) -> String {
 /// A body in the shape section 13.2 measured, `rows` synthetic rows long. Each row's name is
 /// `ZZ`, `mark` and its index; each number is made from `number` and the index.
 pub fn grouped_body(rows: usize, mark: &str, number: u64) -> Vec<u8> {
+    grouped_body_stating(rows, rows, mark, number)
+}
+
+/// As [`grouped_body`], its three count members stating `stated` whatever `rows` is.
+pub fn grouped_body_stating(rows: usize, stated: usize, mark: &str, number: u64) -> Vec<u8> {
     let results: Vec<String> = (0..rows)
         .map(|index| {
             format!(
@@ -56,7 +61,7 @@ pub fn grouped_body(rows: usize, mark: &str, number: u64) -> Vec<u8> {
         })
         .collect();
     format!(
-        r#"{{"adjusted":false,"count":{rows},"queryCount":{rows},"resultsCount":{rows},"request_id":"synthetic","results":[{}],"status":"OK"}}"#,
+        r#"{{"adjusted":false,"count":{stated},"queryCount":{stated},"resultsCount":{stated},"request_id":"synthetic","results":[{}],"status":"OK"}}"#,
         results.join(",")
     )
     .into_bytes()
@@ -180,7 +185,11 @@ impl Exchange for Stub {
             });
         match reply {
             Some(Reply::Status(status, body)) => {
-                Ok(RawResponse::new(attempt, status, body, at, back))
+                Ok(
+                    RawResponse::new(attempt, status, body, at, back).with_headers(Headers::new(
+                        vec![("x-synthetic".to_owned(), "kept".to_owned())],
+                    )),
+                )
             }
             Some(Reply::OverLimit(cut)) => Err(SendFailure::Transport(
                 failed()

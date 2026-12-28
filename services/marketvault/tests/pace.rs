@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta};
 use marketvault::cli::{parse, Command, SessionsAction, KEY_FILE_VARIABLE};
 use marketvault::collect::{session_request, transport, wire_for, SOURCE};
 use pit::ObservationTime;
@@ -22,6 +22,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// A made-up value no other text of this crate holds.
 const KEY: &str = "zz-made-up-key-0b6e2a94";
 const OWNER_ONLY: u32 = 0o600;
+/// The vendor's pace, written out: a changed constant must not move the test.
+const PACE: TimeDelta = TimeDelta::seconds(13);
 
 struct Nowhere;
 
@@ -64,22 +66,34 @@ fn resolved(store: &Path, root: &Path) -> Result<PaceRoot, Box<dyn std::error::E
     Ok(args.pace.resolve(&args.store)?)
 }
 
-/// `Wire::reserve` writes the pace files and opens no socket. Mutations 2026-12-28, each red
-/// here: the option module resolving `PaceRoot::resolve(None, store)`; the profile pacing per IP.
+/// `Wire::reserve` writes the pace files and opens no socket, and the wire `wire_for` returns
+/// keeps the vendor's pace: a second session's slot opens 13 s after the first, past a deadline
+/// 1 s ahead. Mutations 2026-12-28, each red here: the option module resolving
+/// `PaceRoot::resolve(None, store)`; the profile pacing per IP; `wire_for` pacing the host at 0 s.
 #[test]
 fn the_market_wire_reserves_in_the_deployables_pace_root_under_its_own_host_bucket() -> TestResult {
     let (store, root) = (TempDir::new()?, TempDir::new()?);
     let wire = wire_for(&key(store.path())?, &resolved(store.path(), root.path())?);
     let session = NaiveDate::from_ymd_opt(2025, 1, 15).unwrap_or_default();
+    let before = SystemClock.now();
     let reserved = wire.reserve(&session_request(session).1, &SystemClock, None)?;
+    let after = SystemClock.now();
+    let next = session.succ_opt().unwrap_or_default();
+    let soon = after + TimeDelta::seconds(1);
+    let second = wire.reserve(&session_request(next).1, &SystemClock, Some(soon))?;
+    let Reservation::PastDeadline { go_at, by_server } = second else {
+        return Err(format!("the second session is not past its deadline: {second:?}").into());
+    };
     assert_eq!(
         (
             reserved,
+            (before + PACE..=after + PACE).contains(&go_at),
+            by_server,
             root.path().join("pace/api.massive.com.per-host").exists(),
             root.path().join(format!("pace/{SOURCE}.per-ip")).exists(),
             store.path().join("pace").exists(),
         ),
-        (Reservation::Go, true, false, false)
+        (Reservation::Go, true, false, true, false, false)
     );
     Ok(())
 }

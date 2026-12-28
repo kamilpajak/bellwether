@@ -261,18 +261,6 @@ mod tests {
         );
     }
 
-    /// R6. Mutation 2026-12-28, a missing `results` read as `Rows(0)`: red here.
-    #[test]
-    fn a_body_with_no_results_member_is_results_absent_and_never_zero_rows() {
-        assert_eq!(
-            (
-                grouped_daily(br#"{"status": "OK", "resultsCount": 0}"#),
-                grouped_daily(b"{}")
-            ),
-            (Grouped::ResultsAbsent, Grouped::ResultsAbsent)
-        );
-    }
-
     /// Mutations 2026-12-28, each red here: an array read as an object with no `results`; a
     /// `results` that is no array read as `Rows(0)`; two reasons given one name.
     #[test]

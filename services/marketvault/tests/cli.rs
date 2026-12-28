@@ -54,6 +54,17 @@ fn key_file(dir: &Path, mode: u32) -> Result<PathBuf, std::io::Error> {
     Ok(path)
 }
 
+/// A calendar that ends on a day no run reaches: a test that needs a run past the calendar
+/// check passes it, so the test does not turn red the day after the committed file's last day.
+fn far_calendar(dir: &Path) -> Result<PathBuf, std::io::Error> {
+    let path = dir.join("sessions.json");
+    std::fs::write(
+        &path,
+        r#"{"schema": "marketvault.sessions/1", "first": "2025-01-02", "last": "9999-12-31", "holidays": [], "exceptions": []}"#,
+    )?;
+    Ok(path)
+}
+
 fn collect<'a>(store: &'a Path, root: &'a Path, calendar: &'a str) -> [&'a str; 10] {
     [
         "sessions",
@@ -226,8 +237,12 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         &collect(store.path(), root.path(), text(&absent)),
         Some(&key),
     )?;
+    let calendar = far_calendar(root.path())?;
     let held = Lease::take(&store.path().join(LOCK))?;
-    let leased = marketvault(&collect(store.path(), root.path(), CALENDAR), Some(&key))?;
+    let leased = marketvault(
+        &collect(store.path(), root.path(), text(&calendar)),
+        Some(&key),
+    )?;
     drop(held);
     let human = marketvault(
         &collect(store.path(), root.path(), text(&absent))[..8],
@@ -339,7 +354,11 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
 fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
     let (store, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let key = key_file(keys.path(), 0o600)?;
-    let out = marketvault(&collect(store.path(), root.path(), CALENDAR), Some(&key))?;
+    let calendar = far_calendar(keys.path())?;
+    let out = marketvault(
+        &collect(store.path(), root.path(), text(&calendar)),
+        Some(&key),
+    )?;
     let object: Value = serde_json::from_slice(&out.stderr)?;
     let mut written = files_under(store.path())?;
     written.extend(files_under(root.path())?);

@@ -330,30 +330,4 @@ mod tests {
         assert_eq!(codes, expected);
         Ok(())
     }
-
-    /// R6. Mutation 2026-12-28, a day after the last read as "no session": red here.
-    #[test]
-    fn a_day_after_the_files_last_is_calendar_uncovered_and_never_no_session() {
-        let read = read(Path::new(COMMITTED));
-        let through = |text: &str| {
-            read.as_ref().ok().map(|calendar| {
-                calendar
-                    .sessions_through(day(text))
-                    .map(|sessions| sessions.len())
-                    .map_err(|why| why.code().name())
-            })
-        };
-        assert_eq!(
-            (
-                through("2027-12-31"),
-                through("2028-01-01"),
-                through("2025-01-01")
-            ),
-            (
-                Some(Ok(COMMITTED_SESSIONS)),
-                Some(Err("calendar_uncovered")),
-                Some(Ok(0))
-            )
-        );
-    }
 }

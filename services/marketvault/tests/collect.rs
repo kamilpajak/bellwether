@@ -9,11 +9,11 @@ use std::rc::Rc;
 
 use marketvault::cli::{render, Format};
 use marketvault::error::MarketError;
-use marketvault::store::{Writer, LOCK, LOG};
+use marketvault::store::{Writer, BLOBS, LOG, WRITE_POLICY};
 use serde_json::{json, Value};
 use support::*;
 use tempfile::TempDir;
-use vault_core::lease::Lease;
+use vault_core::blobs::BlobStore;
 use vendor_wire::RunId;
 
 const NOT_JSON: &[u8] = b"<html>synthetic</html>";
@@ -219,48 +219,70 @@ fn a_usable_answer_holds_its_session_with_its_attempt_its_blob_and_its_row_count
     let bytes = body.len();
     let stub = Stub::serving(&[]).answering(&session_url("2025-01-15"), Reply::Status(OK, body));
     drop(run(temp.path(), &stub, RUN)?);
+    let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
+    let digest = rows(
+        temp.path(),
+        "SELECT raw_blob FROM attempts WHERE target = '2025-01-15'",
+    )?;
+    let digest = blobs
+        .named(digest.last().map_or("", String::as_str))
+        .ok_or("the attempt names no blob")?;
+    let stored = blobs.stored_file(&digest)?.bytes.len();
     assert_eq!(
-        rows(
-            temp.path(),
-            "SELECT s.session, a.kind, a.target, a.url, a.outcome, a.verdict, a.rows, a.refusal,
-                    a.truncated, b.bytes, b.stored_bytes > 0, a.received_at
-               FROM sessions s JOIN attempts a ON a.seq = s.seq
-               JOIN blobs b ON b.digest = a.raw_blob"
-        )?,
-        vec![format!(
-            "2025-01-15|grouped_daily|2025-01-15|{}|ok|usable|5007|null|0|{bytes}|1|2025-01-24T10:10:07.000000Z",
-            session_url("2025-01-15")
-        )]
+        (
+            rows(
+                temp.path(),
+                "SELECT s.session, a.kind, a.target, a.url, a.outcome, a.verdict, a.rows,
+                        a.refusal, a.truncated, b.bytes, b.stored_bytes, a.opened_at,
+                        a.requested_at, a.received_at, a.response_headers
+                   FROM sessions s JOIN attempts a ON a.seq = s.seq
+                   JOIN blobs b ON b.digest = a.raw_blob"
+            )?,
+            stored < bytes
+        ),
+        (
+            vec![format!(
+                "2025-01-15|grouped_daily|2025-01-15|{}|ok|usable|5007|null|0|{bytes}|{stored}|\
+                 2025-01-24T10:10:05.000000Z|2025-01-24T10:10:06.000000Z|\
+                 2025-01-24T10:10:07.000000Z|[[\"x-synthetic\",\"kept\"]]",
+                session_url("2025-01-15")
+            )],
+            true
+        )
     );
     Ok(())
 }
 
-/// Section 13.4's floor. Mutations 2026-12-28, each red here: `>= ROW_FLOOR` made `>`; the
-/// floor made 0.
+/// Section 13.4's floor, counted by the array: a body stating 12,000 rows and holding 4,999 is
+/// not held either. Mutations 2026-12-28, each red here: `>= ROW_FLOOR` made `>`; the floor
+/// made 0; the floor compared with the body's stated count.
 #[test]
 fn an_answer_of_4999_rows_is_not_held_and_one_of_5000_is() -> TestResult {
-    let temp = TempDir::new()?;
-    let stub = Stub::serving(&PLANNED).replacing(
-        &session_url("2025-01-16"),
-        Reply::Status(OK, grouped_body(FLOOR - 1, "", 1)),
-    );
-    drop(run(temp.path(), &stub, RUN)?);
-    assert_eq!(
-        (
+    let mut seen = Vec::new();
+    for under in [
+        grouped_body(FLOOR - 1, "", 1),
+        grouped_body_stating(FLOOR - 1, 12_000, "", 1),
+    ] {
+        let temp = TempDir::new()?;
+        let stub =
+            Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), Reply::Status(OK, under));
+        drop(run(temp.path(), &stub, RUN)?);
+        seen.push((
             rows(temp.path(), "SELECT session FROM sessions")?,
             rows(
                 temp.path(),
-                "SELECT target, verdict, rows, refusal FROM attempts WHERE kind = 'grouped_daily'"
-            )?
-        ),
-        (
-            vec!["2025-01-15".to_owned()],
-            vec![
-                "2025-01-15|usable|5000|null".to_owned(),
-                "2025-01-16|transient_failure|4999|under_floor".to_owned(),
-            ]
-        )
+                "SELECT target, verdict, rows, refusal FROM attempts WHERE kind = 'grouped_daily'",
+            )?,
+        ));
+    }
+    let stopped_at_the_second = (
+        vec!["2025-01-15".to_owned()],
+        vec![
+            "2025-01-15|usable|5000|null".to_owned(),
+            "2025-01-16|transient_failure|4999|under_floor".to_owned(),
+        ],
     );
+    assert_eq!(seen, vec![stopped_at_the_second; 2]);
     Ok(())
 }
 
@@ -667,30 +689,50 @@ fn a_dead_writers_open_attempt_and_run_are_swept_interrupted() -> TestResult {
     Ok(())
 }
 
-/// A start that cannot take the lease writes no row and asks nothing. Mutation 2026-12-28, the
-/// lease taken on another file: red here.
+/// A start that cannot take the lease writes no row, asks nothing and sweeps nothing: the run
+/// and the attempt the live writer holds open stay open. Mutations 2026-12-28, each red here:
+/// the lease taken on another file; the open rows swept before the lease is asked for.
 #[test]
 fn a_second_writer_is_refused_lease_held() -> TestResult {
     let temp = TempDir::new()?;
-    drop(Writer::open(temp.path(), &RunId::new("sessions-first"))?);
-    let held = Lease::take(&temp.path().join(LOCK))?;
+    let live = Writer::open(temp.path(), &RunId::new("sessions-live"))?;
+    live.start_run("2025-01-23T10:10:00Z".parse()?, "a digest")?;
+    live.db().execute(
+        "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+         VALUES ('live', 'sessions-live', 'robots', 'api.massive.com', 'u',
+                 '2025-01-23T10:10:01.000000Z')",
+        [],
+    )?;
     let stub = Stub::serving(&PLANNED);
     let refused = run(temp.path(), &stub, RUN)?;
-    drop(held);
     assert_eq!(
         (
             refused.err().map(|why| why.code().name()),
             stub.asked().len(),
-            rows(temp.path(), "SELECT count(*) FROM runs")?
+            rows(
+                temp.path(),
+                "SELECT run_id, finished_at, stopped_by FROM runs"
+            )?,
+            rows(
+                temp.path(),
+                "SELECT attempt_id, outcome, closed_at FROM attempts"
+            )?
         ),
-        (Some("lease_held"), 0, vec!["0".to_owned()])
+        (
+            Some("lease_held"),
+            0,
+            vec!["sessions-live|null|null".to_owned()],
+            vec!["live|null|null".to_owned()]
+        )
     );
+    drop(live);
     Ok(())
 }
 
-/// Nothing was asked of the vendor: the attempt closes `not_sent` with no verdict and no blob.
-/// Mutations 2026-12-28, each red here: a gate refusal read as a budget error; its attempt
-/// abandoned instead of closed `not_sent`.
+/// Nothing was asked of the vendor: the attempt closes `not_sent` with no verdict and no blob,
+/// and `asked` does not count its session. Mutations 2026-12-28, each red here: a gate refusal
+/// read as a budget error; its attempt abandoned instead of closed `not_sent`; `asked` counted
+/// before the send.
 #[test]
 fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestResult {
     let temp = TempDir::new()?;
