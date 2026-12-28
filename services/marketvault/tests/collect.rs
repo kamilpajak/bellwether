@@ -428,7 +428,7 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
 
 /// The run stops at the third answer in a row that left its session missing, whatever the
 /// refusal; a session held or closed starts the count again; `--limit` bounds only the list.
-/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built" and "Step 3a-3b as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
 {
@@ -440,6 +440,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             })
     };
     let cut = Reply::OverLimit(OK, NOT_JSON.to_vec());
+    let partial = Reply::OverLimit(PARTIAL, NOT_JSON.to_vec());
     let absent = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
     let apart = failing(&[
         ("2025-01-15", under_floor()),
@@ -449,11 +450,11 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     ]);
     let around_a_close = failing(&[
         ("2025-01-15", not_served()),
-        ("2025-01-16", absent.clone()),
-        ("2025-01-17", cut.clone()),
+        ("2025-01-16", partial.clone()),
+        ("2025-01-17", partial.clone()),
         ("2025-01-21", not_served()),
-        ("2025-01-22", absent.clone()),
-        ("2025-01-23", cut.clone()),
+        ("2025-01-22", partial.clone()),
+        ("2025-01-23", partial),
     ]);
     let together = failing(&[
         ("2025-01-16", under_floor()),
@@ -636,8 +637,8 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
 }
 
 /// Rule 5: a refused session stays missing and is counted, with no probe, once it or an older
-/// one was held or answered with rows, by this run or an earlier one; also once the key is proved.
-/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+/// one was held or answered 200, whatever the body held, by this run or an earlier one.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built" and "Step 3a-3b as built".
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
     let temp = TempDir::new()?;
@@ -655,21 +656,23 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
     let unheld = |older: Reply| {
         refusing(&SEVEN, &["2025-01-16"]).replacing(&session_url("2025-01-15"), older)
     };
-    let in_this_run = run(served.path(), &unheld(under_floor()), RUN)??;
     let no_rows = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
-    let in_an_earlier_run = run(served.path(), &unheld(no_rows), NEXT_RUN)??;
+    let in_this_run = run(served.path(), &unheld(no_rows), RUN)??;
+    // In the next run 2025-01-15 answers no 200: only the store's read precedes 2025-01-16.
+    let partial = Reply::OverLimit(PARTIAL, NOT_JSON.to_vec());
+    let in_an_earlier_run = run(served.path(), &unheld(partial), NEXT_RUN)??;
     drop(run(served.path(), &Stub::serving(&PLANNED), AFTER_NEXT)?);
     let own = TempDir::new()?;
     let under = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), under_floor());
     drop(run(own.path(), &under, RUN)?);
     let thrice = refusing(&SEVEN, &["2025-01-15", "2025-01-23", "2025-01-24"]);
-    let after_its_own_rows = run(own.path(), &thrice, LATER_RUN)??;
+    let after_its_own_200 = run(own.path(), &thrice, LATER_RUN)??;
     assert_eq!(
         (
             (
                 sessions_asked(&thrice),
-                after_its_own_rows.value["sessions"].clone(),
-                after_its_own_rows.value["stopped_by"].clone()
+                after_its_own_200.value["sessions"].clone(),
+                after_its_own_200.value["stopped_by"].clone()
             ),
             [in_this_run, in_an_earlier_run]
                 .map(|report| report.value["sessions"]["closed_outside"].clone()),
