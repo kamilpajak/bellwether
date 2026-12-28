@@ -170,12 +170,12 @@ fn read_session(answer: &Answer) -> Read {
     };
     match massive::status_of(answer) {
         Status::Body(body) => match massive::grouped_daily(body) {
-            Grouped::Rows(rows) if rows >= ROW_FLOOR => Read {
-                rows: Some(rows),
+            Grouped::Rows(stated) if stated.count >= ROW_FLOOR => Read {
+                rows: Some(stated.count),
                 ..not_held(Verdict::Usable, None)
             },
-            Grouped::Rows(rows) => Read {
-                rows: Some(rows),
+            Grouped::Rows(stated) => Read {
+                rows: Some(stated.count),
                 ..not_held(Verdict::TransientFailure, Some(Refusal::UnderFloor))
             },
             Grouped::ResultsAbsent => {
@@ -187,7 +187,9 @@ fn read_session(answer: &Answer) -> Read {
             },
         },
         Status::OverLimit => not_held(Verdict::PermanentFailure, Some(Refusal::OverLimit)),
-        Status::Refused => not_held(Verdict::PermanentFailure, Some(Refusal::Refused)),
+        Status::NotAuthorized | Status::Refused => {
+            not_held(Verdict::PermanentFailure, Some(Refusal::Refused))
+        }
         Status::Transient => not_held(Verdict::TransientFailure, None),
     }
 }

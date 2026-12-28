@@ -28,7 +28,13 @@ const GROUPED_DAILY_PATH: &str = "/v2/aggs/grouped/locale/us/market/stocks";
 const DAY: &str = "%Y-%m-%d";
 /// The member of a usable body that holds its rows (section 13.2, measured 2026-12-28).
 const RESULTS: &str = "results";
+/// The member of a body that says how the vendor read the request (the same measurement).
+const STATUS: &str = "status";
+const STATUS_OK: &str = "OK";
+const NOT_AUTHORIZED: &str = "NOT_AUTHORIZED";
+const ADJUSTED: &str = "adjusted";
 const OK: u16 = 200;
+const FORBIDDEN: u16 = 403;
 const REQUEST_TIMEOUT: u16 = 408;
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERRORS: std::ops::RangeInclusive<u16> = 500..=599;
@@ -96,8 +102,16 @@ pub enum Status<'a> {
     OverLimit,
     /// 408, 429, a 5xx, a timeout or a transport error.
     Transient,
-    /// Every other status: 401 and 403 among them, and a 2xx that is not 200.
+    /// A 403 whose body is a JSON object with `status` exactly `NOT_AUTHORIZED`: the session is
+    /// not served to this key (section 10, Q7).
+    NotAuthorized,
+    /// Every other status: 401 and any other 403 among them, and a 2xx that is not 200.
     Refused,
+}
+
+fn says_not_authorized(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .is_ok_and(|read| read.get(STATUS).and_then(Value::as_str) == Some(NOT_AUTHORIZED))
 }
 
 #[must_use]
@@ -111,6 +125,7 @@ pub fn status_of(answer: &Result<RawResponse, TransportError>) -> Status<'_> {
         OK => Status::Body(response.body()),
         REQUEST_TIMEOUT | TOO_MANY_REQUESTS => Status::Transient,
         status if SERVER_ERRORS.contains(&status) => Status::Transient,
+        FORBIDDEN if says_not_authorized(response.body()) => Status::NotAuthorized,
         _ => Status::Refused,
     }
 }
@@ -134,10 +149,22 @@ impl Malformed {
     }
 }
 
-/// A 200 body, read. No row is read and no stated count: the rows are counted.
+/// What a body with a `results` array holds and states of itself. No row is read and no stated
+/// count: the rows are counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rows {
+    /// The length of `results`.
+    pub count: usize,
+    /// The `adjusted` member; `None` when it is absent or no boolean.
+    pub adjusted: Option<bool>,
+    /// The `status` member is exactly `OK`.
+    pub status_ok: bool,
+}
+
+/// A 200 body, read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grouped {
-    Rows(usize),
+    Rows(Rows),
     /// An object with no `results` member: never "zero rows".
     ResultsAbsent,
     Unparseable(Malformed),
@@ -153,7 +180,11 @@ pub fn grouped_daily(body: &[u8]) -> Grouped {
     };
     match members.get(RESULTS) {
         None => Grouped::ResultsAbsent,
-        Some(Value::Array(rows)) => Grouped::Rows(rows.len()),
+        Some(Value::Array(rows)) => Grouped::Rows(Rows {
+            count: rows.len(),
+            adjusted: members.get(ADJUSTED).and_then(Value::as_bool),
+            status_ok: members.get(STATUS).and_then(Value::as_str) == Some(STATUS_OK),
+        }),
         Some(_) => Grouped::Unparseable(Malformed::ResultsNoArray),
     }
 }
@@ -166,6 +197,7 @@ mod tests {
     use vendor_wire::AttemptId;
 
     const THREE_ROWS: &[u8] = include_bytes!("../tests/fixtures/grouped_daily.3rows.json");
+    const NOT_SERVED: &[u8] = include_bytes!("../tests/fixtures/not_authorized.json");
     const A_BODY_LIMIT: u64 = 4_096;
     const A_KEY: &str = "zz-made-up-key";
 
@@ -251,13 +283,42 @@ mod tests {
     #[test]
     fn a_200_body_reads_as_the_length_of_its_results_whatever_else_it_holds() {
         let disagreeing = br#"{"resultsCount": 9, "results": [{}, 7], "new_member": [1]}"#;
+        let counted = [THREE_ROWS, disagreeing, br#"{"results": []}"#].map(|body| {
+            match grouped_daily(body) {
+                Grouped::Rows(rows) => Some(rows.count),
+                _ => None,
+            }
+        });
+        assert_eq!(counted, [Some(3), Some(2), Some(0)]);
+    }
+
+    /// What a body states of itself is read as two closed values and no text. Mutations
+    /// 2026-12-28, each red here: `adjusted` read as false when absent; a string read as its
+    /// boolean; `status` compared without case; any `status` string read as `OK`.
+    #[test]
+    fn a_200_body_states_its_adjusted_member_and_whether_its_status_is_ok() {
+        let stated = [
+            THREE_ROWS,
+            br#"{"results": [], "adjusted": true, "status": "OK"}"#,
+            br#"{"results": []}"#,
+            br#"{"results": [], "adjusted": "false", "status": "ok"}"#,
+            br#"{"results": [], "adjusted": 0, "status": "DELAYED"}"#,
+            br#"{"results": [], "adjusted": false, "status": ["OK"]}"#,
+        ]
+        .map(|body| match grouped_daily(body) {
+            Grouped::Rows(rows) => Some((rows.adjusted, rows.status_ok)),
+            _ => None,
+        });
         assert_eq!(
-            (
-                grouped_daily(THREE_ROWS),
-                grouped_daily(disagreeing),
-                grouped_daily(br#"{"results": []}"#)
-            ),
-            (Grouped::Rows(3), Grouped::Rows(2), Grouped::Rows(0))
+            stated,
+            [
+                Some((Some(false), true)),
+                Some((Some(true), true)),
+                Some((None, false)),
+                Some((None, false)),
+                Some((None, false)),
+                Some((Some(false), false)),
+            ]
         );
     }
 
@@ -294,9 +355,9 @@ mod tests {
         );
     }
 
-    /// The answer table of section 13.4 as step 3a-2 reads it. Mutations 2026-12-28, each red
-    /// here: a 408 refused; a 5xx refused; a 401 transient; a 204 read as a body; a body over the
-    /// limit transient.
+    /// The answer table of section 13.4, but its 403 row. Mutations 2026-12-28, each red here: a
+    /// 408 refused; a 5xx refused; a 401 transient; a 204 read as a body; a body over the limit
+    /// transient.
     #[test]
     fn each_status_reads_as_a_body_a_transient_failure_or_a_refusal() {
         let read = |status: u16| status_of(&answered(status, b"{}")) == Status::Refused;
@@ -323,6 +384,39 @@ mod tests {
                 Status::Transient,
                 Status::OverLimit
             )
+        );
+    }
+
+    /// Section 13.4's 403 row: the committed body, and each body that is not it. Mutations
+    /// 2026-12-28, each red here: every 403 read `NotAuthorized`; the word compared without
+    /// case; the word found anywhere in the body; the member read under any status.
+    #[test]
+    fn a_403_reads_not_authorized_only_by_its_bodys_status_member() {
+        let read = |status: u16, body: &[u8]| match status_of(&answered(status, body)) {
+            Status::NotAuthorized => "not_authorized",
+            Status::Refused => "refused",
+            Status::Body(_) => "body",
+            Status::OverLimit | Status::Transient => "other",
+        };
+        let others = [
+            &br#"{"status": "not_authorized"}"#[..],
+            br#"{"status": "NOT_AUTHORIZED_YET"}"#,
+            br#"{"message": "NOT_AUTHORIZED"}"#,
+            br#"{"error": {"status": "NOT_AUTHORIZED"}}"#,
+            br#"[{"status": "NOT_AUTHORIZED"}]"#,
+            br#"{"status": ["NOT_AUTHORIZED"]}"#,
+            b"NOT_AUTHORIZED",
+            b"",
+        ]
+        .map(|body| read(403, body));
+        assert_eq!(
+            (
+                read(403, NOT_SERVED),
+                others,
+                [401, 404, 400].map(|status| read(status, NOT_SERVED)),
+                read(200, NOT_SERVED)
+            ),
+            ("not_authorized", ["refused"; 8], ["refused"; 3], "body")
         );
     }
 }
