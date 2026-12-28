@@ -32,6 +32,20 @@ pub const RUN: &str = "2025-01-24T10:10:00Z";
 pub const PLANNED: [&str; 3] = ["2025-01-15", "2025-01-16", "2025-01-17"];
 /// A day later the session of 2025-01-21 may be asked too.
 pub const NEXT_RUN: &str = "2025-01-25T10:10:00Z";
+/// A run at this instant plans seven sessions: 2025-01-24 opens at 08:00 UTC that day.
+pub const LATER_RUN: &str = "2025-01-30T10:10:00Z";
+pub const SEVEN: [&str; 7] = [
+    "2025-01-15",
+    "2025-01-16",
+    "2025-01-17",
+    "2025-01-21",
+    "2025-01-22",
+    "2025-01-23",
+    "2025-01-24",
+];
+/// The body of a 403 for a session the key is not served, written by hand.
+pub const NOT_SERVED: &[u8] =
+    br#"{"status":"NOT_AUTHORIZED","request_id":"synthetic","message":"ZZ synthetic"}"#;
 pub const ROBOTS: &[u8] = b"User-agent: *\nDisallow: /private\n";
 pub const COMMITTED_CALENDAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/sessions.json");
 pub const OK: u16 = 200;
@@ -54,6 +68,19 @@ pub fn grouped_body(rows: usize, mark: &str, number: u64) -> Vec<u8> {
 
 /// As [`grouped_body`], its three count members stating `stated` whatever `rows` is.
 pub fn grouped_body_stating(rows: usize, stated: usize, mark: &str, number: u64) -> Vec<u8> {
+    grouped_body_saying(rows, stated, (mark, number), r#""adjusted":false,"#, "OK")
+}
+
+/// As [`grouped_body_stating`], with `adjusted` written as its whole member, or as nothing, and
+/// `status` as the body's `status` member. `marked` is the mark and the number.
+pub fn grouped_body_saying(
+    rows: usize,
+    stated: usize,
+    marked: (&str, u64),
+    adjusted: &str,
+    status: &str,
+) -> Vec<u8> {
+    let (mark, number) = marked;
     let results: Vec<String> = (0..rows)
         .map(|index| {
             format!(
@@ -62,7 +89,7 @@ pub fn grouped_body_stating(rows: usize, stated: usize, mark: &str, number: u64)
         })
         .collect();
     format!(
-        r#"{{"adjusted":false,"count":{stated},"queryCount":{stated},"resultsCount":{stated},"request_id":"synthetic","results":[{}],"status":"OK"}}"#,
+        r#"{{{adjusted}"count":{stated},"queryCount":{stated},"resultsCount":{stated},"request_id":"synthetic","results":[{}],"status":"{status}"}}"#,
         results.join(",")
     )
     .into_bytes()
@@ -73,6 +100,15 @@ pub fn usable() -> Reply {
     Reply::Status(OK, grouped_body(FLOOR, "", 1))
 }
 
+/// One row under the floor.
+pub fn under_floor() -> Reply {
+    Reply::Status(OK, grouped_body(FLOOR - 1, "", 1))
+}
+
+pub fn not_served() -> Reply {
+    Reply::Status(403, NOT_SERVED.to_vec())
+}
+
 pub fn calendar() -> Result<Calendar, MarketError> {
     calendar::read(Path::new(COMMITTED_CALENDAR))
 }
@@ -81,6 +117,7 @@ pub fn ask(store: &Path) -> Result<Ask, MarketError> {
     Ok(Ask {
         store: store.to_path_buf(),
         calendar: calendar()?,
+        limit: collect::DEFAULT_LIMIT,
     })
 }
 

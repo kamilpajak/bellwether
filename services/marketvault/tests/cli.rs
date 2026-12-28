@@ -246,6 +246,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["store", true, "path", null, null]),
                 json!(["pace-root", true, "path", null, null]),
                 json!(["calendar", true, "path", null, null]),
+                json!(["limit", false, "integer", "50", null]),
                 json!(["non-interactive", false, "flag", false, null]),
                 json!(["format", false, "enum", "human", ["human", "json"]]),
                 json!(["json", false, "flag", false, null]),
@@ -440,7 +441,7 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 #[test]
 fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> TestResult {
     let refused = marketvault(&["sessions", "collect", "--format", "json"], None)?;
-    let unknown = marketvault(&["sessions", "collect", "--limit", "5", "--json"], None)?;
+    let unknown = marketvault(&["sessions", "collect", "--bogus", "5", "--json"], None)?;
     let help_word = marketvault(&["ledger", "help"], None)?;
     let mut headed = Vec::new();
     for level in [

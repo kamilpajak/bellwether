@@ -1,9 +1,9 @@
 //! `marketvault sessions collect`: one ledgered conversation with the price vendor
 //! (architecture.md section 13.4). Order: the calendar check, the lease, the sweep, the run row,
-//! robots.txt, then each missing session, oldest first. No in-run retry. A usable answer holds
-//! its session; any other answer stops the run (section 13.8 step 3a-2).
+//! robots.txt, then each missing session, oldest first. No in-run retry. What each answer does
+//! to its session and to the run is section 13.4's answer table and its `outside_history` rule.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
@@ -21,11 +21,14 @@ use vendor_wire::{
 use crate::calendar::Calendar;
 use crate::error::{ErrorCode, MarketError};
 use crate::plan;
-use crate::store::{self, Ask as Described, Body, Commit, Kind, Refusal, RunCounts, Writer};
+use crate::store::{
+    self, Ask as Described, Body, Commit, Kind, Outside, Refusal, RunCounts, Writer,
+};
 
 /// The report's schema. `sessions.asked` counts the sessions a request was sent for, `changed`
-/// says whether the run wrote a session row, and `robots.reading` names how the robots.txt body
-/// read (`vendor_wire::robots::Reading`), null when no body was read as rules.
+/// says whether the run wrote a session row, `robots.reading` names how the robots.txt body
+/// read (`vendor_wire::robots::Reading`), null when no body was read as rules, and `attempts`
+/// lists the first `--limit` session attempts whose answer held nothing.
 pub const COLLECT_SCHEMA: &str = "marketvault.collect/1";
 /// The ledger's source of every request of this context.
 pub const SOURCE: &str = "massive_daily";
@@ -38,6 +41,11 @@ pub const ROW_FLOOR: usize = 5_000;
 pub const ADJUSTED: bool = false;
 /// Section 13.3: OTC names have no source by the registered rule.
 pub const INCLUDE_OTC: bool = false;
+/// A run stops at this many answers in a row that each left its own session missing. Fixed in
+/// the step's plan on 2026-12-28, before any answer of the vendor was read by this command.
+pub const REFUSALS_IN_A_ROW: usize = 3;
+/// `--limit` without a value.
+pub const DEFAULT_LIMIT: usize = 50;
 const RUN_PREFIX: &str = "sessions";
 const RUN_ID_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
 /// `runs.stopped_by` of a run an error ended: its `exit` is the error code's.
@@ -47,6 +55,8 @@ const STOPPED_BY_ERROR: &str = "error";
 pub struct Ask {
     pub store: PathBuf,
     pub calendar: Calendar,
+    /// How many attempts that held nothing the report lists.
+    pub limit: usize,
 }
 
 /// The vendor's profile under this context's body limit.
@@ -125,10 +135,9 @@ enum Stop {
         attempt_id: String,
         why: BudgetError,
     },
-    /// An answer that held no session.
+    /// An answer the run does not go on after: the table's stop rows, the last of
+    /// [`REFUSALS_IN_A_ROW`], and a 403 `NOT_AUTHORIZED` the run could not prove.
     Answer {
-        session: NaiveDate,
-        status: Option<u16>,
         permanent: bool,
     },
 }
@@ -139,12 +148,8 @@ impl Stop {
         match self {
             Self::Robots(_) => "robots",
             Self::Gate { .. } => "gate_refused",
-            Self::Answer {
-                permanent: true, ..
-            } => "refused",
-            Self::Answer {
-                permanent: false, ..
-            } => "transient",
+            Self::Answer { permanent: true } => "refused",
+            Self::Answer { permanent: false } => "transient",
         }
     }
 }
@@ -160,7 +165,21 @@ struct Read {
     reason: Option<&'static str>,
 }
 
-/// Section 13.4's answer table, as far as step 3a-2 reads it.
+/// Why a body with rows holds no session: what it states of itself, then the floor. A body
+/// with no `adjusted` member does not state the value asked.
+fn refusal_of(stated: massive::Rows) -> Option<Refusal> {
+    if !stated.status_ok {
+        Some(Refusal::StatusNotOk)
+    } else if stated.adjusted != Some(ADJUSTED) {
+        Some(Refusal::AdjustedNotAsAsked)
+    } else if stated.count < ROW_FLOOR {
+        Some(Refusal::UnderFloor)
+    } else {
+        None
+    }
+}
+
+/// Section 13.4's answer table: the attempt's verdict and why the answer holds no session.
 fn read_session(answer: &Answer) -> Read {
     let not_held = |verdict, refusal| Read {
         verdict,
@@ -170,13 +189,12 @@ fn read_session(answer: &Answer) -> Read {
     };
     match massive::status_of(answer) {
         Status::Body(body) => match massive::grouped_daily(body) {
-            Grouped::Rows(stated) if stated.count >= ROW_FLOOR => Read {
-                rows: Some(stated.count),
-                ..not_held(Verdict::Usable, None)
-            },
             Grouped::Rows(stated) => Read {
                 rows: Some(stated.count),
-                ..not_held(Verdict::TransientFailure, Some(Refusal::UnderFloor))
+                ..match refusal_of(stated) {
+                    None => not_held(Verdict::Usable, None),
+                    refusal => not_held(Verdict::TransientFailure, refusal),
+                }
             },
             Grouped::ResultsAbsent => {
                 not_held(Verdict::TransientFailure, Some(Refusal::ResultsAbsent))
@@ -187,18 +205,35 @@ fn read_session(answer: &Answer) -> Read {
             },
         },
         Status::OverLimit => not_held(Verdict::PermanentFailure, Some(Refusal::OverLimit)),
-        Status::NotAuthorized | Status::Refused => {
-            not_held(Verdict::PermanentFailure, Some(Refusal::Refused))
-        }
+        Status::NotAuthorized => not_held(Verdict::PermanentFailure, Some(Refusal::NotAuthorized)),
+        Status::Refused => not_held(Verdict::PermanentFailure, Some(Refusal::Refused)),
         Status::Transient => not_held(Verdict::TransientFailure, None),
     }
 }
 
 /// One attempt's close as the report states it, and what its reader took from the answer.
 struct Turn<T> {
+    attempt_id: AttemptId,
     row: Value,
     status: Option<u16>,
     got: T,
+}
+
+/// A session attempt whose answer held nothing.
+struct Unusable {
+    row: Value,
+    session: NaiveDate,
+    status: Option<u16>,
+    permanent: bool,
+}
+
+/// What the run does after a session's answer that did not stop it.
+enum After {
+    Held,
+    /// The session stays missing, or closed `outside_history` in its own attempt.
+    GoOn,
+    /// A 403 `NOT_AUTHORIZED` the run cannot prove yet: the newest missing session is next.
+    Unproved(AttemptId),
 }
 
 struct Driver<'a> {
@@ -207,9 +242,24 @@ struct Driver<'a> {
     clock: &'a dyn Clock,
     run: RunId,
     ordinal: u32,
+    limit: usize,
     robots: Value,
     asked: usize,
     held: usize,
+    closed_outside: usize,
+    /// The answers that held nothing, by verdict: the exit table reads both.
+    permanent: usize,
+    transient: usize,
+    /// Answers since the last session held or closed that each left its own session missing.
+    in_a_row: usize,
+    /// The oldest session the store holds: no session after it is closed `outside_history`.
+    oldest_held: Option<NaiveDate>,
+    /// The newest session this run holds: what proves the key is served.
+    newest_held_here: Option<NaiveDate>,
+    /// The first `limit` session attempts whose answer held nothing.
+    attempts: Vec<Value>,
+    /// The last of them, whatever the limit.
+    last_unusable: Option<Unusable>,
     /// The attempt whose answer stopped the run.
     stopped: Value,
 }
@@ -314,20 +364,25 @@ impl Driver<'_> {
             Ok(response) => Some(response.status()),
             Err(failed) => failed.status(),
         };
+        let row = json!({
+            "attempt_id": attempt_id.hex(),
+            "status": status,
+            "outcome": kind.name(),
+            "verdict": verdict.name(),
+            "truncated": truncated,
+        });
         Ok(Ok(Turn {
-            row: json!({
-                "attempt_id": attempt_id.hex(),
-                "status": status,
-                "outcome": kind.name(),
-                "verdict": verdict.name(),
-                "truncated": truncated,
-            }),
+            attempt_id,
+            row,
             status,
             got,
         }))
     }
 
-    /// robots.txt first, then each planned session. A plan of no session asks nothing.
+    /// robots.txt first, then each planned session, oldest first. A plan of no session asks
+    /// nothing. After a 403 `NOT_AUTHORIZED` the run cannot prove, the newest missing session is
+    /// asked next: usable, it closes the refused one in its own close and the run goes on; any
+    /// other answer, or no other session, stops the run with nothing closed.
     fn collect(&mut self, planned: &[NaiveDate]) -> Result<Option<Stop>, MarketError> {
         if planned.is_empty() {
             return Ok(None);
@@ -351,32 +406,69 @@ impl Driver<'_> {
             Ok(rules) => rules,
             Err(stop) => return Ok(Some(Stop::Robots(stop))),
         };
-        for session in planned {
-            if let Err(stop) = self.ask_session(*session, rules.as_ref())? {
-                return Ok(Some(stop));
+        let mut left: VecDeque<NaiveDate> = planned.iter().copied().collect();
+        while let Some(session) = left.pop_front() {
+            let answered = match self.ask_session(session, rules.as_ref(), Vec::new())? {
+                Err(stop) => return Ok(Some(stop)),
+                Ok(After::Held | After::GoOn) => continue,
+                Ok(After::Unproved(answered)) => answered,
+            };
+            let Some(newest) = left.pop_back() else {
+                return Ok(Some(self.stop_here()));
+            };
+            let pending = vec![Outside { session, answered }];
+            match self.ask_session(newest, rules.as_ref(), pending)? {
+                Err(stop) => return Ok(Some(stop)),
+                Ok(After::Held) => {}
+                Ok(After::GoOn | After::Unproved(_)) => return Ok(Some(self.stop_here())),
             }
         }
         Ok(None)
     }
 
+    /// The run stops at the last answer that held nothing, under that answer's verdict.
+    fn stop_here(&mut self) -> Stop {
+        let last = self.last_unusable.as_ref();
+        self.stopped = last.map_or(Value::Null, |last| last.row.clone());
+        Stop::Answer {
+            permanent: last.is_some_and(|last| last.permanent),
+        }
+    }
+
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
-    /// in the transaction that closes the attempt; any other answer stops the run.
+    /// and closes each of `pending` in the transaction that closes the attempt. A 403
+    /// `NOT_AUTHORIZED` closes its own session there when no held session is older and this run
+    /// holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
         rules: Option<&Robots>,
-    ) -> Result<Result<(), Stop>, MarketError> {
+        pending: Vec<Outside>,
+    ) -> Result<Result<After, Stop>, MarketError> {
         let (described, request) = session_request(session);
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
+        let preceded = self.oldest_held.is_some_and(|held| held < session);
+        let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
+        let closed_with_it = pending.len();
         let turn = match self.turn(described, &request, |answer| {
             let read = read_session(answer);
+            let usable = read.verdict == Verdict::Usable;
+            let outside = match (answer, read.refusal) {
+                _ if usable => pending,
+                (Ok(response), Some(Refusal::NotAuthorized)) if proved => vec![Outside {
+                    session,
+                    answered: response.attempt_id().clone(),
+                }],
+                _ => Vec::new(),
+            };
             let commit = Commit {
                 body: None,
                 rows: read.rows,
                 refusal: read.refusal,
-                held: (read.verdict == Verdict::Usable).then_some(session),
+                held: usable.then_some(session),
+                outside,
             };
             (read.verdict, commit, read)
         })? {
@@ -387,36 +479,60 @@ impl Driver<'_> {
         let read = turn.got;
         if read.verdict == Verdict::Usable {
             self.held += 1;
-            return Ok(Ok(()));
+            self.closed_outside += closed_with_it;
+            self.in_a_row = 0;
+            self.oldest_held = Some(self.oldest_held.map_or(session, |held| held.min(session)));
+            self.newest_held_here = self.newest_held_here.max(Some(session));
+            return Ok(Ok(After::Held));
         }
+        let permanent = read.verdict == Verdict::PermanentFailure;
+        self.permanent += usize::from(permanent);
+        self.transient += usize::from(!permanent);
         let mut row = turn.row;
         row["session"] = json!(store::day_text(session));
         row["rows"] = json!(read.rows);
         row["refusal"] = json!(read.refusal.map(Refusal::name));
         row["reason"] = json!(read.reason);
-        self.stopped = row;
-        Ok(Err(Stop::Answer {
+        if self.attempts.len() < self.limit {
+            self.attempts.push(row.clone());
+        }
+        self.last_unusable = Some(Unusable {
+            row,
             session,
             status: turn.status,
-            permanent: read.verdict == Verdict::PermanentFailure,
-        }))
+            permanent,
+        });
+        Ok(match read.refusal {
+            Some(Refusal::NotAuthorized) if proved => {
+                self.closed_outside += 1;
+                self.in_a_row = 0;
+                Ok(After::GoOn)
+            }
+            Some(Refusal::NotAuthorized) if !preceded => Ok(After::Unproved(turn.attempt_id)),
+            Some(Refusal::Refused) | None => Err(self.stop_here()),
+            Some(_) => {
+                self.in_a_row += 1;
+                if self.in_a_row < REFUSALS_IN_A_ROW {
+                    Ok(After::GoOn)
+                } else {
+                    Err(self.stop_here())
+                }
+            }
+        })
     }
 }
 
-/// Section 13.4's exit table for a run that stops at its first answer holding nothing: a run
-/// with no stop held every session it planned.
-fn exit_code(stop: Option<&Stop>, held: usize) -> Option<ErrorCode> {
+/// Section 13.4's exit table, read from what the run left: a robots stop and a gate refusal
+/// first, then whether a session is missing, then what the run held and how its answers failed.
+fn exit_code(stop: Option<&Stop>, counts: RunCounts, driver: &Driver<'_>) -> Option<ErrorCode> {
     match stop {
-        None => None,
         Some(Stop::Robots(_)) => Some(ErrorCode::RobotsStopped),
         Some(Stop::Gate { .. }) => Some(ErrorCode::GateRefused),
-        Some(Stop::Answer { .. }) if held > 0 => Some(ErrorCode::PartialCollect),
-        Some(Stop::Answer {
-            permanent: true, ..
-        }) => Some(ErrorCode::VendorRefusedAll),
-        Some(Stop::Answer {
-            permanent: false, ..
-        }) => Some(ErrorCode::VendorUnreachable),
+        _ if counts.left_missing == 0 => None,
+        _ if counts.held > 0 => Some(ErrorCode::PartialCollect),
+        _ if driver.permanent > 0 => Some(ErrorCode::VendorRefusedAll),
+        _ if driver.transient > 0 => Some(ErrorCode::VendorUnreachable),
+        _ => Some(ErrorCode::PartialCollect),
     }
 }
 
@@ -430,7 +546,9 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
     let (swept_attempts, swept_runs) = writer.sweep(started)?;
-    let planned = plan::missing(&ask.calendar, &writer.closed_sessions()?, started)?;
+    let closed = store::closed_sessions(writer.db())?;
+    let planned = plan::missing(&ask.calendar, &closed, started)?;
+    let oldest_held = store::oldest_held(writer.db())?;
     writer.start_run(started, ask.calendar.sha256())?;
     let mut driver = Driver {
         writer,
@@ -438,9 +556,18 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         clock,
         run,
         ordinal: 0,
+        limit: ask.limit,
         robots: Value::Null,
         asked: 0,
         held: 0,
+        closed_outside: 0,
+        permanent: 0,
+        transient: 0,
+        in_a_row: 0,
+        oldest_held,
+        newest_held_here: None,
+        attempts: Vec::new(),
+        last_unusable: None,
         stopped: Value::Null,
     };
     let stop = match driver.collect(&planned) {
@@ -456,12 +583,14 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             return Err(why);
         }
     };
+    let closed_here = driver.held + driver.closed_outside;
     let counts = RunCounts {
         planned: planned.len(),
         held: driver.held,
-        left_missing: planned.len().saturating_sub(driver.held),
+        closed_outside: driver.closed_outside,
+        left_missing: planned.len().saturating_sub(closed_here),
     };
-    let code = exit_code(stop.as_ref(), driver.held);
+    let code = exit_code(stop.as_ref(), counts, &driver);
     let exit = code.map_or(0, ErrorCode::exit);
     driver.writer.finish_run(
         clock.now(),
@@ -480,8 +609,10 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             "planned": counts.planned,
             "asked": driver.asked,
             "held": counts.held,
+            "closed_outside": counts.closed_outside,
             "left_missing": counts.left_missing,
         },
+        "attempts": driver.attempts,
         "stopped_by": stop.as_ref().map(Stop::name),
         "stopped": driver.stopped,
         "changed": counts.held > 0,
@@ -501,13 +632,15 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
             why,
             report: value,
         }),
-        Some(Stop::Answer {
-            session, status, ..
-        }) if code == Some(ErrorCode::VendorUnreachable) => Err(MarketError::VendorUnreachable {
-            session: store::day_text(session),
-            status,
-            report: value,
-        }),
-        Some(Stop::Answer { .. }) | None => Ok(Report { value, exit }),
+        _ if code == Some(ErrorCode::VendorUnreachable) => {
+            let last = driver.last_unusable.as_ref();
+            Err(MarketError::VendorUnreachable {
+                failed: driver.transient,
+                session: last.map_or_else(String::new, |last| store::day_text(last.session)),
+                status: last.and_then(|last| last.status),
+                report: value,
+            })
+        }
+        _ => Ok(Report { value, exit }),
     }
 }

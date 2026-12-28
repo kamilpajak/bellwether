@@ -103,7 +103,7 @@ fn a_run_asks_robots_first_and_then_each_missing_session_oldest_first() -> TestR
         ),
         (
             expected,
-            json!({"planned": 3, "asked": 3, "held": 3, "left_missing": 0}),
+            json!({"planned": 3, "asked": 3, "held": 3, "closed_outside": 0, "left_missing": 0}),
             json!(true)
         )
     );
@@ -236,7 +236,8 @@ fn a_robots_404_or_a_crawl_delay_of_13_seconds_lets_the_run_go_on() -> TestResul
     Ok(())
 }
 
-/// The receive instant is the observation (section 13.4, "Times"). Mutations 2026-12-28, each
+/// The receive instant is the observation (section 13.4, "Times"), and the attempt that
+/// answered is the one that decided. Mutations 2026-12-28, each
 /// red here: the session row not written; `rows` left NULL; the stored body left out of the
 /// commit; `blobs.bytes` written from the stored length; the `Answered` row not written;
 /// `response_headers` not written; `blobs.stored_bytes` written from the received length;
@@ -261,17 +262,18 @@ fn a_usable_answer_holds_its_session_with_its_attempt_its_blob_and_its_row_count
         (
             rows(
                 temp.path(),
-                "SELECT s.session, a.kind, a.target, a.url, a.outcome, a.verdict, a.rows,
-                        a.refusal, a.truncated, b.bytes, b.stored_bytes, a.opened_at,
-                        a.requested_at, a.received_at, a.response_headers
-                   FROM sessions s JOIN attempts a ON a.seq = s.seq
+                "SELECT s.session, s.state, s.decided_seq = s.answer_seq, a.kind, a.target, a.url,
+                        a.outcome, a.verdict, a.rows, a.refusal, a.truncated, b.bytes,
+                        b.stored_bytes, a.opened_at, a.requested_at, a.received_at,
+                        a.response_headers
+                   FROM sessions s JOIN attempts a ON a.seq = s.answer_seq
                    JOIN blobs b ON b.digest = a.raw_blob"
             )?,
             stored < bytes
         ),
         (
             vec![format!(
-                "2025-01-15|grouped_daily|2025-01-15|{}|ok|usable|5007|null|0|{bytes}|{stored}|\
+                "2025-01-15|held|1|grouped_daily|2025-01-15|{}|ok|usable|5007|null|0|{bytes}|{stored}|\
                  2025-01-24T10:10:05.000000Z|2025-01-24T10:10:06.000000Z|\
                  2025-01-24T10:10:07.000000Z|[[\"x-synthetic\",\"kept\"]]",
                 session_url("2025-01-15")
@@ -283,8 +285,9 @@ fn a_usable_answer_holds_its_session_with_its_attempt_its_blob_and_its_row_count
 }
 
 /// Section 13.4's floor, counted by the array: a body stating 12,000 rows and holding 4,999 is
-/// not held either. Mutations 2026-12-28, each red here: `>= ROW_FLOOR` made `>`; the floor
-/// made 0; the floor compared with the body's stated count.
+/// not held either, and the run goes on to the session after it. Mutations 2026-12-28, each
+/// red here: `< ROW_FLOOR` made `<=`; the floor made 0; the floor compared with the body's
+/// stated count; an unusable 200 stopping the run.
 #[test]
 fn an_answer_of_4999_rows_is_not_held_and_one_of_5000_is() -> TestResult {
     let mut seen = Vec::new();
@@ -304,82 +307,391 @@ fn an_answer_of_4999_rows_is_not_held_and_one_of_5000_is() -> TestResult {
             )?,
         ));
     }
-    let stopped_at_the_second = (
-        vec!["2025-01-15".to_owned()],
+    let the_second_left_missing = (
+        vec!["2025-01-15".to_owned(), "2025-01-17".to_owned()],
         vec![
             "2025-01-15|usable|5000|null".to_owned(),
             "2025-01-16|transient_failure|4999|under_floor".to_owned(),
+            "2025-01-17|usable|5000|null".to_owned(),
         ],
     );
-    assert_eq!(seen, vec![stopped_at_the_second; 2]);
+    assert_eq!(seen, vec![the_second_left_missing; 2]);
     Ok(())
 }
 
-/// `refusal` is NULL for a transient failure, body or not. Mutations 2026-12-28, each red here:
-/// a body with no `results` read as 0 rows under the floor; an over-limit body closed
-/// transient; a 429 given a refusal.
+/// Section 13.4's answer table, one case a row, answered for the first of three sessions: what
+/// the attempt keeps, the closed reason, that the session is not held, how many urls the run
+/// asked (4: it went on; 2: it stopped) and under what it stopped. What a body states of itself
+/// is read before its row count. `refusal` is NULL for a transient failure, body or not.
+/// Mutations 2026-12-28, each red here: a body with no `results` read as 0 rows under the
+/// floor; an over-limit body closed transient; a 429 given a refusal; the run stopping after an
+/// over-limit body; the `status` check dropped; the `adjusted` check dropped; a body with no
+/// `adjusted` member held; the floor read before `status`, and before `adjusted`; `adjusted`
+/// read before `status`.
 #[test]
-fn an_answer_that_is_not_held_keeps_its_body_and_names_why() -> TestResult {
+fn an_answer_that_is_not_held_keeps_its_body_names_why_and_stops_the_run_or_not_by_its_row(
+) -> TestResult {
+    let saying = |rows: usize, adjusted: &str, status: &str| {
+        Reply::Status(
+            OK,
+            grouped_body_saying(rows, rows, ("", 1), adjusted, status),
+        )
+    };
+    let (raw, adjusted) = (r#""adjusted":false,"#, r#""adjusted":true,"#);
     let cases = [
         (
             Reply::Status(OK, br#"{"status":"OK"}"#.to_vec()),
             "transient_failure|null|results_absent|1|0",
             json!(null),
+            (4, "null"),
         ),
         (
             Reply::Status(OK, NOT_JSON.to_vec()),
             "transient_failure|null|unparseable|1|0",
             json!("not_json"),
+            (4, "null"),
         ),
         (
             Reply::Status(OK, b"[]".to_vec()),
             "transient_failure|null|unparseable|1|0",
             json!("not_an_object"),
+            (4, "null"),
         ),
         (
             Reply::Status(OK, br#"{"results":7}"#.to_vec()),
             "transient_failure|null|unparseable|1|0",
             json!("results_no_array"),
+            (4, "null"),
+        ),
+        (
+            saying(FLOOR, raw, "DELAYED"),
+            "transient_failure|5000|status_not_ok|1|0",
+            json!(null),
+            (4, "null"),
+        ),
+        (
+            saying(FLOOR, adjusted, "OK"),
+            "transient_failure|5000|adjusted_not_as_asked|1|0",
+            json!(null),
+            (4, "null"),
+        ),
+        (
+            saying(FLOOR, "", "OK"),
+            "transient_failure|5000|adjusted_not_as_asked|1|0",
+            json!(null),
+            (4, "null"),
+        ),
+        (
+            saying(FLOOR - 1, adjusted, "DELAYED"),
+            "transient_failure|4999|status_not_ok|1|0",
+            json!(null),
+            (4, "null"),
+        ),
+        (
+            saying(FLOOR - 1, adjusted, "OK"),
+            "transient_failure|4999|adjusted_not_as_asked|1|0",
+            json!(null),
+            (4, "null"),
         ),
         (
             Reply::OverLimit(NOT_JSON.to_vec()),
             "permanent_failure|null|over_limit|1|1",
             json!(null),
+            (4, "null"),
         ),
         (
             Reply::Status(403, NOT_JSON.to_vec()),
             "permanent_failure|null|refused|1|0",
             json!(null),
+            (2, "refused"),
         ),
         (
             Reply::Status(429, NOT_JSON.to_vec()),
             "transient_failure|null|null|1|0",
             json!(null),
+            (2, "transient"),
         ),
     ];
     let mut seen = Vec::new();
     let mut expected = Vec::new();
-    for (reply, row, reason) in cases {
+    for (reply, row, reason, (asked, stopped_by)) in cases {
         let temp = TempDir::new()?;
         let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), reply);
         let ended = run(temp.path(), &stub, RUN)?;
-        let stopped = match &ended {
-            Ok(report) => report.value["stopped"].clone(),
-            Err(MarketError::VendorUnreachable { report, .. }) => report["stopped"].clone(),
+        let listed = match &ended {
+            Ok(report) => report.value["attempts"][0].clone(),
+            Err(MarketError::VendorUnreachable { report, .. }) => report["attempts"][0].clone(),
             Err(other) => return Err(format!("another error: {other:?}").into()),
         };
         seen.push((
             rows(
                 temp.path(),
                 "SELECT verdict, rows, refusal, raw_blob IS NOT NULL, truncated FROM attempts
-                  WHERE kind = 'grouped_daily'",
+                  WHERE target = '2025-01-15'",
             )?,
-            stopped["reason"].clone(),
-            rows(temp.path(), "SELECT count(*) FROM sessions")?,
+            listed["reason"].clone(),
+            rows(
+                temp.path(),
+                "SELECT count(*) FROM sessions WHERE session = '2025-01-15'",
+            )?,
+            stub.asked().len(),
+            rows(temp.path(), "SELECT stopped_by FROM runs")?,
         ));
-        expected.push((vec![row.to_owned()], reason, vec!["0".to_owned()]));
+        expected.push((
+            vec![row.to_owned()],
+            reason,
+            vec!["0".to_owned()],
+            asked,
+            vec![stopped_by.to_owned()],
+        ));
     }
     assert_eq!(seen, expected);
+    Ok(())
+}
+
+/// Each of `sessions` answered 403 `NOT_AUTHORIZED`, every other one of `served` usable.
+fn refusing(served: &[&str], sessions: &[&str]) -> Stub {
+    sessions.iter().fold(Stub::serving(served), |stub, text| {
+        stub.replacing(&session_url(text), not_served())
+    })
+}
+
+/// The sessions asked, in order, as days.
+fn sessions_asked(stub: &Stub) -> Vec<String> {
+    stub.asked()
+        .iter()
+        .filter(|url| **url != robots_url())
+        .filter_map(|url| url.split('?').next()?.rsplit('/').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Each session row with the days its two attempts asked.
+const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
+      FROM sessions s JOIN attempts a ON a.seq = s.answer_seq
+      JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
+
+/// The liveness rule: the run goes on after an answer that leaves its own session missing and
+/// stops at the third in a row; a session held between them starts the count again. Mutations
+/// 2026-12-28, each red here: `REFUSALS_IN_A_ROW` 2; `REFUSALS_IN_A_ROW` 4; the count not
+/// reset by a held session.
+#[test]
+fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
+{
+    let failing = |sessions: &[(&str, Reply)]| {
+        sessions
+            .iter()
+            .fold(Stub::serving(&SEVEN), |stub, (text, reply)| {
+                stub.replacing(&session_url(text), reply.clone())
+            })
+    };
+    let cut = Reply::OverLimit(NOT_JSON.to_vec());
+    let absent = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
+    let apart = failing(&[
+        ("2025-01-15", under_floor()),
+        ("2025-01-16", cut.clone()),
+        ("2025-01-21", under_floor()),
+        ("2025-01-22", absent.clone()),
+    ]);
+    let together = failing(&[
+        ("2025-01-16", under_floor()),
+        ("2025-01-17", absent),
+        ("2025-01-21", cut),
+    ]);
+    let (first, second) = (TempDir::new()?, TempDir::new()?);
+    let went_on = run(first.path(), &apart, LATER_RUN)??;
+    let stopped = run(second.path(), &together, LATER_RUN)??;
+    let told = |report: &marketvault::collect::Report| {
+        (
+            report.value["sessions"].clone(),
+            report.value["stopped_by"].clone(),
+            report.value["stopped"]["session"].clone(),
+            report.value["attempts"]
+                .as_array()
+                .map_or(0, std::vec::Vec::len),
+            report.value["exit"]["error_code"].clone(),
+        )
+    };
+    assert_eq!(
+        (
+            told(&went_on),
+            told(&stopped),
+            sessions_asked(&together).last().cloned()
+        ),
+        (
+            (
+                json!({"planned": 7, "asked": 7, "held": 3, "closed_outside": 0, "left_missing": 4}),
+                json!(null),
+                json!(null),
+                4,
+                json!("partial_collect")
+            ),
+            (
+                json!({"planned": 7, "asked": 4, "held": 1, "closed_outside": 0, "left_missing": 6}),
+                json!("refused"),
+                json!("2025-01-21"),
+                3,
+                json!("partial_collect")
+            ),
+            Some("2025-01-21".to_owned())
+        )
+    );
+    Ok(())
+}
+
+/// Rule 2 of section 13.4's `outside_history` rule, read from the order of the urls asked: the
+/// first refused session of a run that holds nothing yet is followed by the newest missing
+/// one, then the run goes on oldest first. Mutations 2026-12-28, each red here: the newest
+/// session not asked next; the oldest remaining session asked as the probe; the newest session
+/// asked a second time at its place.
+#[test]
+fn after_the_first_403_not_authorized_the_run_asks_the_newest_missing_session_next() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = refusing(&SEVEN, &["2025-01-15", "2025-01-16"]);
+    drop(run(temp.path(), &stub, LATER_RUN)?);
+    assert_eq!(
+        sessions_asked(&stub),
+        [
+            "2025-01-15",
+            "2025-01-24",
+            "2025-01-16",
+            "2025-01-17",
+            "2025-01-21",
+            "2025-01-22",
+            "2025-01-23"
+        ]
+    );
+    Ok(())
+}
+
+/// Rules 3 and 1: the newest session's usable close closes the pending one, a later refused
+/// session closes in its own attempt, the run exits 0 with both counted apart from the held,
+/// and the next run asks neither again. Mutations 2026-12-28, each red here: the pending
+/// session not staged with the usable close; a later refused session left missing;
+/// `closed_outside` not counted at either close; `left_missing` counting a closed session; the
+/// plan ignoring `outside_history` rows; `runs.closed_outside` not written.
+#[test]
+fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_run_and_is_never_asked_again(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = refusing(&SEVEN, &["2025-01-15", "2025-01-16"]);
+    let report = run(temp.path(), &stub, LATER_RUN)??;
+    let next = refusing(&["2025-01-27"], &["2025-01-15", "2025-01-16"]);
+    let again = run(temp.path(), &next, "2025-01-31T10:10:00Z")??;
+    assert_eq!(
+        (
+            report.exit,
+            report.value["sessions"].clone(),
+            rows(temp.path(), SESSION_ROWS)?[..3].to_vec(),
+            rows(temp.path(), "SELECT closed_outside, left_missing FROM runs")?,
+            sessions_asked(&next),
+            again.value["sessions"].clone()
+        ),
+        (
+            0,
+            json!({"planned": 7, "asked": 7, "held": 5, "closed_outside": 2, "left_missing": 0}),
+            vec![
+                "2025-01-15|outside_history|2025-01-15|2025-01-24".to_owned(),
+                "2025-01-16|outside_history|2025-01-16|2025-01-16".to_owned(),
+                "2025-01-17|held|2025-01-17|2025-01-17".to_owned(),
+            ],
+            vec!["2|0".to_owned(), "0|0".to_owned()],
+            vec!["2025-01-27".to_owned()],
+            json!({"planned": 1, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 0})
+        )
+    );
+    Ok(())
+}
+
+/// Rule 4: a run that cannot hold the newest missing session closes nothing and stops there,
+/// whatever that session answered, and so does a run with no other session to ask; the next
+/// run asks the refused session again. Mutations 2026-12-28, each red here: `outside_history`
+/// staged at the first refusal, before any usable answer; the run going on after a probe that
+/// held nothing; a refused session with no other missing read as one more refusal in a row.
+#[test]
+fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
+    let mut seen = Vec::new();
+    for (at, probe) in [
+        (LATER_RUN, Some(not_served())),
+        (LATER_RUN, Some(under_floor())),
+        ("2025-01-22T10:10:00Z", None),
+    ] {
+        let temp = TempDir::new()?;
+        let stub = refusing(&SEVEN, &["2025-01-15"]);
+        let stub = match probe {
+            Some(reply) => stub.replacing(&session_url("2025-01-24"), reply),
+            None => stub,
+        };
+        let report = run(temp.path(), &stub, at)??;
+        let again = Stub::serving(&SEVEN);
+        drop(run(temp.path(), &again, "2025-01-30T12:00:00Z")?);
+        seen.push((
+            sessions_asked(&stub),
+            json!([
+                report.value["stopped_by"],
+                report.value["stopped"]["session"],
+                report.value["sessions"]["closed_outside"],
+                report.value["exit"]["error_code"]
+            ]),
+            sessions_asked(&again).first().cloned(),
+        ));
+    }
+    let stopped = |asked: &[&str], stopped_by: &str| {
+        (
+            asked.iter().map(|day| (*day).to_owned()).collect(),
+            json!([stopped_by, asked.last(), 0, "vendor_refused_all"]),
+            Some("2025-01-15".to_owned()),
+        )
+    };
+    assert_eq!(
+        seen,
+        vec![
+            stopped(&["2025-01-15", "2025-01-24"], "refused"),
+            stopped(&["2025-01-15", "2025-01-24"], "transient"),
+            stopped(&["2025-01-15"], "refused"),
+        ]
+    );
+    Ok(())
+}
+
+/// Rule 5: a refused session that a held one precedes stays missing, and the run goes on with
+/// no probe, whether this run or an earlier one holds the older session. Mutations 2026-12-28,
+/// each red here: the held sessions of the store not read; a session this run holds not
+/// counted as older; the condition dropped.
+#[test]
+fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
+    let temp = TempDir::new()?;
+    let stub = refusing(&PLANNED, &["2025-01-16"]);
+    let report = run(temp.path(), &stub, RUN)??;
+    let next = refusing(&["2025-01-17", "2025-01-21"], &["2025-01-16"]);
+    let again = run(temp.path(), &next, NEXT_RUN)??;
+    assert_eq!(
+        (
+            sessions_asked(&stub),
+            report.value["sessions"].clone(),
+            (
+                report.value["stopped_by"].clone(),
+                report.value["exit"]["error_code"].clone()
+            ),
+            report.value["attempts"][0]["refusal"].clone(),
+            sessions_asked(&next),
+            again.value["sessions"].clone(),
+            rows(temp.path(), "SELECT session, state FROM sessions")?
+        ),
+        (
+            PLANNED.map(str::to_owned).to_vec(),
+            json!({"planned": 3, "asked": 3, "held": 2, "closed_outside": 0, "left_missing": 1}),
+            (json!(null), json!("partial_collect")),
+            json!("not_authorized"),
+            vec!["2025-01-16".to_owned(), "2025-01-21".to_owned()],
+            json!({"planned": 2, "asked": 2, "held": 1, "closed_outside": 0, "left_missing": 1}),
+            vec![
+                "2025-01-15|held".to_owned(),
+                "2025-01-17|held".to_owned(),
+                "2025-01-21|held".to_owned()
+            ]
+        )
+    );
     Ok(())
 }
 
@@ -404,7 +716,7 @@ fn a_held_session_is_not_asked_again_and_a_missing_one_is() -> TestResult {
                 session_url("2025-01-17"),
                 session_url("2025-01-21")
             ],
-            json!({"planned": 2, "asked": 2, "held": 2, "left_missing": 0}),
+            json!({"planned": 2, "asked": 2, "held": 2, "closed_outside": 0, "left_missing": 0}),
             vec![
                 "2025-01-15".to_owned(),
                 "2025-01-16".to_owned(),
@@ -450,17 +762,32 @@ fn a_429_a_5xx_a_408_and_a_transport_error_stop_the_run() -> TestResult {
     Ok(())
 }
 
-/// A 401, a 403 whatever its body, and a status the table has no row for stop the run
-/// `refused`; the report names the session and the status. Mutations 2026-12-28, each red
-/// here: a 404 read as transient; a permanent stop named `transient` in `stopped_by`.
+/// A 401, a 403 whose body names another status or is no JSON, and a status the table has no
+/// row for stop the run `refused` at once, whatever the body says; the report names the session
+/// and the status. Mutations 2026-12-28, each red here: a 404 read as transient; a permanent
+/// stop named `transient` in `stopped_by`; every 403 read `NotAuthorized`; a 401 read by its
+/// body; the run going on after an answer read `refused`.
 #[test]
-fn a_401_a_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
+fn a_401_another_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
+    let answers = [
+        (401, NOT_SERVED),
+        (
+            403,
+            &br#"{"status":"FORBIDDEN","message":"NOT_AUTHORIZED"}"#[..],
+        ),
+        (403, NOT_JSON),
+        (404, NOT_SERVED),
+        (400, NOT_SERVED),
+        (204, NOT_SERVED),
+        (302, NOT_SERVED),
+    ];
     let mut seen = Vec::new();
-    for status in [401, 403, 404, 400, 204, 302] {
+    for (status, body) in answers {
         let temp = TempDir::new()?;
-        let body = br#"{"status":"NOT_AUTHORIZED","message":"synthetic"}"#.to_vec();
-        let stub = Stub::serving(&PLANNED)
-            .replacing(&session_url("2025-01-16"), Reply::Status(status, body));
+        let stub = Stub::serving(&PLANNED).replacing(
+            &session_url("2025-01-16"),
+            Reply::Status(status, body.to_vec()),
+        );
         let report = run(temp.path(), &stub, RUN)??;
         seen.push((
             report.value["stopped_by"].clone(),
@@ -470,7 +797,7 @@ fn a_401_a_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
             stub.asked().len(),
         ));
     }
-    let refused = |status: u16| {
+    let refused = |(status, _): (u16, &[u8])| {
         (
             json!("refused"),
             json!("2025-01-16"),
@@ -479,25 +806,36 @@ fn a_401_a_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
             3,
         )
     };
-    assert_eq!(seen, [401, 403, 404, 400, 204, 302].map(refused).to_vec());
+    assert_eq!(seen, answers.map(refused).to_vec());
     Ok(())
 }
 
-/// Section 13.4's exit table, one run per bucket, and `changed` false for the run that asked
-/// and held nothing. Mutations 2026-12-28, each red here: `vendor_unreachable` given exit 8; a
-/// permanent failure read as transient in `Stop`; `held > 0` made `held > 1`;
-/// `vendor_refused_all` named `partial_collect`; `changed` from `asked`; `changed` from
-/// `planned`.
+/// Section 13.4's exit table, one run per bucket, with `runs.stopped_by`, and `changed` false
+/// for a run that asked and held nothing. The table is read from what the run left: a run no
+/// answer stopped ends `partial_collect` when a session stays missing. Mutations 2026-12-28,
+/// each red here: `vendor_unreachable` given exit 8; a permanent failure read as transient in
+/// `Stop`; `held > 0` made `held > 1`; `vendor_refused_all` named `partial_collect`; `changed`
+/// from `asked`; `changed` from `planned`; exit 0 for a run no answer stopped; the failures
+/// read from the stopping answer alone.
 #[test]
 fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
-    let second = session_url("2025-01-16");
-    let first = session_url("2025-01-15");
+    let [first, second, third] = PLANNED.map(session_url);
+    let cut = Reply::OverLimit(NOT_JSON.to_vec());
     let buckets = [
         Stub::serving(&PLANNED),
         Stub::serving(&PLANNED).replacing(&second, Reply::Status(503, Vec::new())),
         Stub::serving(&PLANNED).replacing(&second, Reply::Status(401, Vec::new())),
+        Stub::serving(&PLANNED).replacing(&second, under_floor()),
         Stub::serving(&PLANNED).replacing(&first, Reply::Status(401, Vec::new())),
+        Stub::serving(&[])
+            .answering(&first, cut)
+            .answering(&second, under_floor())
+            .answering(&third, under_floor()),
         Stub::serving(&PLANNED).replacing(&first, Reply::Status(503, Vec::new())),
+        Stub::serving(&[])
+            .answering(&first, under_floor())
+            .answering(&second, under_floor())
+            .answering(&third, under_floor()),
         Stub::serving(&PLANNED).replacing(&first, Reply::GateHeld),
         Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(500, Vec::new())),
     ];
@@ -516,22 +854,30 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
                 .as_ref()
                 .ok()
                 .map(|report| report.value["changed"].clone()),
-            rows(temp.path(), "SELECT exit FROM runs")?.join(","),
+            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?.join(","),
         ));
     }
-    let bucket = |code: Value, exit: u8, changed: Option<bool>| {
-        (code, exit, changed.map(Value::Bool), exit.to_string())
+    let bucket = |code: Value, exit: u8, changed: Option<bool>, stopped_by: &str| {
+        (
+            code,
+            exit,
+            changed.map(Value::Bool),
+            format!("{exit}|{stopped_by}"),
+        )
     };
     assert_eq!(
         seen,
         vec![
-            bucket(Value::Null, 0, Some(true)),
-            bucket(json!("partial_collect"), 8, Some(true)),
-            bucket(json!("partial_collect"), 8, Some(true)),
-            bucket(json!("vendor_refused_all"), 8, Some(false)),
-            bucket(json!("vendor_unreachable"), 7, None),
-            bucket(json!("gate_refused"), 7, None),
-            bucket(json!("robots_stopped"), 7, None),
+            bucket(Value::Null, 0, Some(true), "null"),
+            bucket(json!("partial_collect"), 8, Some(true), "transient"),
+            bucket(json!("partial_collect"), 8, Some(true), "refused"),
+            bucket(json!("partial_collect"), 8, Some(true), "null"),
+            bucket(json!("vendor_refused_all"), 8, Some(false), "refused"),
+            bucket(json!("vendor_refused_all"), 8, Some(false), "transient"),
+            bucket(json!("vendor_unreachable"), 7, None, "transient"),
+            bucket(json!("vendor_unreachable"), 7, None, "transient"),
+            bucket(json!("gate_refused"), 7, None, "gate_refused"),
+            bucket(json!("robots_stopped"), 7, None, "robots"),
         ]
     );
     Ok(())
@@ -571,8 +917,11 @@ fn a_run_that_held_nothing_and_failed_transiently_is_vendor_unreachable_with_its
             0,
             json!("vendor_unreachable"),
             json!(true),
-            json!("the run held no session: session 2025-01-15 failed transiently, status 503"),
-            json!({"planned": 3, "asked": 1, "held": 0, "left_missing": 3}),
+            json!(
+                "the run held no session and each of its 1 answers that held none failed \
+                 transiently: the last, session 2025-01-15, status 503"
+            ),
+            json!({"planned": 3, "asked": 1, "held": 0, "closed_outside": 0, "left_missing": 3}),
             json!([["marketvault"]])
         )
     );
@@ -811,7 +1160,7 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestRes
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
         ),
         (
-            json!({"planned": 3, "asked": 1, "held": 1, "left_missing": 2}),
+            json!({"planned": 3, "asked": 1, "held": 1, "closed_outside": 0, "left_missing": 2}),
             vec!["not_sent|null|null|null".to_owned()],
             vec!["7|gate_refused".to_owned()],
         )
@@ -831,14 +1180,14 @@ fn the_run_row_names_the_calendar_it_planned_under_and_its_counts() -> TestResul
         (
             rows(
                 temp.path(),
-                "SELECT run_id, started_at, calendar_sha256, planned, held, left_missing, exit,
-                        stopped_by FROM runs"
+                "SELECT run_id, started_at, calendar_sha256, planned, held, closed_outside,
+                        left_missing, exit, stopped_by FROM runs"
             )?,
             report.value["calendar"].clone()
         ),
         (
             vec![format!(
-                "sessions-20250124T101000.000000Z|2025-01-24T10:10:00.000000Z|{}|3|2|1|8|transient",
+                "sessions-20250124T101000.000000Z|2025-01-24T10:10:00.000000Z|{}|3|2|0|1|8|transient",
                 digest.hex()
             )],
             json!({"sha256": digest.hex(), "first": "2025-01-02", "last": "2027-12-31"})

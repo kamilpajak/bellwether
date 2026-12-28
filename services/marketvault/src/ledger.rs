@@ -21,8 +21,9 @@ pub const ANSWER_IS_NO: u8 = 1;
 /// Every session attempt opened by `?2`, oldest first, with whether it holds its session.
 const SESSION_ATTEMPTS: &str = "
 SELECT a.target, a.requested_at, a.received_at, a.status, a.outcome, a.verdict, a.closed_at,
-       a.truncated, a.rows, a.refusal, s.seq IS NOT NULL
-  FROM attempts a LEFT JOIN sessions s ON s.session = a.target AND s.seq = a.seq
+       a.truncated, a.rows, a.refusal, s.answer_seq IS NOT NULL
+  FROM attempts a
+  LEFT JOIN sessions s ON s.session = a.target AND s.answer_seq = a.seq AND s.state = 'held'
  WHERE a.kind = ?1 AND a.opened_at <= ?2
  ORDER BY a.seq";
 /// Every run started by `?1`, oldest first.

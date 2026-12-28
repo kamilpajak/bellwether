@@ -133,8 +133,9 @@ pub enum MarketError {
         why: BudgetError,
         report: Value,
     },
-    #[error("the run held no session: session {session} failed transiently, status {}", shown(.status))]
+    #[error("the run held no session and each of its {failed} answers that held none failed transiently: the last, session {session}, status {}", shown(.status))]
     VendorUnreachable {
+        failed: usize,
         session: String,
         status: Option<u16>,
         report: Value,

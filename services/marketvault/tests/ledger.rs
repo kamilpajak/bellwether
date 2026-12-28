@@ -18,16 +18,15 @@ const AFTER: &str = "2025-01-25T12:00:00Z";
 /// Every session that may be asked from [`NEXT_RUN`] to the end of 2025-01-27.
 const FOUR: [&str; 4] = ["2025-01-15", "2025-01-16", "2025-01-17", "2025-01-21"];
 
-/// One row under the floor: the answer that stops [`first_run`].
-fn under_floor() -> Vec<u8> {
+/// One row under the floor: the answer [`first_run`] goes on after.
+fn under_the_floor() -> Vec<u8> {
     grouped_body(FLOOR - 1, "", 1)
 }
 
-/// The run of [`RUN`]: 2025-01-15 held, 2025-01-16 answered under the floor, 2025-01-17 not
-/// asked.
+/// The run of [`RUN`]: 2025-01-15 held, 2025-01-16 answered under the floor, 2025-01-17 lost
+/// in transport, which stops the run.
 fn first_run(store: &Path) -> TestResult {
-    let stub = Stub::serving(&["2025-01-15"])
-        .answering(&session_url("2025-01-16"), Reply::Status(OK, under_floor()));
+    let stub = Stub::serving(&["2025-01-15"]).answering(&session_url("2025-01-16"), under_floor());
     run(store, &stub, RUN)??;
     Ok(())
 }
@@ -105,7 +104,22 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                     },
                     "in_flight": false,
                 },
-                never("2025-01-17"),
+                {
+                    "session": "2025-01-17",
+                    "attempts": 1,
+                    "last_attempt": {
+                        "requested_at": "2025-01-24T10:10:14.000000Z",
+                        "received_at": "2025-01-24T10:10:15.000000Z",
+                        "status": null,
+                        "outcome": "failed",
+                        "verdict": "transient_failure",
+                        "closed_at": "2025-01-24T10:10:16.000000Z",
+                        "truncated": null,
+                        "rows": null,
+                        "refusal": null,
+                    },
+                    "in_flight": false,
+                },
                 never("2025-01-21"),
             ]),
             json!(4),
@@ -180,7 +194,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
                 "run_id": "sessions-20250124T101000.000000Z",
                 "started_at": "2025-01-24T10:10:00.000000Z",
                 "in_flight": false,
-                "finished_at": "2025-01-24T10:10:13.000000Z",
+                "finished_at": "2025-01-24T10:10:17.000000Z",
                 "exit": 8,
                 "stopped_by": "transient",
                 "calendar_sha256": digest.hex(),
@@ -192,7 +206,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
             json!(digest.hex()),
             json!({
                 "count": 3,
-                "bytes": bodies + under_floor().len(),
+                "bytes": bodies + under_the_floor().len(),
                 "stored_bytes": stored.parse::<u64>()?,
             }),
             json!(2),
@@ -310,10 +324,10 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
     let (older, no_day) = (temp.path().join("older"), temp.path().join("no-day"));
     let made = RunId::new("sessions-made");
     let writer = Writer::open(&another, &made)?;
-    writer.db().execute_batch("PRAGMA user_version = 2")?;
+    writer.db().execute_batch("PRAGMA user_version = 3")?;
     drop(writer);
     let writer = Writer::open(&older, &made)?;
-    writer.db().execute_batch("PRAGMA user_version = 0")?;
+    writer.db().execute_batch("PRAGMA user_version = 1")?;
     drop(writer);
     let writer = Writer::open(&no_day, &made)?;
     writer.start_run(RUN.parse()?, "a digest")?;
@@ -321,7 +335,8 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
         "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, closed_at)
          VALUES ('a', 'sessions-made', 'grouped_daily', '2025-02-30', 'u',
                  '2025-01-24T10:10:01.000000Z', '2025-01-24T10:10:02.000000Z');
-         INSERT INTO sessions (session, seq) SELECT target, seq FROM attempts",
+         INSERT INTO sessions (session, state, answer_seq, decided_seq)
+         SELECT target, 'held', seq, seq FROM attempts",
     )?;
     drop(writer);
     let (looped, file) = (temp.path().join("looped"), temp.path().join("file"));

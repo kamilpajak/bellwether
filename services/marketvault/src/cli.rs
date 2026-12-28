@@ -71,6 +71,9 @@ pub struct CollectArgs {
     /// The session calendar, a marketvault.sessions/1 file.
     #[arg(long)]
     pub calendar: PathBuf,
+    /// How many attempts that held nothing the report lists.
+    #[arg(long, default_value_t = collect::DEFAULT_LIMIT)]
+    pub limit: usize,
     /// Accepted for scripts: the command never prompts.
     #[arg(long)]
     pub non_interactive: bool,
@@ -169,7 +172,7 @@ const COLLECT: Leaf = Leaf {
     writes_store: true,
     sends_requests: true,
     env: &[KEY_FILE],
-    done: "no session that may be asked is missing: the run held each, or planned none and asked nothing",
+    done: "no session that may be asked is missing: the run held each or closed it outside_history, or planned none and asked nothing",
     no: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
@@ -184,9 +187,9 @@ const COLLECT: Leaf = Leaf {
         (ErrorCode::LeaseHeld, "another writer holds the lease, or another connection kept the log locked past SQLite's busy wait"),
         (ErrorCode::RobotsStopped, "the run's report in details"),
         (ErrorCode::GateRefused, "the run's report in details"),
-        (ErrorCode::VendorUnreachable, "the run held no session and the answer that stopped it was a transient failure; the run's report in details"),
-        (ErrorCode::PartialCollect, "the run held a session and a later answer stopped it"),
-        (ErrorCode::VendorRefusedAll, "it held none and the answer that stopped it was a permanent failure"),
+        (ErrorCode::VendorUnreachable, "a session stays missing, the run held none and each answer that held none was a transient failure; the run's report in details"),
+        (ErrorCode::PartialCollect, "a session stays missing and the run held one"),
+        (ErrorCode::VendorRefusedAll, "a session stays missing, the run held none and an answer was a permanent failure"),
     ],
     example: "marketvault sessions collect --store /var/lib/marketvault --pace-root /var/lib/shared --calendar sessions.json --format json",
 };
@@ -332,10 +335,12 @@ fn option(arg: &clap::Arg, leaf: Option<&Leaf>) -> Value {
         .map(|value| value.get_name().to_owned())
         .collect();
     let flag = !arg.get_action().takes_values();
+    let counted = arg.get_value_parser().type_id() == std::any::TypeId::of::<usize>();
     let kind = match (flag, values.is_empty(), arg.get_value_hint()) {
         (true, _, _) => "flag",
         (false, false, _) => "enum",
         (false, true, ValueHint::AnyPath) => "path",
+        (false, true, _) if counted => "integer",
         (false, true, _) => "string",
     };
     let default = if flag {
@@ -439,6 +444,7 @@ fn collect(args: &CollectArgs) -> Result<(Value, u8), MarketError> {
     let ask = collect::Ask {
         store: args.store.clone(),
         calendar,
+        limit: args.limit,
     };
     let wire = collect::wire_for(&key, &pace_root);
     let report = collect::run(&ask, &wire, &SystemClock)?;
