@@ -16024,7 +16024,7 @@ What the terms say:
 - The suite holds 2,005 `#[test]` lines (1,937 on `d85061f`), by `git grep -hE '^[[:space:]]*#\[test\]' -- '*.rs'`.
 - The 68 added: 6 in `massive`; 7 in `vendor_wire::credential` and 1 in `vendor_wire::wire`; in `marketvault` 3 of the calendar, 5 of the plan, 5 of the store, 23 in `tests/collect.rs`, 8 in `tests/cli.rs`, 3 in `tests/pace.rs` and 1 in `tests/no_price.rs`; 3 in `repo_invariants::market_fixtures`, 2 in `repo_invariants::prints` and 1 in `repo_invariants::clients`.
 - Run that day: `cargo build --locked -p newsvault -p modelgate -p filingvault -p marketvault`, the build without a feature, exit 0; the `marketvault` binary it leaves holds no byte of the loopback guard's text.
-- `marketvault schema --format json`, with `ledger check`, each command's `env` and the four options of step 3a-3 (read 2026-12-28 from the binary `cargo build --locked -p marketvault` makes of `b3a21bf`, by `wc -c` and `shasum -a 256`): 6,998 bytes with its line end, sha256 `f48f9f1e7adc8c084bf438cc47da746f80e1763f0d39a7a1143d0e57cc1c70c2`. Its members: `schema`, `commands` (each `path`, `doc`, `options`, `output`, `writes_store`, `sends_requests`, `env` (the names of the variables it reads), `exits`, `example`; each option `name`, `positional`, `required`, `type` (`flag`, `enum`, `path`, `integer` since step 3a-3, `string`), `values` (of an `enum`, else null), `default`, `doc`), `env` (each variable a listed command reads, `name` and `doc`: none under `schema ledger check`), `error_codes`, `error`, `stdout_carries_the_result_for_exits`; `schema`'s positional `command` takes any number of words and reads `type` `string`, with no member that says it repeats: a follow-up for step 3b, before the manifest is released.
+- `marketvault schema --format json`, with `ledger check`, each command's `env` and the four options of step 3a-3 (read 2026-12-28 from the binary `cargo build --locked -p marketvault` makes of `2cd2a1e`, by `wc -c` and `shasum -a 256`): 6,998 bytes with its line end, sha256 `f48f9f1e7adc8c084bf438cc47da746f80e1763f0d39a7a1143d0e57cc1c70c2`. Its members: `schema`, `commands` (each `path`, `doc`, `options`, `output`, `writes_store`, `sends_requests`, `env` (the names of the variables it reads), `exits`, `example`; each option `name`, `positional`, `required`, `type` (`flag`, `enum`, `path`, `integer` since step 3a-3, `string`), `values` (of an `enum`, else null), `default`, `doc`), `env` (each variable a listed command reads, `name` and `doc`: none under `schema ledger check`), `error_codes`, `error`, `stdout_carries_the_result_for_exits`; `schema`'s positional `command` takes any number of words and reads `type` `string`, with no member that says it repeats: a follow-up for step 3b, before the manifest is released.
 - CONTRIBUTING rule 1's question, asked of the 68 tests through the mutation table below: each is named by at least one mutation; 55 are the only red test of at least one mutation; the other 13 share every mutation that reaches them with a neighbour at another layer (the vendor's reading and the run that reads through it; the plan and the run for a day past the calendar; a key refusal and the test that no refusal carries the value). The counts are the first build's 47 and 15 of 62, less two of the 15 that the review removed, plus the 8 tests it added, each the only red test of a mutation.
 - Two tests stay though a neighbour repeats a part of each: `tests/pace.rs::the_market_wire_takes_the_vendors_pace_and_this_contexts_body_limit`, since `BODY_LIMIT` at 1 MiB is green without it (run 2026-12-28); `tests/cli.rs::the_binary_the_tests_spawn_sends_to_loopback_only`, which row N1 names in each crate that spawns a binary.
 - `massive`'s reading of a body with no `results` member has no test in its own crate: its mutation is red in `tests/collect.rs::an_answer_that_is_not_held_keeps_its_body_and_names_why` alone.
@@ -16438,19 +16438,19 @@ What the terms say:
 - Built: §13.4's answer table whole, with the count of 3 and the `outside_history` rule; `massive`'s reading of a 403 and of what a usable body states of itself; the check of `status` and `adjusted` before a session is held; the store at `user_version` 2; `sessions collect --deadline`, `--deadline-after`, `--dry-run` and `--limit`; `ledger check`'s reading of `outside_history`.
 - No request has left for the vendor: every test runs over a stub `Exchange` or a loopback socket, and the dry run the binary's test starts sends nothing.
 - No answer a probe saved was opened: every body of a test is written by hand from §13.2's member names.
-- Lines, as CI's size step counts them, against `358aea1`:
+- Lines of `2cd2a1e`, as CI's size step counts them, against `358aea1`:
 
 | crate | source | test |
 |---|---|---|
 | `providers/massive` | +31 | +64 |
-| `services/marketvault` | +354 | +1,027 |
-| the two | +385 | +1,091 |
+| `services/marketvault` | +349 | +1,027 |
+| the two | +380 | +1,091 |
 
-- Test to source of the step: 2.83×. The tree goes from 48,790 and 81,060 lines (1.661×) to 49,175 and 82,151 (1.671×).
+- Test to source of the step: 2.87×. The tree goes from 48,790 and 81,060 lines (1.661×) to 49,170 and 82,151 (1.671×).
 - The step's plan estimated about 410 source and 600 test lines, 1.46×.
-- Source lines by file: `collect.rs` +231 (the plan: 200), `store.rs` +77 (55), `massive`'s `lib.rs` +31 (40), `ledger.rs` +23 (35), `cli.rs` +22 and `error.rs` +1 (55 and 20).
+- Source lines by file: `collect.rs` +226 (the plan: 200), `store.rs` +77 (55), `massive`'s `lib.rs` +31 (40), `ledger.rs` +23 (35), `cli.rs` +22 and `error.rs` +1 (55 and 20).
 - Test lines by file: `tests/collect.rs` +542, `store.rs`'s test module +192, `tests/ledger.rs` +95, `tests/cli.rs` +76, `tests/support/mod.rs` +75, `massive`'s test module +64, `tests/no_price.rs` +47.
-- The gate that day, on `b3a21bf`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` exit 0 each; 2,035 tests pass and 1 is ignored (2,022 and 1 on `358aea1`).
+- The gate that day, on `2cd2a1e`, which differs from `b3a21bf`, the last head a mutation ran on, by three comments: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` exit 0 each; 2,035 tests pass and 1 is ignored (2,022 and 1 on `358aea1`).
 - The suite holds 2,026 `#[test]` lines (2,013 on `358aea1`), by `git grep -hE '^[[:space:]]*#\[test\]' -- '*.rs'`.
 - The 13 added: 2 in `massive`, 1 in `marketvault::store`, 8 in `tests/collect.rs`, 1 in `tests/ledger.rs`, 1 in `tests/cli.rs`.
 - Run that day: `cargo build --locked -p newsvault -p modelgate -p filingvault -p marketvault`, the build without a feature, exit 0; the `marketvault` binary it leaves holds no byte of the loopback guard's text.
