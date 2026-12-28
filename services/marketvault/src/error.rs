@@ -1,0 +1,217 @@
+//! The error codes this binary writes, one table read by the error object, `schema` and the exit
+//! (architecture.md section 5.1), and the one error type every command returns. No text here
+//! carries a byte of a vendor body or of the key.
+
+use std::path::PathBuf;
+
+use chrono::NaiveDate;
+use serde_json::{json, Value};
+use vault_core::BlobError;
+use vendor_wire::credential::CredentialError;
+use vendor_wire::{BudgetError, LedgerError, PaceRootError};
+
+pub const ERROR_SCHEMA: &str = "marketvault.error/1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    InvalidArgument,
+    InputAbsent,
+    InputUnparseable,
+    InputSchemaMismatch,
+    CalendarUncovered,
+    CredentialKeyMissing,
+    CredentialKeyExposed,
+    IoFailed,
+    PaceRootSplit,
+    LeaseHeld,
+    RobotsStopped,
+    GateRefused,
+    VendorUnreachable,
+    PartialCollect,
+    VendorRefusedAll,
+}
+
+impl ErrorCode {
+    pub const ALL: [Self; 15] = [
+        Self::InvalidArgument,
+        Self::InputAbsent,
+        Self::InputUnparseable,
+        Self::InputSchemaMismatch,
+        Self::CalendarUncovered,
+        Self::CredentialKeyMissing,
+        Self::CredentialKeyExposed,
+        Self::IoFailed,
+        Self::PaceRootSplit,
+        Self::LeaseHeld,
+        Self::RobotsStopped,
+        Self::GateRefused,
+        Self::VendorUnreachable,
+        Self::PartialCollect,
+        Self::VendorRefusedAll,
+    ];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InvalidArgument => "invalid_argument",
+            Self::InputAbsent => "input_absent",
+            Self::InputUnparseable => "input_unparseable",
+            Self::InputSchemaMismatch => "input_schema_mismatch",
+            Self::CalendarUncovered => "calendar_uncovered",
+            Self::CredentialKeyMissing => "credential_key_missing",
+            Self::CredentialKeyExposed => "credential_key_exposed",
+            Self::IoFailed => "io_failed",
+            Self::PaceRootSplit => "pace_root_split",
+            Self::LeaseHeld => "lease_held",
+            Self::RobotsStopped => "robots_stopped",
+            Self::GateRefused => "gate_refused",
+            Self::VendorUnreachable => "vendor_unreachable",
+            Self::PartialCollect => "partial_collect",
+            Self::VendorRefusedAll => "vendor_refused_all",
+        }
+    }
+
+    #[must_use]
+    pub const fn exit(self) -> u8 {
+        match self {
+            Self::InputAbsent => 4,
+            Self::LeaseHeld | Self::RobotsStopped | Self::GateRefused | Self::VendorUnreachable => {
+                7
+            }
+            Self::PartialCollect | Self::VendorRefusedAll => 8,
+            _ => 2,
+        }
+    }
+
+    /// 7 is the retryable class, and only it.
+    #[must_use]
+    pub const fn retryable(self) -> bool {
+        self.exit() == 7
+    }
+
+    /// The code a `vendor-wire` error names by its section 5.1 text.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|code| code.name() == name)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MarketError {
+    #[error("{0}")]
+    Usage(String),
+    #[error("{} does not exist", .0.display())]
+    Absent(PathBuf),
+    #[error("{what} could not be read: {why}")]
+    Unparseable { what: String, why: String },
+    /// A run needs a day after the calendar's last: never read as "no session" (section 13.4).
+    #[error("the session calendar ends {last} and the run needs {day}: extend it")]
+    CalendarUncovered { day: NaiveDate, last: NaiveDate },
+    /// A calendar that starts after the backfill's start would skip every older session.
+    #[error("the session calendar starts {first}, after the backfill's start {start}: pass one that starts by then")]
+    CalendarStartsLate { first: NaiveDate, start: NaiveDate },
+    #[error("{} is at user_version {found}; this build reads {expected}", .path.display())]
+    SchemaMismatch {
+        path: PathBuf,
+        found: i64,
+        expected: i64,
+    },
+    #[error(transparent)]
+    Key(#[from] CredentialError),
+    #[error("no credential named {0} is held")]
+    Credential(String),
+    #[error(transparent)]
+    PaceRoot(#[from] PaceRootError),
+    #[error("{} is held by another writer", .0.display())]
+    LeaseHeld(PathBuf),
+    /// The report of the run so far rides in `details`, as for the two variants below.
+    #[error("robots.txt of {} stops the run: {reason}", massive::HOST)]
+    RobotsStopped { reason: &'static str, report: Value },
+    #[error("the send gate refused attempt {attempt_id} before the socket: {why}")]
+    GateRefused {
+        attempt_id: String,
+        why: BudgetError,
+        report: Value,
+    },
+    #[error("the run held no session: session {session} failed transiently, status {}", shown(.status))]
+    VendorUnreachable {
+        session: String,
+        status: Option<u16>,
+        report: Value,
+    },
+    #[error(transparent)]
+    Budget(#[from] BudgetError),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    #[error(transparent)]
+    Ledger(#[from] LedgerError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+fn shown(status: &Option<u16>) -> String {
+    status.map_or_else(|| "none".to_owned(), |status| status.to_string())
+}
+
+impl MarketError {
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Usage(_) => ErrorCode::InvalidArgument,
+            Self::Absent(_) => ErrorCode::InputAbsent,
+            Self::Unparseable { .. } => ErrorCode::InputUnparseable,
+            Self::CalendarUncovered { .. } | Self::CalendarStartsLate { .. } => {
+                ErrorCode::CalendarUncovered
+            }
+            Self::SchemaMismatch { .. } => ErrorCode::InputSchemaMismatch,
+            Self::Key(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
+            Self::Credential(_) => ErrorCode::CredentialKeyMissing,
+            Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
+            Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
+            Self::GateRefused { .. } => ErrorCode::GateRefused,
+            Self::VendorUnreachable { .. } => ErrorCode::VendorUnreachable,
+            Self::Budget(_) | Self::Sqlite(_) | Self::Blob(_) | Self::Ledger(_) | Self::Io(_) => {
+                ErrorCode::IoFailed
+            }
+        }
+    }
+
+    /// The `marketvault.error/1` object, written to stderr with stdout left empty. A retryable
+    /// error suggests the run's own argv; a refused argument suggests `help`, the argv that
+    /// prints the command's help.
+    #[must_use]
+    pub fn object(&self, argv: &[String], help: &[String]) -> Value {
+        let code = self.code();
+        let details = match self {
+            Self::RobotsStopped { reason, report } => json!({"reason": reason, "report": report}),
+            Self::GateRefused {
+                attempt_id,
+                why,
+                report,
+            } => json!({"attempt_id": attempt_id, "refusal": why.to_string(), "report": report}),
+            Self::VendorUnreachable { report, .. } => json!({"report": report}),
+            Self::PaceRoot(
+                PaceRootError::Split { files, .. } | PaceRootError::Nested { files, .. },
+            ) => json!({"files": files}),
+            _ => json!({}),
+        };
+        let suggestions: Vec<Vec<String>> = if code.retryable() {
+            vec![argv.to_vec()]
+        } else if code == ErrorCode::InvalidArgument {
+            vec![help.to_vec()]
+        } else {
+            Vec::new()
+        };
+        json!({
+            "schema": ERROR_SCHEMA,
+            "code": code.name(),
+            "message": self.to_string(),
+            "retryable": code.retryable(),
+            "details": details,
+            "suggestions": suggestions,
+        })
+    }
+}

@@ -62,10 +62,11 @@ keep passing.
 | `canon/` | the canonical form every identity is hashed over, with the vectors a second reader in another language must reproduce |
 | `vendor-wire/` | the vendor conversation: the coverage ledger's write half, the pace, and the one HTTP client that talks to a data vendor — a send consumes a permit that only a written attempt row hands out |
 | `news-provider/` | the news skeleton over it: the adapter trait, the driver that opens and closes every slot, and the conformance checks an adapter runs. It holds no HTTP client and re-exports `vendor-wire` |
-| `providers/` | one crate per vendor adapter, and `sec-edgar`: what is true of SEC's host for every caller. Each declares no HTTP dependency at all |
+| `providers/` | one crate per vendor adapter, and two crates of a vendor's facts: `sec-edgar`, what is true of SEC's host for every caller, and `massive`, what is true of the price vendor's host for its one caller. Each declares no HTTP dependency at all |
 | `vault-core/` | store mechanics every archive needs, whatever it stores: the content-addressed blob store and its error type. It depends on no other crate of this repository |
 | `services/newsvault/` | the archive: the commit log, the coverage reader and the segment export, in Rust |
 | `services/filingvault/` | the filings context: which annual reports SEC lists per index day, with an attempt row for every call and `ledger check` over days. It has never sent a request to SEC |
+| `services/marketvault/` | the market context: which sessions' daily bars the price vendor served, with an attempt row for every call and a committed session calendar. No command prints a price. It has never sent a request to the vendor |
 | `services/modelgate/` | the only exit to a language model: `decide` calls behind an attempt ledger, a cost cap and a pinned build, and the record-only `shadow run`. Nothing has been sent to a model |
 | `snapshot-contract/` | the Snapshot contract `vault` hands `derive`: the column list, the manifest, the visibility predicate every reader of stored times calls, the writer and the validator `newsvault cut` runs before it renames a cut into place |
 | `panel-contract/` | the panel manifest contract: the shape the statistics tier may read, and the validator that refuses a row count that is really a product |

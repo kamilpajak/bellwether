@@ -40,6 +40,7 @@
 pub mod budget;
 pub mod clock;
 pub mod contact;
+pub mod credential;
 pub mod exchange;
 pub mod lag_policy;
 pub mod ledger;

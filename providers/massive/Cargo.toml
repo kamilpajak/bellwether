@@ -1,0 +1,21 @@
+[package]
+name = "massive"
+version = "0.1.0"
+edition = "2021"
+description = "What is true of Massive's host for its one caller: where it serves, how fast it may be asked, how its key travels and how a grouped-daily answer reads."
+publish = false
+
+# No HTTP dependency, as every `providers/*` member (architecture.md section 8 row R4), no store
+# (row FV1) and no workspace member but the seam: section 13.6's row for this crate.
+[dependencies]
+chrono = "0.4.45"
+serde_json = "1.0.154"
+vendor-wire = { path = "../../vendor-wire" }
+
+[lints]
+workspace = true
+
+# Every test sends to loopback only: architecture.md section 8 row N1.
+[dev-dependencies]
+pit = { path = "../../pit" }
+vendor-wire = { path = "../../vendor-wire", features = ["loopback-only"] }

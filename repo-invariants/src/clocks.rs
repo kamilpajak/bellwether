@@ -185,6 +185,8 @@ mod tests {
     /// The gate's reach, asserted rather than assumed: the seam crate, the news skeleton, `pit`,
     /// `filing-contract` and every member under `providers/`, and nothing else. A second provider
     /// is covered by existing. Mutation 2026-11-28, `filing-contract` left out of the scan: red here.
+    /// `providers/massive` joined by existing, 2026-12-28; mutation that day, a clock read added
+    /// to `providers/massive/src/lib.rs`: red in the test above.
     #[test]
     fn the_scan_covers_the_seam_crate_and_every_provider_member() {
         let members = resolve_members(&root_manifest()).unwrap();
@@ -195,6 +197,7 @@ mod tests {
                 "news-provider",
                 "pit",
                 "providers/edgar-press",
+                "providers/massive",
                 "providers/open-web-feed",
                 "providers/sec-edgar",
                 "vendor-wire"
