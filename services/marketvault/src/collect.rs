@@ -274,8 +274,8 @@ struct Driver<'a> {
     transient: usize,
     /// Answers since the last session held or closed that each left its own session missing.
     in_a_row: usize,
-    /// The oldest session the store holds: no session after it is closed `outside_history`.
-    oldest_held: Option<NaiveDate>,
+    /// [`store::oldest_with_rows`], kept current over this run's answers.
+    oldest_with_rows: Option<NaiveDate>,
     /// The newest session this run holds: what proves the key is served.
     newest_held_here: Option<NaiveDate>,
     /// The first `limit` session attempts whose answer held nothing.
@@ -385,7 +385,11 @@ impl Driver<'_> {
         let kind = outcome.kind();
         self.writer.stage(commit);
         let at = self.now();
-        drop(slot.close(&mut self.writer, outcome, &answer, at)?);
+        if let Err(why) = slot.close(&mut self.writer, outcome, &answer, at) {
+            // The store rolled the close back and the row is open: closed `interrupted` here.
+            drop(self.abandon(&attempt_id));
+            return Err(why.into());
+        }
         let status = match &answer {
             Ok(response) => Some(response.status()),
             Err(failed) => failed.status(),
@@ -462,7 +466,7 @@ impl Driver<'_> {
 
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
     /// and closes `pending` in its attempt's close; a 403 `NOT_AUTHORIZED` closes its own session
-    /// there when no held session is older and this run holds a later one.
+    /// there when no older session was answered with rows and this run holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
@@ -473,7 +477,7 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        let preceded = self.oldest_held.is_some_and(|held| held < session);
+        let preceded = self.oldest_with_rows.is_some_and(|served| served < session);
         let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
         let closed_with_it = pending.len();
         let turn = match self.turn(described, &request, |answer| {
@@ -501,11 +505,16 @@ impl Driver<'_> {
         };
         self.asked += 1;
         let read = turn.got;
+        if read.rows.is_some_and(|rows| rows > 0) {
+            let oldest = self
+                .oldest_with_rows
+                .map_or(session, |day| day.min(session));
+            self.oldest_with_rows = Some(oldest);
+        }
         if read.verdict == Verdict::Usable {
             self.held += 1;
             self.closed_outside += closed_with_it;
             self.in_a_row = 0;
-            self.oldest_held = Some(self.oldest_held.map_or(session, |held| held.min(session)));
             self.newest_held_here = self.newest_held_here.max(Some(session));
             return Ok(Ok(After::Held));
         }
@@ -651,7 +660,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     let swept = writer.sweep(started)?;
     let closed = store::closed_sessions(writer.db())?;
     let planned = plan::missing(&ask.calendar, &closed, started)?;
-    let oldest_held = store::oldest_held(writer.db())?;
+    let oldest_with_rows = store::oldest_with_rows(writer.db())?;
     writer.start_run(started, ask.calendar.sha256())?;
     let mut driver = Driver {
         writer,
@@ -670,7 +679,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         permanent: 0,
         transient: 0,
         in_a_row: 0,
-        oldest_held,
+        oldest_with_rows,
         newest_held_here: None,
         attempts: Vec::new(),
         last_unusable: None,

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::calendar::Calendar;
 use crate::error::MarketError;
 use crate::plan;
-use crate::store::{self, Kind, State, INTERRUPTED};
+use crate::store::{self, Kind, INTERRUPTED, OUTSIDE_HISTORY};
 
 pub const LEDGER_SCHEMA: &str = "marketvault.ledger/1";
 pub const ANSWER_IS_NO: u8 = 1;
@@ -104,7 +104,7 @@ fn session_attempts(
         if decided.as_deref().is_some_and(|at| at <= until) {
             let day = store::day_of(&session)?;
             closed.all.insert(day);
-            if row.get::<_, Option<String>>(10)?.as_deref() == Some(State::OutsideHistory.name()) {
+            if row.get::<_, Option<String>>(10)?.as_deref() == Some(OUTSIDE_HISTORY) {
                 closed.outside.insert(day);
             }
         }

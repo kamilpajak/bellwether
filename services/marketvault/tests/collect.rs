@@ -22,6 +22,8 @@ use vendor_wire::RunId;
 const NOT_JSON: &[u8] = b"<html>synthetic</html>";
 /// No session may be asked yet: 2025-01-15 opens on the 22nd.
 const NOTHING_YET: &str = "2025-01-21T10:10:00Z";
+/// Later on the day of `NEXT_RUN`: no session has opened since.
+const AFTER_NEXT: &str = "2025-01-25T12:00:00Z";
 
 fn robots_url() -> String {
     massive::robots_url()
@@ -443,18 +445,18 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-21", under_floor()),
         ("2025-01-22", absent.clone()),
     ]);
+    let around_a_close = failing(&[
+        ("2025-01-15", not_served()),
+        ("2025-01-16", absent.clone()),
+        ("2025-01-17", cut.clone()),
+        ("2025-01-21", not_served()),
+        ("2025-01-22", absent.clone()),
+        ("2025-01-23", cut.clone()),
+    ]);
     let together = failing(&[
         ("2025-01-16", under_floor()),
         ("2025-01-17", absent),
         ("2025-01-21", cut),
-    ]);
-    let around_a_close = failing(&[
-        ("2025-01-15", not_served()),
-        ("2025-01-16", under_floor()),
-        ("2025-01-17", under_floor()),
-        ("2025-01-21", not_served()),
-        ("2025-01-22", under_floor()),
-        ("2025-01-23", under_floor()),
     ]);
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let two_listed = ask_by(first.path(), None, 2)?;
@@ -603,9 +605,8 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
     Ok(())
 }
 
-/// Rule 5: a refused session that a held one precedes stays missing, and the run goes on with
-/// no probe, whether this run or an earlier one holds the older session, and also in a run
-/// that has proved its key.
+/// Rule 5: a refused session stays missing, with no probe, after an older session this run or
+/// an earlier one holds, or was answered rows for and does not hold; also once the key is proved.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
@@ -620,8 +621,22 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
         &refusing(&SEVEN, &["2025-01-15", "2025-01-17"]),
         LATER_RUN,
     )??;
+    let served = TempDir::new()?;
+    let unheld = |older: Reply| {
+        refusing(&SEVEN, &["2025-01-16"]).replacing(&session_url("2025-01-15"), older)
+    };
+    let in_this_run = run(served.path(), &unheld(under_floor()), RUN)??;
+    let no_rows = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
+    let in_an_earlier_run = run(served.path(), &unheld(no_rows), NEXT_RUN)??;
+    drop(run(served.path(), &Stub::serving(&PLANNED), AFTER_NEXT)?);
     assert_eq!(
         (
+            [in_this_run, in_an_earlier_run]
+                .map(|report| report.value["sessions"]["closed_outside"].clone()),
+            rows(
+                served.path(),
+                "SELECT session, state FROM sessions ORDER BY session"
+            )?,
             sessions_asked(&stub),
             report.value["sessions"].clone(),
             (
@@ -639,6 +654,10 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
             )?
         ),
         (
+            [json!(0), json!(0)],
+            ["15", "16", "17", "21"]
+                .map(|day| format!("2025-01-{day}|held"))
+                .to_vec(),
             PLANNED.map(str::to_owned).to_vec(),
             json!({"planned": 3, "asked": 3, "held": 2, "closed_outside": 0, "left_missing": 1}),
             (json!(null), json!("partial_collect")),
@@ -933,13 +952,12 @@ fn the_grouped_daily_request_names_the_key_and_the_robots_request_names_none() -
     Ok(())
 }
 
-/// An error mid-run leaves no attempt and no run open. Mutations 2026-12-28, each red here: the
-/// attempt not abandoned after a missing credential or after a budget error; not closed after
-/// a failed blob write; the run row not closed.
+/// An error mid-run leaves no attempt and no run open, a close the store refuses included.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn an_error_at_the_send_closes_its_attempt_and_its_run() -> TestResult {
     let mut seen = Vec::new();
-    for case in ["credential", "budget", "blob"] {
+    for case in ["credential", "budget", "blob", "close"] {
         let temp = TempDir::new()?;
         let stub = match case {
             "credential" => {
@@ -948,8 +966,17 @@ fn an_error_at_the_send_closes_its_attempt_and_its_run() -> TestResult {
             "budget" => {
                 Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), Reply::Budget)
             }
-            _ => {
+            "blob" => {
                 std::fs::write(temp.path().join("blobs"), b"")?;
+                Stub::serving(&PLANNED)
+            }
+            _ => {
+                Writer::open(temp.path(), &RunId::new("sessions-first"))?
+                    .db()
+                    .execute_batch(
+                        "CREATE TRIGGER injected BEFORE INSERT ON sessions
+                         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+                    )?;
                 Stub::serving(&PLANNED)
             }
         };
@@ -981,6 +1008,7 @@ fn an_error_at_the_send_closes_its_attempt_and_its_run() -> TestResult {
             closed("credential_key_missing", "grouped_daily|interrupted|null"),
             closed("io_failed", "grouped_daily|interrupted|null"),
             closed("io_failed", "robots|failed|200"),
+            closed("io_failed", "grouped_daily|interrupted|200"),
         ]
     );
     Ok(())

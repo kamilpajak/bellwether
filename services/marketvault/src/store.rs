@@ -86,15 +86,18 @@ const HOLD: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?2, 'held', seq, seq FROM attempts WHERE attempt_id = ?1";
 /// Section 13.4's `outside_history` rule as the store reads it at the close `?1` of a run:
-/// `?2` is that run's own 403 `NOT_AUTHORIZED` for the session `?3`, no held session is older,
-/// and the run holds a later one.
+/// `?2` is that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is that attempt or a
+/// usable one; no older session is held or was answered with rows; the run holds a later one.
 const CLOSE_OUTSIDE: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?3, 'outside_history', a.seq, d.seq
   FROM attempts a JOIN attempts d ON d.run_id = a.run_id
  WHERE d.attempt_id = ?1 AND a.attempt_id = ?2
    AND a.target = ?3 AND a.refusal = 'not_authorized'
+   AND d.kind = 'grouped_daily' AND (d.seq = a.seq OR d.verdict = 'usable')
    AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.state = 'held' AND h.session < ?3)
+   AND NOT EXISTS (SELECT 1 FROM attempts o WHERE o.kind = 'grouped_daily' AND o.rows > 0
+                    AND o.target < ?3)
    AND EXISTS (SELECT 1 FROM sessions h JOIN attempts p ON p.seq = h.answer_seq
                 WHERE h.state = 'held' AND h.session > ?3 AND p.run_id = d.run_id)";
 
@@ -194,23 +197,9 @@ pub struct Body {
     pub headers: String,
 }
 
-/// How a session is closed, `sessions.state`: neither is asked again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Held,
-    /// Not served to this key: older than the vendor's history (section 13.4).
-    OutsideHistory,
-}
-
-impl State {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Held => "held",
-            Self::OutsideHistory => "outside_history",
-        }
-    }
-}
+/// `sessions.state` of a session not served to this key: older than the vendor's history
+/// (section 13.4). Like a held one, it is never asked again.
+pub const OUTSIDE_HISTORY: &str = "outside_history";
 
 /// A session a close decides `outside_history`, and the attempt that answered its 403.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -536,11 +525,12 @@ pub fn closed_sessions(db: &Connection) -> Result<BTreeSet<NaiveDate>, MarketErr
     listed.iter().map(|text| day_of(text)).collect()
 }
 
-/// The oldest session the store holds: no session after it is closed `outside_history`.
-pub fn oldest_held(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
+/// The oldest session any answer held rows for, held or not: no session after it is closed
+/// `outside_history`.
+pub fn oldest_with_rows(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
     let oldest: Option<String> = db.query_row(
-        "SELECT min(session) FROM sessions WHERE state = ?1",
-        [State::Held.name()],
+        "SELECT min(target) FROM attempts WHERE kind = ?1 AND rows > 0",
+        [Kind::GroupedDaily.name()],
         |row| row.get(0),
     )?;
     oldest.as_deref().map(day_of).transpose()
@@ -787,14 +777,17 @@ mod tests {
         db.execute_batch(
             "INSERT INTO runs (run_id, started_at, calendar_sha256)
              VALUES ('one', 't', 'c'), ('two', 't', 'c');
-             INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, refusal)
-             VALUES ('n15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'not_authorized'),
-                    ('n16', 'one', 'grouped_daily', '2025-01-16', 'u', 't', 'not_authorized'),
-                    ('r15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'refused'),
-                    ('u14', 'one', 'grouped_daily', '2025-01-14', 'u', 't', NULL),
-                    ('u24', 'one', 'grouped_daily', '2025-01-24', 'u', 't', NULL),
-                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL),
-                    ('n23', 'two', 'grouped_daily', '2025-01-23', 'u', 't', 'not_authorized');",
+             INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, refusal, rows)
+             VALUES ('n15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'not_authorized', NULL),
+                    ('n16', 'one', 'grouped_daily', '2025-01-16', 'u', 't', 'not_authorized', NULL),
+                    ('r15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'refused', NULL),
+                    ('f17', 'one', 'grouped_daily', '2025-01-17', 'u', 't', 'under_floor', NULL),
+                    ('u14', 'one', 'grouped_daily', '2025-01-14', 'u', 't', NULL, NULL),
+                    ('u24', 'one', 'grouped_daily', '2025-01-24', 'u', 't', NULL, NULL),
+                    ('rob', 'one', 'robots', '2025-01-01', 'u', 't', NULL, 1),
+                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL, NULL),
+                    ('n23', 'two', 'grouped_daily', '2025-01-23', 'u', 't', 'not_authorized', NULL);
+             UPDATE attempts SET verdict = 'usable' WHERE refusal IS NULL;",
         )?;
         // The only session rows are those of the attempts named, each held.
         let hold = |attempts: &[&str]| -> rusqlite::Result<()> {
@@ -822,6 +815,12 @@ mod tests {
         let of_another_refusal = close("u24", "r15", "2025-01-15")?;
         let of_another_session = close("u24", "n15", "2025-01-16")?;
         let held_by_another_run = close("n23", "n23", "2025-01-23")?;
+        let by_no_usable_session_attempt = (
+            close("f17", "n15", "2025-01-15")?,
+            close("rob", "n15", "2025-01-15")?,
+        );
+        db.execute("UPDATE attempts SET rows = 1 WHERE attempt_id = 'r15'", [])?;
+        let after_an_older_answer_with_rows = close("n16", "n16", "2025-01-16")?;
         hold(&["u24", "u22"])?;
         let answered_in_another_run = close("u22", "n15", "2025-01-15")?;
         hold(&[])?;
@@ -842,11 +841,13 @@ mod tests {
                 of_another_refusal,
                 of_another_session,
                 held_by_another_run,
+                by_no_usable_session_attempt,
+                after_an_older_answer_with_rows,
                 answered_in_another_run,
                 with_no_later_session_held,
                 matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
             ),
-            ((1, 1), 0, 0, 0, 0, 0, 0, true)
+            ((1, 1), 0, 0, 0, 0, (0, 0), 0, 0, 0, true)
         );
         Ok(())
     }
