@@ -322,10 +322,10 @@ fn an_answer_of_4999_rows_is_not_held_and_one_of_5000_is() -> TestResult {
     Ok(())
 }
 
-/// Section 13.4's answer table, one case a row, answered for the first of three sessions: what
-/// the attempt keeps, the closed reason, that the session is not held, how many urls the run
-/// asked (4: it went on; 2: it stopped) and under what it stopped. What a body states of itself
-/// is read before its row count. `refusal` is NULL for a transient failure, body or not.
+/// Section 13.4's answer table, one reply a row, answered for the first of three sessions: what
+/// the attempt keeps, that the session is not held, under what the run stopped, the closed
+/// reason and how many urls the run asked (4: it went on; 2: it stopped). What a body states
+/// of itself is read before its row count. `refusal` is NULL for a transient failure.
 /// Mutations 2026-12-28, each red here: a body with no `results` read as 0 rows under the
 /// floor; an over-limit body closed transient; a 429 given a refusal; the run stopping after an
 /// over-limit body; the `status` check dropped; the `adjusted` check dropped; a body with no
@@ -340,83 +340,24 @@ fn an_answer_that_is_not_held_keeps_its_body_and_names_why() -> TestResult {
         )
     };
     let (raw, adjusted) = (r#""adjusted":false,"#, r#""adjusted":true,"#);
-    let cases = [
-        (
-            Reply::Status(OK, br#"{"status":"OK"}"#.to_vec()),
-            "transient_failure|null|results_absent|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            Reply::Status(OK, NOT_JSON.to_vec()),
-            "transient_failure|null|unparseable|1|0",
-            json!("not_json"),
-            (4, "null"),
-        ),
-        (
-            Reply::Status(OK, b"[]".to_vec()),
-            "transient_failure|null|unparseable|1|0",
-            json!("not_an_object"),
-            (4, "null"),
-        ),
-        (
-            Reply::Status(OK, br#"{"results":7}"#.to_vec()),
-            "transient_failure|null|unparseable|1|0",
-            json!("results_no_array"),
-            (4, "null"),
-        ),
-        (
-            saying(FLOOR, raw, "DELAYED"),
-            "transient_failure|5000|status_not_ok|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            saying(FLOOR, adjusted, "OK"),
-            "transient_failure|5000|adjusted_not_as_asked|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            saying(FLOOR, "", "OK"),
-            "transient_failure|5000|adjusted_not_as_asked|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            saying(FLOOR - 1, adjusted, "DELAYED"),
-            "transient_failure|4999|status_not_ok|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            saying(FLOOR - 1, adjusted, "OK"),
-            "transient_failure|4999|adjusted_not_as_asked|1|0",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            Reply::OverLimit(NOT_JSON.to_vec()),
-            "permanent_failure|null|over_limit|1|1",
-            json!(null),
-            (4, "null"),
-        ),
-        (
-            Reply::Status(403, NOT_JSON.to_vec()),
-            "permanent_failure|null|refused|1|0",
-            json!(null),
-            (2, "refused"),
-        ),
-        (
-            Reply::Status(429, NOT_JSON.to_vec()),
-            "transient_failure|null|null|1|0",
-            json!(null),
-            (2, "transient"),
-        ),
+    let body = |bytes: &[u8]| Reply::Status(OK, bytes.to_vec());
+    let status = |status: u16| Reply::Status(status, NOT_JSON.to_vec());
+    let replies = [
+        body(br#"{"status":"OK"}"#),
+        status(OK),
+        body(b"[]"),
+        body(br#"{"results":7}"#),
+        saying(FLOOR, raw, "DELAYED"),
+        saying(FLOOR, adjusted, "OK"),
+        saying(FLOOR, "", "OK"),
+        saying(FLOOR - 1, adjusted, "DELAYED"),
+        saying(FLOOR - 1, adjusted, "OK"),
+        Reply::OverLimit(NOT_JSON.to_vec()),
+        status(403),
+        status(429),
     ];
     let mut seen = Vec::new();
-    let mut expected = Vec::new();
-    for (reply, row, reason, (asked, stopped_by)) in cases {
+    for reply in replies {
         let temp = TempDir::new()?;
         let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), reply);
         let ended = run(temp.path(), &stub, RUN)?;
@@ -425,29 +366,38 @@ fn an_answer_that_is_not_held_keeps_its_body_and_names_why() -> TestResult {
             Err(MarketError::VendorUnreachable { report, .. }) => report["attempts"][0].clone(),
             Err(other) => return Err(format!("another error: {other:?}").into()),
         };
-        seen.push((
-            rows(
-                temp.path(),
-                "SELECT verdict, rows, refusal, raw_blob IS NOT NULL, truncated FROM attempts
-                  WHERE target = '2025-01-15'",
-            )?,
-            listed["reason"].clone(),
-            rows(
-                temp.path(),
-                "SELECT count(*) FROM sessions WHERE session = '2025-01-15'",
-            )?,
-            stub.asked().len(),
-            rows(temp.path(), "SELECT stopped_by FROM runs")?,
-        ));
-        expected.push((
-            vec![row.to_owned()],
-            reason,
-            vec!["0".to_owned()],
-            asked,
-            vec![stopped_by.to_owned()],
+        let attempt = rows(
+            temp.path(),
+            "SELECT verdict, rows, refusal, raw_blob IS NOT NULL, truncated,
+                    (SELECT count(*) FROM sessions WHERE session = target),
+                    (SELECT stopped_by FROM runs)
+               FROM attempts WHERE target = '2025-01-15'",
+        )?;
+        seen.push(format!(
+            "{} reason {} asked {}",
+            attempt.concat(),
+            listed["reason"],
+            stub.asked().len()
         ));
     }
-    assert_eq!(seen, expected);
+    // verdict|rows|refusal|body kept|truncated|session rows|stopped_by, `reason`, urls asked.
+    assert_eq!(
+        seen,
+        [
+            "transient_failure|null|results_absent|1|0|0|null reason null asked 4",
+            "transient_failure|null|unparseable|1|0|0|null reason \"not_json\" asked 4",
+            "transient_failure|null|unparseable|1|0|0|null reason \"not_an_object\" asked 4",
+            "transient_failure|null|unparseable|1|0|0|null reason \"results_no_array\" asked 4",
+            "transient_failure|5000|status_not_ok|1|0|0|null reason null asked 4",
+            "transient_failure|5000|adjusted_not_as_asked|1|0|0|null reason null asked 4",
+            "transient_failure|5000|adjusted_not_as_asked|1|0|0|null reason null asked 4",
+            "transient_failure|4999|status_not_ok|1|0|0|null reason null asked 4",
+            "transient_failure|4999|adjusted_not_as_asked|1|0|0|null reason null asked 4",
+            "permanent_failure|null|over_limit|1|1|0|null reason null asked 4",
+            "permanent_failure|null|refused|1|0|0|refused reason null asked 2",
+            "transient_failure|null|null|1|0|0|transient reason null asked 2",
+        ]
+    );
     Ok(())
 }
 
@@ -565,39 +515,16 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     Ok(())
 }
 
-/// Rule 2 of section 13.4's `outside_history` rule, read from the order of the urls asked: the
-/// first refused session of a run that holds nothing yet is followed by the newest missing
-/// one, then the run goes on oldest first. Mutations 2026-12-28, each red here: the newest
-/// session not asked next; the oldest remaining session asked as the probe; the newest session
-/// asked a second time at its place.
-#[test]
-fn after_the_first_403_not_authorized_the_run_asks_the_newest_missing_session_next() -> TestResult {
-    let temp = TempDir::new()?;
-    let stub = refusing(&SEVEN, &["2025-01-15", "2025-01-16"]);
-    drop(run(temp.path(), &stub, LATER_RUN)?);
-    assert_eq!(
-        sessions_asked(&stub),
-        [
-            "2025-01-15",
-            "2025-01-24",
-            "2025-01-16",
-            "2025-01-17",
-            "2025-01-21",
-            "2025-01-22",
-            "2025-01-23"
-        ]
-    );
-    Ok(())
-}
-
-/// Rules 3 and 1, over two runs: the newest session's usable close closes the pending one, a
-/// later refused session closes in its own attempt, and the deadline stops the run; the next
-/// run asks neither again, proves the key anew for the next refused session, and exits 0 with
-/// the closed sessions counted apart from the held. Mutations 2026-12-28, each red here: the
-/// pending session not staged with the usable close; a later refused session left missing;
-/// `closed_outside` not counted at either close; `left_missing` counting a closed session; the
-/// plan ignoring `outside_history` rows; `runs.closed_outside` not written; a session closed
-/// `outside_history` read as held by the next run.
+/// Rules 2, 3 and 1 of section 13.4's `outside_history` rule, over two runs: the first refused
+/// session is followed by the newest missing one, whose usable close closes it; a later
+/// refused session closes in its own attempt; the deadline stops the run. The next run asks
+/// neither again, proves the key anew, in the order of its urls, and exits 0 with the closed
+/// sessions counted apart from the held. Mutations 2026-12-28, each red here: the newest
+/// session not asked next; the oldest remaining one asked in its place; the newest asked a
+/// second time; the pending session not staged with the usable close; a later refused session
+/// not staged in its own; `closed_outside` not counted at either close; `left_missing`
+/// counting a closed session; the plan ignoring `outside_history` rows; `runs.closed_outside`
+/// not written; a session closed `outside_history` read as held by the next run.
 #[test]
 fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_run_and_is_never_asked_again(
 ) -> TestResult {
