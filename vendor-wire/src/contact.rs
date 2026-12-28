@@ -10,7 +10,7 @@ const NOUN: &str = "contact";
 
 /// Why a file a `_FILE` variable names gave no value. One rule for every mounted secret, read by
 /// [`read`] and by `credential::read`; `noun` is the reader's word for what the file holds.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum FileError {
     #[error("{file_variable} names {}, and no file is there", shown(.path))]
     Absent {
@@ -39,6 +39,13 @@ pub enum FileError {
     },
 }
 
+/// `{:?}` is the refusal's text: a derived print shows `path`, which may be the value itself.
+impl std::fmt::Debug for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FileError({self})")
+    }
+}
+
 /// Why no contact was read. Each maps to one section 5.1 code through [`ContactError::code`].
 #[derive(Debug, thiserror::Error)]
 pub enum ContactError {
@@ -53,7 +60,7 @@ pub enum ContactError {
 }
 
 /// A `_FILE` value that is no absolute path may be the value itself, set in the wrong variable.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     if path.is_absolute() {
         path.display().to_string()
     } else {

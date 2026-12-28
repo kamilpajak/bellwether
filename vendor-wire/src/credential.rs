@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use crate::contact::{from_file, FileError};
+use crate::contact::{from_file, shown, FileError};
 
 /// The word the key reader's refusals name the file's value by.
 const NOUN: &str = "key";
@@ -25,9 +25,18 @@ pub enum CredentialError {
         path: PathBuf,
         mode: u32,
     },
-    /// A space or a tab inside a key is a paste fault, and the header would carry it.
-    #[error("{file_variable} names {}, whose key holds white space", .path.display())]
-    WhiteSpace {
+    /// A directory, as a container runtime makes at a mount target whose source is missing, or
+    /// a device: its mode says nothing about a key.
+    #[error("{file_variable} names {}, which is not a regular file", shown(.path))]
+    NotAFile {
+        file_variable: &'static str,
+        path: PathBuf,
+    },
+    /// A space, a byte order mark or a zero-width space inside a key is a paste fault. Measured
+    /// 2026-12-28: a key behind a byte order mark was read whole, and its send failed in
+    /// transport with no cause stored.
+    #[error("{file_variable} names {}, whose key holds a character that is not printable ASCII", .path.display())]
+    NotPrintableAscii {
         file_variable: &'static str,
         path: PathBuf,
     },
@@ -42,8 +51,8 @@ impl CredentialError {
             Self::Unset { .. } | Self::File(FileError::Empty { .. }) => "credential_key_missing",
             Self::Exposed { .. } => "credential_key_exposed",
             Self::File(FileError::Absent { .. }) => "input_absent",
-            Self::File(FileError::Unreadable { .. }) => "io_failed",
-            Self::WhiteSpace { .. } | Self::File(FileError::ControlCharacter { .. }) => {
+            Self::NotAFile { .. } | Self::File(FileError::Unreadable { .. }) => "io_failed",
+            Self::NotPrintableAscii { .. } | Self::File(FileError::ControlCharacter { .. }) => {
                 "input_unparseable"
             }
         }
@@ -67,14 +76,21 @@ impl Secret {
     }
 }
 
-/// The key from the file `file_variable` names: its mode checked before a byte is read, then the
-/// one rule of a mounted secret file, then no white space.
+/// The key from the file `file_variable` names: a regular file, its mode refused whatever it
+/// holds, then the one rule of a mounted secret file, then printable ASCII alone. The path is
+/// looked at twice, so a file swapped between the two looks is read unchecked.
 pub fn read(
     file_variable: &'static str,
     env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<Secret, CredentialError> {
     let path = PathBuf::from(env(file_variable).ok_or(CredentialError::Unset { file_variable })?);
     if let Ok(found) = std::fs::metadata(&path) {
+        if !found.is_file() {
+            return Err(CredentialError::NotAFile {
+                file_variable,
+                path,
+            });
+        }
         let mode = found.permissions().mode() & MODE_BITS;
         if mode & GROUP_AND_OTHERS != 0 {
             return Err(CredentialError::Exposed {
@@ -85,8 +101,8 @@ pub fn read(
         }
     }
     let value = from_file(file_variable, path.clone(), NOUN)?;
-    if value.chars().any(char::is_whitespace) {
-        return Err(CredentialError::WhiteSpace {
+    if !value.chars().all(|letter| letter.is_ascii_graphic()) {
+        return Err(CredentialError::NotPrintableAscii {
             file_variable,
             path,
         });
@@ -166,53 +182,82 @@ mod tests {
         Ok(())
     }
 
-    /// Mutations 2026-12-28, each red here: the mode check dropped; `GROUP_AND_OTHERS` 0o007.
+    /// The mode is refused before the content is: an exposed file that is empty or holds a
+    /// space reads `credential_key_exposed`. Mutations 2026-12-28, each red here: the mode
+    /// check dropped; `GROUP_AND_OTHERS` 0o007; the mode checked after the file is read.
     #[test]
-    fn a_key_file_readable_by_group_or_others_is_refused_before_it_is_read() -> TestResult {
+    fn a_key_file_readable_by_group_or_others_is_refused_whatever_it_holds() -> TestResult {
         assert_eq!(
-            (
+            [
                 code_of(KEY.as_bytes(), 0o640)?,
                 code_of(KEY.as_bytes(), 0o604)?,
+                code_of(b"", 0o644)?,
+                code_of(b"zz made up", 0o644)?,
                 code_of(KEY.as_bytes(), 0o400)?
-            ),
-            (
+            ],
+            [
+                Some("credential_key_exposed"),
+                Some("credential_key_exposed"),
                 Some("credential_key_exposed"),
                 Some("credential_key_exposed"),
                 None
+            ]
+        );
+        Ok(())
+    }
+
+    /// A directory of mode 0755 answered `credential_key_exposed` and "chmod 600 it" before
+    /// 2026-12-28. Mutation that day, the regular-file check dropped: red here.
+    #[test]
+    fn a_path_that_is_no_regular_file_is_refused_under_its_own_text() -> TestResult {
+        let dir = tempfile::TempDir::new()?;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
+        let refused = read(FILE_VARIABLE, named(dir.path())).err();
+        assert_eq!(
+            (
+                refused.as_ref().map(CredentialError::code),
+                refused.map(|why| why.to_string())
+            ),
+            (
+                Some("io_failed"),
+                Some(format!(
+                    "{FILE_VARIABLE} names {}, which is not a regular file",
+                    dir.path().display()
+                ))
             )
         );
         Ok(())
     }
 
-    /// Mutations 2026-12-28, each red here: the white-space check dropped; a file that is not
-    /// UTF-8 read lossily.
+    /// A byte order mark and a zero-width space are neither white space nor control characters.
+    /// Mutations 2026-12-28, each red here: the character check dropped; the check asking for
+    /// white space alone; a file that is not UTF-8 read lossily.
     #[test]
-    fn a_key_holding_white_space_a_control_character_or_a_byte_that_is_not_utf8_is_refused(
+    fn a_key_holding_a_character_that_is_not_printable_ascii_or_a_byte_that_is_not_utf8_is_refused(
     ) -> TestResult {
         let not_utf8 = read_of(&[0xff, 0xfe], OWNER_ONLY)?.err();
         assert_eq!(
             (
-                code_of(b"zz made up", OWNER_ONLY)?,
-                code_of(b"zz\tmade", OWNER_ONLY)?,
-                code_of(format!("{KEY}\n\n").as_bytes(), OWNER_ONLY)?,
-                code_of(format!("{KEY}\r\n").as_bytes(), OWNER_ONLY)?,
+                [
+                    code_of(b"zz made up", OWNER_ONLY)?,
+                    code_of(b"zz\tmade", OWNER_ONLY)?,
+                    code_of(format!("{KEY}\n\n").as_bytes(), OWNER_ONLY)?,
+                    code_of(format!("{KEY}\r\n").as_bytes(), OWNER_ONLY)?,
+                    code_of(format!("\u{feff}{KEY}").as_bytes(), OWNER_ONLY)?,
+                    code_of(format!("{KEY}\u{200b}").as_bytes(), OWNER_ONLY)?,
+                    code_of(format!("{KEY}\u{e9}").as_bytes(), OWNER_ONLY)?,
+                ],
                 not_utf8.as_ref().map(CredentialError::code),
                 not_utf8.is_some_and(|why| why.to_string().ends_with("not UTF-8")),
             ),
-            (
-                Some("input_unparseable"),
-                Some("input_unparseable"),
-                Some("input_unparseable"),
-                Some("input_unparseable"),
-                Some("io_failed"),
-                true
-            )
+            ([Some("input_unparseable"); 7], Some("io_failed"), true)
         );
         Ok(())
     }
 
-    /// The key set in the `_FILE` variable by mistake is refused without being printed.
-    /// Mutation 2026-12-28, the relative value shown: red here.
+    /// The key set in the `_FILE` variable by mistake is refused without being printed, by
+    /// `{:?}` too. Mutations 2026-12-28, each red here: the relative value shown; `Debug`
+    /// derived on `FileError`.
     #[test]
     fn an_absent_file_is_named_by_its_path_and_a_value_that_is_no_absolute_path_is_not_shown(
     ) -> TestResult {
@@ -225,12 +270,14 @@ mod tests {
                 named_absent.as_ref().map(CredentialError::code),
                 named_absent.is_some_and(|why| why.to_string().contains("absent")),
                 mistaken.as_ref().map(CredentialError::code),
+                format!("{mistaken:?}").contains(KEY),
                 mistaken.map(|why| why.to_string()),
             ),
             (
                 Some("input_absent"),
                 true,
                 Some("input_absent"),
+                false,
                 Some(format!(
                     "{FILE_VARIABLE} names a value that is not an absolute path (not shown), \
                      and no file is there"
