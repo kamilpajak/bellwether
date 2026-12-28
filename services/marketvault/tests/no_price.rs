@@ -17,7 +17,9 @@ use vault_core::blobs::BlobStore;
 const TOKEN: &str = "QJXMARKEDVALUE7F3A9C1E";
 const NUMBER: u64 = 918_273_645_546;
 /// The commands this test runs: equal to `schema`'s list, or the test is red.
-const COMMANDS: [&[&str]; 2] = [&["sessions", "collect"], &["schema"]];
+const COMMANDS: [&[&str]; 3] = [&["sessions", "collect"], &["ledger", "check"], &["schema"]];
+/// After every run below has ended: `ledger check` reads each attempt the run closed.
+const CHECKED_AT: &str = "2025-01-24T12:00:00Z";
 
 /// The token, the number's digits, and the token as a `{:?}` print of its bytes shows it.
 fn needles() -> [String; 3] {
@@ -38,14 +40,13 @@ fn marked(shape: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-/// Every text one run's result is written as: both streams of both formats, and its `{:?}`.
-fn written(ended: Result<marketvault::collect::Report, MarketError>) -> Vec<String> {
-    let mut texts = vec![format!("{ended:?}")];
-    let answered = ended.map(|report| (report.value, report.exit));
+/// Every text one command's result is written as: its `{:?}`, and both streams of both formats.
+fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<String> {
+    let mut texts = vec![debug];
     for format in [Format::Human, Format::Json] {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = ["marketvault".to_owned()];
-        texts.push(render(&answered, format, &argv, &mut out, &mut err).to_string());
+        texts.push(render(answered, format, &argv, &mut out, &mut err).to_string());
         texts.push(String::from_utf8_lossy(&out).into_owned());
         texts.push(String::from_utf8_lossy(&err).into_owned());
     }
@@ -55,6 +56,8 @@ fn written(ended: Result<marketvault::collect::Report, MarketError>) -> Vec<Stri
 /// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
 /// `first_row`; `reason` given the body's text; each report row given a `{:?}` print of its
 /// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
+/// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; each
+/// `last_attempt` given the first bytes of its attempt's stored body.
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
@@ -104,7 +107,15 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let mut blobs_marked = Vec::new();
     for stub in &stubs {
         let temp = TempDir::new()?;
-        texts.extend(written(run(temp.path(), stub, RUN)?));
+        let ended = run(temp.path(), stub, RUN)?;
+        let debug = format!("{ended:?}");
+        texts.extend(written(
+            debug,
+            &ended.map(|report| (report.value, report.exit)),
+        ));
+        let read = checked(temp.path(), CHECKED_AT)?;
+        let debug = format!("{read:?}");
+        texts.extend(written(debug, &read.map(|read| (read.value, read.exit))));
         let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
         let mut marked = false;
         for digest in rows(temp.path(), "SELECT digest FROM blobs")? {

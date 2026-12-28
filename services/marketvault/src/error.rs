@@ -151,6 +151,15 @@ pub enum MarketError {
     Io(#[from] std::io::Error),
 }
 
+/// Another connection kept the log locked past SQLite's busy wait: 5.26 to 5.29 s in 3 runs on
+/// 2026-12-28 for `sessions collect` against a `BEGIN EXCLUSIVE` a second connection held.
+fn is_locked(why: &rusqlite::Error) -> bool {
+    matches!(
+        why.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 fn shown(status: &Option<u16>) -> String {
     status.map_or_else(|| "none".to_owned(), |status| status.to_string())
 }
@@ -170,6 +179,7 @@ impl MarketError {
             Self::Credential(_) => ErrorCode::CredentialKeyMissing,
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::GateRefused { .. } => ErrorCode::GateRefused,
             Self::VendorUnreachable { .. } => ErrorCode::VendorUnreachable,

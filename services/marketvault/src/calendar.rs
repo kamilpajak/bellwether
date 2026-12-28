@@ -43,6 +43,16 @@ impl Calendar {
         &self.sha256
     }
 
+    /// What a report names the calendar by: the file's digest and the range it covers.
+    #[must_use]
+    pub fn named(&self) -> Value {
+        serde_json::json!({
+            "sha256": self.sha256,
+            "first": self.first.format(DAY).to_string(),
+            "last": self.last.format(DAY).to_string(),
+        })
+    }
+
     /// Every session up to `day`, oldest first; `calendar_uncovered` when `day` is after the
     /// file's last day, which is the reminder to extend it.
     pub fn sessions_through(&self, day: NaiveDate) -> Result<Vec<NaiveDate>, MarketError> {

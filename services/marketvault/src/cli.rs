@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 
+use chrono::{DateTime, Utc};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, ValueHint};
 use serde_json::{json, Value};
 use vendor_wire::{credential, SystemClock};
@@ -13,6 +14,7 @@ use vendor_wire::{credential, SystemClock};
 use crate::calendar;
 use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, MarketError, ERROR_SCHEMA};
+use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 
 pub const SCHEMA_SCHEMA: &str = "marketvault.schema/1";
@@ -44,6 +46,11 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionsAction,
     },
+    /// Which sessions the store holds, as of an instant.
+    Ledger {
+        #[command(subcommand)]
+        action: LedgerAction,
+    },
     /// The command tree, its outputs, exits and error codes.
     Schema(SchemaArgs),
 }
@@ -67,6 +74,27 @@ pub struct CollectArgs {
     /// Accepted for scripts: the command never prompts.
     #[arg(long)]
     pub non_interactive: bool,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LedgerAction {
+    /// Of the sessions that may be asked at --at, which are held and which are missing.
+    Check(CheckArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct CheckArgs {
+    /// The instant the answer is as of, RFC 3339: only a row closed by it counts.
+    #[arg(long)]
+    pub at: DateTime<Utc>,
+    /// The store directory, read only.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The session calendar, a marketvault.sessions/1 file.
+    #[arg(long)]
+    pub calendar: PathBuf,
     #[command(flatten)]
     pub output: Output,
 }
@@ -127,6 +155,8 @@ struct Leaf {
     env: &'static [(&'static str, &'static str)],
     /// What exit 0 means.
     done: &'static str,
+    /// What exit 1, "the answer is no", means; `None` for a command that never answers no.
+    no: Option<&'static str>,
     /// Each code the command ends under and what it means here; its exit is the table's.
     codes: &'static [(ErrorCode, &'static str)],
     example: &'static str,
@@ -140,6 +170,7 @@ const COLLECT: Leaf = Leaf {
     sends_requests: true,
     env: &[KEY_FILE],
     done: "no session that may be asked is missing: the run held each, or planned none and asked nothing",
+    no: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
         (ErrorCode::InputAbsent, "the calendar file, the key file or the pace root"),
@@ -150,7 +181,7 @@ const COLLECT: Leaf = Leaf {
         (ErrorCode::CredentialKeyExposed, ""),
         (ErrorCode::IoFailed, ""),
         (ErrorCode::PaceRootSplit, ""),
-        (ErrorCode::LeaseHeld, ""),
+        (ErrorCode::LeaseHeld, "another writer holds the lease, or another connection kept the log locked past SQLite's busy wait"),
         (ErrorCode::RobotsStopped, "the run's report in details"),
         (ErrorCode::GateRefused, "the run's report in details"),
         (ErrorCode::VendorUnreachable, "the run held no session and the answer that stopped it was a transient failure; the run's report in details"),
@@ -167,19 +198,43 @@ const SCHEMA: Leaf = Leaf {
     sends_requests: false,
     env: &[],
     done: "the schema",
+    no: None,
     codes: &[(
         ErrorCode::InvalidArgument,
         "no command has the path asked for",
     )],
     example: "marketvault schema sessions collect",
 };
-const LEAVES: [&Leaf; 2] = [&COLLECT, &SCHEMA];
+const CHECK: Leaf = Leaf {
+    path: "ledger check",
+    output: LEDGER_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "no session that may be asked at --at is missing",
+    no: Some("a session that may be asked at --at is missing, and the report names each"),
+    codes: &[
+        (ErrorCode::InvalidArgument, ""),
+        (ErrorCode::InputAbsent, "the store or the calendar file"),
+        (ErrorCode::InputUnparseable, "the calendar; a stored session that is no day"),
+        (ErrorCode::InputSchemaMismatch, "another user_version"),
+        (ErrorCode::CalendarUncovered, "the calendar ends before the day before --at or starts after the backfill's start"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "another connection kept the log locked past SQLite's busy wait"),
+    ],
+    example: "marketvault ledger check --at 2026-12-28T10:30:00Z --store /var/lib/marketvault --calendar sessions.json --format json",
+};
+const LEAVES: [&Leaf; 3] = [&COLLECT, &CHECK, &SCHEMA];
 
 /// A leaf's exit lines, from [`ErrorCode`]'s table: under each exit its codes, then what that
 /// exit's class does to the streams.
 fn exits(leaf: &Leaf) -> Vec<(u8, String)> {
     let listed: BTreeSet<u8> = leaf.codes.iter().map(|(code, _)| code.exit()).collect();
     let mut exits = vec![(0, leaf.done.to_owned())];
+    if let Some(no) = leaf.no {
+        exits.push((ANSWER_IS_NO, format!("{no}: the result on stdout")));
+    }
     for exit in listed {
         let under = || leaf.codes.iter().filter(|(code, _)| code.exit() == exit);
         let codes: Vec<String> = under()
@@ -201,7 +256,7 @@ fn exits(leaf: &Leaf) -> Vec<(u8, String)> {
 }
 
 const HEAD: &str = "{about}\n\nUSAGE:\n  {usage}\n";
-const GROUP_HELP: &str = "\nCOMMANDS:\n{subcommands}\n\nOPTIONS:\n{options}\n\nOUTPUT:\n  One JSON value on stdout under --format json; `marketvault schema` names each command's.\n\nEXIT CODES:\n  0 ok   2 usage, input, credential, io   4 not found   7 retryable   8 partial\n\nEXAMPLES:\n  marketvault schema --format json\n";
+const GROUP_HELP: &str = "\nCOMMANDS:\n{subcommands}\n\nOPTIONS:\n{options}\n\nOUTPUT:\n  One JSON value on stdout under --format json; `marketvault schema` names each command's.\n\nEXIT CODES:\n  0 ok   1 the answer is no   2 usage, input, credential, io   4 not found   7 retryable   8 partial\n\nEXAMPLES:\n  marketvault schema --format json\n";
 
 /// A leaf's help: the fixed headings, filled from its [`Leaf`], with its arguments when it
 /// takes one and its variables when it reads one.
@@ -382,12 +437,26 @@ fn collect(args: &CollectArgs) -> Result<(Value, u8), MarketError> {
     Ok((report.value, report.exit))
 }
 
+/// A reader: the calendar and the store, at the instant argv names. No clock is read.
+fn check(args: &CheckArgs) -> Result<(Value, u8), MarketError> {
+    let asked = ledger::Asked {
+        at: args.at,
+        store: args.store.clone(),
+        calendar: calendar::read(&args.calendar)?,
+    };
+    let checked = ledger::check(&asked)?;
+    Ok((checked.value, checked.exit))
+}
+
 /// Runs one command and writes its streams through [`render`]. Returns the exit.
 pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (answered, format) = match &cli.command {
         Command::Sessions {
             action: SessionsAction::Collect(args),
         } => (collect(args), args.output.or(COLLECT.format)),
+        Command::Ledger {
+            action: LedgerAction::Check(args),
+        } => (check(args), args.output.or(CHECK.format)),
         Command::Schema(args) => (
             schema(&args.command).map(|value| (value, 0)),
             args.output.or(SCHEMA.format),

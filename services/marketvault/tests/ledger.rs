@@ -1,0 +1,289 @@
+//! `ledger check --at` over stores `sessions collect` wrote through a stub (architecture.md
+//! section 13.4): exit 1 is the answer no, and the answer is as of `--at`.
+
+mod support;
+
+use std::path::Path;
+
+use marketvault::ledger::Checked;
+use marketvault::store::Writer;
+use serde_json::json;
+use support::*;
+use tempfile::TempDir;
+use vendor_wire::RunId;
+
+/// After the run of [`RUN`] has ended, before the one of [`NEXT_RUN`] starts.
+const BETWEEN: &str = "2025-01-24T12:00:00Z";
+const AFTER: &str = "2025-01-25T12:00:00Z";
+/// Every session that may be asked from [`NEXT_RUN`] to the end of 2025-01-27.
+const FOUR: [&str; 4] = ["2025-01-15", "2025-01-16", "2025-01-17", "2025-01-21"];
+
+/// One row under the floor: the answer that stops [`first_run`].
+fn under_floor() -> Vec<u8> {
+    grouped_body(FLOOR - 1, "", 1)
+}
+
+/// The run of [`RUN`]: 2025-01-15 held, 2025-01-16 answered under the floor, 2025-01-17 not
+/// asked.
+fn first_run(store: &Path) -> TestResult {
+    let stub = Stub::serving(&["2025-01-15"])
+        .answering(&session_url("2025-01-16"), Reply::Status(OK, under_floor()));
+    run(store, &stub, RUN)??;
+    Ok(())
+}
+
+/// The run of [`NEXT_RUN`] holds every session it may ask.
+fn second_run(store: &Path) -> TestResult {
+    run(store, &Stub::serving(&FOUR), NEXT_RUN)??;
+    Ok(())
+}
+
+/// "Asked and failed" and "never asked" stay apart, a session asked twice names its last
+/// attempt, and the exit follows the missing list alone. Mutations 2026-12-28, each red here:
+/// exit 0 whatever is missing; the missing list newest first; `last_attempt` the session's
+/// first attempt; `rows` read from `status`.
+#[test]
+fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_missing_answers_0(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    first_run(temp.path())?;
+    let asked_once = checked(temp.path(), BETWEEN)??.value["missing"][0].clone();
+    let failing = Stub::serving(&FOUR).replacing(
+        &session_url("2025-01-16"),
+        Reply::Status(503, b"synthetic".to_vec()),
+    );
+    drop(run(temp.path(), &failing, NEXT_RUN)?);
+    let no = checked(temp.path(), AFTER)??;
+    run(temp.path(), &Stub::serving(&FOUR), "2025-01-26T10:10:00Z")??;
+    let yes = checked(temp.path(), "2025-01-26T12:00:00Z")??;
+    let never = |session: &str| json!({"session": session, "attempts": 0, "last_attempt": null, "in_flight": false});
+    assert_eq!(
+        (
+            asked_once,
+            no.exit,
+            no.value["sessions"].clone(),
+            no.value["missing"].clone(),
+            yes.exit,
+            yes.value["sessions"].clone(),
+            yes.value["missing"].clone()
+        ),
+        (
+            json!({
+                "session": "2025-01-16",
+                "attempts": 1,
+                "last_attempt": {
+                    "requested_at": "2025-01-24T10:10:10.000000Z",
+                    "received_at": "2025-01-24T10:10:11.000000Z",
+                    "status": 200,
+                    "outcome": "failed",
+                    "verdict": "transient_failure",
+                    "closed_at": "2025-01-24T10:10:12.000000Z",
+                    "truncated": false,
+                    "rows": 4999,
+                    "refusal": "under_floor",
+                },
+                "in_flight": false,
+            }),
+            1,
+            json!({"may_be_asked": 4, "held": 1, "missing": 3}),
+            json!([
+                {
+                    "session": "2025-01-16",
+                    "attempts": 2,
+                    "last_attempt": {
+                        "requested_at": "2025-01-25T10:10:06.000000Z",
+                        "received_at": "2025-01-25T10:10:07.000000Z",
+                        "status": 503,
+                        "outcome": "failed",
+                        "verdict": "transient_failure",
+                        "closed_at": "2025-01-25T10:10:08.000000Z",
+                        "truncated": false,
+                        "rows": null,
+                        "refusal": null,
+                    },
+                    "in_flight": false,
+                },
+                never("2025-01-17"),
+                never("2025-01-21"),
+            ]),
+            0,
+            json!({"may_be_asked": 4, "held": 4, "missing": 0}),
+            json!([])
+        )
+    );
+    Ok(())
+}
+
+/// The same `--at` gives the same report after a later run held what was missing. Mutations
+/// 2026-12-28, each red here: the `opened_at` bound dropped from the session read; the
+/// `started_at` bound dropped from the run read; a session read held by any of its attempts
+/// once it has a row.
+#[test]
+fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult {
+    let temp = TempDir::new()?;
+    first_run(temp.path())?;
+    let before = checked(temp.path(), BETWEEN)??;
+    second_run(temp.path())?;
+    let after = checked(temp.path(), BETWEEN)??;
+    assert_eq!((after.exit, after.value), (1, before.value));
+    Ok(())
+}
+
+/// Mutations 2026-12-28, each red here: `exit` read from `planned`; `calendar_sha256` read
+/// from another column; `bytes` summed from `stored_bytes`; the `closed_at` bound dropped from
+/// the blob read.
+#[test]
+fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_hold() -> TestResult {
+    let temp = TempDir::new()?;
+    first_run(temp.path())?;
+    let stored = rows(temp.path(), "SELECT sum(stored_bytes) FROM blobs")?.concat();
+    let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
+    let read = checked(temp.path(), BETWEEN)??;
+    let during = checked(temp.path(), "2025-01-24T10:10:08Z")??;
+    let bodies = ROBOTS.len() + grouped_body(FLOOR, "", 1).len();
+    assert_eq!(
+        (
+            read.value["last_run"].clone(),
+            read.value["runs"].clone(),
+            read.value["calendar"]["sha256"].clone(),
+            read.value["blobs"].clone(),
+            during.value["blobs"]["count"].clone(),
+            during.value["blobs"]["bytes"].clone()
+        ),
+        (
+            json!({
+                "run_id": "sessions-20250124T101000.000000Z",
+                "started_at": "2025-01-24T10:10:00.000000Z",
+                "in_flight": false,
+                "finished_at": "2025-01-24T10:10:13.000000Z",
+                "exit": 8,
+                "stopped_by": "transient",
+                "calendar_sha256": digest.hex(),
+                "planned": 3,
+                "held": 1,
+                "left_missing": 2,
+            }),
+            json!({"started": 1, "in_flight": 0, "interrupted": 0}),
+            json!(digest.hex()),
+            json!({
+                "count": 3,
+                "bytes": bodies + under_floor().len(),
+                "stored_bytes": stored.parse::<u64>()?,
+            }),
+            json!(2),
+            json!(bodies)
+        )
+    );
+    Ok(())
+}
+
+/// A dead writer's run and attempt read in flight from the instant each opened until the next
+/// run's sweep closes them, and the earlier instant reads the same after that sweep; an open
+/// attempt of another kind whose target is a day is no session's. Mutations 2026-12-28, each red
+/// here: an attempt opened after `--at` read in flight; an attempt closed after `--at` read
+/// closed; a run's close, or its `stopped_by` alone, shown whenever it came; the kind not asked;
+/// no attempt, or no run, read in flight; `interrupted` never counted.
+#[test]
+fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() -> TestResult {
+    let temp = TempDir::new()?;
+    {
+        let writer = Writer::open(temp.path(), &RunId::new("sessions-dead"))?;
+        writer.start_run(RUN.parse()?, "a digest")?;
+        writer.db().execute(
+            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+             VALUES ('dead', 'sessions-dead', 'grouped_daily', '2025-01-15', 'u',
+                     '2025-01-24T10:10:05.000000Z'),
+                    ('other', 'sessions-dead', 'robots', '2025-01-16', 'u',
+                     '2025-01-24T10:10:01.000000Z')",
+            [],
+        )?;
+    }
+    let first = |read: &Checked| read.value["missing"][0].clone();
+    let unopened = checked(temp.path(), "2025-01-24T10:10:04Z")??;
+    let open = checked(temp.path(), "2025-01-24T10:10:05Z")??;
+    drop(run(temp.path(), &Stub::serving(&[]), NEXT_RUN)?);
+    let open_again = checked(temp.path(), "2025-01-24T10:10:05Z")??;
+    let swept = checked(temp.path(), NEXT_RUN)??;
+    assert_eq!(
+        (
+            first(&unopened),
+            first(&open),
+            open.value["missing"][1]["in_flight"].clone(),
+            open.value["runs"].clone(),
+            open.value["last_run"].clone(),
+            open_again.value == open.value,
+            first(&swept),
+            swept.value["runs"].clone()
+        ),
+        (
+            json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": false}),
+            json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": true}),
+            json!(false),
+            json!({"started": 1, "in_flight": 1, "interrupted": 0}),
+            json!({
+                "run_id": "sessions-dead",
+                "started_at": "2025-01-24T10:10:00.000000Z",
+                "in_flight": true,
+                "finished_at": null,
+                "exit": null,
+                "stopped_by": null,
+                "calendar_sha256": "a digest",
+                "planned": null,
+                "held": null,
+                "left_missing": null,
+            }),
+            true,
+            json!({
+                "session": "2025-01-15",
+                "attempts": 1,
+                "last_attempt": {
+                    "requested_at": null,
+                    "received_at": null,
+                    "status": null,
+                    "outcome": "interrupted",
+                    "verdict": null,
+                    "closed_at": "2025-01-25T10:10:00.000000Z",
+                    "truncated": null,
+                    "rows": null,
+                    "refusal": null,
+                },
+                "in_flight": false,
+            }),
+            json!({"started": 2, "in_flight": 1, "interrupted": 1})
+        )
+    );
+    Ok(())
+}
+
+/// A reader makes no store, reads no other version and never reads a day past the calendar as
+/// "no session". Mutations 2026-12-28, each red here: the log's absence not asked; the version
+/// not asked; the plan's error read as no session.
+#[test]
+fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_nothing_is_made(
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let (absent, another) = (temp.path().join("absent"), temp.path().join("another"));
+    let writer = Writer::open(&another, &RunId::new("sessions-made"))?;
+    writer.db().execute_batch("PRAGMA user_version = 2")?;
+    drop(writer);
+    let code = |store: &Path, at: &str| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(checked(store, at)?
+            .err()
+            .map(|why| (why.code().name(), why.code().exit())))
+    };
+    assert_eq!(
+        (
+            code(&absent, BETWEEN)?,
+            absent.exists(),
+            code(&another, BETWEEN)?,
+            code(&another, "2028-01-02T00:00:00Z")?
+        ),
+        (
+            Some(("input_absent", 4)),
+            false,
+            Some(("input_schema_mismatch", 2)),
+            Some(("calendar_uncovered", 2))
+        )
+    );
+    Ok(())
+}

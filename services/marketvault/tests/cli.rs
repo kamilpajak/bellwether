@@ -1,4 +1,4 @@
-//! The binary: one JSON value on stdout for 0 and 8, one error object on stderr otherwise, a
+//! The binary: one JSON value on stdout for 0, 1 and 8, one error object on stderr otherwise, a
 //! `schema` and a `--help` generated from the parser. The binary the tests spawn sends to the
 //! loopback only, so no command below reaches the vendor.
 
@@ -9,10 +9,11 @@ use std::sync::OnceLock;
 
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
-use marketvault::store::LOCK;
+use marketvault::store::{Writer, LOCK};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use vault_core::lease::Lease;
+use vendor_wire::RunId;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -155,7 +156,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         .iter()
         .map(|command| json!([command["writes_store"], command["sends_requests"]]))
         .collect();
-    let format_of_schema = commands.get(1).map(|command| command["options"][1].clone());
+    let format_of_schema = commands.get(2).map(|command| command["options"][1].clone());
     let codes: Vec<(String, u64, bool)> = schema["error_codes"]
         .as_array()
         .cloned()
@@ -230,7 +231,11 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         ),
         (
             Some(0),
-            vec![json!(["sessions", "collect"]), json!(["schema"])],
+            vec![
+                json!(["sessions", "collect"]),
+                json!(["ledger", "check"]),
+                json!(["schema"])
+            ],
             vec![
                 json!(["store", true, "path", null, null]),
                 json!(["pace-root", true, "path", null, null]),
@@ -239,7 +244,11 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["format", false, "enum", "human", ["human", "json"]]),
                 json!(["json", false, "flag", false, null]),
             ],
-            vec![json!([true, true]), json!([false, false])],
+            vec![
+                json!([true, true]),
+                json!([false, false]),
+                json!([false, false])
+            ],
             Some(json!(["format", "json"])),
             true,
             [
@@ -255,6 +264,81 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             json!([{"name": "MASSIVE_API_KEY_FILE", "doc": "a file holding the vendor's key, readable by its owner alone"}]),
             ErrorCode::ALL.len(),
             expected,
+        )
+    );
+    Ok(())
+}
+
+/// `ledger check` in the manifest and in its help: a reader that takes an instant, whose exit 1
+/// is an answer on stdout. Mutations 2026-12-28, each red here: `--at` optional; the command
+/// stated to write the store; the exit-1 line left out; exit 1 left out of `STDOUT_EXITS`; the
+/// command's format without `--format` json.
+#[test]
+fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> TestResult {
+    let out = marketvault(&["schema", "ledger", "check"], None)?;
+    let check = serde_json::from_slice::<Value>(&out.stdout)?["commands"][0].clone();
+    let options: Vec<Value> = check["options"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|option| {
+            json!([
+                option["name"],
+                option["required"],
+                option["type"],
+                option["default"]
+            ])
+        })
+        .collect();
+    let exits: Vec<(String, String)> = check["exits"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|(exit, line)| (exit.clone(), line.as_str().unwrap_or_default().to_owned()))
+        .filter(|(exit, _)| exit != "2")
+        .collect();
+    let help = marketvault(&["ledger", "check", "--help"], None)?;
+    assert_eq!(
+        (
+            options,
+            check["output"].clone(),
+            json!([check["writes_store"], check["sends_requests"]]),
+            exits,
+            String::from_utf8_lossy(&help.stdout)
+                .contains("stdout: for exit 0 or 1, one marketvault.ledger/1 object")
+        ),
+        (
+            vec![
+                json!(["at", true, "string", null]),
+                json!(["store", true, "path", null]),
+                json!(["calendar", true, "path", null]),
+                json!(["format", false, "enum", "human"]),
+                json!(["json", false, "flag", false]),
+            ],
+            json!("marketvault.ledger/1"),
+            json!([false, false]),
+            [
+                ("0", "no session that may be asked at --at is missing"),
+                (
+                    "1",
+                    "a session that may be asked at --at is missing, and the report names each: \
+                     the result on stdout"
+                ),
+                (
+                    "4",
+                    "input_absent (the store or the calendar file): stdout empty"
+                ),
+                (
+                    "7",
+                    "lease_held (another connection kept the log locked past SQLite's busy \
+                     wait): retryable, stdout empty"
+                ),
+            ]
+            .map(|(exit, line)| (exit.to_owned(), line.to_owned()))
+            .to_vec(),
+            true
         )
     );
     Ok(())
@@ -338,6 +422,8 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         &["--help"][..],
         &["sessions", "--help"],
         &["sessions", "collect", "--help"],
+        &["ledger", "--help"],
+        &["ledger", "check", "--help"],
         &["schema", "--help"],
     ] {
         let help = marketvault(level, None)?;
@@ -374,7 +460,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         (
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0, json!("invalid_argument")),
-            vec![(Some(0), 0, [true; 5]); 4],
+            vec![(Some(0), 0, [true; 5]); 6],
             true,
             (true, true)
         )
@@ -450,6 +536,56 @@ fn a_parser_refusal_keeps_the_parsers_whole_text_in_the_format_the_command_would
             true,
             true,
             true,
+        )
+    );
+    Ok(())
+}
+
+/// Exit 1 is an answer: the report on stdout, stderr empty, as for exit 0, in either format.
+/// Mutations 2026-12-28, each red here: the report's exit dropped at the dispatch; the format
+/// asked for not read.
+#[test]
+fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestResult {
+    let temp = TempDir::new()?;
+    drop(Writer::open(temp.path(), &RunId::new("sessions-made"))?);
+    let check = |at: &str, format: &str| {
+        marketvault(
+            &[
+                "ledger",
+                "check",
+                "--at",
+                at,
+                "--store",
+                text(temp.path()),
+                "--calendar",
+                CALENDAR,
+                format,
+            ],
+            None,
+        )
+    };
+    let (no, yes) = (
+        check("2025-01-24T10:10:00Z", "--json")?,
+        check("2025-01-21T10:10:00Z", "--json")?,
+    );
+    let human = check("2025-01-24T10:10:00Z", "--format=human")?;
+    let missing = |out: &Output| -> Result<Value, serde_json::Error> {
+        Ok(serde_json::from_slice::<Value>(&out.stdout)?["sessions"]["missing"].clone())
+    };
+    assert_eq!(
+        (
+            (no.status.code(), no.stderr.len(), missing(&no)?),
+            (yes.status.code(), yes.stderr.len(), missing(&yes)?),
+            human.status.code(),
+            String::from_utf8_lossy(&human.stdout)
+                .lines()
+                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#))
+        ),
+        (
+            (Some(1), 0, json!(3)),
+            (Some(0), 0, json!(0)),
+            Some(1),
+            true
         )
     );
     Ok(())

@@ -471,11 +471,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         "schema": COLLECT_SCHEMA,
         "run_id": run_id,
         "at": store::stamp(started),
-        "calendar": {
-            "sha256": ask.calendar.sha256(),
-            "first": store::day_text(ask.calendar.first()),
-            "last": store::day_text(ask.calendar.last()),
-        },
+        "calendar": ask.calendar.named(),
         "swept": {"attempts": swept_attempts, "runs": swept_runs},
         "robots": driver.robots,
         "sessions": {

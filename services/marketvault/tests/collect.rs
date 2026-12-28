@@ -765,6 +765,29 @@ fn a_second_writer_is_refused_lease_held() -> TestResult {
     Ok(())
 }
 
+/// A second connection can keep the log locked now that `ledger check` reads it: past SQLite's
+/// busy wait the writer ends `lease_held`, exit 7 and retryable, never `io_failed`, and has
+/// asked nothing. Mutation 2026-12-28, every SQLite error `io_failed`: red here.
+#[test]
+fn a_log_another_connection_keeps_locked_is_lease_held_for_the_writer() -> TestResult {
+    let temp = TempDir::new()?;
+    drop(Writer::open(temp.path(), &RunId::new("sessions-made"))?);
+    let other = rusqlite::Connection::open(temp.path().join(LOG))?;
+    other.execute_batch("BEGIN EXCLUSIVE")?;
+    let stub = Stub::serving(&PLANNED);
+    let refused = run(temp.path(), &stub, RUN)?;
+    assert_eq!(
+        (
+            refused
+                .err()
+                .map(|why| (why.code().name(), why.code().exit(), why.code().retryable())),
+            stub.asked().len()
+        ),
+        (Some(("lease_held", 7, true)), 0)
+    );
+    Ok(())
+}
+
 /// Nothing was asked of the vendor: the attempt closes `not_sent` with no verdict and no blob,
 /// and `asked` does not count its session. Mutations 2026-12-28, each red here: a gate refusal
 /// read as a budget error; its attempt abandoned instead of closed `not_sent`; `asked` counted
