@@ -5,6 +5,40 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The word the contact reader's refusals name the file's value by.
+const NOUN: &str = "contact";
+
+/// Why a file a `_FILE` variable names gave no value. One rule for every mounted secret, read by
+/// [`read`] and by `credential::read`; `noun` is the reader's word for what the file holds.
+#[derive(Debug, thiserror::Error)]
+pub enum FileError {
+    #[error("{file_variable} names {}, and no file is there", shown(.path))]
+    Absent {
+        file_variable: &'static str,
+        path: PathBuf,
+    },
+    /// `why` is the io error's own text or "not UTF-8"; neither carries the file's bytes.
+    #[error("{file_variable} names {}, which could not be read: {why}", shown(.path))]
+    Unreadable {
+        file_variable: &'static str,
+        path: PathBuf,
+        why: String,
+    },
+    #[error("{file_variable} names {}, which holds no {noun}", shown(.path))]
+    Empty {
+        file_variable: &'static str,
+        path: PathBuf,
+        noun: &'static str,
+    },
+    /// A second line or a carriage return would reach a request header.
+    #[error("{file_variable} names {}, whose {noun} holds a control character", shown(.path))]
+    ControlCharacter {
+        file_variable: &'static str,
+        path: PathBuf,
+        noun: &'static str,
+    },
+}
+
 /// Why no contact was read. Each maps to one section 5.1 code through [`ContactError::code`].
 #[derive(Debug, thiserror::Error)]
 pub enum ContactError {
@@ -14,32 +48,11 @@ pub enum ContactError {
         variable: &'static str,
         file_variable: &'static str,
     },
-    #[error("{file_variable} names {}, and no file is there", shown(.path))]
-    FileAbsent {
-        file_variable: &'static str,
-        path: PathBuf,
-    },
-    /// `why` is the io error's own text or "not UTF-8"; neither carries the file's bytes.
-    #[error("{file_variable} names {}, which could not be read: {why}", shown(.path))]
-    FileUnreadable {
-        file_variable: &'static str,
-        path: PathBuf,
-        why: String,
-    },
-    #[error("{file_variable} names {}, which holds no contact", shown(.path))]
-    FileEmpty {
-        file_variable: &'static str,
-        path: PathBuf,
-    },
-    /// A second line or a carriage return would reach the User-Agent header.
-    #[error("{file_variable} names {}, whose contact holds a control character", shown(.path))]
-    ControlCharacter {
-        file_variable: &'static str,
-        path: PathBuf,
-    },
+    #[error(transparent)]
+    File(#[from] FileError),
 }
 
-/// A `_FILE` value that is no absolute path may be the address itself, set in the wrong variable.
+/// A `_FILE` value that is no absolute path may be the value itself, set in the wrong variable.
 fn shown(path: &Path) -> String {
     if path.is_absolute() {
         path.display().to_string()
@@ -54,10 +67,10 @@ impl ContactError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::BothSet { .. } => "invalid_argument",
-            Self::FileAbsent { .. } => "input_absent",
-            Self::FileUnreadable { .. } => "io_failed",
-            Self::FileEmpty { .. } => "credential_contact_missing",
-            Self::ControlCharacter { .. } => "input_unparseable",
+            Self::File(FileError::Absent { .. }) => "input_absent",
+            Self::File(FileError::Unreadable { .. }) => "io_failed",
+            Self::File(FileError::Empty { .. }) => "credential_contact_missing",
+            Self::File(FileError::ControlCharacter { .. }) => "input_unparseable",
         }
     }
 
@@ -79,23 +92,29 @@ pub fn read(
             variable,
             file_variable,
         }),
-        (_, Some(path)) => from_file(file_variable, PathBuf::from(path)),
+        (_, Some(path)) => Ok(from_file(file_variable, PathBuf::from(path), NOUN)?),
         (Some(value), None) => Ok(value.into_string().unwrap_or_default()),
         (None, None) => Ok(String::new()),
     }
 }
 
-fn from_file(file_variable: &'static str, path: PathBuf) -> Result<String, ContactError> {
+/// The value of the file `file_variable` names: UTF-8, one trailing `\n` removed, not empty and
+/// free of control characters.
+pub(crate) fn from_file(
+    file_variable: &'static str,
+    path: PathBuf,
+    noun: &'static str,
+) -> Result<String, FileError> {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ContactError::FileAbsent {
+            return Err(FileError::Absent {
                 file_variable,
                 path,
             })
         }
         Err(why) => {
-            return Err(ContactError::FileUnreadable {
+            return Err(FileError::Unreadable {
                 file_variable,
                 path,
                 why: why.to_string(),
@@ -103,7 +122,7 @@ fn from_file(file_variable: &'static str, path: PathBuf) -> Result<String, Conta
         }
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Err(ContactError::FileUnreadable {
+        return Err(FileError::Unreadable {
             file_variable,
             path,
             why: "not UTF-8".to_owned(),
@@ -111,15 +130,17 @@ fn from_file(file_variable: &'static str, path: PathBuf) -> Result<String, Conta
     };
     let value = text.strip_suffix('\n').unwrap_or(&text);
     if value.is_empty() {
-        return Err(ContactError::FileEmpty {
+        return Err(FileError::Empty {
             file_variable,
             path,
+            noun,
         });
     }
     if value.chars().any(char::is_control) {
-        return Err(ContactError::ControlCharacter {
+        return Err(FileError::ControlCharacter {
             file_variable,
             path,
+            noun,
         });
     }
     Ok(value.to_owned())

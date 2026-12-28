@@ -58,8 +58,17 @@ pub struct TransportProfile {
 }
 
 /// The only place a credential VALUE lives. A `Request` and every ledger row carry the name.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Credentials(Vec<(String, String)>);
+
+/// Names only: `Wire` derives `Debug` and holds one, so a derived print would carry every value.
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
 
 impl Credentials {
     #[must_use]
@@ -1507,6 +1516,23 @@ pub(crate) mod tests {
             ]),
             "the profile holds {:?}",
             contact()
+        );
+        Ok(())
+    }
+
+    /// `Wire` derives `Debug` and holds the credentials. Mutation 2026-12-28, `#[derive(Debug)]`
+    /// restored on `Credentials`: red here.
+    #[test]
+    fn a_debug_print_of_the_credentials_or_of_a_wire_names_each_credential_and_no_value() -> Checked
+    {
+        let store = tempfile::tempdir()?;
+        let shown = [
+            format!("{:?}", held()),
+            format!("{:?}", wire(held(), store.path(), &WaitRecorder::default())),
+        ];
+        assert_eq!(
+            shown.map(|text| (text.contains(CONTACT), text.contains(CONTACT_ADDRESS))),
+            [(true, false), (true, false)]
         );
         Ok(())
     }
@@ -4257,6 +4283,7 @@ pub mod testing {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::path::Path;
+    use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -4288,10 +4315,21 @@ pub mod testing {
         serve(heads.into_iter().map(|head| (head, Vec::new())).collect())
     }
 
+    /// The request heads a loopback server read, in order, for a test that asserts what was sent.
+    pub type HeadsAsked = Arc<Mutex<Vec<String>>>;
+
     /// Answers one connection per `(head, body)`, in order, until all are answered or
     /// `SERVER_DEADLINE` passes, so a send that never comes cannot hang the suite.
     pub fn serve(
         answers: Vec<(String, Vec<u8>)>,
+    ) -> Result<(String, AnswerServer), Box<dyn std::error::Error>> {
+        serve_recording(answers, HeadsAsked::default())
+    }
+
+    /// [`serve`], pushing each request head it reads onto `asked` before it answers.
+    pub fn serve_recording(
+        answers: Vec<(String, Vec<u8>)>,
+        asked: HeadsAsked,
     ) -> Result<(String, AnswerServer), Box<dyn std::error::Error>> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
@@ -4304,10 +4342,13 @@ pub mod testing {
                     Ok((mut stream, _peer)) => {
                         stream.set_nonblocking(false)?;
                         stream.set_read_timeout(Some(TEST_TIMEOUT))?;
-                        let mut asked = Vec::new();
+                        let mut head = Vec::new();
                         let mut byte = [0_u8; 1];
-                        while !asked.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? == 1 {
-                            asked.extend_from_slice(&byte);
+                        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? == 1 {
+                            head.extend_from_slice(&byte);
+                        }
+                        if let Ok(mut asked) = asked.lock() {
+                            asked.push(String::from_utf8_lossy(&head).into_owned());
                         }
                         let (head, body) = answers.get(answered).cloned().unwrap_or_default();
                         if head == NO_ANSWER {
