@@ -365,8 +365,9 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
     Ok(())
 }
 
-/// `schema <path>` prints that command alone, in either spelling of JSON; a path no command has
-/// is refused. Mutation 2026-12-28, the path ignored: red here.
+/// `schema <path>` prints that command alone, with the variable it reads, in either spelling of
+/// JSON; a path no command has is refused. Mutations 2026-12-28, each red here: the path
+/// ignored; the manifest's `env` emptied whenever a path is asked.
 #[test]
 fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refused() -> TestResult {
     let one = marketvault(&["schema", "sessions", "collect", "--json"], None)?;
@@ -380,9 +381,10 @@ fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refuse
         .collect();
     let unknown = marketvault(&["schema", "sessions", "show", "--format", "json"], None)?;
     assert_eq!(
-        (paths, refusal(&unknown)?),
+        (paths, schema["env"][0]["name"].clone(), refusal(&unknown)?),
         (
             vec![json!(["sessions", "collect"])],
+            json!(KEY_FILE_VARIABLE),
             (Some(2), 0, json!("invalid_argument"))
         )
     );

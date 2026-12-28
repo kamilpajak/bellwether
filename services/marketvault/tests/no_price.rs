@@ -21,6 +21,8 @@ const NUMBER: u64 = 918_273_645_546;
 const COMMANDS: [&[&str]; 3] = [&["sessions", "collect"], &["ledger", "check"], &["schema"]];
 /// After every run below has ended: `ledger check` reads each attempt the run closed.
 const CHECKED_AT: &str = "2025-01-24T12:00:00Z";
+/// Each form `ledger check` is run in over each store.
+const FORMATS: [&str; 2] = ["human", "json"];
 
 /// The token, the number's digits, and the token as a `{:?}` print of its bytes shows it.
 fn needles() -> [String; 3] {
@@ -59,7 +61,8 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
 /// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
 /// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; its report
 /// given the first bytes of each stored body, in `ledger::check` or at the dispatch;
-/// `CHECKED_AT` past the calendar, so no report names a closed attempt.
+/// `CHECKED_AT` past the calendar, so no report names a closed attempt. A report names one, in
+/// each form, exactly when its run asked a session.
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
@@ -70,7 +73,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             .answering(&first, held.clone())
             .answering(&session_url("2025-01-16"), reply)
     };
-    let stubs = [
+    let asking = [
         after_one_held(Reply::Status(
             OK,
             marked(r#"{"results":{"T":"NAME","c":NUMBER}}"#),
@@ -96,6 +99,8 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         after_one_held(Reply::OverLimit(grouped_body(3, TOKEN, NUMBER))),
         Stub::serving(&[]).answering(&first, Reply::Status(OK, grouped_body(3, TOKEN, NUMBER))),
         Stub::serving(&[]).answering(&first, Reply::Status(401, marked("NAME NUMBER"))),
+    ];
+    let stopped_at_robots = [
         Stub::serving(&[]).replacing(
             &massive::robots_url(),
             Reply::Status(OK, marked("<html>NAME NUMBER")),
@@ -107,8 +112,8 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     ];
     let mut texts = Vec::new();
     let mut blobs_marked = Vec::new();
-    let mut naming_an_attempt = 0;
-    for stub in &stubs {
+    let mut naming_an_attempt = Vec::new();
+    for stub in asking.iter().chain(&stopped_at_robots) {
         let temp = TempDir::new()?;
         let ended = run(temp.path(), stub, RUN)?;
         let debug = format!("{ended:?}");
@@ -117,7 +122,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             &ended.map(|report| (report.value, report.exit)),
         ));
         texts.push(format!("{:?}", checked(temp.path(), CHECKED_AT)?));
-        for format in ["human", "json"] {
+        for format in FORMATS {
             let store = temp.path().to_str().unwrap_or_default();
             let argv: Vec<String> = ["marketvault", "ledger", "check", "--at", CHECKED_AT]
                 .into_iter()
@@ -128,8 +133,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             let (mut out, mut err) = (Vec::new(), Vec::new());
             texts.push(cli::run(&cli::parse(&argv)?, &argv, &mut out, &mut err).to_string());
             let out = String::from_utf8_lossy(&out).into_owned();
-            naming_an_attempt +=
-                usize::from(format == "json" && out.contains(r#""last_attempt":{"#));
+            naming_an_attempt.push(out.contains(r#""last_attempt":{"#));
             texts.extend([out, String::from_utf8_lossy(&err).into_owned()]);
         }
         let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
@@ -144,6 +148,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let listed = schema(&[])?;
     texts.push(listed.to_string());
     let ran: Vec<Value> = COMMANDS.iter().map(|path| json!(path)).collect();
+    let reports = |stubs: usize| stubs * FORMATS.len();
     let leaks: Vec<&String> = texts
         .iter()
         .filter(|text| needles().iter().any(|needle| text.contains(needle)))
@@ -158,7 +163,16 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
                 .collect()),
             leaks
         ),
-        (vec![true; stubs.len()], 10, Some(ran), Vec::new())
+        (
+            vec![true; asking.len() + stopped_at_robots.len()],
+            [
+                vec![true; reports(asking.len())],
+                vec![false; reports(stopped_at_robots.len())]
+            ]
+            .concat(),
+            Some(ran),
+            Vec::new()
+        )
     );
     Ok(())
 }
