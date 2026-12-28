@@ -630,8 +630,8 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
     Ok(())
 }
 
-/// Rule 5: a refused session stays missing, with no probe, after an older session this run or
-/// an earlier one holds, or was answered rows for and does not hold; also once the key is proved.
+/// Rule 5: a refused session stays missing and is counted, with no probe, once it or an older
+/// one was held or answered with rows, by this run or an earlier one; also once the key is proved.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
@@ -654,8 +654,18 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
     let no_rows = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
     let in_an_earlier_run = run(served.path(), &unheld(no_rows), NEXT_RUN)??;
     drop(run(served.path(), &Stub::serving(&PLANNED), AFTER_NEXT)?);
+    let own = TempDir::new()?;
+    let under = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), under_floor());
+    drop(run(own.path(), &under, RUN)?);
+    let thrice = refusing(&SEVEN, &["2025-01-15", "2025-01-21", "2025-01-22"]);
+    let after_its_own_rows = run(own.path(), &thrice, LATER_RUN)??;
     assert_eq!(
         (
+            (
+                sessions_asked(&thrice),
+                after_its_own_rows.value["sessions"].clone(),
+                after_its_own_rows.value["stopped_by"].clone()
+            ),
             [in_this_run, in_an_earlier_run]
                 .map(|report| report.value["sessions"]["closed_outside"].clone()),
             rows(
@@ -679,6 +689,13 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
             )?
         ),
         (
+            (
+                ["15", "21", "22"]
+                    .map(|day| format!("2025-01-{day}"))
+                    .to_vec(),
+                json!({"planned": 5, "asked": 3, "held": 0, "closed_outside": 0, "left_missing": 5}),
+                json!("refused")
+            ),
             [json!(0), json!(0)],
             ["15", "16", "17", "21"]
                 .map(|day| format!("2025-01-{day}|held"))

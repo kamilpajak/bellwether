@@ -85,9 +85,9 @@ CREATE TABLE sessions (
 const HOLD: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?2, 'held', seq, seq FROM attempts WHERE attempt_id = ?1";
-/// Section 13.4's `outside_history` rule as the store reads it at the close `?1` of a run:
-/// `?2` is that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is that attempt or a
-/// usable one; no older session is held or was answered with rows; the run holds a later one.
+/// `outside_history` (section 13.4) as the store reads it at the close `?1` of a run: `?2` is
+/// that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is `?2` or a usable attempt; no
+/// older session is held; no session up to `?3` was answered with rows; the run holds a later one.
 const CLOSE_OUTSIDE: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?3, 'outside_history', a.seq, d.seq
@@ -97,7 +97,7 @@ SELECT ?3, 'outside_history', a.seq, d.seq
    AND d.kind = 'grouped_daily' AND (d.seq = a.seq OR d.verdict = 'usable')
    AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.state = 'held' AND h.session < ?3)
    AND NOT EXISTS (SELECT 1 FROM attempts o WHERE o.kind = 'grouped_daily' AND o.rows > 0
-                    AND o.target < ?3)
+                    AND o.target <= ?3)
    AND EXISTS (SELECT 1 FROM sessions h JOIN attempts p ON p.seq = h.answer_seq
                 WHERE h.state = 'held' AND h.session > ?3 AND p.run_id = d.run_id)";
 
@@ -525,8 +525,8 @@ pub fn closed_sessions(db: &Connection) -> Result<BTreeSet<NaiveDate>, MarketErr
     listed.iter().map(|text| day_of(text)).collect()
 }
 
-/// The oldest session any answer held rows for, held or not: no session after it is closed
-/// `outside_history`.
+/// The oldest session any answer held rows for, held or not: neither it nor a session after it
+/// is closed `outside_history`.
 pub fn oldest_with_rows(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
     let oldest: Option<String> = db.query_row(
         "SELECT min(target) FROM attempts WHERE kind = ?1 AND rows > 0",
@@ -820,7 +820,10 @@ mod tests {
             close("rob", "n15", "2025-01-15")?,
         );
         db.execute("UPDATE attempts SET rows = 1 WHERE attempt_id = 'r15'", [])?;
-        let after_an_older_answer_with_rows = close("n16", "n16", "2025-01-16")?;
+        let after_an_answer_with_rows_older_or_its_own = (
+            close("n16", "n16", "2025-01-16")?,
+            close("u24", "n15", "2025-01-15")?,
+        );
         hold(&["u24", "u22"])?;
         let answered_in_another_run = close("u22", "n15", "2025-01-15")?;
         hold(&[])?;
@@ -842,12 +845,12 @@ mod tests {
                 of_another_session,
                 held_by_another_run,
                 by_no_usable_session_attempt,
-                after_an_older_answer_with_rows,
+                after_an_answer_with_rows_older_or_its_own,
                 answered_in_another_run,
                 with_no_later_session_held,
                 matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
             ),
-            ((1, 1), 0, 0, 0, 0, (0, 0), 0, 0, 0, true)
+            ((1, 1), 0, 0, 0, 0, (0, 0), (0, 0), 0, 0, true)
         );
         Ok(())
     }

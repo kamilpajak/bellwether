@@ -479,7 +479,7 @@ impl Driver<'_> {
 
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
     /// and closes `pending` in its attempt's close; a 403 `NOT_AUTHORIZED` closes its own session
-    /// there when no older session was answered with rows and this run holds a later one.
+    /// there when neither it nor an older one was answered with rows and the run holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
@@ -490,7 +490,9 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        let preceded = self.oldest_with_rows.is_some_and(|served| served < session);
+        let preceded = self
+            .oldest_with_rows
+            .is_some_and(|served| served <= session);
         let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
         let closed_with_it = pending.len();
         let turn = match self.turn(described, &request, |answer| {
