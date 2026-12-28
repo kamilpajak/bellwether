@@ -13,6 +13,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use marketvault::calendar::{self, Calendar};
 use marketvault::collect::{self, Ask, Report, ADJUSTED, INCLUDE_OTC};
 use marketvault::error::MarketError;
+use marketvault::ledger::{self, Checked};
 use marketvault::store::LOG;
 use pit::ObservationTime;
 use rusqlite::Connection;
@@ -216,6 +217,15 @@ pub fn run(
     at: &str,
 ) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
     Ok(collect::run(&ask(store)?, stub, &Tick::at(at)?))
+}
+
+/// `ledger check --at` over the committed calendar.
+pub fn checked(store: &Path, at: &str) -> Result<Result<Checked, MarketError>, Box<dyn Error>> {
+    Ok(ledger::check(&ledger::Asked {
+        at: at.parse()?,
+        store: store.to_path_buf(),
+        calendar: calendar()?,
+    }))
 }
 
 pub fn log(store: &Path) -> Result<Connection, Box<dyn Error>> {

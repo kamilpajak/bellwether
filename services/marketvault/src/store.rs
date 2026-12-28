@@ -13,7 +13,7 @@ use pit::ObservationTime;
 use rusqlite::{params, Connection, OpenFlags};
 use vault_core::blobs::{BlobStore, Stored, WritePolicy};
 use vault_core::lease::Lease;
-use vault_core::sqlite::connect;
+use vault_core::sqlite::{connect, read_only};
 use vault_core::LeaseError;
 use vendor_wire::{
     abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
@@ -27,6 +27,8 @@ pub const BLOBS: &str = "blobs";
 /// One form for every payload: a plain zstd frame, as the filings store writes (section 13.6).
 pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
 pub const SCHEMA_VERSION: i64 = 1;
+/// `runs.stopped_by` of a run a dead writer left open.
+pub const INTERRUPTED: &str = "interrupted";
 const DAY: &str = "%Y-%m-%d";
 
 const SCHEMA: &str = "
@@ -84,6 +86,14 @@ pub fn stamp(at: DateTime<Utc>) -> String {
 #[must_use]
 pub fn day_text(day: NaiveDate) -> String {
     day.format(DAY).to_string()
+}
+
+/// A stored session day; the schema's glob admits a text that is no day.
+pub fn day_of(text: &str) -> Result<NaiveDate, MarketError> {
+    NaiveDate::parse_from_str(text, DAY).map_err(|why| MarketError::Unparseable {
+        what: format!("the stored session {text:?}"),
+        why: why.to_string(),
+    })
 }
 
 /// What an attempt asks, `attempts.kind`.
@@ -312,8 +322,8 @@ impl Writer {
             drop(closed);
         }
         let runs = self.db.execute(
-            "UPDATE runs SET finished_at = ?1, stopped_by = 'interrupted' WHERE finished_at IS NULL",
-            [stamp(at)],
+            "UPDATE runs SET finished_at = ?1, stopped_by = ?2 WHERE finished_at IS NULL",
+            [stamp(at).as_str(), INTERRUPTED],
         )?;
         Ok((open.len(), runs))
     }
@@ -325,15 +335,7 @@ impl Writer {
             .prepare("SELECT session FROM sessions")?
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
-        listed
-            .iter()
-            .map(|text| {
-                NaiveDate::parse_from_str(text, DAY).map_err(|why| MarketError::Unparseable {
-                    what: format!("the stored session {text:?}"),
-                    why: why.to_string(),
-                })
-            })
-            .collect()
+        listed.iter().map(|text| day_of(text)).collect()
     }
 
     fn opened(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
@@ -467,6 +469,14 @@ impl Sink for Writer {
     }
 }
 
+fn mismatch(log: &Path, found: i64) -> MarketError {
+    MarketError::SchemaMismatch {
+        path: log.to_path_buf(),
+        found,
+        expected: SCHEMA_VERSION,
+    }
+}
+
 fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
     let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match found {
@@ -477,11 +487,32 @@ fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
             ))?;
             Ok(())
         }
-        found => Err(MarketError::SchemaMismatch {
-            path: log.to_path_buf(),
-            found,
-            expected: SCHEMA_VERSION,
-        }),
+        found => Err(mismatch(log, found)),
+    }
+}
+
+/// A reader's connection: read-only, no lease, the version checked and nothing created. No log,
+/// and a store path that is a file, are `input_absent`; a log it could not ask for is
+/// `io_failed` with the log's path, never "does not exist".
+pub fn open_read(store: &Path) -> Result<Connection, MarketError> {
+    let log = store.join(LOG);
+    match log.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return Err(MarketError::Absent(log)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotADirectory => {
+            return Err(MarketError::Absent(log));
+        }
+        Err(why) => {
+            let named = format!("{}: {why}", log.display());
+            return Err(std::io::Error::new(why.kind(), named).into());
+        }
+    }
+    let db = read_only(&log)?;
+    let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if found == SCHEMA_VERSION {
+        Ok(db)
+    } else {
+        Err(mismatch(&log, found))
     }
 }
 

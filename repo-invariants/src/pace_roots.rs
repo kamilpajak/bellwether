@@ -266,7 +266,8 @@ mod tests {
     /// whose unit arrives in step 17 (architecture.md section 12.8). A `Wire` built anywhere
     /// else is red here. Mutation 2026-11-27, a second `Wire::new(` in `filingvault`: red.
     /// `sessions collect` joins `SENDING_COMMANDS` with its unit (section 13.8 step 3b).
-    /// Mutation 2026-12-28, a second `Wire::new(` in `services/marketvault/src/plan.rs`: red.
+    /// Mutation 2026-12-28, a second `Wire::new(` in `services/marketvault/src/plan.rs`: red;
+    /// the same day in its `ledger.rs`, the reader of step 3a-2b: red.
     #[test]
     fn a_service_builds_a_wire_in_exactly_the_sending_commands_of_each_context() {
         let (root, members) = here();
@@ -285,7 +286,8 @@ mod tests {
     /// A `Wire` is handed out through `wire_for`, so a file calling it is a sender. In
     /// `filingvault` only `filings collect`'s dispatch may, and `filings show` never does.
     /// Mutation 2026-11-29, `collect::wire_for(` written in `show.rs`: red. Mutation 2026-12-28,
-    /// `collect::wire_for(` written in `services/marketvault/src/plan.rs`: red.
+    /// `collect::wire_for(` written in `services/marketvault/src/plan.rs`: red; the same day in
+    /// its `ledger.rs` and in `cli.rs` beside the `ledger check` dispatch: red each.
     #[test]
     fn only_the_sending_commands_hand_out_a_wire() {
         let (root, members) = here();

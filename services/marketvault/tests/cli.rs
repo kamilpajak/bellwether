@@ -1,4 +1,4 @@
-//! The binary: one JSON value on stdout for 0 and 8, one error object on stderr otherwise, a
+//! The binary: one JSON value on stdout for 0, 1 and 8, one error object on stderr otherwise, a
 //! `schema` and a `--help` generated from the parser. The binary the tests spawn sends to the
 //! loopback only, so no command below reaches the vendor.
 
@@ -9,10 +9,11 @@ use std::sync::OnceLock;
 
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
-use marketvault::store::LOCK;
+use marketvault::store::{Writer, LOCK};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use vault_core::lease::Lease;
+use vendor_wire::RunId;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -125,7 +126,7 @@ fn the_binary_the_tests_spawn_sends_to_loopback_only() {
 /// `string`; `sessions collect` stated to send nothing; a code left out of the command's
 /// list; `lease_held` given exit 4 in the error table; an exit line listing the codes of
 /// every exit above it too; the retryable clause on the exits that are not; the stdout clause
-/// on the exits that leave it empty.
+/// on the exits that leave it empty; `sessions collect` stated to read no variable.
 #[test]
 fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     let out = marketvault(&["schema"], None)?;
@@ -153,9 +154,15 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         .collect();
     let effects: Vec<Value> = commands
         .iter()
-        .map(|command| json!([command["writes_store"], command["sends_requests"]]))
+        .map(|command| {
+            json!([
+                command["writes_store"],
+                command["sends_requests"],
+                command["env"]
+            ])
+        })
         .collect();
-    let format_of_schema = commands.get(1).map(|command| command["options"][1].clone());
+    let format_of_schema = commands.get(2).map(|command| command["options"][1].clone());
     let codes: Vec<(String, u64, bool)> = schema["error_codes"]
         .as_array()
         .cloned()
@@ -230,7 +237,11 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         ),
         (
             Some(0),
-            vec![json!(["sessions", "collect"]), json!(["schema"])],
+            vec![
+                json!(["sessions", "collect"]),
+                json!(["ledger", "check"]),
+                json!(["schema"])
+            ],
             vec![
                 json!(["store", true, "path", null, null]),
                 json!(["pace-root", true, "path", null, null]),
@@ -239,7 +250,11 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["format", false, "enum", "human", ["human", "json"]]),
                 json!(["json", false, "flag", false, null]),
             ],
-            vec![json!([true, true]), json!([false, false])],
+            vec![
+                json!([true, true, ["MASSIVE_API_KEY_FILE"]]),
+                json!([false, false, []]),
+                json!([false, false, []])
+            ],
             Some(json!(["format", "json"])),
             true,
             [
@@ -260,8 +275,99 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     Ok(())
 }
 
-/// `schema <path>` prints that command alone, in either spelling of JSON; a path no command has
-/// is refused. Mutation 2026-12-28, the path ignored: red here.
+/// `ledger check` in the manifest and in its help: a reader that takes an instant, whose exit 1
+/// is an answer on stdout. Mutations 2026-12-28, each red here: `--at` optional; the command
+/// stated to write the store; the exit-1 line left out; exit 1 left out of `STDOUT_EXITS`; the
+/// command's format without `--format` json; `calendar_uncovered`, `io_failed` or
+/// `input_schema_mismatch` left out of its codes; `credential_key_missing` added to them; an
+/// example naming an option the parser has not; the key file's variable listed for the command,
+/// or for every path asked.
+#[test]
+fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> TestResult {
+    let out = marketvault(&["schema", "ledger", "check"], None)?;
+    let one: Value = serde_json::from_slice(&out.stdout)?;
+    let check = one["commands"][0].clone();
+    let options: Vec<Value> = check["options"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|option| {
+            json!([
+                option["name"],
+                option["required"],
+                option["type"],
+                option["default"]
+            ])
+        })
+        .collect();
+    let exits: Vec<(String, String)> = check["exits"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|(exit, line)| (exit.clone(), line.as_str().unwrap_or_default().to_owned()))
+        .collect();
+    let example: Vec<String> = serde_json::from_value(check["example"].clone())?;
+    let help = marketvault(&["ledger", "check", "--help"], None)?;
+    assert_eq!(
+        (
+            options,
+            check["output"].clone(),
+            json!([check["writes_store"], check["sends_requests"]]),
+            exits,
+            one["env"].clone(),
+            marketvault::cli::parse(&example).is_ok(),
+            String::from_utf8_lossy(&help.stdout)
+                .contains("stdout: for exit 0 or 1, one marketvault.ledger/1 object")
+        ),
+        (
+            vec![
+                json!(["at", true, "string", null]),
+                json!(["store", true, "path", null]),
+                json!(["calendar", true, "path", null]),
+                json!(["format", false, "enum", "human"]),
+                json!(["json", false, "flag", false]),
+            ],
+            json!("marketvault.ledger/1"),
+            json!([false, false]),
+            [
+                ("0", "no session that may be asked at --at is missing"),
+                (
+                    "1",
+                    "a session that may be asked at --at is missing, and the report names each: \
+                     the result on stdout"
+                ),
+                (
+                    "2",
+                    "invalid_argument, input_unparseable (the calendar; a stored session that is \
+                     no day), input_schema_mismatch (another user_version), calendar_uncovered \
+                     (the calendar ends before the day before --at or starts after the \
+                     backfill's start), io_failed: stdout empty"
+                ),
+                (
+                    "4",
+                    "input_absent (the store or the calendar file): stdout empty"
+                ),
+                (
+                    "7",
+                    "lease_held (another connection kept the log locked past SQLite's busy \
+                     wait): retryable, stdout empty"
+                ),
+            ]
+            .map(|(exit, line)| (exit.to_owned(), line.to_owned()))
+            .to_vec(),
+            json!([]),
+            true,
+            true
+        )
+    );
+    Ok(())
+}
+
+/// `schema <path>` prints that command alone, with the variable it reads, in either spelling of
+/// JSON; a path no command has is refused. Mutations 2026-12-28, each red here: the path
+/// ignored; the manifest's `env` emptied whenever a path is asked.
 #[test]
 fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refused() -> TestResult {
     let one = marketvault(&["schema", "sessions", "collect", "--json"], None)?;
@@ -275,9 +381,10 @@ fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refuse
         .collect();
     let unknown = marketvault(&["schema", "sessions", "show", "--format", "json"], None)?;
     assert_eq!(
-        (paths, refusal(&unknown)?),
+        (paths, schema["env"][0]["name"].clone(), refusal(&unknown)?),
         (
             vec![json!(["sessions", "collect"])],
+            json!(KEY_FILE_VARIABLE),
             (Some(2), 0, json!("invalid_argument"))
         )
     );
@@ -328,16 +435,20 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 /// schema's; a leaf names the variable it reads and the argument it takes. Mutations
 /// 2026-12-28, each red here: a parser refusal written to stdout; the leaf template without
 /// `EXIT CODES`; `parse` reading the derived parser, not `command()`; the leaf's variables left
-/// out of its help; the leaf's arguments left out of its help.
+/// out of its help; the leaf's arguments left out of its help; the parser's `help` subcommand
+/// left on.
 #[test]
 fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> TestResult {
     let refused = marketvault(&["sessions", "collect", "--format", "json"], None)?;
     let unknown = marketvault(&["sessions", "collect", "--limit", "5", "--json"], None)?;
+    let help_word = marketvault(&["ledger", "help"], None)?;
     let mut headed = Vec::new();
     for level in [
         &["--help"][..],
         &["sessions", "--help"],
         &["sessions", "collect", "--help"],
+        &["ledger", "--help"],
+        &["ledger", "check", "--help"],
         &["schema", "--help"],
     ] {
         let help = marketvault(level, None)?;
@@ -367,6 +478,8 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         (
             refusal(&refused)?,
             refusal(&unknown)?,
+            (help_word.status.code(), help_word.stdout.len()),
+            String::from_utf8_lossy(&help_word.stderr).starts_with("error: invalid_argument "),
             headed,
             exits_shown,
             names
@@ -374,7 +487,9 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         (
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0, json!("invalid_argument")),
-            vec![(Some(0), 0, [true; 5]); 4],
+            (Some(2), 0),
+            true,
+            vec![(Some(0), 0, [true; 5]); 6],
             true,
             (true, true)
         )
@@ -450,6 +565,73 @@ fn a_parser_refusal_keeps_the_parsers_whole_text_in_the_format_the_command_would
             true,
             true,
             true,
+        )
+    );
+    Ok(())
+}
+
+/// Exit 1 is an answer: the report on stdout, stderr empty, as for exit 0, in either format;
+/// the human form, the command's own, names each member of the report; an `--at` that is no
+/// instant is refused. Mutations 2026-12-28, each red here: the report's exit dropped at the
+/// dispatch; the format asked for not read; without a format flag the format of `schema`;
+/// `missing`, `runs`, `last_run` and `blobs` left out of the human form; an `--at` that is no
+/// instant read as the epoch.
+#[test]
+fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestResult {
+    let temp = TempDir::new()?;
+    drop(Writer::open(temp.path(), &RunId::new("sessions-made"))?);
+    let check = |at: &str, format: &str| {
+        let args = [
+            "ledger",
+            "check",
+            "--at",
+            at,
+            "--store",
+            text(temp.path()),
+            "--calendar",
+            CALENDAR,
+            format,
+        ];
+        marketvault(&args[..args.len() - usize::from(format.is_empty())], None)
+    };
+    let (no, yes) = (
+        check("2025-01-24T10:10:00Z", "--json")?,
+        check("2025-01-21T10:10:00Z", "--json")?,
+    );
+    let human = check("2025-01-24T10:10:00Z", "--format=human")?;
+    let plain = check("2025-01-24T10:10:00Z", "")?;
+    let missing = |out: &Output| -> Result<Value, serde_json::Error> {
+        Ok(serde_json::from_slice::<Value>(&out.stdout)?["sessions"]["missing"].clone())
+    };
+    let members: Vec<String> = serde_json::from_slice::<Value>(&no.stdout)?
+        .as_object()
+        .map(|report| report.keys().cloned().collect())
+        .unwrap_or_default();
+    let shown = String::from_utf8_lossy(&human.stdout).into_owned();
+    let named: Vec<&str> = shown
+        .lines()
+        .filter_map(|line| line.split(' ').next())
+        .collect();
+    assert_eq!(
+        (
+            (no.status.code(), no.stderr.len(), missing(&no)?),
+            (yes.status.code(), yes.stderr.len(), missing(&yes)?),
+            human.status.code(),
+            shown
+                .lines()
+                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#)),
+            named == members,
+            plain.stdout == human.stdout,
+            refusal(&check("not-an-instant", "--json")?)?
+        ),
+        (
+            (Some(1), 0, json!(3)),
+            (Some(0), 0, json!(0)),
+            Some(1),
+            true,
+            true,
+            true,
+            (Some(2), 0, json!("invalid_argument"))
         )
     );
     Ok(())

@@ -32,15 +32,20 @@ impl Calendar {
         self.first
     }
 
-    #[must_use]
-    pub const fn last(&self) -> NaiveDate {
-        self.last
-    }
-
     /// The digest of the file's bytes: what a run row and a report name the calendar by.
     #[must_use]
     pub fn sha256(&self) -> &str {
         &self.sha256
+    }
+
+    /// What a report names the calendar by: the file's digest and the range it covers.
+    #[must_use]
+    pub fn named(&self) -> Value {
+        serde_json::json!({
+            "sha256": self.sha256,
+            "first": self.first.format(DAY).to_string(),
+            "last": self.last.format(DAY).to_string(),
+        })
     }
 
     /// Every session up to `day`, oldest first; `calendar_uncovered` when `day` is after the
@@ -241,12 +246,12 @@ mod tests {
         let sessions = read
             .as_ref()
             .ok()
-            .and_then(|calendar| calendar.sessions_through(calendar.last()).ok())
+            .and_then(|calendar| calendar.sessions_through(calendar.last).ok())
             .unwrap_or_default();
         let built: Option<BTreeSet<NaiveDate>> = read.as_ref().ok().map(|calendar| {
             (2024..=2028)
                 .flat_map(of_year)
-                .filter(|day| (calendar.first()..=calendar.last()).contains(day))
+                .filter(|day| (calendar.first()..=calendar.last).contains(day))
                 .collect()
         });
         assert_eq!(
