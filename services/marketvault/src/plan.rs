@@ -35,12 +35,19 @@ fn eligible_from(last_waited_for: NaiveDate) -> Option<DateTime<Utc>> {
 
 /// Every session from [`BACKFILL_START`] that may be asked at `now` and is not `closed`, oldest
 /// first. `calendar_uncovered` when the day before `now` is after the calendar's last day: every
-/// day the answer depends on is at or before that day.
+/// day the answer depends on is at or before that day. The same code when the calendar starts
+/// after [`BACKFILL_START`]: the sessions before its first day would be skipped unsaid.
 pub fn missing(
     calendar: &Calendar,
     closed: &BTreeSet<NaiveDate>,
     now: DateTime<Utc>,
 ) -> Result<Vec<NaiveDate>, MarketError> {
+    if calendar.first() > BACKFILL_START {
+        return Err(MarketError::CalendarStartsLate {
+            first: calendar.first(),
+            start: BACKFILL_START,
+        });
+    }
     let today = now.date_naive();
     let sessions = calendar.sessions_through(today.pred_opt().unwrap_or(today))?;
     Ok(sessions
@@ -141,6 +148,42 @@ mod tests {
         let before = missing(&calendar, &BTreeSet::new(), "2025-01-18T08:00:00Z".parse()?)?;
         let asked = missing(&calendar, &BTreeSet::new(), "2025-01-22T08:00:00Z".parse()?)?;
         assert_eq!((before, asked), (Vec::new(), vec![day("2025-01-15")]));
+        Ok(())
+    }
+
+    /// A calendar from the start plans its first session; one from the session after it would
+    /// plan that one alone and exit 0. Mutation 2026-12-28, the first day not asked: red here.
+    #[test]
+    fn a_calendar_that_starts_after_the_backfills_start_is_refused() -> TestResult {
+        let temp = tempfile::TempDir::new()?;
+        let mut read = Vec::new();
+        for first in ["2025-01-15", "2025-01-16"] {
+            let path = temp.path().join(first);
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"schema": "marketvault.sessions/1", "first": "{first}", "last": "2025-12-31", "holidays": [], "exceptions": []}}"#
+                ),
+            )?;
+            let calendar = crate::calendar::read(&path)?;
+            read.push(
+                missing(&calendar, &BTreeSet::new(), "2025-01-24T10:10:00Z".parse()?)
+                    .map(|asked| asked.first().copied())
+                    .map_err(|why| (why.code().name(), why.to_string())),
+            );
+        }
+        assert_eq!(
+            read,
+            vec![
+                Ok(Some(day("2025-01-15"))),
+                Err((
+                    "calendar_uncovered",
+                    "the session calendar starts 2025-01-16, after the backfill's start \
+                     2025-01-15: pass one that starts by then"
+                        .to_owned()
+                ))
+            ]
+        );
         Ok(())
     }
 

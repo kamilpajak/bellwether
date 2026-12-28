@@ -608,6 +608,29 @@ fn an_error_at_the_send_closes_its_attempt_and_its_run() -> TestResult {
     Ok(())
 }
 
+/// A run row that cannot be closed does not hide why the run ended: the next sweep closes it.
+/// Mutation 2026-12-28, the close's error returned in place of the run's: red here.
+#[test]
+fn the_error_that_ended_a_run_is_returned_when_its_run_row_cannot_be_closed() -> TestResult {
+    let temp = TempDir::new()?;
+    Writer::open(temp.path(), &RunId::new("sessions-first"))?
+        .db()
+        .execute_batch(
+            "CREATE TRIGGER injected BEFORE UPDATE ON runs
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )?;
+    let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), Reply::NoCredential);
+    let ended = run(temp.path(), &stub, RUN)?;
+    assert_eq!(
+        (
+            ended.err().map(|why| why.code().name()),
+            rows(temp.path(), "SELECT finished_at, exit FROM runs")?
+        ),
+        (Some("credential_key_missing"), vec!["null|null".to_owned()])
+    );
+    Ok(())
+}
+
 /// Mutations 2026-12-28, each red here: the sweep skipped; the dead run's row left open.
 #[test]
 fn a_dead_writers_open_attempt_and_run_are_swept_interrupted() -> TestResult {
@@ -687,7 +710,7 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestRes
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
         ),
         (
-            json!({"planned": 3, "asked": 2, "held": 1, "left_missing": 2}),
+            json!({"planned": 3, "asked": 1, "held": 1, "left_missing": 2}),
             vec!["not_sent|null|null|null".to_owned()],
             vec!["7|gate_refused".to_owned()],
         )

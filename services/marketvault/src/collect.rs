@@ -363,7 +363,6 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        self.asked += 1;
         let turn = match self.turn(described, &request, |answer| {
             let read = read_session(answer);
             let commit = Commit {
@@ -377,6 +376,7 @@ impl Driver<'_> {
             Ok(turn) => turn,
             Err(stop) => return Ok(Err(stop)),
         };
+        self.asked += 1;
         let read = turn.got;
         if read.verdict == Verdict::Usable {
             self.held += 1;
@@ -440,10 +440,13 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         Ok(stop) => stop,
         Err(why) => {
             let exit = why.code().exit();
-            return driver
-                .writer
-                .finish_run(clock.now(), exit, Some(STOPPED_BY_ERROR), None)
-                .and(Err(why));
+            // A run row this close cannot write is closed `interrupted` by the next sweep.
+            drop(
+                driver
+                    .writer
+                    .finish_run(clock.now(), exit, Some(STOPPED_BY_ERROR), None),
+            );
+            return Err(why);
         }
     };
     let counts = RunCounts {

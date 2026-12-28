@@ -107,6 +107,9 @@ pub enum MarketError {
     /// A run needs a day after the calendar's last: never read as "no session" (section 13.4).
     #[error("the session calendar ends {last} and the run needs {day}: extend it")]
     CalendarUncovered { day: NaiveDate, last: NaiveDate },
+    /// A calendar that starts after the backfill's start would skip every older session.
+    #[error("the session calendar starts {first}, after the backfill's start {start}: pass one that starts by then")]
+    CalendarStartsLate { first: NaiveDate, start: NaiveDate },
     #[error("{} is at user_version {found}; this build reads {expected}", .path.display())]
     SchemaMismatch {
         path: PathBuf,
@@ -159,7 +162,9 @@ impl MarketError {
             Self::Usage(_) => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } => ErrorCode::InputUnparseable,
-            Self::CalendarUncovered { .. } => ErrorCode::CalendarUncovered,
+            Self::CalendarUncovered { .. } | Self::CalendarStartsLate { .. } => {
+                ErrorCode::CalendarUncovered
+            }
             Self::SchemaMismatch { .. } => ErrorCode::InputSchemaMismatch,
             Self::Key(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::Credential(_) => ErrorCode::CredentialKeyMissing,

@@ -193,6 +193,15 @@ fn count(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
+/// A close names one attempt: a statement of it that changed another number of rows fails it.
+fn one_row(changed: usize) -> Result<(), rusqlite::Error> {
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(rusqlite::Error::StatementChangedRows(changed))
+    }
+}
+
 impl Writer {
     /// Takes the lease without waiting, then creates schema version 1 or refuses another.
     pub fn open(store: &Path, run: &RunId) -> Result<Self, MarketError> {
@@ -392,7 +401,7 @@ impl Writer {
             }
             None => (None, None, None),
         };
-        transaction.execute(
+        one_row(transaction.execute(
             "UPDATE attempts SET outcome = ?2, verdict = ?3, closed_at = ?4, raw_blob = ?5,
                                  truncated = ?6, response_headers = ?7, rows = ?8, refusal = ?9
               WHERE attempt_id = ?1",
@@ -407,13 +416,14 @@ impl Writer {
                 staged.rows.map(count),
                 staged.refusal.map(Refusal::name),
             ],
-        )?;
-        if let Some(session) = staged.held {
-            transaction.execute(
+        )?)?;
+        let usable = outcome.verdict() == Some(vendor_wire::Verdict::Usable);
+        if let (Some(session), true) = (staged.held, usable) {
+            one_row(transaction.execute(
                 "INSERT INTO sessions (session, seq)
                  SELECT ?2, seq FROM attempts WHERE attempt_id = ?1",
                 params![attempt_id.hex(), day_text(session)],
-            )?;
+            )?)?;
         }
         transaction.commit()
     }
@@ -478,7 +488,9 @@ fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
-    use vendor_wire::{Provenance, RequestPhase, SourceId, TargetWindow};
+    use vendor_wire::{
+        Baseline, Counts, Outcome, Provenance, RequestPhase, SourceId, TargetWindow, Verdict,
+    };
 
     use super::*;
 
@@ -567,6 +579,114 @@ mod tests {
                 1
             )
         );
+        Ok(())
+    }
+
+    fn closing(attempt: &AttemptId, verdict: Verdict) -> AttemptEvent {
+        let rows = Counts {
+            vendor_rows: 1,
+            listing_unusable: 0,
+            robots_disallowed: 0,
+        };
+        AttemptEvent::Finalised {
+            attempt_id: attempt.clone(),
+            outcome: Outcome::decide(&verdict, rows, &Baseline::from_trailing_ok(&[])),
+            cost: None,
+            closed_at: ObservationTime::new(DateTime::UNIX_EPOCH),
+        }
+    }
+
+    fn holding(body: Option<Body>) -> Commit {
+        Commit {
+            body,
+            held: NaiveDate::from_ymd_opt(2025, 1, 15),
+            ..Commit::default()
+        }
+    }
+
+    /// A staged session is held by a usable close alone, and a close of no row is refused.
+    /// Mutations 2026-12-28: the verdict not asked, and the UPDATE's count not checked: red
+    /// here each; the INSERT's count not checked: green alone, the UPDATE's check refuses the
+    /// same close first, and red with both dropped.
+    #[test]
+    fn a_session_is_held_by_a_usable_close_alone_and_a_close_changes_one_attempt() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
+        let at = ObservationTime::new(DateTime::UNIX_EPOCH);
+        let opened = writer.open_slot(a_session(), &request("grouped_daily/2025-01-15"), 0, at)?;
+        let unknown = AttemptId::recorded("no such attempt");
+        writer.stage(holding(None));
+        let transient = writer.write(&closing(opened.attempt_id(), Verdict::TransientFailure));
+        let held_by_transient: i64 =
+            writer
+                .db()
+                .query_row("SELECT count(*) FROM sessions", [], |row| row.get(0))?;
+        let no_row = writer.write(&closing(&unknown, Verdict::TransientFailure));
+        writer.stage(holding(None));
+        let no_row_held = writer.write(&closing(&unknown, Verdict::Usable));
+        writer.stage(holding(None));
+        let usable = writer.write(&closing(opened.attempt_id(), Verdict::Usable));
+        let held: Vec<String> = writer
+            .db()
+            .prepare("SELECT session FROM sessions")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        drop(opened);
+        assert_eq!(
+            (
+                transient.is_ok(),
+                held_by_transient,
+                matches!(no_row, Err(LedgerError::WriteFailed { .. })),
+                matches!(no_row_held, Err(LedgerError::WriteFailed { .. })),
+                usable.is_ok(),
+                held
+            ),
+            (true, 0, true, true, true, vec!["2025-01-15".to_owned()])
+        );
+        Ok(())
+    }
+
+    /// Section 8 row MV2, "in the transaction that closes its attempt": a close whose blob row
+    /// or whose session row is refused leaves the attempt open and no session. Mutations
+    /// 2026-12-28, each red here: the session INSERT moved after the commit; the session INSERT
+    /// run before the transaction.
+    #[test]
+    fn a_close_that_fails_leaves_neither_the_attempts_close_nor_its_session() -> TestResult {
+        let mut left = Vec::new();
+        for refused in ["blobs", "sessions"] {
+            let temp = TempDir::new()?;
+            let mut writer = Writer::open(temp.path(), &run())?;
+            writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
+            let at = ObservationTime::new(DateTime::UNIX_EPOCH);
+            let opened =
+                writer.open_slot(a_session(), &request("grouped_daily/2025-01-15"), 0, at)?;
+            writer.db().execute_batch(&format!(
+                "CREATE TRIGGER injected BEFORE INSERT ON {refused}
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+            ))?;
+            let body = Body {
+                stored: writer.put(b"synthetic")?,
+                bytes: 9,
+                truncated: false,
+                headers: "[]".to_owned(),
+            };
+            writer.stage(holding(Some(body)));
+            let closed = writer.write(&closing(opened.attempt_id(), Verdict::Usable));
+            let attempt: (Option<String>, Option<String>, Option<String>) = writer.db().query_row(
+                "SELECT outcome, closed_at, raw_blob FROM attempts",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let rows: (i64, i64) = writer.db().query_row(
+                "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM blobs)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            drop(opened);
+            left.push((closed.is_err(), attempt, rows));
+        }
+        assert_eq!(left, vec![(true, (None, None, None), (0, 0)); 2]);
         Ok(())
     }
 
