@@ -30,7 +30,7 @@ WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .
-RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault
+RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault
 
 FROM ${UBUNTU}
 RUN apt-get update \

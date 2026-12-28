@@ -2962,7 +2962,7 @@ fn the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs
         .collect();
     assert_eq!(
         (
-            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault"),
+            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault"),
             held(
                 "COPY --from=build /src/target/release/newsvault \
                  /src/target/release/modelgate /src/target/release/filingvault /usr/local/bin/"
@@ -3663,7 +3663,7 @@ fn the_image_carries_filingvault_and_its_files_and_each_image_job_runs_it_on_the
         .collect();
     assert_eq!(
         (
-            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault"),
+            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault"),
             held(
                 "COPY --from=build /src/target/release/newsvault /src/target/release/modelgate \
                  /src/target/release/filingvault /usr/local/bin/"
