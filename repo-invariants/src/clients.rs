@@ -49,22 +49,45 @@ pub const CLIENT_ALLOWLIST: [&str; 2] = ["modelgate", "vendor-wire"];
 /// The model's owner, and the crates it may not reach: the vendor conversation, the news
 /// skeleton, its adapters and the vault. It reads news only as a snapshot file (section 3.5).
 pub const MODEL_OWNER: &str = "modelgate";
-const NEWS_SIDE: [&str; 3] = ["news-provider", "newsvault", "vendor-wire"];
+const NEWS_SIDE: [&str; 4] = ["marketvault", "news-provider", "newsvault", "vendor-wire"];
 const PROVIDER_DIR: &str = "providers/";
 const ROW_MG10: &str = "docs/design/architecture.md section 8 row MG10";
 /// The crate of store mechanics, which every context may link and which links none of them.
 pub const STORE_CORE: &str = "vault-core";
 const ROW_FV1: &str = "docs/design/architecture.md section 8 row FV1";
-/// The members section 12.1 says hold no store, and the two crates a store is reached through.
-pub const STORE_FREE: [&str; 3] = ["news-provider", "sec-edgar", "vendor-wire"];
+/// The members sections 12.1 and 13.6 say hold no store, and the two crates a store is reached
+/// through.
+pub const STORE_FREE: [&str; 4] = ["massive", "news-provider", "sec-edgar", "vendor-wire"];
 const STORE_CRATES: [&str; 2] = ["rusqlite", STORE_CORE];
-/// Each context, and what it may not reach (architecture.md section 12.1, "Dependency rules").
-pub const CONTEXTS: [(&str, &[&str]); 2] = [
+/// Each context, and what it may not reach (architecture.md section 12.1, "Dependency rules",
+/// and section 13.6 for the market context and its vendor's facts crate).
+pub const CONTEXTS: [(&str, &[&str]); 3] = [
     (
         "filingvault",
-        &["newsvault", "edgar-press", "open-web-feed", "news-provider"],
+        &[
+            "newsvault",
+            "edgar-press",
+            "open-web-feed",
+            "news-provider",
+            "marketvault",
+            "massive",
+        ],
     ),
-    ("newsvault", &["filingvault", "filing-contract"]),
+    (
+        "marketvault",
+        &[
+            "newsvault",
+            "filingvault",
+            "news-provider",
+            "edgar-press",
+            "open-web-feed",
+            "filing-contract",
+        ],
+    ),
+    (
+        "newsvault",
+        &["filingvault", "filing-contract", "marketvault", "massive"],
+    ),
 ];
 
 /// One declared edge from a workspace member to a client crate.
@@ -257,8 +280,9 @@ pub fn context_isolation_failure(root_manifest: &Path) -> Option<String> {
         Ok(problems) if problems.is_empty() => None,
         Ok(problems) => Some(format!(
             "A context reaches a sibling ({ROW_FV1}):\n\n{}\n\nThe shared mechanics are \
-             `vault-core`, `vendor-wire` and `sec-edgar`; a context links neither the other \
-             context nor its adapters, and the filings context not the news skeleton.\n",
+             `vault-core`, `vendor-wire` and `sec-edgar`; a context links no other context and \
+             none of its adapters, and neither the filings nor the market context the news \
+             skeleton.\n",
             problems.join("\n")
         )),
     }
@@ -481,7 +505,8 @@ mod tests {
     /// Row R4 over this workspace. The mutation is in the architecture's own cell: adding
     /// `ureq` to `panel-contract/Cargo.toml` turns this red, measured 2026-11-13 and again
     /// 2026-11-23 with two names allowed. Mutation 2026-12-27, `ureq` added to
-    /// `news-provider/Cargo.toml`: red here.
+    /// `news-provider/Cargo.toml`: red here. Mutations 2026-12-28, each red here: `ureq` added to
+    /// `providers/massive/Cargo.toml`, to `services/marketvault/Cargo.toml`.
     #[test]
     fn only_the_seam_crate_declares_an_http_client() {
         let failure = http_client_allowlist_failure(&root_manifest()).unwrap_or_default();
@@ -504,7 +529,9 @@ mod tests {
 
     /// Row MG10 over this workspace. Re-run 2026-11-27 after the walk became [`reached_from`]:
     /// the three manifest mutations of the test below, each red here. Mutation 2026-12-27,
-    /// `vendor-wire` added to `services/modelgate/Cargo.toml`: red here.
+    /// `vendor-wire` added to `services/modelgate/Cargo.toml`: red here. Mutations 2026-12-28,
+    /// each red here: `marketvault`, then `massive`, added to `services/modelgate/Cargo.toml`;
+    /// `modelgate` added to `services/marketvault/Cargo.toml`.
     #[test]
     fn the_model_owner_depends_on_nothing_of_the_news_side_and_nothing_depends_on_it() {
         assert_eq!(model_owner_isolation_failure(&root_manifest()), None);
@@ -514,7 +541,9 @@ mod tests {
     /// from `services/filingvault/Cargo.toml`'s dev-dependency; moved to its normal dependency.
     /// Mutations 2026-12-27 with `vendor-wire` the seam, each red here: the feature on
     /// `services/filingvault`'s or `news-provider`'s normal edge; dropped from `news-provider`'s
-    /// dev-dependency.
+    /// dev-dependency. Mutations 2026-12-28, each red here: the feature dropped from the
+    /// dev-dependency of `providers/massive`, of `services/marketvault`; set on the latter's
+    /// normal edge.
     #[test]
     fn every_member_that_reaches_the_seam_tests_against_the_loopback_only() {
         let failure = loopback_only_failure(&root_manifest()).unwrap_or_default();
@@ -533,8 +562,9 @@ mod tests {
     /// of 74 before this test: `rusqlite`, then `vault-core`, added to `news-provider/Cargo.toml`
     /// and to `providers/sec-edgar/Cargo.toml`. Mutations 2026-12-27, each red here: `vault-core`
     /// added to `news-provider/Cargo.toml`; `rusqlite` added to `vendor-wire/Cargo.toml`.
+    /// Mutation 2026-12-28, `rusqlite` added to `providers/massive/Cargo.toml`: red here.
     #[test]
-    fn the_seam_the_news_skeleton_and_the_sec_facts_crate_declare_no_store() {
+    fn no_store_free_crate_declares_a_store() {
         assert_eq!(store_free_failure(&root_manifest()), None);
     }
 
@@ -600,25 +630,26 @@ mod tests {
 
     /// Each entry of `NEWS_SIDE` on a tree of its own, no member under `providers/`. Mutations
     /// 2026-12-27, each red here: `NEWS_SIDE` without `vendor-wire`, without `news-provider`,
-    /// without `newsvault`.
+    /// without `newsvault`. Mutation 2026-12-28, `NEWS_SIDE` without `marketvault`: red here.
     #[test]
     fn each_crate_of_the_news_side_the_model_owner_depends_on_is_named() {
-        const FOUR: &str = "[workspace]\nmembers = [\"modelgate\", \"news-provider\", \"newsvault\", \"vendor-wire\"]\nresolver = \"2\"\n";
-        let tree = Tree::new(FOUR)
+        const FIVE: &str = "[workspace]\nmembers = [\"modelgate\", \"marketvault\", \"news-provider\", \"newsvault\", \"vendor-wire\"]\nresolver = \"2\"\n";
+        let tree = Tree::new(FIVE)
             .crate_at(
                 "modelgate",
                 &manifest(
                     "modelgate",
-                    "\n[dependencies]\nnews-provider = { path = \"../news-provider\" }\nnewsvault = { path = \"../newsvault\" }\nvendor-wire = { path = \"../vendor-wire\" }\n\n[lints]\nworkspace = true\n",
+                    "\n[dependencies]\nmarketvault = { path = \"../marketvault\" }\nnews-provider = { path = \"../news-provider\" }\nnewsvault = { path = \"../newsvault\" }\nvendor-wire = { path = \"../vendor-wire\" }\n\n[lints]\nworkspace = true\n",
                 ),
             )
+            .crate_at("marketvault", &manifest("marketvault", INHERITS))
             .crate_at("news-provider", &manifest("news-provider", INHERITS))
             .crate_at("newsvault", &manifest("newsvault", INHERITS))
             .crate_at("vendor-wire", &manifest("vendor-wire", INHERITS));
         let failure = model_owner_isolation_failure(&tree.root_manifest()).unwrap_or_default();
-        let named = ["news-provider", "newsvault", "vendor-wire"]
+        let named = ["marketvault", "news-provider", "newsvault", "vendor-wire"]
             .map(|name| failure.contains(&format!("modelgate depends on `{name}`")));
-        assert_eq!(named, [true, true, true], "{failure}");
+        assert_eq!(named, [true; 4], "{failure}");
     }
 
     /// Row FV1's context clause over this workspace. Mutations 2026-11-27, each red here:
@@ -626,9 +657,79 @@ mod tests {
     /// `open-web-feed` added to its `[dev-dependencies]`; `filingvault` added to
     /// `services/newsvault/Cargo.toml`; the first context named `filingvaults`. Mutation
     /// 2026-12-27, `news-provider` added back to `services/filingvault/Cargo.toml`: red here.
+    /// Mutations 2026-12-28, each red here: each of the six crates the market context may not
+    /// reach added to `services/marketvault/Cargo.toml`; `marketvault`, then `massive`, added to
+    /// `services/filingvault/Cargo.toml` and to `services/newsvault/Cargo.toml`.
     #[test]
-    fn the_filings_context_and_the_news_context_reach_each_other_through_no_member() {
+    fn no_context_reaches_a_sibling_through_any_member() {
         assert_eq!(context_isolation_failure(&root_manifest()), None);
+    }
+
+    /// Section 13.6's row for the market context, on a tree of its own: each crate it may not
+    /// reach is named when it declares it, and each sibling that declares it or its vendor's
+    /// facts crate. Mutations 2026-12-28, each red here: each of the six names removed from the
+    /// market context's list, alone; `marketvault`, then `massive`, removed from the filings
+    /// context's list and from the news context's.
+    #[test]
+    fn the_market_context_reaches_no_sibling_and_no_sibling_reaches_it() {
+        const EIGHT: &str = "[workspace]\nmembers = [\"filingvault\", \"marketvault\", \"newsvault\", \"massive\", \"news-provider\", \"edgar-press\", \"open-web-feed\", \"filing-contract\"]\nresolver = \"2\"\n";
+        const TO_THE_MARKET: &str = "\n[dependencies]\nmarketvault = { path = \"../marketvault\" }\nmassive = { path = \"../massive\" }\n\n[lints]\nworkspace = true\n";
+        let forbidden = [
+            "newsvault",
+            "filingvault",
+            "news-provider",
+            "edgar-press",
+            "open-web-feed",
+            "filing-contract",
+        ];
+        let reaching: Vec<String> = forbidden
+            .iter()
+            .map(|name| {
+                let to_it = format!(
+                    "\n[dependencies]\n{name} = {{ path = \"../{name}\" }}\n\n[lints]\nworkspace = true\n"
+                );
+                let tree = Tree::new(EIGHT)
+                    .crate_at("marketvault", &manifest("marketvault", &to_it))
+                    .crate_at("massive", &manifest("massive", INHERITS));
+                let tree = forbidden.iter().fold(tree, |tree, other| {
+                    tree.crate_at(other, &manifest(other, INHERITS))
+                });
+                context_isolation_failure(&tree.root_manifest()).unwrap_or_default()
+            })
+            .collect();
+        let named: Vec<bool> = forbidden
+            .iter()
+            .zip(&reaching)
+            .map(|(name, failure)| failure.contains(&format!("marketvault depends on `{name}`")))
+            .collect();
+        let reached = Tree::new(EIGHT)
+            .crate_at("marketvault", &manifest("marketvault", INHERITS))
+            .crate_at("massive", &manifest("massive", INHERITS))
+            .crate_at("filingvault", &manifest("filingvault", TO_THE_MARKET))
+            .crate_at("newsvault", &manifest("newsvault", TO_THE_MARKET));
+        let reached = [
+            "news-provider",
+            "edgar-press",
+            "open-web-feed",
+            "filing-contract",
+        ]
+        .iter()
+        .fold(reached, |tree, other| {
+            tree.crate_at(other, &manifest(other, INHERITS))
+        });
+        let failure = context_isolation_failure(&reached.root_manifest()).unwrap_or_default();
+        let from_siblings = [
+            "filingvault depends on `marketvault`",
+            "filingvault depends on `massive`",
+            "newsvault depends on `marketvault`",
+            "newsvault depends on `massive`",
+        ]
+        .map(|problem| failure.contains(problem));
+        assert_eq!(
+            (named, from_siblings),
+            (vec![true; 6], [true; 4]),
+            "{reaching:?}\n{failure}"
+        );
     }
 
     /// Row FV1's `filing-contract` clause over this workspace. Mutations 2026-11-28, each red
@@ -676,7 +777,7 @@ mod tests {
     /// named from either side. Mutation 2026-11-27, the walk reading direct edges only: red.
     #[test]
     fn a_sibling_reached_through_another_member_is_named_from_either_side() {
-        const THREE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"between\"]\nresolver = \"2\"\n";
+        const THREE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/marketvault\", \"services/newsvault\", \"between\"]\nresolver = \"2\"\n";
         let tree = Tree::new(THREE)
             .crate_at(
                 "services/filingvault",
@@ -692,6 +793,7 @@ mod tests {
                     "\n[dependencies]\nnewsvault = { path = \"../services/newsvault\" }\n\n[lints]\nworkspace = true\n",
                 ),
             )
+            .crate_at("services/marketvault", &manifest("marketvault", INHERITS))
             .crate_at("services/newsvault", &manifest("newsvault", INHERITS));
         let failure = context_isolation_failure(&tree.root_manifest()).unwrap_or_default();
         assert!(
@@ -700,6 +802,7 @@ mod tests {
         );
         let back = Tree::new(THREE)
             .crate_at("services/filingvault", &manifest("filingvault", INHERITS))
+            .crate_at("services/marketvault", &manifest("marketvault", INHERITS))
             .crate_at("between", &manifest("between", INHERITS))
             .crate_at(
                 "services/newsvault",
@@ -721,8 +824,9 @@ mod tests {
     /// skipped. Mutation 2026-12-27, `CONTEXTS` without `news-provider`: red here.
     #[test]
     fn each_news_crate_reached_from_filingvault_is_named_and_a_missing_context_fails() {
-        const FIVE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/newsvault\", \"edgar-press\", \"open-web-feed\", \"news-provider\"]\nresolver = \"2\"\n";
+        const FIVE: &str = "[workspace]\nmembers = [\"services/filingvault\", \"services/marketvault\", \"services/newsvault\", \"edgar-press\", \"open-web-feed\", \"news-provider\"]\nresolver = \"2\"\n";
         let reaching = Tree::new(FIVE)
+            .crate_at("services/marketvault", &manifest("marketvault", INHERITS))
             .crate_at(
                 "services/filingvault",
                 &manifest(
@@ -753,11 +857,19 @@ mod tests {
 
     /// Each entry of [`STORE_FREE`] on a tree of its own, and a tree holding none of them.
     /// Mutations 2026-12-27, each red here: `STORE_FREE` without `vendor-wire`, without
-    /// `news-provider`, without `sec-edgar`.
+    /// `news-provider`, without `sec-edgar`. Mutation 2026-12-28, `STORE_FREE` without
+    /// `massive`: red here.
     #[test]
     fn each_store_free_crate_that_declares_a_store_is_named_and_a_missing_one_fails() {
-        const FOUR: &str = "[workspace]\nmembers = [\"news-provider\", \"providers/sec-edgar\", \"vendor-wire\", \"vault-core\"]\nresolver = \"2\"\n";
+        const FOUR: &str = "[workspace]\nmembers = [\"news-provider\", \"providers/massive\", \"providers/sec-edgar\", \"vendor-wire\", \"vault-core\"]\nresolver = \"2\"\n";
         let declaring = Tree::new(FOUR)
+            .crate_at(
+                "providers/massive",
+                &manifest(
+                    "massive",
+                    "\n[dependencies]\nrusqlite = \"0.42.0\"\n\n[lints]\nworkspace = true\n",
+                ),
+            )
             .crate_at(
                 "news-provider",
                 &manifest(
@@ -787,12 +899,13 @@ mod tests {
         let missing = store_free_failure(&without.root_manifest()).unwrap_or_default();
         assert_eq!(
             (
+                failure.contains("massive depends on `rusqlite`"),
                 failure.contains("news-provider depends on `rusqlite`"),
                 failure.contains("sec-edgar depends on `vault-core`"),
                 failure.contains("vendor-wire depends on `vault-core`"),
                 missing.contains("no workspace member is named"),
             ),
-            (true, true, true, true),
+            (true, true, true, true, true),
             "{failure}\n{missing}"
         );
     }

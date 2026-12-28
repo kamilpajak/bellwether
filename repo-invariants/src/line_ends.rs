@@ -12,8 +12,10 @@ const ROW: &str = "docs/design/architecture.md section 8 row G2";
 const ATTRIBUTES: &str = ".gitattributes";
 const BUILD_DIRECTORY: &str = "target";
 
-/// Each path and the digest it feeds, for the failure message. A listed path must exist.
-pub const HASHED_INPUTS: [(&str, &str); 8] = [
+/// Each path and the digest it feeds, for the failure message. A listed path must exist: the
+/// scan reads the whole tree, so an entry removed changes the message alone (2026-12-28, the
+/// calendar's entry removed: every test green; its path misspelt: red).
+pub const HASHED_INPUTS: [(&str, &str); 9] = [
     (
         "providers/open-web-feed/src",
         "open-web-feed `extract_version`, through `include_str!` in `version.rs`",
@@ -45,6 +47,10 @@ pub const HASHED_INPUTS: [(&str, &str); 8] = [
     (
         "services/filingvault/policy/observation-lag.json",
         "the filings `LagPolicy` version",
+    ),
+    (
+        "services/marketvault/rules/sessions.json",
+        "marketvault `runs.calendar_sha256`",
     ),
 ];
 
