@@ -17020,6 +17020,9 @@ What the terms say:
 
 - Test to source of the step: 4.33×. The tree goes from 49,210 and 82,207 lines (1.671×) to 49,256 and 82,406 (1.673×).
 - The suite holds 2,026 `#[test]` lines (2,025 on `5f4bd63`), by the count of "Step 3a-3 as built": the one test this step adds, the liveness test; `tests/collect.rs` goes from 31 tests to 32.
+- The gate on `26b21bd`, 2026-12-29, the head that holds this block before this bullet and the two after it: `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` exit 0; `cargo test --locked --no-fail-fast`, run once inside the offline sandbox of §12.8, exit 0: 2,035 passed, 0 failed, 1 ignored; `cargo build --locked -p newsvault -p modelgate -p filingvault -p marketvault` exit 0.
+- 2,035 and 1, against 2,034 and 1 on `044fc08`: the one test the step adds.
+- The runner's scan of the system log lists one denied connection during that test run, of the macOS daemon `generativeexperiencesd` and of no process the gate started; the sandbox killed none.
 - CONTRIBUTING rule 1's question, asked of that test: it is the only red test of 4 of the 105 mutations below (a dry run not reading the store's asks; the store's reader keeping a session's first close; the probe taking the back of the list; the store's read taking any 2xx), and red in 42.
 - Tests changed, none removed:
 
@@ -17095,6 +17098,7 @@ What the terms say:
 - An attempt closed `interrupted` that states status 200 precedes: by the scratch test of "The evidence as built", row 5; no committed test runs a second run after a failed `Finalised`.
 - A body lost in transport after a 200 states status 200 and precedes: by reading, the failure keeps the response's status; not provoked.
 - An attempt that states no status is not seen by the rule (above, "Step 3a-3 as built", unguarded).
+- A closed `grouped_daily` attempt whose target is no day ends a run, a dry run and `ledger check` `input_unparseable` since this step: the reader of the asks parses every target. Before it such a row was refused only as a closed session, or as the oldest day answered with rows. The schema's glob admits such a text, the writer writes none, and no test holds this refusal alone.
 - `ledger check --at` and a run started at that instant differ for an attempt in flight at it: the run's sweep closes the attempt, so the run asks its session after those never asked, where `ledger check` lists it among them. No test holds the two side by side.
 - A dry run under a live writer states the order of the rows closed when it read: the writer's later closes move it.
 - The cost of the three reads that take `attempts` whole is not measured: no store of this context exists outside a test.
