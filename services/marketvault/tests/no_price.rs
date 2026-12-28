@@ -53,8 +53,8 @@ fn written(ended: Result<marketvault::collect::Report, MarketError>) -> Vec<Stri
 }
 
 /// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
-/// `first_row`; `reason` given the body's text; the robots row given a `{:?}` print of the
-/// token's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
+/// `first_row`; `reason` given the body's text; each report row given a `{:?}` print of its
+/// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
