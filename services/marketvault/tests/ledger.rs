@@ -177,30 +177,30 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
     Ok(())
 }
 
-/// A dead writer's run and attempt read in flight from the instant each opened until the next
-/// run's sweep closes them, and the earlier instant reads the same after that sweep; an open
-/// attempt of another kind whose target is a day is no session's. Mutations 2026-12-28, each red
-/// here: an attempt opened after `--at` read in flight; an attempt closed after `--at` read
-/// closed; a run's close, or its `stopped_by` alone, shown whenever it came; the kind not asked;
-/// no attempt, or no run, read in flight; `interrupted` never counted.
+/// A writer's run and attempt read in flight from the instant each opened, while it holds the
+/// lease and after it died, until the next run's sweep closes them; the earlier instant reads
+/// the same after that sweep; an open attempt of another kind whose target is a day is no
+/// session's. Mutations 2026-12-28, each red here: an attempt opened after `--at` read in
+/// flight; an attempt closed after `--at` read closed; a run's close, or its `stopped_by` alone,
+/// shown whenever it came; the kind not asked; no attempt, or no run, read in flight;
+/// `interrupted` never counted; the reader taking the lease.
 #[test]
 fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() -> TestResult {
     let temp = TempDir::new()?;
-    {
-        let writer = Writer::open(temp.path(), &RunId::new("sessions-dead"))?;
-        writer.start_run(RUN.parse()?, "a digest")?;
-        writer.db().execute(
-            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
-             VALUES ('dead', 'sessions-dead', 'grouped_daily', '2025-01-15', 'u',
-                     '2025-01-24T10:10:05.000000Z'),
-                    ('other', 'sessions-dead', 'robots', '2025-01-16', 'u',
-                     '2025-01-24T10:10:01.000000Z')",
-            [],
-        )?;
-    }
+    let writer = Writer::open(temp.path(), &RunId::new("sessions-dead"))?;
+    writer.start_run(RUN.parse()?, "a digest")?;
+    writer.db().execute(
+        "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+         VALUES ('dead', 'sessions-dead', 'grouped_daily', '2025-01-15', 'u',
+                 '2025-01-24T10:10:05.000000Z'),
+                ('other', 'sessions-dead', 'robots', '2025-01-16', 'u',
+                 '2025-01-24T10:10:01.000000Z')",
+        [],
+    )?;
     let first = |read: &Checked| read.value["missing"][0].clone();
     let unopened = checked(temp.path(), "2025-01-24T10:10:04Z")??;
     let open = checked(temp.path(), "2025-01-24T10:10:05Z")??;
+    drop(writer);
     drop(run(temp.path(), &Stub::serving(&[]), NEXT_RUN)?);
     let open_again = checked(temp.path(), "2025-01-24T10:10:05Z")??;
     let swept = checked(temp.path(), NEXT_RUN)??;
