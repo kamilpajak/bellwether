@@ -3,18 +3,17 @@
 //! blobs and a run envelope of kind `robots_refresh`, and never the hosts file: a changed pin is
 //! an edit a person makes. How a robots attempt is labelled and kept out of the ledger is section 10.
 
-use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use canon::FileDigest;
 use chrono::{DateTime, Utc};
-use news_provider::robots::{Reading, Robots, RobotsError as ParseError};
+use news_provider::robots::{verdict_of, Reading, Robots, RobotsError as ParseError};
 use news_provider::{
     AttemptId, AttemptSlot, Baseline, BudgetError, Clock, Counts, Credentials, Exchange, Exit,
     LedgerError, Outcome, OutcomeKind, PaceRoot, Payload, Provenance, Provider, RawResponse,
     Request, RequestPhase, RunId, SendFailure, SourceId, Tally, TargetWindow, TransportError,
-    TransportKind, Verdict, Wire,
+    Verdict, Wire,
 };
 use open_web_feed::{HostPin, OpenWebFeed};
 use pit::ObservationTime;
@@ -33,10 +32,6 @@ pub const SCHEMA: &str = "newsvault.robots/3";
 pub const ROBOTS_SOURCE: &str = "robots";
 const RUN_PREFIX: &str = "robots";
 const ROBOTS_PATH: &str = "/robots.txt";
-const OK: u16 = 200;
-const NOT_FOUND: u16 = 404;
-const TOO_MANY_REQUESTS: u16 = 429;
-const SERVER_ERRORS: RangeInclusive<u16> = 500..=599;
 /// A robots body is no vendor row, so every robots attempt is decided against zero of them.
 const NO_VENDOR_ROWS: u32 = 0;
 const NO_RULES_ABSENT: &str = "no_rules_absent";
@@ -568,22 +563,6 @@ fn parse_verdict_of(
             }
             _ => read.reading().name(),
         },
-    }
-}
-
-/// 200 is present, 404 is absent (section 11.1); 429, a 5xx and a transport error are transient;
-/// every other status, 403, 408 and 410 included, and a body over the limit are permanent.
-fn verdict_of(answer: &Result<RawResponse, TransportError>) -> Verdict {
-    match answer {
-        Ok(response) => match response.status() {
-            OK => Verdict::Usable,
-            NOT_FOUND => Verdict::Empty,
-            TOO_MANY_REQUESTS => Verdict::TransientFailure,
-            status if SERVER_ERRORS.contains(&status) => Verdict::TransientFailure,
-            _ => Verdict::PermanentFailure,
-        },
-        Err(failed) if failed.kind() == TransportKind::BodyOverLimit => Verdict::PermanentFailure,
-        Err(_) => Verdict::TransientFailure,
     }
 }
 
