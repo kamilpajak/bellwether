@@ -1227,7 +1227,7 @@ fn a_log_another_connection_keeps_locked_is_lease_held_for_the_writer() -> TestR
 #[test]
 fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline() -> TestResult {
     let mut seen = Vec::new();
-    for reply in [Reply::GateHeld, Reply::DeadlineOwed] {
+    for reply in [Reply::GateHeld, Reply::DeadlineOwed, Reply::DeadlineFree] {
         let temp = TempDir::new()?;
         let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-16"), reply);
         let (on_stdout, report) = match run(temp.path(), &stub, RUN)? {
@@ -1257,11 +1257,13 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline(
         )
     };
     let owed = json!({"go_at": null, "by_server": null, "owed_ms": 13_000, "left_ms": 1_000});
+    let free = json!({"go_at": null, "by_server": null, "owed_ms": 0, "left_ms": 0});
     assert_eq!(
         seen,
         vec![
             not_sent(false, "7|gate_refused", json!(null)),
-            not_sent(true, "8|deadline", owed)
+            not_sent(true, "8|deadline", owed),
+            not_sent(true, "8|deadline", free)
         ]
     );
     Ok(())

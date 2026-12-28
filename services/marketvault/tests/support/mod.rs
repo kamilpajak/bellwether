@@ -175,6 +175,8 @@ pub enum Reply {
     GateHeld,
     /// The gate owed a wait longer than the run had left before its deadline.
     DeadlineOwed,
+    /// The gate was free and the deadline had passed before the stamp: no wait owed, none left.
+    DeadlineFree,
     /// A pace file the gate cannot read: a budget error that is no gate refusal.
     Budget,
     NoCredential,
@@ -296,6 +298,10 @@ impl Exchange for Stub {
             Some(Reply::DeadlineOwed) => Err(SendFailure::Budget(BudgetError::PastDeadline {
                 owed: std::time::Duration::from_secs(13),
                 left: std::time::Duration::from_secs(1),
+            })),
+            Some(Reply::DeadlineFree) => Err(SendFailure::Budget(BudgetError::PastDeadline {
+                owed: std::time::Duration::ZERO,
+                left: std::time::Duration::ZERO,
             })),
             Some(Reply::Budget) => Err(SendFailure::Budget(BudgetError::NoPace)),
             Some(Reply::NoCredential) => Err(SendFailure::CredentialMissing(

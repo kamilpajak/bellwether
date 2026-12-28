@@ -738,6 +738,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             store.exists(),
             files_under(root.path())?.len(),
             refusal(&both)?,
+            serde_json::from_slice::<Value>(&both.stderr)?["suggestions"][0][3].clone(),
             refusal(&none)?,
             refusal(&rootless)?
         ),
@@ -751,6 +752,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             false,
             0,
             (Some(2), 0, json!("invalid_argument")),
+            json!("--help"),
             (Some(2), 0, json!("invalid_argument")),
             (Some(4), 0, json!("input_absent"))
         )
