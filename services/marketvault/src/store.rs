@@ -492,10 +492,10 @@ fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
 }
 
 /// A reader's connection: read-only, no lease, the version checked and nothing created. No log
-/// is `input_absent`.
+/// is `input_absent`; a directory it may not search is `io_failed`, never "does not exist".
 pub fn open_read(store: &Path) -> Result<Connection, MarketError> {
     let log = store.join(LOG);
-    if !log.exists() {
+    if !log.try_exists()? {
         return Err(MarketError::Absent(log));
     }
     let db = read_only(&log)?;

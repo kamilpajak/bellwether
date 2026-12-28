@@ -32,11 +32,6 @@ impl Calendar {
         self.first
     }
 
-    #[must_use]
-    pub const fn last(&self) -> NaiveDate {
-        self.last
-    }
-
     /// The digest of the file's bytes: what a run row and a report name the calendar by.
     #[must_use]
     pub fn sha256(&self) -> &str {
@@ -251,12 +246,12 @@ mod tests {
         let sessions = read
             .as_ref()
             .ok()
-            .and_then(|calendar| calendar.sessions_through(calendar.last()).ok())
+            .and_then(|calendar| calendar.sessions_through(calendar.last).ok())
             .unwrap_or_default();
         let built: Option<BTreeSet<NaiveDate>> = read.as_ref().ok().map(|calendar| {
             (2024..=2028)
                 .flat_map(of_year)
-                .filter(|day| (calendar.first()..=calendar.last()).contains(day))
+                .filter(|day| (calendar.first()..=calendar.last).contains(day))
                 .collect()
         });
         assert_eq!(

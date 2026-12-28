@@ -294,7 +294,8 @@ fn leaf_help(leaf: &Leaf, positional: bool) -> String {
     )
 }
 
-/// The parser, every level's help under the fixed headings.
+/// The parser, every level's help under the fixed headings. `--help` is help's one spelling:
+/// the manifest lists no `help` command.
 #[must_use]
 pub fn command() -> clap::Command {
     let titled =
@@ -306,6 +307,7 @@ pub fn command() -> clap::Command {
             None => command.help_template(format!("{HEAD}{GROUP_HELP}")),
         };
     Cli::command()
+        .disable_help_subcommand(true)
         .help_template(format!("{HEAD}{GROUP_HELP}"))
         .mut_subcommands(|group| {
             let name = group.get_name().to_owned();
@@ -358,9 +360,11 @@ fn option(arg: &clap::Arg, leaf: Option<&Leaf>) -> Value {
 }
 
 /// The manifest, generated from the parser: every leaf command whose path starts with `asked`,
-/// with its options. No such command is `invalid_argument`.
+/// with its options, and the variables those commands read. No such command is
+/// `invalid_argument`.
 pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
     let mut commands = Vec::new();
+    let mut read: BTreeSet<(&str, &str)> = BTreeSet::new();
     let root = Cli::command();
     for group in root.get_subcommands() {
         let leaves: Vec<(String, &clap::Command)> = if group.has_subcommands() {
@@ -379,6 +383,8 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
                 continue;
             }
             let leaf = LEAVES.iter().copied().find(|leaf| leaf.path == path);
+            let variables = leaf.map_or(&[][..], |leaf| leaf.env);
+            read.extend(variables);
             let options: Vec<Value> = command
                 .get_arguments()
                 .map(|arg| option(arg, leaf))
@@ -390,6 +396,7 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
                 "output": leaf.map(|leaf| leaf.output),
                 "writes_store": leaf.map(|leaf| leaf.writes_store),
                 "sends_requests": leaf.map(|leaf| leaf.sends_requests),
+                "env": variables.iter().map(|(name, _)| *name).collect::<Vec<&str>>(),
                 "exits": leaf.map(|leaf| exits(leaf)
                     .into_iter()
                     .map(|(code, means)| (code.to_string(), json!(means)))
@@ -407,9 +414,8 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
     Ok(json!({
         "schema": SCHEMA_SCHEMA,
         "commands": commands,
-        "env": LEAVES
+        "env": read
             .iter()
-            .flat_map(|leaf| leaf.env)
             .map(|(name, holds)| json!({"name": name, "doc": holds}))
             .collect::<Vec<Value>>(),
         "error_codes": ErrorCode::ALL.map(|code| json!({

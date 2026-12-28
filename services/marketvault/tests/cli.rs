@@ -126,7 +126,7 @@ fn the_binary_the_tests_spawn_sends_to_loopback_only() {
 /// `string`; `sessions collect` stated to send nothing; a code left out of the command's
 /// list; `lease_held` given exit 4 in the error table; an exit line listing the codes of
 /// every exit above it too; the retryable clause on the exits that are not; the stdout clause
-/// on the exits that leave it empty.
+/// on the exits that leave it empty; `sessions collect` stated to read no variable.
 #[test]
 fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     let out = marketvault(&["schema"], None)?;
@@ -154,7 +154,13 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         .collect();
     let effects: Vec<Value> = commands
         .iter()
-        .map(|command| json!([command["writes_store"], command["sends_requests"]]))
+        .map(|command| {
+            json!([
+                command["writes_store"],
+                command["sends_requests"],
+                command["env"]
+            ])
+        })
         .collect();
     let format_of_schema = commands.get(2).map(|command| command["options"][1].clone());
     let codes: Vec<(String, u64, bool)> = schema["error_codes"]
@@ -245,9 +251,9 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["json", false, "flag", false, null]),
             ],
             vec![
-                json!([true, true]),
-                json!([false, false]),
-                json!([false, false])
+                json!([true, true, ["MASSIVE_API_KEY_FILE"]]),
+                json!([false, false, []]),
+                json!([false, false, []])
             ],
             Some(json!(["format", "json"])),
             true,
@@ -274,11 +280,13 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
 /// stated to write the store; the exit-1 line left out; exit 1 left out of `STDOUT_EXITS`; the
 /// command's format without `--format` json; `calendar_uncovered`, `io_failed` or
 /// `input_schema_mismatch` left out of its codes; `credential_key_missing` added to them; an
-/// example naming an option the parser has not.
+/// example naming an option the parser has not; the key file's variable listed for the command,
+/// or for every path asked.
 #[test]
 fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> TestResult {
     let out = marketvault(&["schema", "ledger", "check"], None)?;
-    let check = serde_json::from_slice::<Value>(&out.stdout)?["commands"][0].clone();
+    let one: Value = serde_json::from_slice(&out.stdout)?;
+    let check = one["commands"][0].clone();
     let options: Vec<Value> = check["options"]
         .as_array()
         .cloned()
@@ -308,6 +316,7 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
             check["output"].clone(),
             json!([check["writes_store"], check["sends_requests"]]),
             exits,
+            one["env"].clone(),
             marketvault::cli::parse(&example).is_ok(),
             String::from_utf8_lossy(&help.stdout)
                 .contains("stdout: for exit 0 or 1, one marketvault.ledger/1 object")
@@ -348,6 +357,7 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
             ]
             .map(|(exit, line)| (exit.to_owned(), line.to_owned()))
             .to_vec(),
+            json!([]),
             true,
             true
         )
@@ -423,11 +433,13 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 /// schema's; a leaf names the variable it reads and the argument it takes. Mutations
 /// 2026-12-28, each red here: a parser refusal written to stdout; the leaf template without
 /// `EXIT CODES`; `parse` reading the derived parser, not `command()`; the leaf's variables left
-/// out of its help; the leaf's arguments left out of its help.
+/// out of its help; the leaf's arguments left out of its help; the parser's `help` subcommand
+/// left on.
 #[test]
 fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> TestResult {
     let refused = marketvault(&["sessions", "collect", "--format", "json"], None)?;
     let unknown = marketvault(&["sessions", "collect", "--limit", "5", "--json"], None)?;
+    let help_word = marketvault(&["ledger", "help"], None)?;
     let mut headed = Vec::new();
     for level in [
         &["--help"][..],
@@ -464,6 +476,8 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         (
             refusal(&refused)?,
             refusal(&unknown)?,
+            (help_word.status.code(), help_word.stdout.len()),
+            String::from_utf8_lossy(&help_word.stderr).starts_with("error: invalid_argument "),
             headed,
             exits_shown,
             names
@@ -471,6 +485,8 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         (
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0, json!("invalid_argument")),
+            (Some(2), 0),
+            true,
             vec![(Some(0), 0, [true; 5]); 6],
             true,
             (true, true)
