@@ -399,7 +399,7 @@ impl Driver<'_> {
         self.writer.stage(commit);
         let at = self.now();
         if let Err(why) = slot.close(&mut self.writer, outcome, &answer, at) {
-            // The store rolled the close back and the row is open: closed `interrupted` here.
+            // The close failed and its row is open: closed `interrupted` here, nothing staged kept.
             drop(self.abandon(&attempt_id));
             return Err(why.into());
         }

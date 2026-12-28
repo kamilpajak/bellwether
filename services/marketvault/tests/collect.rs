@@ -1008,63 +1008,90 @@ fn the_grouped_daily_request_names_the_key_and_the_robots_request_names_none() -
     Ok(())
 }
 
-/// An error mid-run leaves no attempt and no run open, a close the store refuses included.
+/// An error mid-run leaves no attempt and no run open, a close the store refuses at `Answered`
+/// or at `Finalised` included, and the attempt closed `interrupted` keeps nothing of its answer.
 /// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn an_error_at_the_send_closes_its_attempt_and_its_run() -> TestResult {
+    let one = |reply| Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), reply);
+    // `Answered` alone writes `status`: the close of that day's attempt fails there.
+    let answered = |day: &str| format!("UPDATE OF status ON attempts WHEN NEW.target = '{day}'");
     let mut seen = Vec::new();
-    for case in ["credential", "budget", "blob", "close"] {
+    // What the store refuses: nothing, its blob tree, or the write a trigger is set before.
+    for (refused, stub, at) in [
+        (String::new(), one(Reply::NoCredential), RUN),
+        (String::new(), one(Reply::Budget), RUN),
+        (BLOBS.to_owned(), Stub::serving(&PLANNED), RUN),
+        (
+            "INSERT ON sessions".to_owned(),
+            Stub::serving(&PLANNED),
+            RUN,
+        ),
+        (answered("2025-01-15"), Stub::serving(&PLANNED), RUN),
+        (
+            answered("2025-01-16"),
+            refusing(&SEVEN, &["2025-01-15", "2025-01-16"]),
+            LATER_RUN,
+        ),
+        (
+            answered("2025-01-24"),
+            refusing(&SEVEN, &["2025-01-15"]),
+            LATER_RUN,
+        ),
+    ] {
         let temp = TempDir::new()?;
-        let stub = match case {
-            "credential" => {
-                Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), Reply::NoCredential)
-            }
-            "budget" => {
-                Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), Reply::Budget)
-            }
-            "blob" => {
-                std::fs::write(temp.path().join("blobs"), b"")?;
-                Stub::serving(&PLANNED)
-            }
-            _ => {
-                Writer::open(temp.path(), &RunId::new("sessions-first"))?
-                    .db()
-                    .execute_batch(
-                        "CREATE TRIGGER injected BEFORE INSERT ON sessions
-                         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
-                    )?;
-                Stub::serving(&PLANNED)
-            }
-        };
-        let code = run(temp.path(), &stub, RUN)?
+        if refused == BLOBS {
+            std::fs::write(temp.path().join(BLOBS), b"")?;
+        } else if !refused.is_empty() {
+            Writer::open(temp.path(), &RunId::new("sessions-first"))?
+                .db()
+                .execute_batch(&format!(
+                    "CREATE TRIGGER injected BEFORE {refused}
+                     BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+                ))?;
+        }
+        let code = run(temp.path(), &stub, at)?
             .err()
             .map(|why| why.code().name());
         seen.push((
             code,
             rows(
                 temp.path(),
-                "SELECT kind, outcome, status FROM attempts ORDER BY seq DESC LIMIT 1",
+                "SELECT kind, outcome, status, verdict, rows, refusal, raw_blob, truncated,
+                        response_headers FROM attempts ORDER BY seq DESC LIMIT 1",
             )?,
             rows(
                 temp.path(),
                 "SELECT exit, stopped_by, finished_at IS NOT NULL, planned FROM runs",
             )?,
+            rows(temp.path(), "SELECT count(*) FROM blobs")?,
+            rows(
+                temp.path(),
+                "SELECT session, state FROM sessions ORDER BY session",
+            )?,
         ));
     }
-    let closed = |code: &'static str, attempt: &str| {
+    let closed = |code: &'static str, attempt: &str, blobs: &str, sessions: &[&str]| {
         (
             Some(code),
-            vec![attempt.to_owned()],
+            vec![format!("{attempt}|null|null|null|null|null")],
             vec!["2|error|1|null".to_owned()],
+            vec![blobs.to_owned()],
+            sessions.iter().map(|row| (*row).to_owned()).collect(),
         )
     };
+    let interrupted = "grouped_daily|interrupted|null|null";
+    let proved = ["2025-01-15|outside_history", "2025-01-24|held"];
     assert_eq!(
         seen,
         vec![
-            closed("credential_key_missing", "grouped_daily|interrupted|null"),
-            closed("io_failed", "grouped_daily|interrupted|null"),
-            closed("io_failed", "robots|failed|200"),
-            closed("io_failed", "grouped_daily|interrupted|200"),
+            closed("credential_key_missing", interrupted, "1", &[]),
+            closed("io_failed", interrupted, "1", &[]),
+            closed("io_failed", "robots|failed|200|transient_failure", "0", &[]),
+            closed("io_failed", "grouped_daily|interrupted|200|null", "1", &[]),
+            closed("io_failed", interrupted, "1", &[]),
+            closed("io_failed", interrupted, "3", &proved),
+            closed("io_failed", interrupted, "2", &[]),
         ]
     );
     Ok(())

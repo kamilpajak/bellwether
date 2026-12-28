@@ -310,7 +310,7 @@ impl Writer {
         opened
     }
 
-    /// What the next `Finalised` commits with the outcome.
+    /// What the next `Finalised` commits with the outcome, unless the attempt is abandoned first.
     pub fn stage(&mut self, commit: Commit) {
         self.staged = Some(commit);
     }
@@ -510,8 +510,12 @@ impl Sink for Writer {
             } => self
                 .finalised(attempt_id, outcome, *closed_at)
                 .map_err(|why| write_failed("finalised", why)),
-            // The `Finalised` that follows it closes the row `interrupted`.
-            AttemptEvent::Abandoned { .. } => Ok(()),
+            // The `Finalised` that follows closes the row `interrupted` and commits nothing of a
+            // close that failed at `Answered` with its commit still staged.
+            AttemptEvent::Abandoned { .. } => {
+                self.staged = None;
+                Ok(())
+            }
         }
     }
 }
