@@ -15366,7 +15366,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 - The file and its reader are `marketvault`'s: which days the market trades is market reference data.
 - Schema `marketvault.sessions/1`: a first day, a last day and the NYSE's full-day closures between them. A session is a weekday in that range that is no closure.
 - It covers 2025-01-02 to 2027-12-31: `services/marketvault/rules/sessions.json` (built 2026-12-28), 29 rule holidays and 1 exception, 752 sessions.
-- Its dates are written from memory of the exchange's rule and are read against the exchange's own calendar before step 3a-2 is merged (§13.8, "Step 3a-2 as built").
+- Its dates equal the exchange's own releases, read 2026-12-28 (§13.8, "Step 3a-2 as built").
 - Its members: `schema`, `first`, `last`, `holidays` (days) and `exceptions` (each a `day` and a `source`). The reader refuses, as `input_unparseable`, an unknown member, another schema, `first` after `last`, a day outside the range, a weekend day, a day listed twice or in both lists, and an exception with no source; an absent file is `input_absent`.
 - It reaches a command by `--calendar <file>`, so a test names another file, and the report and `runs.calendar_sha256` carry the digest of the file read. Rejected: the file compiled in; a closure could not be added without a release. It ships in the image (3b).
 - Closures are of two kinds, as `filingvault`'s list splits them (§12.2): those the NYSE's holiday rule gives, which a test rebuilds from the rule, and listed exceptions, each with its source (2025-01-09, the National Day of Mourning).
@@ -16072,19 +16072,20 @@ What the terms say:
 
 **The calendar file as committed.**
 
-- `services/marketvault/rules/sessions.json`, sha256 `5f8476451d3171fef97e6d31e44722fba594ad01fbabde0df070754b20e62e2f`: `first` 2025-01-02, `last` 2027-12-31, 29 `holidays`, 1 exception; 752 sessions, 782 weekdays less those 30.
-- Every date below is written from memory of the exchange's holiday rule. None was read on a page of the exchange: this step allowed no request. Each is read against the exchange's own calendar before step 3a-2 is merged.
+- `services/marketvault/rules/sessions.json`, sha256 `92b2a433517b8dec59382f3e48fde36bb211bacd21d7e902077ecf1292a835ee`: `first` 2025-01-02, `last` 2027-12-31, 29 `holidays`, 1 exception; 752 sessions, 782 weekdays less those 30.
+- Every date below was read on the exchange's own pages on 2026-12-28 and equals the file: the 29 holidays in the three sources of the table, the exception in the release of 2024-12-30.
+- The builder wrote the dates from the rule with no request allowed; the comparison with the sources came after, date by date, and changed none.
 - The rule the test rebuilds them from: New Year's Day, Martin Luther King Jr. Day, Washington's Birthday, Good Friday (two days before the Gregorian Easter), Memorial Day, Juneteenth, Independence Day, Labor Day, Thanksgiving Day, Christmas Day; a Saturday holiday closes the Friday before unless that Friday ends a month; a Sunday holiday closes the Monday after.
-- So 2027-12-31 is a session: New Year's Day 2028 is a Saturday and that Friday ends a year.
+- So 2027-12-31 is a session: New Year's Day 2028 is a Saturday and that Friday ends a year. The exchange's page says the same: no New Year's Day holiday is observed for 2028.
 - 2025-01-01 is outside the file's range.
 
-| year | holidays, from memory |
-|---|---|
-| 2025 | 01-20, 02-17, 04-18, 05-26, 06-19, 07-04, 09-01, 11-27, 12-25 |
-| 2026 | 01-01, 01-19, 02-16, 04-03, 05-25, 06-19, 07-03 (Independence Day, a Saturday), 09-07, 11-26, 12-25 |
-| 2027 | 01-01, 01-18, 02-15, 03-26, 05-31, 06-18 (Juneteenth, a Saturday), 07-05 (Independence Day, a Sunday), 09-06, 11-25, 12-24 (Christmas Day, a Saturday) |
+| year | holidays | read in |
+|---|---|---|
+| 2025 | 01-20, 02-17, 04-18, 05-26, 06-19, 07-04, 09-01, 11-27, 12-25 | the NYSE Group release of 2024-11-08: https://ir.theice.com/press/news-details/2024/NYSE-Group-Announces-2025-2026-and-2027-Holiday-and-Early-Closings-Calendar/default.aspx |
+| 2026 | 01-01, 01-19, 02-16, 04-03, 05-25, 06-19, 07-03 (Independence Day, a Saturday), 09-07, 11-26, 12-25 | that release, and the release of 2025-12-23, equal for this year: https://ir.theice.com/press/news-details/2025/NYSE-Group-Announces-2026-2027-and-2028-Holiday-and-Early-Closings-Calendar/default.aspx |
+| 2027 | 01-01, 01-18, 02-15, 03-26, 05-31, 06-18 (Juneteenth, a Saturday), 07-05 (Independence Day, a Sunday), 09-06, 11-25, 12-24 (Christmas Day, a Saturday) | both releases and the exchange's page, equal for this year: https://www.nyse.com/markets/hours-calendars |
 
-- The exception, from memory: 2025-01-09, the National Day of Mourning. Its `source` cell names the exchange's announcement and holds no url: none was read.
+- The exception: 2025-01-09, the National Day of Mourning. Its `source` cell names the NYSE Group release of 2024-12-30 that closed all NYSE Group equity and options markets that day: https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx
 - The exception and 8 sessions lie before the backfill's start, 2025-01-15, so the exception changes no request.
 
 **Decided by the builder, changeable in §13.10.**
@@ -16190,7 +16191,7 @@ What the terms say:
 
 **Unguarded, and what was not run.**
 
-- The calendar: its dates and its rule are from memory (above).
+- The calendar: its rule is written from memory; its dates of 2025 to 2027 equal the exchange's releases (above). A later year is read against the exchange's page when the file is extended.
 - What the vendor's host answers to this command: no request was sent. Unknown still: `/robots.txt`, a weekday with no session, a refused key (§13.2).
 - A run inside a server's hold sleeps (above).
 - `massive` holds no session rule, no row floor and no body limit by construction: `transport` takes the limit and `grouped_daily_url` both parameters. No scan checks it; a text scan would name words, not rules.
@@ -16229,4 +16230,4 @@ What the terms say:
 | `MV-Q5` | may means and test statistics from this source be published | not needed for steps 1 to 3; ask Massive in writing before the first such result; until answered they stay private |
 
 - Not asked, taken by default and changeable here: the crate name `vendor-wire`; the 13 s pace; `include_otc=false`; one fetch per session, at 3 sessions or later, which narrows the registered correction rule (§13.4); the 10:10 UTC timer; at least 10 stocks behind a published number; rows 3a-1 to 3a-5 not waiting for the part of step 2 that is not built, with `marketvault` writing constants into the news-shaped items left in the core as `filingvault` does (§13.8); `marketvault` reading a robots.txt answer through `rules_for_a_run` and using `verdict_of`, the news context's reading, for the attempt row's verdict (§13.6).
-- Taken by the builder of step 3a-2 and changeable here (§13.8, "Step 3a-2 as built"): a run that plans no session asks nothing; `robots_stopped`, exit 7, for every robots.txt stop; no `--limit` and no index before their readers; a key file that is not UTF-8 is `io_failed`; the session calendar's dates stand as written from memory until read against the exchange's own calendar.
+- Taken by the builder of step 3a-2 and changeable here (§13.8, "Step 3a-2 as built"): a run that plans no session asks nothing; `robots_stopped`, exit 7, for every robots.txt stop; no `--limit` and no index before their readers; a key file that is not UTF-8 is `io_failed`; the session calendar's rule is the builder's, and its dates of 2025 to 2027 were read against the exchange's releases on 2026-12-28.

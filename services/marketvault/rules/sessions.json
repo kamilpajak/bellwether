@@ -11,6 +11,6 @@
     "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"
   ],
   "exceptions": [
-    {"day": "2025-01-09", "source": "the exchange's announcement of its closure on the National Day of Mourning"}
+    {"day": "2025-01-09", "source": "NYSE Group release of 2024-12-30, the National Day of Mourning: https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx"}
   ]
 }

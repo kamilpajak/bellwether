@@ -200,9 +200,9 @@ mod tests {
         NaiveDate::from_ymd_opt(year, month, on)
     }
 
-    /// The exchange's holiday rule, written from memory and not yet read against its own pages
-    /// (architecture.md section 13.4): a Saturday holiday closes the Friday before unless that
-    /// Friday ends a month, a Sunday holiday the Monday after.
+    /// The exchange's holiday rule: a Saturday holiday closes the Friday before unless that Friday
+    /// ends a month, a Sunday holiday the Monday after. Its days of 2025 to 2027 equal the exchange's
+    /// own releases, read 2026-12-28 (architecture.md section 13.8, "Step 3a-2 as built").
     fn of_year(year: i32) -> Vec<NaiveDate> {
         let observed = |month, on| {
             let day = NaiveDate::from_ymd_opt(year, month, on)?;
