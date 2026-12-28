@@ -1,5 +1,5 @@
 //! No committed fixture of the market context holds a vendor row:
-//! `docs/design/architecture.md` section 13.9. Every file under `tests/fixtures` of the two
+//! `docs/design/architecture.md` section 8 row MV3. Every file under `tests/fixtures` of the two
 //! crates that read the price vendor's answers is JSON, and every element of an array under a
 //! `results` member holds at least one string, each starting with `ZZ`, which no listed ticker
 //! does. A member with no `tests/fixtures` directory holds no fixture; a scan that read no file
@@ -19,7 +19,7 @@ pub const SYNTHETIC: &str = "ZZ";
 const FIXTURES: &str = "tests/fixtures";
 /// The member of the vendor's body that holds its rows (section 13.2).
 const ROWS: &str = "results";
-const ROW: &str = "docs/design/architecture.md section 13.9";
+const ROW: &str = "docs/design/architecture.md section 8 row MV3";
 
 fn strings_of<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
@@ -147,7 +147,7 @@ mod tests {
             .crate_at("services/marketvault", &manifest("marketvault", INHERITS))
     }
 
-    /// Section 13.9 over this workspace. Mutations 2026-12-28, each red here: a row of
+    /// Section 8 row MV3's fixture clause over this workspace. Mutations 2026-12-28, each red here: a row of
     /// `providers/massive/tests/fixtures/grouped_daily.3rows.json` renamed `AB1`; a row's name
     /// removed; the file made no JSON; the file removed.
     #[test]
