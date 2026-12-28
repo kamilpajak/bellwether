@@ -12696,7 +12696,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | `services/filingvault/tests/support/mod.rs` reading `filing-contract/tests/fixtures/10-ka_fastly.html` (step 11b) | by `include_str!`, so a renamed or moved page fails the test build; no manifest edge names the path. A manifest url a test sets no reply for is answered with this page under that url's accession and CIK |
 | the `Debug` text of `cmd_collect::HandedRules`, written as the wrapped `Robots` writes its own | unguarded: the impl writing its own name instead, 0 red of 581 over `-p newsvault` (2026-11-25, run twice: by the author and by the review of PR #86); no output prints a handed rule, and the impl exists because `open_web_feed::RobotsRules` requires `Debug`. Rejected: `#[derive(Debug)]`. Symptom: it writes `HandedRules(Robots { … })`, a text the feed's `Debug` did not hold before step 5. Rejected: a test of the text. Symptom: a gate over a value with no reader |
 | comments of `vendor-wire/src/robots.rs` and `contact.rs` that name the news context: `collect`, `robots refresh`, `BELLWETHER_FEED_CONTACT`, `robots_refused`, sections 5.1 and 11.2 | moved as written in step 5 so each file stays a rename; 4 lines of `robots.rs` and 2 of `contact.rs` before the first `#[cfg(test)]` match ``` `collect`\|BELLWETHER_FEED_CONTACT\|`robots_refused`\|`robots refresh`\|section 5\.1\|section 11 ``` (`grep -cE`, 2026-11-25 in `news-provider/src`; the same 4 and 2 in `vendor-wire/src` on 2026-12-27, after the move of §13.7). No step rewrites them; step 10 adds the second caller they do not name |
-| `vendor-wire` holding a context's CLI names: two `parse_verdict` values and four `Reading` names of `newsvault.robots/3`, five §5.1 codes in `ContactError::code`, and since 2026-12-28 the four `details.reason` values of `filingvault`'s `robots_stopped`, in `robots::RunStop::reason` (§13.8, step 3a-1) | named cost of step 5 (§12.8), in the context-neutral crate since 2026-12-27 and not in PR 2's list (§13.7); the schema's list is checked against them by `a_refresh_reports_the_parse_verdict_of_each_answered_row`, which stays in `newsvault` |
+| `vendor-wire` holding a context's CLI names: two `parse_verdict` values and four `Reading` names of `newsvault.robots/3`, five §5.1 codes in `ContactError::code`, and since 2026-12-28 the four `details.reason` values of `filingvault`'s `robots_stopped`, in `robots::RunStop::reason` (§13.8, step 3a-1) | the news names and the §5.1 codes: named cost of step 5 (§12.8), in the context-neutral crate since 2026-12-27 and not in PR 2's list (§13.7); the schema's list is checked against them by `a_refresh_reports_the_parse_verdict_of_each_answered_row`, which stays in `newsvault`. The four `RunStop` names, 2026-12-28: bound by two `filingvault` tests, `robots_that_disallow_the_archive_ask_nothing_else_and_exit_7` (`disallowed`) and `a_robots_crawl_delay_over_500_ms_or_a_body_that_does_not_parse_asks_nothing` (the other three); no schema lists them |
 | a type of a context spelled without a dependency, written in `vault-core`; SQL naming a table in a way FV1's SQL clause does not read | unguarded: FV1 and R4 read manifests, T1 reads `Connection::open` only and FV1's socket scan reads one word. The SQL clause (since step 16, §8 row FV1) reads one code line at a time down to each `src` file's first `#[cfg(test)]` line: a statement split across source lines so the table's name opens the next one, a name built by `format!` or `concat!`, a lower-case keyword, a table passed to `rusqlite`'s `pragma*` methods and SQL in `vault-core/tests/` are not seen |
 | a socket in `vault-core` that step 4's scan does not see | unguarded: one opened inside a dependency that row R4's list does not name; the word `net` built by a macro; a module file outside `vault-core`'s directory reached by `#[path]` or by `include!`: 0 red of 99 each. An `extern "C"` declaration of `socket`: 0 red, and calling it needs `unsafe` (§8 row FV1, 2026-11-25). A build script, a file under `tests/` and a module file beside `src` are read since the scan covers the crate's whole directory (same row) |
 | a bare `Connection::open` in a module file outside a member's `src`, reached by `#[path]` or by `include!` | unguarded: row T1's scan reads each member's `src` alone; 0 red of 99 (§8 row T1, 2026-11-25). The gap is older than step 4. No step widens that scan |
@@ -15272,7 +15272,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | bytes of a payload | measured: 1,134,652 to 1,390,686 B for the three `include_otc=false` answers with rows (10,743 to 12,717 rows), as the probe saved them; file sizes only, read 2026-12-26. Stored (zstd) bytes **unknown** | §10, Q1 and Q7 |
 | whether the bar's `c` is the official closing-auction price, and whether `v` counts overnight trades | **unknown** | — |
 | what `api.massive.com/robots.txt` answers | **unknown**; neither probe asked | — |
-| members of a not-served body | measured 2026-12-28, 2 of 2 such bodies: `message`, `request_id`, `status`; `status` is `NOT_AUTHORIZED`; the text "past historical entitlements" is in `message`. Construction: field names and types printed by a script from the bodies the probe of 2026-12-07 saved; no value read | the bodies §10's Q7 saved |
+| members of a not-served body | measured 2026-12-28, 2 of 2 such bodies: `message`, `request_id`, `status`; `status` is `NOT_AUTHORIZED` in 2 of 2; the text "past historical entitlements" is in `message` in 2 of 2 (§10's Q7 table quotes it for one of the two dates). Construction: a script over the bodies the probe of 2026-12-07 saved printed member names and types; without printing a value it compared `status` with the literals `NOT_AUTHORIZED` and `OK`, searched `message` for the phrase, and compared `count`, `queryCount` and `resultsCount` with the number of rows; no member of a row had its value read | the bodies §10's Q7 saved |
 | members of a usable body | measured 2026-12-28, 2 bodies, the same construction: `adjusted` (bool), `count`, `queryCount`, `resultsCount` (integers, each equal to the number of rows), `request_id`, `results` (list), `status` (`OK`). So the body states a row count: `resultsCount` | the bodies the probe of 2026-12-07 saved |
 | members of a row of `results` | measured 2026-12-28, the same construction; every row of both usable bodies has every member: `T` (string, the ticker), `o`, `h`, `l`, `c`, `v`, `vw` (a JSON integer or a float), `n`, `t` (integers). So a parser accepts a JSON integer where a price is expected | the same bodies |
 
@@ -15303,8 +15303,8 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 | table | one row per | producer | reader | step |
 |---|---|---|---|---|
-| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2), with §3.2's outcome and verdict | `marketvault collect` | `marketvault ledger check` | 3a |
-| `sessions` | session closed: `held` with its attempt and row count, or `outside_history` | the commit of the answer that closes it | `collect`, to compute what is missing; `ledger check`; the bar reader | 3a |
+| `runs`, `attempts`, `blobs` | as `filingvault`'s (§12.2), with §3.2's outcome and verdict | `marketvault sessions collect` | `marketvault ledger check` | 3a-2; `ledger check` in 3a-2b |
+| `sessions` | session closed: `held` with its attempt and row count, or `outside_history` | the commit of the answer that closes it | `sessions collect`, to compute what is missing; `ledger check`; the bar reader | 3a-2; `ledger check` in 3a-2b |
 | `actions` and its corrections | a split or a dividend by the vendor's `id`, first sighting | the actions commit | the contract crate's adjuster, through the bar reader | 4 |
 | `corrections` | (session, ticker) whose row in a second fetch differs from the first, was added or was removed | the second fetch of the sessions a study names | the bar reader | 5 |
 | `identities` | (ticker, session): `cik` | the as-of lookup | the bar reader | 5 |
@@ -15341,10 +15341,10 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | 429, 5xx, a timeout, a transport error | `failed`, `transient_failure` | missing | stops |
 
 - A run's code and exit are §5.1's: `partial_collect` (8) when it held something and something failed, `vendor_unreachable` (7) when it held nothing and every failure was transient, `vendor_refused_all` (8) when it held nothing and a failure was permanent.
-- After a 429 with a `Retry-After`, `Wire` holds the host for that long, at most 24 h (`HOLD_CEILING`, §8 row R19). `collect` takes a deadline, so a run started inside a hold ends instead of sleeping.
+- After a 429 with a `Retry-After`, `Wire` holds the host for that long, at most 24 h (`HOLD_CEILING`, §8 row R19). `sessions collect` takes a deadline, so a run started inside a hold ends instead of sleeping.
 - 5,000 is the predecessor's floor for the same request, where the smallest of 523 real sessions had 10,579 rows (its count of 2026-10-14).
 - 8 MiB is 6 times the largest body measured (§13.2).
-- `collect` exits 0 when no session that may be asked is missing.
+- `sessions collect` exits 0 when no session that may be asked is missing.
 - `ledger check --at` exits 1 when one is, and names it. The collect unit writes its count as a gauge, and an alert reads it (§13.6).
 - Lease, the sweep of attempts left open and the refusal of another schema version: as `filingvault`'s (§12.2).
 
@@ -15444,7 +15444,7 @@ What the terms say:
 | `deploy/systemd/marketvault-*` (new) | the collect and backup units and their timers; the collect unit's gauge writer; the roster's unit once moved | another store's lock |
 | the deployable-level files (§12.1) | a `marketvault` case of the backup script, its unit-result labels, the `Marketvault` rules in the one rules file (`FV-Q11`) | — |
 
-- `vault-core` serves it unchanged: the opener, the lease, the log copy, the blob store with `WritePolicy::PlainZstd`, the verify walk, the pack.
+- `vault-core` serves it unchanged: the opener, the lease, the log copy, the blob store with `WritePolicy::PlainZstd`, the verify walk. Its pack first gains the blob-pack run of `filingvault`'s `pack.rs` (§13.8 row 3a-4).
 - `providers/massive` is a crate apart from its one caller so that the scans which read every `providers/*` member (clock reads, sinks: §8 row R4) cover the vendor's parsers with no new rule.
 - `lag_policy` rides with the conversation crate. Rejected: `pit`, whose subject it is; `pit` has no workspace dependency, and the reader needs `canon` and a JSON reader. `marketvault` does not use it (§13.4, "Times").
 - One image, four binaries: `marketvault` is built and copied as `filingvault` is (§12.1).
@@ -15466,13 +15466,30 @@ What the terms say:
 - The key goes as an `Authorization` header through `HeaderValue::FromCredential`, which `Wire` already fills in, so no request row, url or log holds it. `Wire` sends the credential's value as the whole header, so the value handed to it is `Bearer ` and the key.
 - Its name is `MASSIVE_API_KEY`.
 - On the VPS it is a file the owner places and the unit mounts, as the feed contact is; never in this repository or a fixture.
-- It is read by a credential reader in `vendor-wire` beside `contact`, under the same variable-or-file rule; its errors name the variable and never the value (step 3a).
+- It is read by a credential reader in `vendor-wire` beside `contact`, under the same variable-or-file rule; its errors name the variable and never the value (step 3a-2).
 - robots.txt is asked first in each run, as `filings collect` asks it. An answer that disallows the path stops the run and goes to the owner, since the licence allows the access the file would refuse.
-- How a robots.txt answer reads for a run is in `vendor-wire`'s `robots` (built 2026-12-28, §13.8 step 3a-1): `rules_for_a_run` (404: no rules; a 200 that parses: its rules; a body that does not parse or a Crawl-delay over the caller's interval: stop; every other answer: stop, not answered), `allows_url` (one url's path and query against the rules; no rules allow every url) and the stop's name, `RunStop`.
+- How a robots.txt answer reads for a run is in `vendor-wire`'s `robots` (built 2026-12-28, §13.8 step 3a-1): `rules_for_a_run` (404: no rules; a 200 that parses: its rules; a body that does not parse or a Crawl-delay over the caller's interval: stop; every other answer: stop, not answered), `allows_url` (one url against the rules, by the text from the first `/` after its authority to its end, fragment included; `/` when `?` or `#` follows the authority, so a query with no path before it is not read; a text with no scheme whole; no rules allow every url) and the stop's name, `RunStop`.
 - Its callers: `filingvault`'s `discover` (`robots_rules`, which keeps SEC's traffic-page check ahead of the call; `allowed`; `RobotsStop`, which is `RunStop` under its old name), and `marketvault` from step 3a-2.
-- The verdict of a robots.txt answer is beside it since the same day: `robots::verdict_of` (200 usable; 404 empty; 429, a 5xx and a transport error transient; every other status and a body over the limit permanent). Its callers: `newsvault`'s `cmd_robots`, which held it until then, and `marketvault` from step 3a-2. `filingvault` keeps SEC's own reading, `discover::robots_verdict`.
+- The verdict of a robots.txt answer is beside it since the same day: `robots::verdict_of` (200 usable; 404 empty; 429, a 5xx and a transport error transient; every other status and a body over the limit permanent). Its caller: `newsvault`'s `cmd_robots`, which held it until then.
+- `verdict_of` carries the news context's builder defaults of 2026-11-15, not the owner's and not SEC's: §10's rows "200 present (ok); 404 absent (empty); any other 4xx … failed permanent" (open-web step 3) and "robots keeps a 408 permanent" (inside owner decision 7). Each row's "where it is changed" cell names this function, so a change to a news default reaches every caller.
+- `marketvault` uses it for the attempt row's verdict from step 3a-2: taken by default, not asked (§13.10).
+- `filingvault` keeps SEC's own reading, `discover::robots_verdict`. The answers the two read differently, by reading both functions, 2026-12-28:
+
+| answer | `verdict_of` | `discover::robots_verdict` |
+|---|---|---|
+| a 200 whose body is SEC's traffic page | usable | transient |
+| a 403 that is not S3's `AccessDenied` | permanent | transient |
+| a 408 | permanent | transient |
+
 - Not moved: `cmd_robots::parse_verdict_of`. It takes the news store's `RobotsAnswer`, and `vendor-wire` may name no store (the table above).
 - Named debt: `newsvault` still reads a stored robots.txt answer for a run in its own code: `cmd_roster::gate` (absent: no rules; a body that does not parse or a Crawl-delay over the interval: not asked; the path check), `cmd_collect::refuse_what_the_pinned_robots_forbids` (the pinned body's path and Crawl-delay checks), `cmd_robots::parse_verdict_of`, and the comparison all three call, `cmd_collect::crawl_delay_over_interval`, which `rules_for_a_run` writes a second time. They move to `vendor-wire`'s reading in a change PR of their own.
+- Named debt, the second reading of a url as a robots.txt path: `open_web_feed`'s `host_and_target` (`providers/open-web-feed/src/lib.rs`), the path the news collector matches rules against. It and `allows_url` differ on two shapes, by reading both, 2026-12-28. They are joined in that same change PR; which reading stays is the owner's choice.
+
+| shape | `allows_url` matches | `host_and_target` matches |
+|---|---|---|
+| a query and no path: `https://host.test?x=1` | `/` | `/?x=1` |
+| a fragment after a path: `https://host.test/a#f` | `/a#f` | `/a` |
+
 - Unmeasured: free disk on the VPS against 0.55 to 0.68 GB of backfill before zstd (§13.4), stored once in the store and once in the packs.
 
 ### 13.7 Splitting `news-provider` (`FV-Q10`)
@@ -15864,19 +15881,19 @@ What the terms say:
 |---|---|---|
 | 1 | the move PR (§13.7); built 2026-12-27 | — |
 | 2 | the change PR (§13.7). Built in part 2026-12-27, variant A; what is built and what is not: row 2 of §13.7's PR table | 1 |
-| 3a-1 | extract, built 2026-12-28 (below): in `vendor-wire`'s `robots`, how a robots.txt answer reads for a run, with `filingvault` its first caller, and the answer's verdict, with `newsvault` its first caller (§13.6) | 2, the part built |
+| 3a-1 | extract, built 2026-12-28 (below; the url check is equal on every url `filingvault` builds and reads other shapes anew): in `vendor-wire`'s `robots`, how a robots.txt answer reads for a run, with `filingvault` its first caller, and the answer's verdict, with `newsvault` its first caller (§13.6) | 2, the part built |
 | 3a-2 | new: `providers/massive` and `services/marketvault` with the store (`runs`, `attempts`, `blobs`, `sessions`), the session calendar, `sessions collect`, which holds a usable session and stops at any other answer, and `schema`; in `vendor-wire`, the credential reader (§13.6) | 3a-1 |
 | 3a-2b | new: `ledger check` | 3a-2 |
 | 3a-3 | change: §13.4's answer table whole (the answers a run goes on after, `outside_history` and its probe), the deadline, `--dry-run` | 3a-2b |
 | 3a-4 | extract: the blob-pack run out of `filingvault`'s `pack.rs` into `vault-core`, with `filingvault` its first caller | — |
 | 3a-5 | new: `snapshot`, `blobs verify`, `blobs pack` | 3a-2, 3a-4 |
-| 3b | the units, the backup case, the rules, the image line, the runbook; then the first run on the VPS | 3a; the owner places the key |
+| 3b | the units, the backup case, the rules, the image line, the runbook; then the first run on the VPS | 3a-1 to 3a-5, all six rows; the owner places the key |
 | 4 | `actions`, and the export's contract crate with the adjuster that reads them | a registered study that reads prices |
 | 5 | the bar reader, the second fetch with `corrections`, and `identities` | the same |
 | 6 | the export to the statistics tier, through that contract crate | the same, and `MV-Q5` before a result is published |
 | 7 | the roster moves in (owner decisions 2026-11-24 and 2026-12-27): `roster fetch` and `roster show` rebuilt on this store and `vendor-wire` as a change PR, the unit renamed, the stored copies copied once by attempt and blob digest; `newsvault` keeps its rows | 3b; a plan of its own; not dated by the owner |
 
-- Step 3a does not wait for the part of step 2 that is not built, and `marketvault` writes constants into the news-shaped items still in the core (§13.7, "Named debt") until they leave it, as `filingvault` does (§12.1): not asked of the owner, taken by default and changeable in §13.10.
+- Rows 3a-1 to 3a-5 do not wait for the part of step 2 that is not built, and `marketvault` writes constants into the news-shaped items still in the core (§13.7, "Named debt") until they leave it, as `filingvault` does (§12.1): not asked of the owner, taken by default and changeable in §13.10.
 - The owner's decision of 2026-12-27 says one thing about this order: the state after variant A is transitional (§13.10).
 - Step 7 is no move: `cmd_roster` is written against `newsvault`'s store, run envelope, robots fetch and collect modules, which a sibling may not link.
 - Its plan settles: those four modules' replacements here; the pace-root scan's entry for the command; the unit-result label and the two roster alerts; the lines of §1 and §4 that name `newsvault roster`; which store answers `roster show --at` for a copy made before the move.
@@ -15886,11 +15903,35 @@ What the terms say:
 
 **Step 3a-1 as built (2026-12-28).**
 
-- Lines, as CI's size step counts them, against `8338ade`: `vendor-wire/src/robots.rs` +88 source and +99 test; `services/filingvault/src/discover.rs` −26 source; `services/newsvault/src/cmd_robots.rs` −21 source.
+- Lines, as CI's size step counts them, against `8338ade`: `vendor-wire/src/robots.rs` +92 source and +153 test, of which +4 and +54 are the review of 2026-12-28; `services/filingvault/src/discover.rs` −26 source; `services/newsvault/src/cmd_robots.rs` −21 source.
 - `filingvault schema --format json` (15,344 bytes) and `newsvault schema --format json` (25,537 bytes) print the bytes `8338ade` prints, by `cmp`.
 - No file changed under `services/filingvault/tests`, `services/newsvault/tests`, `providers/edgar-press/src` or `providers/open-web-feed/src`.
+- The run reading and the verdict answer as `8338ade`'s did: 3,784 comparisons of `discover::robots_rules` (946 answers × the intervals 0, 110 ms, 500 ms and 13 s) and 946 of `verdict_of`, 0 differences. Construction, the review of 2026-12-28: a throw-away test holding the old functions copied from `8338ade`; the answers are 16 statuses × 55 bodies and 66 transport failures.
+- The url check answers as `8338ade`'s did on every url `filingvault` builds: 196 urls from the `sec-edgar` builders × 44 rule sets, 0 differences in the text handed to `Robots::allows` and 0 in the answer. The same test, 2026-12-28, run again after the guard of the next bullet.
+- The url reading itself is new. `8338ade` matched the text after the first `www.sec.gov`; `path_of` matches the text from the first `/` after the authority of a `scheme://` url, and a text with no scheme whole. A `://` after a `/`, `?` or `#` ends no scheme (the guard, added in the review of 2026-12-28).
+- On shapes no caller builds the two read differently: 43 of the 87 odd shapes of the same test, each under at least one of the 44 rule sets (45 before the guard). The shapes:
+
+| shape | `8338ade` matched | `path_of` matches |
+|---|---|---|
+| a port: `https://www.sec.gov:443/cgi-bin/x` | `:443/cgi-bin/x` | `/cgi-bin/x` |
+| the host in upper case: `https://WWW.SEC.GOV/ok` | the whole text | `/ok` |
+| another host: `https://data.sec.gov/ok` | the whole text | `/ok` |
+| SEC's host as another host's prefix: `https://www.sec.gov.evil.test/cgi-bin/x` | `.evil.test/cgi-bin/x` | `/cgi-bin/x` |
+| SEC's host as userinfo: `https://www.sec.gov@evil.test/cgi-bin/x` | `@evil.test/cgi-bin/x` | `/cgi-bin/x` |
+| no path: `https://www.sec.gov` | the empty text | `/` |
+| a query and no path: `https://www.sec.gov?x=1` | `?x=1` | `/` |
+| a fragment and no path: `https://www.sec.gov#top` | `#top` | `/` |
+| no scheme, two slashes first: `//www.sec.gov/cgi-bin/x` | `/cgi-bin/x` | the whole text |
+| no scheme: `www.sec.gov/cgi-bin/x` | `/cgi-bin/x` | the whole text |
+| one slash after the scheme's colon: `https:/www.sec.gov/cgi-bin/x` | `/cgi-bin/x` | the whole text |
+| no slash after it: `https:www.sec.gov/cgi-bin/x` | `/cgi-bin/x` | the whole text |
+| no scheme, SEC's host inside the query: `/ok?u=https://www.sec.gov/cgi-bin/x` | `/cgi-bin/x`, a url inside the query | the whole text |
+
+- Under the rule set `Disallow: /cgi-bin`, `Disallow: /Archives/bin` of the same test, the last five rows are allowed by `path_of` and were refused at `8338ade`.
+- Equal again since the guard: a text with no scheme and another host's url in its query (`/cgi-bin/x?u=https://other.test/ok`), matched whole by both.
 - Five tests added, in `vendor_wire::robots::tests`: `a_404_reads_as_no_rules_and_a_200_as_the_rules_it_parses_to`, `a_body_that_does_not_parse_stops_the_run_unparseable`, `a_crawl_delay_over_the_interval_stops_the_run_and_one_equal_to_it_does_not`, `every_other_answer_is_not_answered`, `a_url_is_checked_by_its_path_and_query_and_no_rules_allow_every_url`.
-- Mutations, each alone, over `cargo test --locked --no-fail-fast` (1,944 passed unmutated); a name without a crate is one of those five:
+- Two more by the review of 2026-12-28, in the same module: `a_crawl_delay_one_nanosecond_over_the_interval_stops_the_run`, `each_status_and_each_transport_failure_reads_as_its_verdict`; and three rows in the url test.
+- Mutations, each alone, over `cargo test --locked --no-fail-fast` (1,944 passed unmutated); a name without a crate is one of those seven. The last seven rows are the review's, each alone over `cargo test --locked --no-fail-fast -p vendor-wire --lib` (190 passed unmutated, 2026-12-28):
 
 | mutation | red |
 |---|---|
@@ -15910,6 +15951,13 @@ What the terms say:
 | every other status read transient | 5: those three, `a_robots_408_stays_a_permanent_failure_with_no_robots_row`, `a_robots_redirect_is_a_permanent_failure_with_no_robots_row_and_its_target_never_fetched` |
 | a body over the limit read transient | 1: `a_robots_redirect_whose_body_is_over_the_limit_keeps_its_status` |
 | a transport error read permanent | 2: `a_robots_403_5xx_or_transport_error_is_a_failed_attempt_with_no_robots_row`, `each_drift_exits_1_and_is_named_by_its_own_check` |
+| `path_of`: a rest that does not start with `/` kept, the `starts_with` filter removed | 1: the url test, by its row `https://host.test?x=1` under `Disallow: /` |
+| `#` taken out of the authority's ends | 1: the url test, by its row `https://host.test#/a/private` |
+| `://` read as a scheme's end wherever it stands, the guard removed | 1: the url test, by its row `/a/private?u=https://o.test/ok` |
+| `verdict_of`: a 400 read empty | 1: `each_status_and_each_transport_failure_reads_as_its_verdict` |
+| a 401 read transient | 1: the same test |
+| a 410 read empty | 1: the same test |
+| `rules_for_a_run`: the Crawl-delay and the interval each cut to whole milliseconds | 1: `a_crawl_delay_one_nanosecond_over_the_interval_stops_the_run` |
 
 ### 13.9 Gates planned (each becomes a §8 row only after its named test has gone red under its mutation)
 
@@ -15932,7 +15980,7 @@ What the terms say:
 |---|---|---|---|
 | `MV-Q1` | Massive is used for listed common stock although the registered 95% line was missed; every result is labelled post-hoc | no price source | 0 USD; a licence that can end on 30 days' notice, and at once on a breach or an exchange's demand |
 | `MV-Q2` | the deletion clause does not shape the components: an ordinary store on the VPS with the deployable's backup, no licence command, deletion by hand if wanted (§13.5) | a licensed directory on the development Mac with its own commands | after a licence end the copies stay until someone removes them; the provider's backup is not ours to remove |
-| `MV-Q3` | steps 1 to 3 are built now; steps 4 to 6 when a study that reads prices is registered | building nothing until then: it loses §13.1's first row | four PRs (1, 2, 3a, 3b) no research question needs today; PR 2 changes the code the news collector runs and, as built, no stored byte (§13.7, "Stored bytes") |
+| `MV-Q3` | steps 1 to 3 are built now; steps 4 to 6 when a study that reads prices is registered | building nothing until then: it loses §13.1's first row | four PRs (1, 2, 3a, 3b) no research question needs today, 3a being the six rows 3a-1 to 3a-5 of §13.8 since 2026-12-28; PR 2 changes the code the news collector runs and, as built, no stored byte (§13.7, "Stored bytes") |
 | `MV-Q4` | the roster moves to `marketvault`: the decision of 2026-11-24 stands | keeping it in `newsvault` | a change with a plan of its own, after step 3b and not dated (§13.8 step 7) |
 | step 2 (§13.8), no id | of the two ways to build step 2, variant A is built, "as a transitional state". Variant A takes the eight fields out of the core's types now (§13.7, "Where each of the eight fields is now") and leaves the two listing counts in the core | the alternative: all ten leave now, the two counts through a second run-time channel at the close on the collector's path (§13.7, "Rejected", fourth row) | the "Named debt" of §13.7 |
 
@@ -15942,4 +15990,4 @@ What the terms say:
 |---|---|---|
 | `MV-Q5` | may means and test statistics from this source be published | not needed for steps 1 to 3; ask Massive in writing before the first such result; until answered they stay private |
 
-- Not asked, taken by default and changeable here: the crate name `vendor-wire`; the 13 s pace; `include_otc=false`; one fetch per session, at 3 sessions or later, which narrows the registered correction rule (§13.4); the 10:10 UTC timer; at least 10 stocks behind a published number; step 3a not waiting for the part of step 2 that is not built, with `marketvault` writing constants into the news-shaped items left in the core as `filingvault` does (§13.8).
+- Not asked, taken by default and changeable here: the crate name `vendor-wire`; the 13 s pace; `include_otc=false`; one fetch per session, at 3 sessions or later, which narrows the registered correction rule (§13.4); the 10:10 UTC timer; at least 10 stocks behind a published number; rows 3a-1 to 3a-5 not waiting for the part of step 2 that is not built, with `marketvault` writing constants into the news-shaped items left in the core as `filingvault` does (§13.8); `marketvault` reading a robots.txt answer through `rules_for_a_run` and using `verdict_of`, the news context's reading, for the attempt row's verdict (§13.6).
