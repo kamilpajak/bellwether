@@ -6,7 +6,7 @@ mod support;
 use std::path::Path;
 
 use marketvault::ledger::Checked;
-use marketvault::store::Writer;
+use marketvault::store::{self, Writer};
 use serde_json::json;
 use support::*;
 use tempfile::TempDir;
@@ -41,7 +41,8 @@ fn second_run(store: &Path) -> TestResult {
 /// "Asked and failed" and "never asked" stay apart, a session asked twice names its last
 /// attempt, and the exit follows the missing list alone. Mutations 2026-12-28, each red here:
 /// exit 0 whatever is missing; the missing list newest first; `last_attempt` the session's
-/// first attempt; `rows` read from `status`.
+/// first attempt; `rows` read from `status`; a payload counted once for each attempt that
+/// shares it.
 #[test]
 fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_missing_answers_0(
 ) -> TestResult {
@@ -63,6 +64,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
             no.exit,
             no.value["sessions"].clone(),
             no.value["missing"].clone(),
+            no.value["blobs"]["count"].clone(),
             yes.exit,
             yes.value["sessions"].clone(),
             yes.value["missing"].clone()
@@ -106,6 +108,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                 never("2025-01-17"),
                 never("2025-01-21"),
             ]),
+            json!(4),
             0,
             json!({"may_be_asked": 4, "held": 4, "missing": 0}),
             json!([])
@@ -117,7 +120,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
 /// The same `--at` gives the same report after a later run held what was missing. Mutations
 /// 2026-12-28, each red here: the `opened_at` bound dropped from the session read; the
 /// `started_at` bound dropped from the run read; a session read held by any of its attempts
-/// once it has a row.
+/// once it has a row; a session read held from the opening of the attempt that holds it.
 #[test]
 fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult {
     let temp = TempDir::new()?;
@@ -125,13 +128,29 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
     let before = checked(temp.path(), BETWEEN)??;
     second_run(temp.path())?;
     let after = checked(temp.path(), BETWEEN)??;
-    assert_eq!((after.exit, after.value), (1, before.value));
+    let opening = checked(temp.path(), "2025-01-24T10:10:06Z")??;
+    assert_eq!(
+        (
+            after.exit,
+            after.value,
+            opening.value["sessions"].clone(),
+            opening.value["missing"][0].clone()
+        ),
+        (
+            1,
+            before.value,
+            json!({"may_be_asked": 3, "held": 0, "missing": 3}),
+            json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": true})
+        )
+    );
     Ok(())
 }
 
 /// Mutations 2026-12-28, each red here: `exit` read from `planned`; `calendar_sha256` read
 /// from another column; `bytes` summed from `stored_bytes`; the `closed_at` bound dropped from
-/// the blob read.
+/// the blob read; the blob read bound by `opened_at`; `exit`, `planned`, `held` or
+/// `left_missing` of a run shown before its close; `at` null, or not the stored form; `schema`
+/// another version.
 #[test]
 fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_hold() -> TestResult {
     let temp = TempDir::new()?;
@@ -140,6 +159,8 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
     let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
     let read = checked(temp.path(), BETWEEN)??;
     let during = checked(temp.path(), "2025-01-24T10:10:08Z")??;
+    let answering = checked(temp.path(), "2025-01-24T10:10:11Z")??;
+    let cut = checked(temp.path(), "2025-01-24T13:00:00.1234567+01:00")??;
     let bodies = ROBOTS.len() + grouped_body(FLOOR, "", 1).len();
     assert_eq!(
         (
@@ -148,7 +169,11 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
             read.value["calendar"]["sha256"].clone(),
             read.value["blobs"].clone(),
             during.value["blobs"]["count"].clone(),
-            during.value["blobs"]["bytes"].clone()
+            during.value["blobs"]["bytes"].clone(),
+            ["in_flight", "exit", "planned", "held", "left_missing"]
+                .map(|member| during.value["last_run"][member].clone()),
+            answering.value["blobs"]["count"].clone(),
+            (cut.value["schema"].clone(), cut.value["at"].clone())
         ),
         (
             json!({
@@ -171,7 +196,19 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
                 "stored_bytes": stored.parse::<u64>()?,
             }),
             json!(2),
-            json!(bodies)
+            json!(bodies),
+            [
+                json!(true),
+                json!(null),
+                json!(null),
+                json!(null),
+                json!(null)
+            ],
+            json!(2),
+            (
+                json!("marketvault.ledger/1"),
+                json!("2025-01-24T12:00:00.123456Z")
+            )
         )
     );
     Ok(())
@@ -183,7 +220,7 @@ fn the_report_states_how_the_last_run_ended_and_what_the_answers_closed_by_at_ho
 /// session's. Mutations 2026-12-28, each red here: an attempt opened after `--at` read in
 /// flight; an attempt closed after `--at` read closed; a run's close, or its `stopped_by` alone,
 /// shown whenever it came; the kind not asked; no attempt, or no run, read in flight;
-/// `interrupted` never counted; the reader taking the lease.
+/// `interrupted` never counted; the reader taking the lease; the runs read newest first.
 #[test]
 fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() -> TestResult {
     let temp = TempDir::new()?;
@@ -213,7 +250,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
             open.value["last_run"].clone(),
             open_again.value == open.value,
             first(&swept),
-            swept.value["runs"].clone()
+            swept.value["runs"].clone(),
+            swept.value["last_run"]["run_id"].clone()
         ),
         (
             json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": false}),
@@ -249,22 +287,40 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
                 },
                 "in_flight": false,
             }),
-            json!({"started": 2, "in_flight": 1, "interrupted": 1})
+            json!({"started": 2, "in_flight": 1, "interrupted": 1}),
+            json!("sessions-20250125T101000.000000Z")
         )
     );
     Ok(())
 }
 
-/// A reader makes no store, reads no other version and never reads a day past the calendar as
-/// "no session". Mutations 2026-12-28, each red here: the log's absence not asked; the version
-/// not asked; the plan's error read as no session.
+/// A reader makes no store, reads no other version, opens the log read-only and never reads a
+/// day past the calendar, or a stored session that is no day, as "no session". Mutations
+/// 2026-12-28, each red here: the log's absence not asked; the version not asked; the plan's
+/// error read as no session; the store's directory asked for, not its log; a version under
+/// this one read; the connection opened with a writer's flags; a held session that is no day
+/// skipped by the reader; `store::day_of` reading any text as a day.
 #[test]
 fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_nothing_is_made(
 ) -> TestResult {
     let temp = TempDir::new()?;
     let (absent, another) = (temp.path().join("absent"), temp.path().join("another"));
-    let writer = Writer::open(&another, &RunId::new("sessions-made"))?;
+    let (older, no_day) = (temp.path().join("older"), temp.path().join("no-day"));
+    let made = RunId::new("sessions-made");
+    let writer = Writer::open(&another, &made)?;
     writer.db().execute_batch("PRAGMA user_version = 2")?;
+    drop(writer);
+    let writer = Writer::open(&older, &made)?;
+    writer.db().execute_batch("PRAGMA user_version = 0")?;
+    drop(writer);
+    let writer = Writer::open(&no_day, &made)?;
+    writer.start_run(RUN.parse()?, "a digest")?;
+    writer.db().execute_batch(
+        "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, closed_at)
+         VALUES ('a', 'sessions-made', 'grouped_daily', '2025-02-30', 'u',
+                 '2025-01-24T10:10:01.000000Z', '2025-01-24T10:10:02.000000Z');
+         INSERT INTO sessions (session, seq) SELECT target, seq FROM attempts",
+    )?;
     drop(writer);
     let code = |store: &Path, at: &str| -> Result<_, Box<dyn std::error::Error>> {
         Ok(checked(store, at)?
@@ -276,13 +332,21 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
             code(&absent, BETWEEN)?,
             absent.exists(),
             code(&another, BETWEEN)?,
-            code(&another, "2028-01-02T00:00:00Z")?
+            code(&another, "2028-01-02T00:00:00Z")?,
+            code(temp.path(), BETWEEN)?,
+            code(&older, BETWEEN)?,
+            store::open_read(&no_day)?.is_readonly("main")?,
+            code(&no_day, BETWEEN)?
         ),
         (
             Some(("input_absent", 4)),
             false,
             Some(("input_schema_mismatch", 2)),
-            Some(("calendar_uncovered", 2))
+            Some(("calendar_uncovered", 2)),
+            Some(("input_absent", 4)),
+            Some(("input_schema_mismatch", 2)),
+            true,
+            Some(("input_unparseable", 2))
         )
     );
     Ok(())

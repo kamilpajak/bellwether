@@ -765,9 +765,9 @@ fn a_second_writer_is_refused_lease_held() -> TestResult {
     Ok(())
 }
 
-/// A second connection can keep the log locked now that `ledger check` reads it: past SQLite's
-/// busy wait the writer ends `lease_held`, exit 7 and retryable, never `io_failed`, and has
-/// asked nothing. Mutation 2026-12-28, every SQLite error `io_failed`: red here.
+/// A connection from outside this context keeps the log locked: past SQLite's busy wait the
+/// writer's open ends `lease_held`, exit 7 and retryable, never `io_failed`, with nothing asked
+/// (a refused close: section 13.8). Mutation 2026-12-28, every SQLite error `io_failed`: red here.
 #[test]
 fn a_log_another_connection_keeps_locked_is_lease_held_for_the_writer() -> TestResult {
     let temp = TempDir::new()?;

@@ -272,7 +272,9 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
 /// `ledger check` in the manifest and in its help: a reader that takes an instant, whose exit 1
 /// is an answer on stdout. Mutations 2026-12-28, each red here: `--at` optional; the command
 /// stated to write the store; the exit-1 line left out; exit 1 left out of `STDOUT_EXITS`; the
-/// command's format without `--format` json.
+/// command's format without `--format` json; `calendar_uncovered`, `io_failed` or
+/// `input_schema_mismatch` left out of its codes; `credential_key_missing` added to them; an
+/// example naming an option the parser has not.
 #[test]
 fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> TestResult {
     let out = marketvault(&["schema", "ledger", "check"], None)?;
@@ -297,8 +299,8 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
         .unwrap_or_default()
         .iter()
         .map(|(exit, line)| (exit.clone(), line.as_str().unwrap_or_default().to_owned()))
-        .filter(|(exit, _)| exit != "2")
         .collect();
+    let example: Vec<String> = serde_json::from_value(check["example"].clone())?;
     let help = marketvault(&["ledger", "check", "--help"], None)?;
     assert_eq!(
         (
@@ -306,6 +308,7 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
             check["output"].clone(),
             json!([check["writes_store"], check["sends_requests"]]),
             exits,
+            marketvault::cli::parse(&example).is_ok(),
             String::from_utf8_lossy(&help.stdout)
                 .contains("stdout: for exit 0 or 1, one marketvault.ledger/1 object")
         ),
@@ -327,6 +330,13 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
                      the result on stdout"
                 ),
                 (
+                    "2",
+                    "invalid_argument, input_unparseable (the calendar; a stored session that is \
+                     no day), input_schema_mismatch (another user_version), calendar_uncovered \
+                     (the calendar ends before the day before --at or starts after the \
+                     backfill's start), io_failed: stdout empty"
+                ),
+                (
                     "4",
                     "input_absent (the store or the calendar file): stdout empty"
                 ),
@@ -338,6 +348,7 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
             ]
             .map(|(exit, line)| (exit.to_owned(), line.to_owned()))
             .to_vec(),
+            true,
             true
         )
     );
@@ -541,51 +552,68 @@ fn a_parser_refusal_keeps_the_parsers_whole_text_in_the_format_the_command_would
     Ok(())
 }
 
-/// Exit 1 is an answer: the report on stdout, stderr empty, as for exit 0, in either format.
-/// Mutations 2026-12-28, each red here: the report's exit dropped at the dispatch; the format
-/// asked for not read.
+/// Exit 1 is an answer: the report on stdout, stderr empty, as for exit 0, in either format;
+/// the human form, the command's own, names each member of the report; an `--at` that is no
+/// instant is refused. Mutations 2026-12-28, each red here: the report's exit dropped at the
+/// dispatch; the format asked for not read; without a format flag the format of `schema`;
+/// `missing`, `runs`, `last_run` and `blobs` left out of the human form; an `--at` that is no
+/// instant read as the epoch.
 #[test]
 fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestResult {
     let temp = TempDir::new()?;
     drop(Writer::open(temp.path(), &RunId::new("sessions-made"))?);
     let check = |at: &str, format: &str| {
-        marketvault(
-            &[
-                "ledger",
-                "check",
-                "--at",
-                at,
-                "--store",
-                text(temp.path()),
-                "--calendar",
-                CALENDAR,
-                format,
-            ],
-            None,
-        )
+        let args = [
+            "ledger",
+            "check",
+            "--at",
+            at,
+            "--store",
+            text(temp.path()),
+            "--calendar",
+            CALENDAR,
+            format,
+        ];
+        marketvault(&args[..args.len() - usize::from(format.is_empty())], None)
     };
     let (no, yes) = (
         check("2025-01-24T10:10:00Z", "--json")?,
         check("2025-01-21T10:10:00Z", "--json")?,
     );
     let human = check("2025-01-24T10:10:00Z", "--format=human")?;
+    let plain = check("2025-01-24T10:10:00Z", "")?;
     let missing = |out: &Output| -> Result<Value, serde_json::Error> {
         Ok(serde_json::from_slice::<Value>(&out.stdout)?["sessions"]["missing"].clone())
     };
+    let members: Vec<String> = serde_json::from_slice::<Value>(&no.stdout)?
+        .as_object()
+        .map(|report| report.keys().cloned().collect())
+        .unwrap_or_default();
+    let shown = String::from_utf8_lossy(&human.stdout).into_owned();
+    let named: Vec<&str> = shown
+        .lines()
+        .filter_map(|line| line.split(' ').next())
+        .collect();
     assert_eq!(
         (
             (no.status.code(), no.stderr.len(), missing(&no)?),
             (yes.status.code(), yes.stderr.len(), missing(&yes)?),
             human.status.code(),
-            String::from_utf8_lossy(&human.stdout)
+            shown
                 .lines()
-                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#))
+                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#)),
+            named == members,
+            plain.stdout == human.stdout,
+            refusal(&check("not-an-instant", "--json")?)?
         ),
         (
             (Some(1), 0, json!(3)),
             (Some(0), 0, json!(0)),
             Some(1),
-            true
+            true,
+            true,
+            true,
+            (Some(2), 0, json!("invalid_argument"))
         )
     );
     Ok(())

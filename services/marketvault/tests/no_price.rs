@@ -1,10 +1,11 @@
 //! No command prints a price, a volume or a return (architecture.md section 13.5). Every command
 //! `schema` lists is run in process over a stub that answers bodies of marked values, and its
-//! result is written through `cli::render`, the function the binary writes its streams with.
+//! result is written through `cli::render`, the function the binary writes its streams with;
+//! `ledger check` is run from its argv through `cli::run`, the binary's dispatch.
 
 mod support;
 
-use marketvault::cli::{render, schema, Format};
+use marketvault::cli::{self, render, schema, Format};
 use marketvault::error::MarketError;
 use marketvault::store::{BLOBS, WRITE_POLICY};
 use serde_json::{json, Value};
@@ -56,8 +57,9 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
 /// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
 /// `first_row`; `reason` given the body's text; each report row given a `{:?}` print of its
 /// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
-/// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; each
-/// `last_attempt` given the first bytes of its attempt's stored body.
+/// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; its report
+/// given the first bytes of each stored body, in `ledger::check` or at the dispatch;
+/// `CHECKED_AT` past the calendar, so no report names a closed attempt.
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
@@ -105,6 +107,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     ];
     let mut texts = Vec::new();
     let mut blobs_marked = Vec::new();
+    let mut naming_an_attempt = 0;
     for stub in &stubs {
         let temp = TempDir::new()?;
         let ended = run(temp.path(), stub, RUN)?;
@@ -113,9 +116,22 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             debug,
             &ended.map(|report| (report.value, report.exit)),
         ));
-        let read = checked(temp.path(), CHECKED_AT)?;
-        let debug = format!("{read:?}");
-        texts.extend(written(debug, &read.map(|read| (read.value, read.exit))));
+        texts.push(format!("{:?}", checked(temp.path(), CHECKED_AT)?));
+        for format in ["human", "json"] {
+            let store = temp.path().to_str().unwrap_or_default();
+            let argv: Vec<String> = ["marketvault", "ledger", "check", "--at", CHECKED_AT]
+                .into_iter()
+                .chain(["--store", store, "--calendar", COMMITTED_CALENDAR])
+                .chain(["--format", format])
+                .map(str::to_owned)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            texts.push(cli::run(&cli::parse(&argv)?, &argv, &mut out, &mut err).to_string());
+            let out = String::from_utf8_lossy(&out).into_owned();
+            naming_an_attempt +=
+                usize::from(format == "json" && out.contains(r#""last_attempt":{"#));
+            texts.extend([out, String::from_utf8_lossy(&err).into_owned()]);
+        }
         let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
         let mut marked = false;
         for digest in rows(temp.path(), "SELECT digest FROM blobs")? {
@@ -135,13 +151,14 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     assert_eq!(
         (
             blobs_marked,
+            naming_an_attempt,
             listed["commands"].as_array().map(|commands| commands
                 .iter()
                 .map(|command| command["path"].clone())
                 .collect()),
             leaks
         ),
-        (vec![true; stubs.len()], Some(ran), Vec::new())
+        (vec![true; stubs.len()], 10, Some(ran), Vec::new())
     );
     Ok(())
 }
