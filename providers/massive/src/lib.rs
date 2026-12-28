@@ -303,6 +303,8 @@ mod tests {
             br#"{"results": [], "adjusted": "false", "status": "ok"}"#,
             br#"{"results": [], "adjusted": 0, "status": "DELAYED"}"#,
             br#"{"results": [], "adjusted": false, "status": ["OK"]}"#,
+            br#"{"results": [], "adjusted": null, "status": " OK "}"#,
+            br#"{"results": [], "adjusted": false, "status": "NOT_OK"}"#,
         ]
         .map(|body| match grouped_daily(body) {
             Grouped::Rows(rows) => Some((rows.adjusted, rows.status_ok)),
@@ -315,6 +317,8 @@ mod tests {
                 Some((Some(true), true)),
                 Some((None, false)),
                 Some((None, false)),
+                Some((None, false)),
+                Some((Some(false), false)),
                 Some((None, false)),
                 Some((Some(false), false)),
             ]
@@ -405,6 +409,9 @@ mod tests {
             br#"{"status": ["NOT_AUTHORIZED"]}"#,
             b"NOT_AUTHORIZED",
             b"",
+            br#"{"status": " NOT_AUTHORIZED "}"#,
+            br#"{"status": "KEY_NOT_AUTHORIZED"}"#,
+            br#"{"Status": "NOT_AUTHORIZED"}"#,
         ]
         .map(|body| read(403, body));
         assert_eq!(
@@ -414,7 +421,7 @@ mod tests {
                 [401, 404, 400].map(|status| read(status, NOT_SERVED)),
                 read(200, NOT_SERVED)
             ),
-            ("not_authorized", ["refused"; 8], ["refused"; 3], "body")
+            ("not_authorized", ["refused"; 11], ["refused"; 3], "body")
         );
     }
 }
