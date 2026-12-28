@@ -114,7 +114,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             marked(r#"{"status":"NOT_AUTHORIZED","message":"NAME NUMBER"}"#),
         )),
         after_one_held(Reply::Status(503, marked("NAME NUMBER"))),
-        after_one_held(Reply::OverLimit(grouped_body(3, TOKEN, NUMBER))),
+        after_one_held(Reply::OverLimit(OK, grouped_body(3, TOKEN, NUMBER))),
         Stub::serving(&[]).answering(&first, Reply::Status(OK, grouped_body(3, TOKEN, NUMBER))),
         Stub::serving(&[]).answering(&first, Reply::Status(401, marked("NAME NUMBER"))),
     ];

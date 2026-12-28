@@ -1,8 +1,8 @@
 //! `marketvault sessions collect`: one ledgered conversation with the price vendor
 //! (architecture.md section 13.4). Order: the calendar check, the lease, the sweep, the run row,
-//! robots.txt, then each missing session, oldest first. No in-run retry. What each answer does
-//! to its session and to the run is section 13.4's answer table and its `outside_history` rule.
-//! No request is reserved after the run's deadline. A dry run plans and does nothing else.
+//! robots.txt, then each missing session in the plan's order. No in-run retry. What each answer
+//! does to its session and to the run is section 13.4's answer table and its `outside_history`
+//! rule. No request is reserved after the run's deadline. A dry run plans and does nothing else.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use vendor_wire::{
 
 use crate::calendar::Calendar;
 use crate::error::{ErrorCode, MarketError};
-use crate::plan;
+use crate::plan::{self, Asked};
 use crate::store::{
     self, Ask as Described, Body, Commit, Kind, Outside, Refusal, RunCounts, Writer,
 };
@@ -254,7 +254,7 @@ enum After {
     Held,
     /// The session stays missing, or closed `outside_history` in its own attempt.
     GoOn,
-    /// A 403 `NOT_AUTHORIZED` the run cannot prove yet: the newest missing session is next.
+    /// A 403 `NOT_AUTHORIZED` the run cannot prove yet: the newest session not asked is next.
     Unproved(AttemptId),
 }
 
@@ -422,9 +422,9 @@ impl Driver<'_> {
         }))
     }
 
-    /// robots.txt first, then each planned session, oldest first; a plan of no session asks
-    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest missing
-    /// session: held, it closes the refused one; anything else, or no session left, stops the run.
+    /// robots.txt first, then each planned session in the plan's order; a plan of no session asks
+    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest day not asked
+    /// yet: held, it closes the refused one; anything else, or no session left, stops the run.
     fn collect(&mut self, planned: &[NaiveDate]) -> Result<Option<Stop>, MarketError> {
         if planned.is_empty() {
             return Ok(None);
@@ -455,9 +455,10 @@ impl Driver<'_> {
                 Ok(After::Held | After::GoOn) => continue,
                 Ok(After::Unproved(answered)) => answered,
             };
-            let Some(newest) = left.pop_back() else {
+            let Some(newest) = left.iter().copied().max() else {
                 return Ok(Some(self.stop_here()));
             };
+            left.retain(|day| *day != newest);
             let pending = vec![Outside { session, answered }];
             match self.ask_session(newest, rules.as_ref(), pending)? {
                 Err(stop) => return Ok(Some(stop)),
@@ -655,12 +656,12 @@ fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option
 /// a log at `user_version` 0 is refused where a run creates the schema.
 pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
-    let closed = match store::open_read(&ask.store) {
-        Ok(db) => store::closed_sessions(&db)?,
-        Err(MarketError::Absent(_)) => BTreeSet::new(),
+    let (closed, asked) = match store::open_read(&ask.store) {
+        Ok(db) => (store::closed_sessions(&db)?, store::last_asked(&db)?),
+        Err(MarketError::Absent(_)) => (BTreeSet::new(), Asked::new()),
         Err(other) => return Err(other),
     };
-    let planned = plan::missing(&ask.calendar, &closed, started)?;
+    let planned = plan::missing(&ask.calendar, &closed, &asked, started)?;
     Ok(Report {
         value: report(ask, started, &planned, &Done::default()),
         exit: 0,
@@ -672,13 +673,14 @@ pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
 /// read once before the store is opened, so a run past the calendar's last day writes nothing.
 pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
-    plan::missing(&ask.calendar, &BTreeSet::new(), started)?;
+    plan::missing(&ask.calendar, &BTreeSet::new(), &Asked::new(), started)?;
     let run_id = format!("{RUN_PREFIX}-{}", started.format(RUN_ID_FORMAT));
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
     let swept = writer.sweep(started)?;
     let closed = store::closed_sessions(writer.db())?;
-    let planned = plan::missing(&ask.calendar, &closed, started)?;
+    let asked = store::last_asked(writer.db())?;
+    let planned = plan::missing(&ask.calendar, &closed, &asked, started)?;
     let oldest_with_rows = store::oldest_with_rows(writer.db())?;
     writer.start_run(started, ask.calendar.sha256())?;
     let mut driver = Driver {

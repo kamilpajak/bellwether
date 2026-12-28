@@ -1,7 +1,8 @@
-//! Which sessions a run asks (architecture.md section 13.4): a pure function of the calendar, the
-//! sessions the store has closed and one instant. No clock is read here.
+//! Which sessions a run asks, and in what order (architecture.md section 13.4): a pure function of
+//! the calendar, the sessions the store has closed, the sessions it has asked and one instant. No
+//! clock is read here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
@@ -33,13 +34,17 @@ fn eligible_from(last_waited_for: NaiveDate) -> Option<DateTime<Utc>> {
     )
 }
 
-/// Every session from [`BACKFILL_START`] that may be asked at `now` and is not `closed`, oldest
-/// first. `calendar_uncovered` when the day before `now` is after the calendar's last day: every
-/// day the answer depends on is at or before that day. The same code when the calendar starts
-/// after [`BACKFILL_START`]: the sessions before its first day would be skipped unsaid.
+/// Each session with a closed attempt, and the close of its latest one in the stored form, whose
+/// text order is time order ([`crate::store::stamp`]).
+pub type Asked = BTreeMap<NaiveDate, String>;
+
+/// The sessions from [`BACKFILL_START`] that may be asked at `now` and are not `closed`, in the
+/// order a run asks them: never `asked` first, oldest first, then least recently asked first.
+/// `calendar_uncovered`: the calendar ends before the day before `now`, or starts after the start.
 pub fn missing(
     calendar: &Calendar,
     closed: &BTreeSet<NaiveDate>,
+    asked: &Asked,
     now: DateTime<Utc>,
 ) -> Result<Vec<NaiveDate>, MarketError> {
     if calendar.first() > BACKFILL_START {
@@ -50,7 +55,7 @@ pub fn missing(
     }
     let today = now.date_naive();
     let sessions = calendar.sessions_through(today.pred_opt().unwrap_or(today))?;
-    Ok(sessions
+    let (mut again, mut order): (Vec<NaiveDate>, Vec<NaiveDate>) = sessions
         .iter()
         .zip(sessions.iter().skip(SETTLE_SESSIONS))
         .filter(|(session, _)| **session >= BACKFILL_START && !closed.contains(session))
@@ -58,7 +63,11 @@ pub fn missing(
             eligible_from(**last_waited_for).is_some_and(|from| from <= now)
         })
         .map(|(session, _)| *session)
-        .collect())
+        .partition(|session| asked.contains_key(session));
+    // Stable over days oldest first: sessions last asked at one instant stay in that order.
+    again.sort_by_key(|session| asked.get(session));
+    order.append(&mut again);
+    Ok(order)
 }
 
 #[cfg(test)]
@@ -78,7 +87,7 @@ mod tests {
     /// The newest session that may be asked at `now`, under the committed calendar.
     fn newest_at(now: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
         let calendar = crate::calendar::read(Path::new(COMMITTED))?;
-        let asked = missing(&calendar, &BTreeSet::new(), now.parse()?)?;
+        let asked = missing(&calendar, &BTreeSet::new(), &Asked::new(), now.parse()?)?;
         Ok(asked.last().map(|day| day.format(DAY).to_string()))
     }
 
@@ -109,32 +118,47 @@ mod tests {
         Ok(())
     }
 
-    /// 486 sessions may be asked at 2026-12-27T10:10Z (the step's plan, counted 2026-12-27).
-    /// Mutations 2026-12-28, each red here: a closed session kept; the list newest first.
+    /// 486 sessions may be asked at 2026-12-27T10:10Z (the step's plan, counted 2026-12-27); of
+    /// the four asked before, one is closed, and two were last asked at one instant.
+    /// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3b as built".
     #[test]
-    fn what_is_missing_is_every_session_that_may_be_asked_and_is_not_closed_oldest_first(
+    fn what_is_missing_is_every_session_not_closed_never_asked_first_then_least_recently_asked(
     ) -> TestResult {
         let calendar = crate::calendar::read(Path::new(COMMITTED))?;
         let now: DateTime<Utc> = "2026-12-27T10:10:00Z".parse()?;
-        let all = missing(&calendar, &BTreeSet::new(), now)?;
+        let all = missing(&calendar, &BTreeSet::new(), &Asked::new(), now)?;
         let closed: BTreeSet<NaiveDate> = [day("2025-01-15"), day("2026-12-18")].into();
-        let left = missing(&calendar, &closed, now)?;
+        let (earlier, later) = ("2026-12-26T10:10:09.000000Z", "2026-12-26T10:10:22.000000Z");
+        let asked: Asked = [
+            ("2025-01-15", earlier),
+            ("2025-01-16", later),
+            ("2025-01-21", earlier),
+            ("2025-01-22", later),
+        ]
+        .map(|(session, closed_at)| (day(session), closed_at.to_owned()))
+        .into();
+        let left = missing(&calendar, &closed, &asked, now)?;
+        let (never, again) = left.split_at(left.len().saturating_sub(3));
         assert_eq!(
             (
                 all.len(),
                 all.is_sorted(),
                 all.last().copied(),
-                left.len(),
-                left.first().copied(),
-                left.last().copied()
+                never.len(),
+                never.is_sorted(),
+                never.first().copied(),
+                never.last().copied(),
+                again
             ),
             (
                 486,
                 true,
                 Some(day("2026-12-21")),
-                484,
-                Some(day("2025-01-16")),
-                Some(day("2026-12-21"))
+                481,
+                true,
+                Some(day("2025-01-17")),
+                Some(day("2026-12-21")),
+                &["2025-01-21", "2025-01-16", "2025-01-22"].map(day)[..]
             )
         );
         Ok(())
@@ -145,8 +169,18 @@ mod tests {
     #[test]
     fn no_session_before_the_backfills_start_is_asked() -> TestResult {
         let calendar = crate::calendar::read(Path::new(COMMITTED))?;
-        let before = missing(&calendar, &BTreeSet::new(), "2025-01-18T08:00:00Z".parse()?)?;
-        let asked = missing(&calendar, &BTreeSet::new(), "2025-01-22T08:00:00Z".parse()?)?;
+        let before = missing(
+            &calendar,
+            &BTreeSet::new(),
+            &Asked::new(),
+            "2025-01-18T08:00:00Z".parse()?,
+        )?;
+        let asked = missing(
+            &calendar,
+            &BTreeSet::new(),
+            &Asked::new(),
+            "2025-01-22T08:00:00Z".parse()?,
+        )?;
         assert_eq!((before, asked), (Vec::new(), vec![day("2025-01-15")]));
         Ok(())
     }
@@ -167,9 +201,14 @@ mod tests {
             )?;
             let calendar = crate::calendar::read(&path)?;
             read.push(
-                missing(&calendar, &BTreeSet::new(), "2025-01-24T10:10:00Z".parse()?)
-                    .map(|asked| asked.first().copied())
-                    .map_err(|why| (why.code().name(), why.to_string())),
+                missing(
+                    &calendar,
+                    &BTreeSet::new(),
+                    &Asked::new(),
+                    "2025-01-24T10:10:00Z".parse()?,
+                )
+                .map(|asked| asked.first().copied())
+                .map_err(|why| (why.code().name(), why.to_string())),
             );
         }
         assert_eq!(
@@ -194,9 +233,11 @@ mod tests {
     fn a_run_that_needs_a_day_past_the_calendar_is_calendar_uncovered() -> TestResult {
         let calendar = crate::calendar::read(Path::new(COMMITTED))?;
         let at = |now: &str| -> Result<Result<usize, &'static str>, chrono::ParseError> {
-            Ok(missing(&calendar, &BTreeSet::new(), now.parse()?)
-                .map(|asked| asked.len())
-                .map_err(|why| why.code().name()))
+            Ok(
+                missing(&calendar, &BTreeSet::new(), &Asked::new(), now.parse()?)
+                    .map(|asked| asked.len())
+                    .map_err(|why| why.code().name()),
+            )
         };
         assert_eq!(
             (at("2028-01-01T23:59:59Z")?, at("2028-01-02T00:00:00Z")?),

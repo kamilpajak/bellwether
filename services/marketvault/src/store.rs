@@ -20,6 +20,7 @@ use vendor_wire::{
 };
 
 use crate::error::MarketError;
+use crate::plan::Asked;
 
 pub const LOCK: &str = "LOCK";
 pub const LOG: &str = "market.sqlite3";
@@ -538,6 +539,23 @@ pub fn oldest_with_rows(db: &Connection) -> Result<Option<NaiveDate>, MarketErro
         |row| row.get(0),
     )?;
     oldest.as_deref().map(day_of).transpose()
+}
+
+/// Each session with a closed `grouped_daily` attempt and its latest close: what orders the plan.
+pub fn last_asked(db: &Connection) -> Result<Asked, MarketError> {
+    let listed: Vec<(String, String)> = db
+        .prepare(
+            "SELECT target, max(closed_at) FROM attempts
+              WHERE kind = ?1 AND closed_at IS NOT NULL GROUP BY target",
+        )?
+        .query_map([Kind::GroupedDaily.name()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    listed
+        .into_iter()
+        .map(|(session, closed_at)| Ok((day_of(&session)?, closed_at)))
+        .collect()
 }
 
 fn mismatch(log: &Path, found: i64) -> MarketError {
