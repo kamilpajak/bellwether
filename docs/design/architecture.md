@@ -15997,11 +15997,11 @@ What the terms say:
 | `providers/massive` | +160 | +168 |
 | `services/marketvault` | +1,980 | +2,486 |
 | `vendor-wire` | +150 | +238 |
-| `repo-invariants` | +300 | +285 |
-| the four | +2,590 | +3,177 |
+| `repo-invariants` | +300 | +283 |
+| the four | +2,590 | +3,175 |
 
-- Test to source of the step: 1.23×. The tree goes from 45,909 and 77,192 lines (1.681×) to 48,499 and 80,369 (1.657×).
-- Of those lines the review of 2026-12-28 added, against `6b1584b`, 325 source and 485 test: `services/marketvault` +175 and +372, `repo-invariants` +127 and +94, `vendor-wire` +23 and +31, `providers/massive` 0 and −12.
+- Test to source of the step: 1.23×. The tree goes from 45,909 and 77,192 lines (1.681×) to 48,499 and 80,367 (1.657×).
+- Of those lines the review of 2026-12-28 added, against `6b1584b`, 325 source and 483 test: `services/marketvault` +175 and +372, `repo-invariants` +127 and +92, `vendor-wire` +23 and +31, `providers/massive` 0 and −12.
 - The step's plan estimated about 1,960 source lines with `ledger check`; 2,590 are built without it.
 - The gate that day: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --no-fail-fast` exit 0 each; 2,014 tests pass and 1 is ignored (1,946 and 1 on `d85061f`).
 - The suite holds 2,005 `#[test]` lines (1,937 on `d85061f`), by `git grep -hE '^[[:space:]]*#\[test\]' -- '*.rs'`.
