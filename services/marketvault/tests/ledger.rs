@@ -163,8 +163,9 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
 /// Section 13.4's `outside_history` as of an instant: a refused session is missing, named by
 /// its 403, until the attempt that decided it closed, the newest session's for the first and
 /// its own for a later one; from then it is counted apart from the held and is not missing.
-/// Mutations 2026-12-28, each red here: a session bound by the attempt that answered it;
-/// `outside_history` counted as held; an `outside_history` session left in the missing list;
+/// Mutations 2026-12-28, each red here: a session bound by the attempt that answered it; the
+/// bound on the deciding close dropped; `outside_history` counted as held; every closed
+/// session counted `outside_history`; an `outside_history` session left in the missing list;
 /// the count 0; `last_run.closed_outside` read from `held`.
 #[test]
 fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(

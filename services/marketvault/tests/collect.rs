@@ -240,8 +240,7 @@ fn a_robots_404_or_a_crawl_delay_of_13_seconds_lets_the_run_go_on() -> TestResul
     Ok(())
 }
 
-/// The receive instant is the observation (section 13.4, "Times"), and the attempt that
-/// answered is the one that decided. Mutations 2026-12-28, each
+/// The receive instant is the observation (section 13.4, "Times"). Mutations 2026-12-28, each
 /// red here: the session row not written; `rows` left NULL; the stored body left out of the
 /// commit; `blobs.bytes` written from the stored length; the `Answered` row not written;
 /// `response_headers` not written; `blobs.stored_bytes` written from the received length;
@@ -333,8 +332,7 @@ fn an_answer_of_4999_rows_is_not_held_and_one_of_5000_is() -> TestResult {
 /// `adjusted` member held; the floor read before `status`, and before `adjusted`; `adjusted`
 /// read before `status`.
 #[test]
-fn an_answer_that_is_not_held_keeps_its_body_names_why_and_stops_the_run_or_not_by_its_row(
-) -> TestResult {
+fn an_answer_that_is_not_held_keeps_its_body_and_names_why() -> TestResult {
     let saying = |rows: usize, adjusted: &str, status: &str| {
         Reply::Status(
             OK,
@@ -648,7 +646,8 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
 /// whatever that session answered, and so does a run with no other session to ask; the next
 /// run asks the refused session again. Mutations 2026-12-28, each red here: `outside_history`
 /// staged at the first refusal, before any usable answer; the run going on after a probe that
-/// held nothing; a refused session with no other missing read as one more refusal in a row.
+/// held nothing; a refused session with no other missing not stopping the run; a stop at the
+/// probe named by the pending 403's verdict.
 #[test]
 fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
     let mut seen = Vec::new();
@@ -823,7 +822,7 @@ fn a_429_a_5xx_a_408_and_a_transport_error_stop_the_run() -> TestResult {
 /// stop named `transient` in `stopped_by`; every 403 read `NotAuthorized`; a 401 read by its
 /// body; the run going on after an answer read `refused`.
 #[test]
-fn a_401_another_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
+fn a_401_a_403_and_a_status_no_row_names_stop_the_run() -> TestResult {
     let answers = [
         (401, NOT_SERVED),
         (
@@ -1238,7 +1237,8 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused() -> TestRes
 /// Section 13.4's deadline, on the stub's reservations of a run that asks robots.txt, seven
 /// sessions and the newest one out of its place. Mutations 2026-12-28, each red here: `reserve`
 /// handed `None`; `--deadline-after` counted from the clock's read at each reservation; an
-/// instant given as `--deadline` moved by the run's start.
+/// instant given as `--deadline` replaced by the run's start; the seconds read as minutes; the
+/// report's `deadline` left null.
 #[test]
 fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_the_runs_start(
 ) -> TestResult {
@@ -1278,8 +1278,8 @@ fn the_deadline_is_handed_to_every_reservation_and_deadline_after_counts_from_th
 
 /// A request whose slot opens after the deadline has no attempt row, robots.txt as a session,
 /// and the run ends `deadline`, exit 8. Mutations 2026-12-28, each red here: a reservation
-/// past the deadline read as `Go`; its attempt opened before the reservation; such a stop
-/// named `gate_refused`.
+/// past the deadline read as `Go`; such a stop named `gate_refused`; a run the deadline
+/// stopped before any answer failed given exit 0.
 #[test]
 fn a_reservation_past_the_deadline_opens_no_attempt_and_the_run_is_partial() -> TestResult {
     let mut seen = Vec::new();

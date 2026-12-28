@@ -996,8 +996,9 @@ mod tests {
     }
 
     /// Each row the schema excludes is refused, and the control beside each is taken. Mutations
-    /// 2026-12-28, each red here: the `foreign_keys` pragma dropped; each of the 10 `CHECK`s
-    /// dropped alone.
+    /// 2026-12-28, each red here: on this schema, the `CHECK`s of `state`, of a held row's two
+    /// attempts, of `refusal` and of `stopped_by`, and `decided_seq`'s foreign key, each dropped
+    /// alone; on version 1, the `foreign_keys` pragma and the six other `CHECK`s.
     #[test]
     fn the_store_refuses_a_row_its_schema_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;

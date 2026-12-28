@@ -66,7 +66,9 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
 /// `CHECKED_AT` past the calendar, so no report names a closed attempt. A report names one, in
 /// each form, exactly when its run left a session it asked missing.
 /// Since step 3a-3 a run goes on after a marked body, lists each attempt that held nothing and
-/// closes a session `outside_history` on a marked 403; a dry run follows each run.
+/// closes a session `outside_history` on a marked 403; a dry run follows each run. Mutations
+/// 2026-12-28, each red here: each report row given the first bytes of its answer's body; a
+/// dry run's report given the first bytes of each stored body.
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {

@@ -389,7 +389,8 @@ mod tests {
 
     /// Section 13.4's 403 row: the committed body, and each body that is not it. Mutations
     /// 2026-12-28, each red here: every 403 read `NotAuthorized`; the word compared without
-    /// case; the word found anywhere in the body; the member read under any status.
+    /// case, and as a prefix; the word found anywhere in the body; the member read under any
+    /// status; the member read from the first element of an array.
     #[test]
     fn a_403_reads_not_authorized_only_by_its_bodys_status_member() {
         let read = |status: u16, body: &[u8]| match status_of(&answered(status, body)) {
