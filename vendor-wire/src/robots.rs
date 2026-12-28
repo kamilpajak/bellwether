@@ -4,7 +4,8 @@
 //! The body's bytes, lines, keys, pattern escaping and matching are read as Google's robots.cc
 //! (github.com/google/robotstxt, 50a0dac) reads them, reimplemented; a path is matched as given.
 //! The exceptions are in architecture.md section 10, row "key and line spellings".
-//! How a live answer reads for a run, for any host: `verdict_of`, `rules_for_a_run`, `allows_url`.
+//! How a live answer reads for a run: `rules_for_a_run`, `allows_url`. Its verdict, by the news
+//! context's defaults (architecture.md section 13.6): `verdict_of`.
 
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -493,17 +494,20 @@ pub fn rules_for_a_run(
     Ok(Some(rules))
 }
 
-/// Whether `url` may be asked under `rules`, by its path and query; no rules allow every url.
+/// Whether `url` may be asked under `rules`, by the text `path_of` cuts from it; no rules allow
+/// every url.
 #[must_use]
 pub fn allows_url(rules: Option<&Robots>, url: &str) -> bool {
     rules.is_none_or(|rules| rules.allows(path_of(url)))
 }
 
-/// What follows the authority of an absolute url, `/` when no path does; a text with no scheme
-/// is matched whole.
+/// The text from the first `/` after the authority to the url's end, fragment included; `/` when
+/// `?`, `#` or the url's end follows the authority, so a query with no path before it is not read.
+/// `://` ends a scheme only with no `/`, `?` or `#` before it; a text with no scheme is whole.
 fn path_of(url: &str) -> &str {
-    let Some((_, after_scheme)) = url.split_once(SCHEME_END) else {
-        return url;
+    let after_scheme = match url.split_once(SCHEME_END) {
+        Some((scheme, rest)) if !scheme.contains(AUTHORITY_ENDS) => rest,
+        _ => return url,
     };
     after_scheme
         .find(AUTHORITY_ENDS)
@@ -514,8 +518,8 @@ fn path_of(url: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{allows_url, rules_for_a_run, Reading, Robots, RobotsError, RunStop};
-    use crate::ledger::AttemptId;
+    use super::{allows_url, rules_for_a_run, verdict_of, Reading, Robots, RobotsError, RunStop};
+    use crate::ledger::{AttemptId, Verdict};
     use crate::wire::{RawResponse, TransportError, TransportKind};
     use chrono::DateTime;
     use pit::ObservationTime;
@@ -1612,6 +1616,15 @@ mod tests {
     }
 
     #[test]
+    fn a_crawl_delay_one_nanosecond_over_the_interval_stops_the_run() {
+        let body = b"User-agent: *\nCrawl-delay: 5.000000001\n";
+
+        let read = rules_for_a_run(&answered(200, body), Duration::from_secs(5));
+
+        assert_eq!(read, Err(RunStop::CrawlDelayOverInterval));
+    }
+
+    #[test]
     fn every_other_answer_is_not_answered() -> TestResult {
         let body = fixture("synthetic_tie_and_longest.txt")?;
         let answers = [
@@ -1641,11 +1654,56 @@ mod tests {
             (Some(&anchored), "/a/private"),
             (Some(&everything), "https://host.test"),
             (None, "https://host.test/a/private"),
+            (Some(&everything), "https://host.test?x=1"),
+            (Some(&anchored), "https://host.test#/a/private"),
+            (Some(&anchored), "/a/private?u=https://o.test/ok"),
         ];
 
         let allowed = asked.map(|(rules, url)| allows_url(rules, url));
 
-        assert_eq!(allowed, [false, false, true, true, false, false, true]);
+        assert_eq!(
+            allowed,
+            [false, false, true, true, false, false, true, false, true, false]
+        );
         Ok(())
+    }
+
+    #[test]
+    fn each_status_and_each_transport_failure_reads_as_its_verdict() {
+        const USABLE: Verdict = Verdict::Usable;
+        const EMPTY: Verdict = Verdict::Empty;
+        const TRANSIENT: Verdict = Verdict::TransientFailure;
+        const PERMANENT: Verdict = Verdict::PermanentFailure;
+        let statuses = [
+            (200, USABLE),
+            (404, EMPTY),
+            (429, TRANSIENT),
+            (500, TRANSIENT),
+            (503, TRANSIENT),
+            (599, TRANSIENT),
+            (301, PERMANENT),
+            (304, PERMANENT),
+            (400, PERMANENT),
+            (401, PERMANENT),
+            (403, PERMANENT),
+            (408, PERMANENT),
+            (410, PERMANENT),
+            (204, PERMANENT),
+        ];
+        let failures = [
+            (TransportKind::Conversation, TRANSIENT),
+            (TransportKind::BodyOverLimit, PERMANENT),
+        ];
+
+        let read_statuses = statuses.map(|(status, _)| verdict_of(&answered(status, b"")));
+        let read_failures = failures.map(|(kind, _)| verdict_of(&Err(lost().of_kind(kind))));
+
+        assert_eq!(
+            (read_statuses, read_failures),
+            (
+                statuses.map(|(_, verdict)| verdict),
+                failures.map(|(_, verdict)| verdict)
+            )
+        );
     }
 }
