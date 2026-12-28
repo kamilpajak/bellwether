@@ -1,0 +1,239 @@
+//! A stub `Exchange` that answers each url as a test sets it, a clock that moves one second per
+//! read, and synthetic grouped-daily bodies built at run time: every row is named `ZZ…` and no
+//! number is a price. No test here sends a request to the vendor.
+
+#![allow(dead_code)]
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::path::Path;
+
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use marketvault::calendar::{self, Calendar};
+use marketvault::collect::{self, Ask, Report, ADJUSTED, INCLUDE_OTC};
+use marketvault::error::MarketError;
+use marketvault::store::LOG;
+use pit::ObservationTime;
+use rusqlite::Connection;
+use vault_core::sqlite::read_only;
+use vendor_wire::{
+    BudgetError, Clock, Exchange, RawResponse, Request, SendFailure, SendPermit, TransportError,
+    TransportKind,
+};
+
+pub type TestResult = Result<(), Box<dyn Error>>;
+pub type OnSend = Box<dyn Fn(&str)>;
+
+/// A run at this instant plans the first three sessions of the backfill: 2025-01-17 opens at
+/// 08:00 UTC that day, after the sessions of the 21st, 22nd and 23rd.
+pub const RUN: &str = "2025-01-24T10:10:00Z";
+pub const PLANNED: [&str; 3] = ["2025-01-15", "2025-01-16", "2025-01-17"];
+/// A day later the session of 2025-01-21 may be asked too.
+pub const NEXT_RUN: &str = "2025-01-25T10:10:00Z";
+pub const ROBOTS: &[u8] = b"User-agent: *\nDisallow: /private\n";
+pub const COMMITTED_CALENDAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/sessions.json");
+pub const OK: u16 = 200;
+/// The row floor and one row under it, written out: a changed constant must not move the tests.
+pub const FLOOR: usize = 5_000;
+
+pub fn day(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap_or_default()
+}
+
+pub fn session_url(text: &str) -> String {
+    massive::grouped_daily_url(day(text), ADJUSTED, INCLUDE_OTC)
+}
+
+/// A body in the shape section 13.2 measured, `rows` synthetic rows long. Each row's name is
+/// `ZZ`, `mark` and its index; each number is made from `number` and the index.
+pub fn grouped_body(rows: usize, mark: &str, number: u64) -> Vec<u8> {
+    let results: Vec<String> = (0..rows)
+        .map(|index| {
+            format!(
+                r#"{{"T":"ZZ{mark}{index}","o":{number},"h":{number}.5,"l":{number},"c":{number}.25,"v":{number},"vw":{number}.125,"n":{index},"t":{number}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"adjusted":false,"count":{rows},"queryCount":{rows},"resultsCount":{rows},"request_id":"synthetic","results":[{}],"status":"OK"}}"#,
+        results.join(",")
+    )
+    .into_bytes()
+}
+
+/// A usable body: exactly the floor's rows.
+pub fn usable() -> Reply {
+    Reply::Status(OK, grouped_body(FLOOR, "", 1))
+}
+
+pub fn calendar() -> Result<Calendar, MarketError> {
+    calendar::read(Path::new(COMMITTED_CALENDAR))
+}
+
+pub fn ask(store: &Path) -> Result<Ask, MarketError> {
+    Ok(Ask {
+        store: store.to_path_buf(),
+        calendar: calendar()?,
+    })
+}
+
+/// A clock that moves on one second each time it is read.
+pub struct Tick(Cell<DateTime<Utc>>);
+
+impl Tick {
+    pub fn at(text: &str) -> Result<Self, Box<dyn Error>> {
+        Ok(Self(Cell::new(text.parse()?)))
+    }
+}
+
+impl Clock for Tick {
+    fn now(&self) -> DateTime<Utc> {
+        let now = self.0.get();
+        self.0.set(now + TimeDelta::seconds(1));
+        now
+    }
+}
+
+#[derive(Clone)]
+pub enum Reply {
+    Status(u16, Vec<u8>),
+    Transport,
+    /// A 200 whose body is over the limit, cut at it.
+    OverLimit(Vec<u8>),
+    GateHeld,
+    /// A pace file the gate cannot read: a budget error that is no gate refusal.
+    Budget,
+    NoCredential,
+}
+
+/// Each url answered as set, the last reply repeating; a url it does not hold fails in transport.
+#[derive(Default)]
+pub struct Stub {
+    replies: RefCell<BTreeMap<String, Vec<Reply>>>,
+    /// Each request sent, in order.
+    pub sent: RefCell<Vec<Request>>,
+    /// Called at each send with the attempt id, before the answer is made.
+    pub on_send: Option<OnSend>,
+}
+
+impl Stub {
+    pub fn answering(self, url: &str, reply: Reply) -> Self {
+        self.replies
+            .borrow_mut()
+            .entry(url.to_owned())
+            .or_default()
+            .push(reply);
+        self
+    }
+
+    /// robots.txt allowing the grouped-daily path, and a usable body for each of `sessions`.
+    pub fn serving(sessions: &[&str]) -> Self {
+        let stub =
+            Self::default().answering(&massive::robots_url(), Reply::Status(OK, ROBOTS.to_vec()));
+        sessions.iter().fold(stub, |stub, text| {
+            stub.answering(&session_url(text), usable())
+        })
+    }
+
+    /// Replaces every reply of `url`.
+    pub fn replacing(self, url: &str, reply: Reply) -> Self {
+        self.replies.borrow_mut().remove(url);
+        self.answering(url, reply)
+    }
+
+    /// The urls asked, in order.
+    pub fn asked(&self) -> Vec<String> {
+        self.sent
+            .borrow()
+            .iter()
+            .map(|request| request.url.clone())
+            .collect()
+    }
+}
+
+impl Exchange for Stub {
+    fn send(
+        &self,
+        permit: SendPermit,
+        request: &Request,
+        clock: &dyn Clock,
+    ) -> Result<RawResponse, SendFailure> {
+        self.sent.borrow_mut().push(request.clone());
+        let attempt = permit.attempt_id().clone();
+        if let Some(check) = &self.on_send {
+            check(attempt.hex());
+        }
+        let at = ObservationTime::new(clock.now());
+        let back = ObservationTime::new(clock.now());
+        let failed = || TransportError::new(attempt.clone(), at, back, "stub".to_owned());
+        let reply = self
+            .replies
+            .borrow_mut()
+            .get_mut(&request.url)
+            .and_then(|queue| {
+                if queue.len() > 1 {
+                    Some(queue.remove(0))
+                } else {
+                    queue.first().cloned()
+                }
+            });
+        match reply {
+            Some(Reply::Status(status, body)) => {
+                Ok(RawResponse::new(attempt, status, body, at, back))
+            }
+            Some(Reply::OverLimit(cut)) => Err(SendFailure::Transport(
+                failed()
+                    .with_status(OK)
+                    .with_cut_body(cut)
+                    .of_kind(TransportKind::BodyOverLimit),
+            )),
+            Some(Reply::GateHeld) => Err(SendFailure::Budget(BudgetError::GateHeld {
+                path: "pace/api.massive.com.per-host.sent".into(),
+                waited: std::time::Duration::from_secs(416),
+            })),
+            Some(Reply::Budget) => Err(SendFailure::Budget(BudgetError::NoPace)),
+            Some(Reply::NoCredential) => Err(SendFailure::CredentialMissing(
+                massive::KEY_CREDENTIAL.to_owned(),
+            )),
+            Some(Reply::Transport) | None => Err(SendFailure::Transport(failed())),
+        }
+    }
+}
+
+pub fn run(
+    store: &Path,
+    stub: &Stub,
+    at: &str,
+) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
+    Ok(collect::run(&ask(store)?, stub, &Tick::at(at)?))
+}
+
+pub fn log(store: &Path) -> Result<Connection, Box<dyn Error>> {
+    Ok(read_only(&store.join(LOG))?)
+}
+
+/// Every row `sql` returns, each column read as text and joined with `|`.
+pub fn rows(store: &Path, sql: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let db = log(store)?;
+    let mut statement = db.prepare(sql)?;
+    let width = statement.column_count();
+    let found = statement
+        .query_map([], |row| {
+            (0..width)
+                .map(|at| {
+                    row.get::<_, rusqlite::types::Value>(at)
+                        .map(|value| match value {
+                            rusqlite::types::Value::Null => "null".to_owned(),
+                            rusqlite::types::Value::Integer(n) => n.to_string(),
+                            rusqlite::types::Value::Real(n) => n.to_string(),
+                            rusqlite::types::Value::Text(text) => text,
+                            rusqlite::types::Value::Blob(_) => "blob".to_owned(),
+                        })
+                })
+                .collect::<Result<Vec<String>, _>>()
+                .map(|columns| columns.join("|"))
+        })?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(found)
+}

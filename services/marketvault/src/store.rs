@@ -1,0 +1,642 @@
+//! The market store: `LOCK`, `market.sqlite3` and `blobs/` under `--store` (architecture.md
+//! section 13.4). Schema version 1 is created and another version refused. The writer is the
+//! attempt sink: `Opened` is committed before the slot hands out its permit, and `Finalised`
+//! commits the answer's blob row, its row count, why it was not held, and the session a usable
+//! answer holds. A session is held once: the plan asks no held session, and a second insert
+//! fails the close on the primary key.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use pit::ObservationTime;
+use rusqlite::{params, Connection, OpenFlags};
+use vault_core::blobs::{BlobStore, Stored, WritePolicy};
+use vault_core::lease::Lease;
+use vault_core::sqlite::connect;
+use vault_core::LeaseError;
+use vendor_wire::{
+    abandon, AttemptEvent, AttemptId, AttemptSlot, LedgerError, Request, RunId, Sink,
+};
+
+use crate::error::MarketError;
+
+pub const LOCK: &str = "LOCK";
+pub const LOG: &str = "market.sqlite3";
+pub const BLOBS: &str = "blobs";
+/// One form for every payload: a plain zstd frame, as the filings store writes (section 13.6).
+pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
+pub const SCHEMA_VERSION: i64 = 1;
+const DAY: &str = "%Y-%m-%d";
+
+const SCHEMA: &str = "
+CREATE TABLE runs (
+    run_id          TEXT PRIMARY KEY,
+    started_at      TEXT NOT NULL,
+    finished_at     TEXT,
+    exit            INTEGER,
+    stopped_by      TEXT CHECK (stopped_by IN ('robots', 'gate_refused', 'refused', 'transient',
+                                               'error', 'interrupted')),
+    calendar_sha256 TEXT NOT NULL,
+    planned         INTEGER,
+    held            INTEGER,
+    left_missing    INTEGER
+);
+CREATE TABLE blobs (
+    digest       TEXT PRIMARY KEY,
+    bytes        INTEGER NOT NULL,
+    stored_bytes INTEGER NOT NULL
+);
+CREATE TABLE attempts (
+    seq              INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt_id       TEXT NOT NULL UNIQUE,
+    run_id           TEXT NOT NULL REFERENCES runs (run_id),
+    kind             TEXT NOT NULL CHECK (kind IN ('robots', 'grouped_daily')),
+    target           TEXT NOT NULL CHECK (kind <> 'grouped_daily' OR target GLOB
+                         '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    url              TEXT NOT NULL,
+    opened_at        TEXT NOT NULL,
+    requested_at     TEXT,
+    received_at      TEXT,
+    status           INTEGER,
+    outcome          TEXT CHECK (outcome IN ('ok', 'empty', 'failed', 'interrupted', 'not_sent')),
+    verdict          TEXT CHECK (verdict IN ('usable', 'empty', 'permanent_failure', 'transient_failure')),
+    closed_at        TEXT,
+    truncated        INTEGER CHECK (truncated IN (0, 1)),
+    raw_blob         TEXT REFERENCES blobs (digest),
+    response_headers TEXT,
+    rows             INTEGER,
+    refusal          TEXT CHECK (refusal IN ('under_floor', 'results_absent', 'unparseable',
+                                             'over_limit', 'refused'))
+);
+CREATE TABLE sessions (
+    session TEXT PRIMARY KEY CHECK (session GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    seq     INTEGER NOT NULL REFERENCES attempts (seq)
+);
+";
+
+/// The RFC 3339 text every instant is stored as: microseconds and `Z`, so text order is time order.
+#[must_use]
+pub fn stamp(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+#[must_use]
+pub fn day_text(day: NaiveDate) -> String {
+    day.format(DAY).to_string()
+}
+
+/// What an attempt asks, `attempts.kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Robots,
+    GroupedDaily,
+}
+
+impl Kind {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Robots => "robots",
+            Self::GroupedDaily => "grouped_daily",
+        }
+    }
+}
+
+/// Why a grouped-daily answer holds no session, `attempts.refusal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    UnderFloor,
+    ResultsAbsent,
+    Unparseable,
+    OverLimit,
+    Refused,
+}
+
+impl Refusal {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::UnderFloor => "under_floor",
+            Self::ResultsAbsent => "results_absent",
+            Self::Unparseable => "unparseable",
+            Self::OverLimit => "over_limit",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// The attempt row's columns the events do not carry, set by [`Writer::open_slot`] alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub kind: Kind,
+    /// The host of a robots.txt request, or the session day of a grouped-daily one.
+    pub target: String,
+    pub url: String,
+}
+
+impl Ask {
+    /// `<kind>/<target>`, the request's `target_window`.
+    #[must_use]
+    pub fn window(&self) -> String {
+        format!("{}/{}", self.kind.name(), self.target)
+    }
+}
+
+/// A body as stored: its blob, its length as received and whether it was cut at the limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Body {
+    pub stored: Stored,
+    pub bytes: u64,
+    pub truncated: bool,
+    /// `Headers::to_json` of the answer.
+    pub headers: String,
+}
+
+/// What the next `Finalised` commits in its transaction, beside the outcome.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Commit {
+    pub body: Option<Body>,
+    /// The length of `results` in a 200 that parses, whatever the floor.
+    pub rows: Option<usize>,
+    pub refusal: Option<Refusal>,
+    /// The session a usable answer holds.
+    pub held: Option<NaiveDate>,
+}
+
+/// A run's counts at its close: sessions missing at its start, held by it, missing at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunCounts {
+    pub planned: usize,
+    pub held: usize,
+    pub left_missing: usize,
+}
+
+/// The one writer: the lease, the log and the blob tree.
+pub struct Writer {
+    db: Connection,
+    blobs: BlobStore,
+    run: RunId,
+    pending: Option<Ask>,
+    staged: Option<Commit>,
+    _lease: Lease,
+}
+
+fn write_failed(event: &'static str, detail: impl ToString) -> LedgerError {
+    LedgerError::WriteFailed {
+        event,
+        detail: detail.to_string(),
+    }
+}
+
+fn count(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+impl Writer {
+    /// Takes the lease without waiting, then creates schema version 1 or refuses another.
+    pub fn open(store: &Path, run: &RunId) -> Result<Self, MarketError> {
+        std::fs::create_dir_all(store)?;
+        let lease = Lease::take(&store.join(LOCK)).map_err(|why| match why {
+            LeaseError::LeaseHeld(lock) => MarketError::LeaseHeld(lock),
+            LeaseError::Io(why) => MarketError::Io(why),
+        })?;
+        let log = store.join(LOG);
+        let db = connect(&log, OpenFlags::default())?;
+        db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;")?;
+        create_or_refuse(&db, &log)?;
+        Ok(Self {
+            db,
+            blobs: BlobStore::new(store.join(BLOBS), WRITE_POLICY),
+            run: run.clone(),
+            pending: None,
+            staged: None,
+            _lease: lease,
+        })
+    }
+
+    #[must_use]
+    pub const fn db(&self) -> &Connection {
+        &self.db
+    }
+
+    /// Stores a payload before anything parses it.
+    pub fn put(&self, payload: &[u8]) -> Result<Stored, MarketError> {
+        Ok(self.blobs.put(self.run.as_str(), payload)?)
+    }
+
+    /// Describes the request and opens its slot in one call, so the `Opened` row cannot be
+    /// written with another request's url.
+    pub fn open_slot(
+        &mut self,
+        ask: Ask,
+        request: &Request,
+        ordinal: u32,
+        at: ObservationTime,
+    ) -> Result<AttemptSlot, LedgerError> {
+        self.pending = Some(ask);
+        let run = self.run.clone();
+        let opened = AttemptSlot::open(self, request, &run, ordinal, at);
+        self.pending = None;
+        opened
+    }
+
+    /// What the next `Finalised` commits with the outcome.
+    pub fn stage(&mut self, commit: Commit) {
+        self.staged = Some(commit);
+    }
+
+    /// `calendar_sha256` is the digest of the calendar file the run plans under.
+    pub fn start_run(
+        &self,
+        started: DateTime<Utc>,
+        calendar_sha256: &str,
+    ) -> Result<(), MarketError> {
+        self.db.execute(
+            "INSERT INTO runs (run_id, started_at, calendar_sha256) VALUES (?1, ?2, ?3)",
+            params![self.run.as_str(), stamp(started), calendar_sha256],
+        )?;
+        Ok(())
+    }
+
+    /// [`RunCounts`] at the close; `None` for a run an error ended, which left them unread.
+    pub fn finish_run(
+        &self,
+        at: DateTime<Utc>,
+        exit: u8,
+        stopped_by: Option<&str>,
+        counts: Option<RunCounts>,
+    ) -> Result<(), MarketError> {
+        self.db.execute(
+            "UPDATE runs SET finished_at = ?2, exit = ?3, stopped_by = ?4, planned = ?5,
+                             held = ?6, left_missing = ?7
+              WHERE run_id = ?1",
+            params![
+                self.run.as_str(),
+                stamp(at),
+                exit,
+                stopped_by,
+                counts.map(|counts| count(counts.planned)),
+                counts.map(|counts| count(counts.held)),
+                counts.map(|counts| count(counts.left_missing)),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Closes every attempt and run a dead writer left open as `interrupted`. Run under the lease
+    /// before this run's own row exists. Returns (attempts, runs).
+    pub fn sweep(&mut self, at: DateTime<Utc>) -> Result<(usize, usize), MarketError> {
+        let open: Vec<String> = self
+            .db
+            .prepare("SELECT attempt_id FROM attempts WHERE closed_at IS NULL ORDER BY seq")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let run = self.run.clone();
+        for attempt in &open {
+            let closed = abandon(
+                self,
+                AttemptId::recorded(attempt.as_str()),
+                ObservationTime::new(at),
+                &run,
+            )?;
+            drop(closed);
+        }
+        let runs = self.db.execute(
+            "UPDATE runs SET finished_at = ?1, stopped_by = 'interrupted' WHERE finished_at IS NULL",
+            [stamp(at)],
+        )?;
+        Ok((open.len(), runs))
+    }
+
+    /// Every session the store has closed: what the plan never asks again.
+    pub fn closed_sessions(&self) -> Result<BTreeSet<NaiveDate>, MarketError> {
+        let listed: Vec<String> = self
+            .db
+            .prepare("SELECT session FROM sessions")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        listed
+            .iter()
+            .map(|text| {
+                NaiveDate::parse_from_str(text, DAY).map_err(|why| MarketError::Unparseable {
+                    what: format!("the stored session {text:?}"),
+                    why: why.to_string(),
+                })
+            })
+            .collect()
+    }
+
+    fn opened(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
+        let AttemptEvent::Opened {
+            attempt_id,
+            run,
+            target_window,
+            opened_at,
+            ..
+        } = event
+        else {
+            return Ok(());
+        };
+        let ask = self
+            .pending
+            .take()
+            .ok_or_else(|| write_failed("opened", "no request was described before the slot"))?;
+        if target_window.as_str() != ask.window() {
+            return Err(write_failed(
+                "opened",
+                format!("{} is not {}", target_window.as_str(), ask.window()),
+            ));
+        }
+        self.db
+            .execute(
+                "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    attempt_id.hex(),
+                    run.as_str(),
+                    ask.kind.name(),
+                    ask.target,
+                    ask.url,
+                    stamp(opened_at.inner()),
+                ],
+            )
+            .map_err(|why| write_failed("opened", why))?;
+        Ok(())
+    }
+
+    fn finalised(
+        &mut self,
+        attempt_id: &AttemptId,
+        outcome: &vendor_wire::Outcome,
+        closed_at: ObservationTime,
+    ) -> Result<(), rusqlite::Error> {
+        let staged = self.staged.take().unwrap_or_default();
+        let transaction = self.db.transaction()?;
+        let (raw_blob, truncated, headers) = match &staged.body {
+            Some(body) => {
+                transaction.execute(
+                    "INSERT INTO blobs (digest, bytes, stored_bytes) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (digest) DO NOTHING",
+                    params![
+                        body.stored.digest.hex(),
+                        i64::try_from(body.bytes).unwrap_or(i64::MAX),
+                        i64::try_from(body.stored.stored_bytes).unwrap_or(i64::MAX),
+                    ],
+                )?;
+                (
+                    Some(body.stored.digest.hex().to_owned()),
+                    Some(body.truncated),
+                    Some(body.headers.clone()),
+                )
+            }
+            None => (None, None, None),
+        };
+        transaction.execute(
+            "UPDATE attempts SET outcome = ?2, verdict = ?3, closed_at = ?4, raw_blob = ?5,
+                                 truncated = ?6, response_headers = ?7, rows = ?8, refusal = ?9
+              WHERE attempt_id = ?1",
+            params![
+                attempt_id.hex(),
+                outcome.kind().name(),
+                outcome.verdict().map(vendor_wire::Verdict::name),
+                stamp(closed_at.inner()),
+                raw_blob,
+                truncated,
+                headers,
+                staged.rows.map(count),
+                staged.refusal.map(Refusal::name),
+            ],
+        )?;
+        if let Some(session) = staged.held {
+            transaction.execute(
+                "INSERT INTO sessions (session, seq)
+                 SELECT ?2, seq FROM attempts WHERE attempt_id = ?1",
+                params![attempt_id.hex(), day_text(session)],
+            )?;
+        }
+        transaction.commit()
+    }
+}
+
+impl Sink for Writer {
+    fn write(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
+        match event {
+            AttemptEvent::Opened { .. } => self.opened(event),
+            AttemptEvent::Answered {
+                attempt_id,
+                requested_at,
+                received_at,
+                transport_status,
+                ..
+            } => self
+                .db
+                .execute(
+                    "UPDATE attempts SET requested_at = ?2, received_at = ?3, status = ?4
+                      WHERE attempt_id = ?1",
+                    params![
+                        attempt_id.hex(),
+                        stamp(requested_at.inner()),
+                        stamp(received_at.inner()),
+                        transport_status,
+                    ],
+                )
+                .map(drop)
+                .map_err(|why| write_failed("answered", why)),
+            AttemptEvent::Finalised {
+                attempt_id,
+                outcome,
+                closed_at,
+                ..
+            } => self
+                .finalised(attempt_id, outcome, *closed_at)
+                .map_err(|why| write_failed("finalised", why)),
+            // The `Finalised` that follows it closes the row `interrupted`.
+            AttemptEvent::Abandoned { .. } => Ok(()),
+        }
+    }
+}
+
+fn create_or_refuse(db: &Connection, log: &Path) -> Result<(), MarketError> {
+    let found: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    match found {
+        SCHEMA_VERSION => Ok(()),
+        0 => {
+            db.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?;
+            Ok(())
+        }
+        found => Err(MarketError::SchemaMismatch {
+            path: log.to_path_buf(),
+            found,
+            expected: SCHEMA_VERSION,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+    use vendor_wire::{Provenance, RequestPhase, SourceId, TargetWindow};
+
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const CALENDAR: &str = "a calendar digest";
+
+    fn run() -> RunId {
+        RunId::new("sessions-test")
+    }
+
+    fn request(window: &str) -> Request {
+        Request {
+            source: SourceId::new("massive_daily"),
+            target_window: TargetWindow::new(window),
+            phase: RequestPhase::Index,
+            provenance: Provenance::VendorArchive,
+            url: "https://host.test/asked".to_owned(),
+            headers: Vec::new(),
+            params: Vec::new(),
+        }
+    }
+
+    fn a_session() -> Ask {
+        Ask {
+            kind: Kind::GroupedDaily,
+            target: "2025-01-15".to_owned(),
+            url: "https://host.test/asked".to_owned(),
+        }
+    }
+
+    /// Mutations 2026-12-28, each red here: `SCHEMA_VERSION` 2; any `user_version` accepted.
+    #[test]
+    fn a_store_is_created_once_and_another_version_is_refused() -> TestResult {
+        let temp = TempDir::new()?;
+        drop(Writer::open(temp.path(), &run())?);
+        let writer = Writer::open(temp.path(), &run())?;
+        let created: i64 = writer
+            .db()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        writer.db().execute_batch("PRAGMA user_version = 2")?;
+        drop(writer);
+        let refused = Writer::open(temp.path(), &run()).err();
+        assert_eq!(
+            (created, refused.map(|why| why.code().name())),
+            (1, Some("input_schema_mismatch"))
+        );
+        Ok(())
+    }
+
+    /// Mutations 2026-12-28, each red here: the slot's window check dropped; `target` written
+    /// from the request's window.
+    #[test]
+    fn an_opened_row_is_written_with_the_request_it_was_described_by() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
+        let at = ObservationTime::new(DateTime::UNIX_EPOCH);
+        let another = writer
+            .open_slot(a_session(), &request("grouped_daily/2025-01-16"), 0, at)
+            .err();
+        let opened = writer.open_slot(a_session(), &request("grouped_daily/2025-01-15"), 1, at)?;
+        let row: (String, String, String, Option<String>) = writer.db().query_row(
+            "SELECT kind, target, url, closed_at FROM attempts WHERE attempt_id = ?1",
+            [opened.attempt_id().hex()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        let rows: i64 = writer
+            .db()
+            .query_row("SELECT count(*) FROM attempts", [], |row| row.get(0))?;
+        drop(opened);
+        assert_eq!(
+            (
+                matches!(another, Some(LedgerError::WriteFailed { .. })),
+                row,
+                rows
+            ),
+            (
+                true,
+                (
+                    "grouped_daily".to_owned(),
+                    "2025-01-15".to_owned(),
+                    "https://host.test/asked".to_owned(),
+                    None
+                ),
+                1
+            )
+        );
+        Ok(())
+    }
+
+    /// Each row the schema excludes is refused, and the control beside each is taken. Mutations
+    /// 2026-12-28, each red here: the `foreign_keys` pragma dropped; each of the 8 `CHECK`s
+    /// dropped alone.
+    #[test]
+    fn the_store_refuses_a_row_its_schema_does_not_describe() -> TestResult {
+        let temp = TempDir::new()?;
+        let writer = Writer::open(temp.path(), &run())?;
+        writer.start_run(DateTime::UNIX_EPOCH, CALENDAR)?;
+        let attempt = |id: &str, columns: &str, values: &str| {
+            writer
+                .db()
+                .execute(
+                    &format!(
+                        "INSERT INTO attempts (attempt_id, run_id, url, opened_at, {columns})
+                         VALUES ('{id}', 'sessions-test', 'u', 't', {values})"
+                    ),
+                    [],
+                )
+                .is_ok()
+        };
+        let run_stopped = |by: &str| {
+            writer
+                .db()
+                .execute("UPDATE runs SET stopped_by = ?1", [by])
+                .is_ok()
+        };
+        let session = |day: &str, seq: i64| {
+            writer
+                .db()
+                .execute(
+                    "INSERT INTO sessions (session, seq) VALUES (?1, ?2)",
+                    params![day, seq],
+                )
+                .is_ok()
+        };
+        let taken = [
+            attempt("a", "kind, target", "'grouped_daily', '2025-01-15'"),
+            attempt("b", "kind, target", "'robots', 'api.host.test'"),
+            attempt(
+                "c",
+                "kind, target, outcome, verdict, truncated, refusal",
+                "'robots', 'h', 'ok', 'usable', 1, 'refused'",
+            ),
+            run_stopped("transient"),
+            session("2025-01-15", 1),
+        ];
+        let refused = [
+            attempt("d", "kind, target", "'listing', 'h'"),
+            attempt("e", "kind, target", "'grouped_daily', 'api.host.test'"),
+            attempt("f", "kind, target, outcome", "'robots', 'h', 'done'"),
+            attempt("g", "kind, target, verdict", "'robots', 'h', 'fine'"),
+            attempt("h", "kind, target, truncated", "'robots', 'h', 2"),
+            attempt(
+                "i",
+                "kind, target, refusal",
+                "'robots', 'h', 'not_authorized'",
+            ),
+            attempt(
+                "j",
+                "kind, target, raw_blob",
+                "'robots', 'h', 'no such digest'",
+            ),
+            run_stopped("deadline"),
+            session("2025-1-15", 1),
+            session("2025-01-16", 99),
+        ];
+        assert_eq!((taken, refused), ([true; 5], [false; 10]));
+        Ok(())
+    }
+}

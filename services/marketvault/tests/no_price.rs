@@ -1,0 +1,136 @@
+//! No command prints a price, a volume or a return (architecture.md section 13.5). Every command
+//! `schema` lists is run in process over a stub that answers bodies of marked values, and its
+//! result is written through `cli::render`, the function the binary writes its streams with.
+
+mod support;
+
+use marketvault::cli::{render, schema, Format};
+use marketvault::error::MarketError;
+use marketvault::store::{BLOBS, WRITE_POLICY};
+use serde_json::{json, Value};
+use support::*;
+use tempfile::TempDir;
+use vault_core::blobs::BlobStore;
+
+/// The fixed token every marked row's name holds after `ZZ`, and the digits every marked number
+/// starts with: long enough that no count, day, digest or attempt id of a report holds either.
+const TOKEN: &str = "QJXMARKEDVALUE7F3A9C1E";
+const NUMBER: u64 = 918_273_645_546;
+/// The commands this test runs: equal to `schema`'s list, or the test is red.
+const COMMANDS: [&[&str]; 2] = [&["sessions", "collect"], &["schema"]];
+
+/// The token, the number's digits, and the token as a `{:?}` print of its bytes shows it.
+fn needles() -> [String; 3] {
+    let bytes = format!("{:?}", TOKEN.as_bytes());
+    [
+        TOKEN.to_owned(),
+        NUMBER.to_string(),
+        bytes.trim_matches(['[', ']']).to_owned(),
+    ]
+}
+
+/// A body that is no grouped-daily answer and holds a marked string and a marked number under
+/// `results`.
+fn marked(shape: &str) -> Vec<u8> {
+    shape
+        .replace("NAME", &format!("ZZ{TOKEN}"))
+        .replace("NUMBER", &NUMBER.to_string())
+        .into_bytes()
+}
+
+/// Every text one run's result is written as: both streams of both formats, and its `{:?}`.
+fn written(ended: Result<marketvault::collect::Report, MarketError>) -> Vec<String> {
+    let mut texts = vec![format!("{ended:?}")];
+    let answered = ended.map(|report| (report.value, report.exit));
+    for format in [Format::Human, Format::Json] {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let argv = ["marketvault".to_owned()];
+        texts.push(render(&answered, format, &argv, &mut out, &mut err).to_string());
+        texts.push(String::from_utf8_lossy(&out).into_owned());
+        texts.push(String::from_utf8_lossy(&err).into_owned());
+    }
+    texts
+}
+
+/// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
+/// `first_row`; `reason` given the body's text; the robots row given a `{:?}` print of the
+/// token's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
+#[test]
+fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
+) -> TestResult {
+    let first = session_url("2025-01-15");
+    let held = Reply::Status(OK, grouped_body(FLOOR, TOKEN, NUMBER));
+    let after_one_held = |reply: Reply| {
+        Stub::serving(&[])
+            .answering(&first, held.clone())
+            .answering(&session_url("2025-01-16"), reply)
+    };
+    let stubs = [
+        after_one_held(Reply::Status(
+            OK,
+            marked(r#"{"results":{"T":"NAME","c":NUMBER}}"#),
+        )),
+        after_one_held(Reply::Status(
+            OK,
+            marked(r#"[{"results":[{"T":"NAME","c":NUMBER.5}]}]"#),
+        )),
+        after_one_held(Reply::Status(
+            OK,
+            marked(r#"{"results":[{"T":"NAME","c":NUMBER},"#),
+        )),
+        after_one_held(Reply::Status(
+            OK,
+            marked(r#"{"status":"OK","message":"NAME NUMBER"}"#),
+        )),
+        after_one_held(Reply::Status(OK, grouped_body(FLOOR - 1, TOKEN, NUMBER))),
+        after_one_held(Reply::Status(
+            403,
+            marked(r#"{"status":"NOT_AUTHORIZED","message":"NAME NUMBER"}"#),
+        )),
+        after_one_held(Reply::Status(503, marked("NAME NUMBER"))),
+        after_one_held(Reply::OverLimit(grouped_body(3, TOKEN, NUMBER))),
+        Stub::serving(&[]).answering(&first, Reply::Status(OK, grouped_body(3, TOKEN, NUMBER))),
+        Stub::serving(&[]).answering(&first, Reply::Status(401, marked("NAME NUMBER"))),
+        Stub::serving(&[]).replacing(
+            &massive::robots_url(),
+            Reply::Status(OK, marked("<html>NAME NUMBER")),
+        ),
+        Stub::serving(&[]).replacing(
+            &massive::robots_url(),
+            Reply::Status(OK, marked("User-agent: *\nCrawl-delay: NAME NUMBER\n")),
+        ),
+    ];
+    let mut texts = Vec::new();
+    let mut blobs_marked = Vec::new();
+    for stub in &stubs {
+        let temp = TempDir::new()?;
+        texts.extend(written(run(temp.path(), stub, RUN)?));
+        let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
+        let mut marked = false;
+        for digest in rows(temp.path(), "SELECT digest FROM blobs")? {
+            let digest = blobs.named(&digest).ok_or("a blob row names no blob")?;
+            let payload = String::from_utf8_lossy(&blobs.read_verified(&digest)?).into_owned();
+            marked |= needles()[..2].iter().all(|needle| payload.contains(needle));
+        }
+        blobs_marked.push(marked);
+    }
+    let listed = schema(&[])?;
+    texts.push(listed.to_string());
+    let ran: Vec<Value> = COMMANDS.iter().map(|path| json!(path)).collect();
+    let leaks: Vec<&String> = texts
+        .iter()
+        .filter(|text| needles().iter().any(|needle| text.contains(needle)))
+        .collect();
+    assert_eq!(
+        (
+            blobs_marked,
+            listed["commands"].as_array().map(|commands| commands
+                .iter()
+                .map(|command| command["path"].clone())
+                .collect()),
+            leaks
+        ),
+        (vec![true; stubs.len()], Some(ran), Vec::new())
+    );
+    Ok(())
+}

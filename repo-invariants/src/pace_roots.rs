@@ -235,8 +235,9 @@ mod tests {
 
     const MAIN: &str = "services/newsvault/src/main.rs";
     /// The modules whose private field only `clap` fills, one per context.
-    const OPTION_MODULES: [&str; 2] = [
+    const OPTION_MODULES: [&str; 3] = [
         "services/filingvault/src/pace_option.rs",
+        "services/marketvault/src/pace_option.rs",
         "services/newsvault/src/pace_option.rs",
     ];
     const ONE_SERVICE: &str = "[workspace]\nmembers = [\"services/newsvault\"]\nresolver = \"2\"\n";
@@ -264,13 +265,16 @@ mod tests {
     /// One file per sending command: the three of `SENDING_COMMANDS` and `filings collect`,
     /// whose unit arrives in step 17 (architecture.md section 12.8). A `Wire` built anywhere
     /// else is red here. Mutation 2026-11-27, a second `Wire::new(` in `filingvault`: red.
+    /// `sessions collect` joins `SENDING_COMMANDS` with its unit (section 13.8 step 3b).
+    /// Mutation 2026-12-28, a second `Wire::new(` in `services/marketvault/src/plan.rs`: red.
     #[test]
-    fn a_service_builds_a_wire_in_exactly_the_sending_commands_of_both_contexts() {
+    fn a_service_builds_a_wire_in_exactly_the_sending_commands_of_each_context() {
         let (root, members) = here();
         assert_eq!(
             wire_sites(&root, &members).unwrap(),
             vec![
                 "services/filingvault/src/collect.rs",
+                "services/marketvault/src/collect.rs",
                 "services/newsvault/src/cmd_collect.rs",
                 "services/newsvault/src/cmd_robots.rs",
                 "services/newsvault/src/cmd_roster.rs"
@@ -280,7 +284,8 @@ mod tests {
 
     /// A `Wire` is handed out through `wire_for`, so a file calling it is a sender. In
     /// `filingvault` only `filings collect`'s dispatch may, and `filings show` never does.
-    /// Mutation 2026-11-29, `collect::wire_for(` written in `show.rs`: red.
+    /// Mutation 2026-11-29, `collect::wire_for(` written in `show.rs`: red. Mutation 2026-12-28,
+    /// `collect::wire_for(` written in `services/marketvault/src/plan.rs`: red.
     #[test]
     fn only_the_sending_commands_hand_out_a_wire() {
         let (root, members) = here();
@@ -289,6 +294,8 @@ mod tests {
             vec![
                 "services/filingvault/src/cli.rs",
                 "services/filingvault/src/collect.rs",
+                "services/marketvault/src/cli.rs",
+                "services/marketvault/src/collect.rs",
                 "services/newsvault/src/cmd_collect.rs",
                 "services/newsvault/src/cmd_robots.rs",
                 "services/newsvault/src/cmd_roster.rs",
@@ -301,7 +308,8 @@ mod tests {
 
     /// `Wire::new` takes a `PaceRoot` and `PaceRoot::resolve` is its only constructor, so this
     /// is every pace root a service can hand a `Wire`. Mutation 2026-11-27,
-    /// `PaceRoot::resolve(None, store)` in `filingvault`'s option module: red.
+    /// `PaceRoot::resolve(None, store)` in `filingvault`'s option module: red. Mutation
+    /// 2026-12-28, the same in `marketvault`'s: red.
     #[test]
     fn every_pace_root_a_service_resolves_comes_from_the_option() {
         let (root, members) = here();

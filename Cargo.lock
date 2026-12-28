@@ -1132,6 +1132,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketvault"
+version = "0.1.0"
+dependencies = [
+ "canon",
+ "chrono",
+ "clap",
+ "massive",
+ "pit",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "vault-core",
+ "vendor-wire",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1140,6 +1157,16 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
+]
+
+[[package]]
+name = "massive"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "pit",
+ "serde_json",
+ "vendor-wire",
 ]
 
 [[package]]

@@ -1,0 +1,13 @@
+{
+  "adjusted": false,
+  "count": 3,
+  "queryCount": 3,
+  "resultsCount": 3,
+  "request_id": "synthetic",
+  "results": [
+    {"T": "ZZA", "o": 1, "h": 2.5, "l": 0.5, "c": 2, "v": 100, "vw": 1.5, "n": 3, "t": 1000},
+    {"T": "ZZB", "o": 3.5, "h": 4, "l": 3, "c": 3.5, "v": 200.5, "vw": 3, "n": 4, "t": 1000},
+    {"T": "ZZ.C", "o": 5, "h": 5, "l": 5, "c": 5, "v": 0, "vw": 5, "n": 1, "t": 1000}
+  ],
+  "status": "OK"
+}
