@@ -462,8 +462,9 @@ mod tests {
         Ok(())
     }
 
-    /// What no service test reads of the report. Mutations 2026-12-29, each red here: the same
-    /// block of section 13.8.
+    /// The counts of a run that writes, its pack's name and length, and a member left out: its
+    /// reason, its message, no pack named when none is written. Mutations 2026-12-29, each red
+    /// here: the same block of section 13.8.
     #[test]
     fn a_member_left_out_has_its_reason_and_a_run_that_wrote_none_names_no_pack() -> TestResult {
         let store = TempDir::new()?;
@@ -472,6 +473,28 @@ mod tests {
         let named = [format!("{BLOB} {}", kept.hex())];
         let out = store.path().join("p.tar");
         let planned = pack_blobs(&blobs, store.path(), Folder::default(), &named, None)?;
+        let absent = "0".repeat(64);
+        let line = |digit: &str| format!("{BLOB} {}", digit.repeat(64));
+        let part = store.path().join("part.tar");
+        let folder = Folder {
+            held: [line("1"), line("2")].into_iter().collect(),
+            ..Folder::default()
+        };
+        let three = [named[0].clone(), line("0"), line("1")];
+        let done = pack_blobs(&blobs, store.path(), folder, &three, Some(&part))?;
+        let told = done.not_packed.first();
+        assert_eq!(
+            (
+                (done.named, done.held, done.packed, done.pack.as_deref()),
+                done.pack_bytes,
+                told.map(|left| left.message.contains(&absent)),
+            ),
+            (
+                (3, 1, 1, Some("part.tar")),
+                fs::metadata(&part)?.len(),
+                Some(true)
+            )
+        );
         fs::write(blobs.compressed_path_of(&kept), b"no zstd frame")?;
         let damaged = pack_blobs(&blobs, store.path(), Folder::default(), &named, Some(&out))?;
         let left = |packed: &Packed| -> Vec<(String, &'static str)> {
