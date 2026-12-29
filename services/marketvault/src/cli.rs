@@ -83,7 +83,7 @@ pub struct CollectArgs {
     pub deadline_after: Option<u32>,
     /// Plan from the calendar and the store, read only: nothing is made, swept or sent. The order
     /// is a run's, but a run first closes an attempt a dead writer left open and so asks that
-    /// session after those never asked.
+    /// session last.
     #[arg(long)]
     pub dry_run: bool,
     /// How many planned sessions, and how many attempts that held nothing, the report lists.
