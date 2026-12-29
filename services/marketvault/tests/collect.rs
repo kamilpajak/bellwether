@@ -1404,7 +1404,8 @@ fn a_log_another_connection_keeps_locked_is_lease_held_for_the_writer() -> TestR
 }
 
 /// Nothing was asked of the vendor: the attempt closes `not_sent` with no verdict and no blob,
-/// and `asked` does not count its session. A wait owed past the deadline ends the run `deadline`.
+/// `asked` does not count its session, and the next plan and `ledger check` list it after the one
+/// never asked. A wait owed past the deadline ends the run `deadline`.
 /// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline() -> TestResult {
@@ -1427,6 +1428,8 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline(
             )?,
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
             report["past_deadline"].clone(),
+            dry_run(&ask(temp.path())?, &Tick::at(AFTER_RUN)?)?.value["planned"].clone(),
+            checked(temp.path(), AFTER_RUN)??.value["missing"][0]["session"].clone(),
         ));
     }
     let not_sent = |on_stdout: bool, run_row: &str, past_deadline: Value| {
@@ -1436,6 +1439,8 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline(
             vec!["not_sent|null|null|null".to_owned()],
             vec![run_row.to_owned()],
             past_deadline,
+            json!(["2025-01-17", "2025-01-16"]),
+            json!("2025-01-17"),
         )
     };
     let owed = json!({"go_at": null, "by_server": null, "owed_ms": 13_000, "left_ms": 1_000});

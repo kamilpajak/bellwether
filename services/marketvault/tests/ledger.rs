@@ -346,7 +346,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
     let unopened = checked(temp.path(), "2025-01-24T10:10:04Z")??;
     let open = checked(temp.path(), "2025-01-24T10:10:05Z")??;
     drop(writer);
-    drop(run(temp.path(), &Stub::serving(&[]), NEXT_RUN)?);
+    let sweeping = Stub::serving(&[]);
+    drop(run(temp.path(), &sweeping, NEXT_RUN)?);
     let open_again = checked(temp.path(), "2025-01-24T10:10:05Z")??;
     let swept = checked(temp.path(), NEXT_RUN)??;
     assert_eq!(
@@ -359,7 +360,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
             open_again.value == open.value,
             swept.value["missing"][3].clone(),
             swept.value["runs"].clone(),
-            swept.value["last_run"]["run_id"].clone()
+            swept.value["last_run"]["run_id"].clone(),
+            sweeping.asked().last().cloned()
         ),
         (
             json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": false}),
@@ -397,7 +399,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
                 "in_flight": false,
             }),
             json!({"started": 2, "in_flight": 1, "interrupted": 1}),
-            json!("sessions-20250125T101000.000000Z")
+            json!("sessions-20250125T101000.000000Z"),
+            Some(session_url("2025-01-16"))
         )
     );
     Ok(())
