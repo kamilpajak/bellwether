@@ -10,5 +10,8 @@ pub mod collect;
 pub mod error;
 pub mod ledger;
 pub mod pace_option;
+pub mod pack;
 pub mod plan;
+pub mod snapshot;
 pub mod store;
+pub mod verify;

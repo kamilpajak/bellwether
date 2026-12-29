@@ -17,6 +17,9 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, MarketError, ERROR_SCHEMA};
 use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
+use crate::pack::{self, PACK_SCHEMA};
+use crate::snapshot::{self, SNAPSHOT_SCHEMA};
+use crate::verify::{self, VERIFY_SCHEMA};
 
 pub const SCHEMA_SCHEMA: &str = "marketvault.schema/1";
 /// The file holding the vendor's key. No variable holds the key itself (section 13.6).
@@ -51,6 +54,13 @@ pub enum Command {
     Ledger {
         #[command(subcommand)]
         action: LedgerAction,
+    },
+    /// One consistent copy of market.sqlite3, taken under the store's lease, for the backup.
+    Snapshot(SnapshotArgs),
+    /// Read or copy the blob tree.
+    Blobs {
+        #[command(subcommand)]
+        action: BlobsAction,
     },
     /// The command tree, its outputs, exits and error codes.
     Schema(SchemaArgs),
@@ -119,6 +129,72 @@ pub struct CheckArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    /// The store directory.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The file the copy is written to; never replaced, its directory must exist.
+    #[arg(long)]
+    pub out: PathBuf,
+    /// Check the inputs and the lease, read the source's version and size, write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BlobsAction {
+    /// Every blob read back to its digest, and the log's rows compared with the tree.
+    Verify(VerifyArgs),
+    /// The blobs a log names that no pack of the backup folder holds, as one tar and its manifest.
+    Pack(PackArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct PackArgs {
+    /// The store directory the blobs are read from.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The log whose blobs rows are packed: the backup's snapshot of market.sqlite3.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// `<pack> <bytes> <sha256>` per line: every pack the backup folder holds.
+    #[arg(long)]
+    pub have: PathBuf,
+    /// A directory holding the folder's manifests under their own names.
+    #[arg(long)]
+    pub manifests: PathBuf,
+    /// The tar to write, never replaced; its manifest is written beside it. Required without
+    /// --dry-run; not with it.
+    #[arg(long, required_unless_present = "dry_run", conflicts_with = "dry_run")]
+    pub out: Option<PathBuf>,
+    /// Plan and write nothing: exit 1 while a blob is left to pack.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The store directory: market.sqlite3 and blobs/, read only.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The failures listed; `failed` and `listing_failed` count them all.
+    #[arg(long, default_value_t = verify::DEFAULT_LIMIT)]
+    pub limit: usize,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Args, Debug)]
 pub struct SchemaArgs {
     /// A command path, such as `sessions collect`; without one, every command.
     pub command: Vec<String>,
@@ -176,6 +252,8 @@ struct Leaf {
     done: &'static str,
     /// What exit 1, "the answer is no", means; `None` for a command that never answers no.
     no: Option<&'static str>,
+    /// What exit 8 means for a command whose report names no error code under it.
+    incomplete: Option<&'static str>,
     /// Each code the command ends under and what it means here; its exit is the table's.
     codes: &'static [(ErrorCode, &'static str)],
     example: &'static str,
@@ -190,6 +268,7 @@ const COLLECT: Leaf = Leaf {
     env: &[KEY_FILE],
     done: "no session that may be asked is missing: the run held each or closed it outside_history, or planned none and asked nothing; under --dry-run, the plan",
     no: None,
+    incomplete: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
         (ErrorCode::InputAbsent, "the calendar file, the key file or the pace root"),
@@ -218,6 +297,7 @@ const SCHEMA: Leaf = Leaf {
     env: &[],
     done: "the schema",
     no: None,
+    incomplete: None,
     codes: &[(
         ErrorCode::InvalidArgument,
         "no command has the path asked for",
@@ -233,6 +313,7 @@ const CHECK: Leaf = Leaf {
     env: &[],
     done: "no session that may be asked at --at is missing",
     no: Some("a session that may be asked at --at is missing, and the report names each"),
+    incomplete: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
         (ErrorCode::InputAbsent, "the store or the calendar file"),
@@ -244,10 +325,70 @@ const CHECK: Leaf = Leaf {
     ],
     example: "marketvault ledger check --at 2026-12-28T10:30:00Z --store /var/lib/marketvault --calendar sessions.json --format json",
 };
-const LEAVES: [&Leaf; 3] = [&COLLECT, &CHECK, &SCHEMA];
+const SNAPSHOT: Leaf = Leaf {
+    path: "snapshot",
+    output: SNAPSHOT_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "the copy is written, or a dry run found every input",
+    no: None,
+    incomplete: None,
+    codes: &[
+        (ErrorCode::InvalidArgument, "--out exists"),
+        (ErrorCode::InputAbsent, "no market.sqlite3, or no directory for --out"),
+        (ErrorCode::InputUnparseable, "the copy fails quick_check"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "a writer holds the lease, or a connection outside it kept the log locked past the busy wait"),
+    ],
+    example: "marketvault snapshot --store /var/lib/marketvault --out /var/backup/market.sqlite3 --format json",
+};
+const VERIFY: Leaf = Leaf {
+    path: "blobs verify",
+    output: VERIFY_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length; staging leftovers and digests held as both files are counted and do not change the exit",
+    no: Some("a blob failed, a file in the tree names no digest, a directory could not be listed, or a row names a blob absent or of another length"),
+    incomplete: None,
+    codes: &[
+        (ErrorCode::InvalidArgument, ""),
+        (ErrorCode::InputAbsent, "no market.sqlite3"),
+        (ErrorCode::InputSchemaMismatch, "another user_version"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "another connection kept the log locked past SQLite's busy wait"),
+    ],
+    example: "marketvault blobs verify --store /var/lib/marketvault --format json",
+};
+const PACK: Leaf = Leaf {
+    path: "blobs pack",
+    output: PACK_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "every blob the log names is in a pack that counts, and the folder is whole",
+    no: Some("a dry run with blobs left to pack"),
+    incomplete: Some("a pack is lost or unrecorded, or a blob the log names is absent or does not read back; every other blob left is packed, and the next night tries again"),
+    codes: &[
+        (ErrorCode::InvalidArgument, "--out or its manifest exists"),
+        (ErrorCode::InputAbsent, "the log, the pack listing or the manifest directory"),
+        (ErrorCode::InputUnparseable, "a pack listing line"),
+        (ErrorCode::InputSchemaMismatch, "the log's user_version"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "another connection kept --log locked past SQLite's busy wait"),
+    ],
+    example: "marketvault blobs pack --store /var/lib/marketvault --log /var/backup/market.sqlite3 --have /var/backup/packs.txt --manifests /var/backup/manifests --out /var/backup/blobs.tar --format json",
+};
+const LEAVES: [&Leaf; 6] = [&COLLECT, &CHECK, &SNAPSHOT, &VERIFY, &PACK, &SCHEMA];
+/// The exit of a run that leaves the folder or the store not whole: `Packed::exit`'s.
+const INCOMPLETE: u8 = 8;
 
 /// A leaf's exit lines, from [`ErrorCode`]'s table: under each exit its codes, then what that
-/// exit's class does to the streams.
+/// exit's class does to the streams. A leaf's own exit 8 comes last: its codes list none.
 fn exits(leaf: &Leaf) -> Vec<(u8, String)> {
     let listed: BTreeSet<u8> = leaf.codes.iter().map(|(code, _)| code.exit()).collect();
     let mut exits = vec![(0, leaf.done.to_owned())];
@@ -270,6 +411,9 @@ fn exits(leaf: &Leaf) -> Vec<(u8, String)> {
             "stdout empty"
         };
         exits.push((exit, format!("{}: {streams}", codes.join(", "))));
+    }
+    if let Some(incomplete) = leaf.incomplete {
+        exits.push((INCOMPLETE, format!("{incomplete}: the result on stdout")));
     }
     exits
 }
@@ -484,6 +628,27 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), MarketError> {
     Ok((checked.value, checked.exit))
 }
 
+/// The copy goes where `--out` says; an `--out` inside the store is not refused.
+fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), MarketError> {
+    let ask = snapshot::Ask {
+        store: args.store.clone(),
+        out: args.out.clone(),
+        dry_run: args.dry_run,
+    };
+    Ok((snapshot::run(&ask)?, 0))
+}
+
+/// The pack goes where `--out` says; an `--out` inside the store is not refused.
+fn pack(args: &PackArgs) -> Result<(Value, u8), MarketError> {
+    pack::run(&pack::Ask {
+        store: args.store.clone(),
+        log: args.log.clone(),
+        have: args.have.clone(),
+        manifests: args.manifests.clone(),
+        out: args.out.clone(),
+    })
+}
+
 /// Runs one command and writes its streams through [`render`]. Returns the exit.
 pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (answered, format) = match &cli.command {
@@ -493,6 +658,16 @@ pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write)
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.output.or(CHECK.format)),
+        Command::Snapshot(args) => (snapshot(args), args.output.or(SNAPSHOT.format)),
+        Command::Blobs {
+            action: BlobsAction::Verify(args),
+        } => (
+            verify::run(&args.store, args.limit),
+            args.output.or(VERIFY.format),
+        ),
+        Command::Blobs {
+            action: BlobsAction::Pack(args),
+        } => (pack(args), args.output.or(PACK.format)),
         Command::Schema(args) => (
             schema(&args.command).map(|value| (value, 0)),
             args.output.or(SCHEMA.format),
