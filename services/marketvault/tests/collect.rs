@@ -20,13 +20,13 @@ use vault_core::blobs::BlobStore;
 use vendor_wire::RunId;
 
 const NOT_JSON: &[u8] = b"<html>synthetic</html>";
-/// The status of a body over the limit that is no 200: the one answer of a session a run goes on
-/// after that precedes no later day.
+/// The status of a body over the limit that is no 200: an answer a run goes on after, which
+/// leaves no 200 for its day.
 const PARTIAL: u16 = 206;
 /// No session may be asked yet: 2025-01-15 opens on the 22nd.
 const NOTHING_YET: &str = "2025-01-21T10:10:00Z";
-/// Later on the day of `NEXT_RUN`: no session has opened since.
-const AFTER_NEXT: &str = "2025-01-25T12:00:00Z";
+/// Later on the day of `RUN`: no session has opened since.
+const AFTER_RUN: &str = "2025-01-24T12:00:00Z";
 
 fn robots_url() -> String {
     massive::robots_url()
@@ -448,14 +448,15 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-21", under_floor()),
         ("2025-01-22", absent.clone()),
     ]);
+    // Asked by an earlier run, 2025-01-15 is refused after two newer days: no older day precedes.
     let around_a_close = failing(&[
-        ("2025-01-15", not_served()),
+        ("2025-01-15", partial.clone()),
         ("2025-01-16", partial.clone()),
         ("2025-01-17", partial.clone()),
-        ("2025-01-21", not_served()),
-        ("2025-01-22", partial.clone()),
-        ("2025-01-23", partial),
-    ]);
+        ("2025-01-23", partial.clone()),
+        ("2025-01-24", partial),
+    ])
+    .answering(&session_url("2025-01-15"), not_served());
     let together = failing(&[
         ("2025-01-16", under_floor()),
         ("2025-01-17", absent),
@@ -466,6 +467,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
     let two_of_three = ask_by(second.path(), None, 2)?;
     let stopped = run_asking(&two_of_three, &together, LATER_RUN)??;
+    drop(run(third.path(), &around_a_close, RUN)?);
     let closed_between = run(third.path(), &around_a_close, LATER_RUN)??;
     let saying = |adjusted: &str, status: &str| {
         Reply::Status(
@@ -529,7 +531,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             ),
             Some("2025-01-21".to_owned()),
             vec![Some("2025-01-21".to_owned()); 4],
-            json!({"planned": 7, "asked": 7, "held": 1, "closed_outside": 2, "left_missing": 4}),
+            json!({"planned": 7, "asked": 7, "held": 2, "closed_outside": 1, "left_missing": 4}),
             json!(null)
         )
     );
@@ -549,6 +551,32 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
     let report = run_asking(&within_the_hour, &stub, LATER_RUN)??;
     let next = refusing(&SEVEN[3..], &refused).answering(&session_url("2025-01-27"), usable());
     let again = run(temp.path(), &next, "2025-01-31T10:10:00Z")??;
+    // Three runs leave 2025-01-15 asked longest ago, then the 17th, then the 16th: the fourth
+    // asks them in that order, and its probe is the newest day left, not the last of them.
+    let apart = TempDir::new()?;
+    let (lost, partial) = (
+        Reply::Status(503, Vec::new()),
+        Reply::OverLimit(PARTIAL, NOT_JSON.to_vec()),
+    );
+    let turns = [
+        ("2025-01-15", vec![lost.clone(), lost.clone(), not_served()]),
+        ("2025-01-16", vec![partial.clone(), lost, usable()]),
+        ("2025-01-17", vec![partial, usable()]),
+    ]
+    .into_iter()
+    .fold(Stub::serving(&[]), |stub, (day, replies)| {
+        replies
+            .into_iter()
+            .fold(stub, |stub, reply| stub.answering(&session_url(day), reply))
+    });
+    for at in [
+        "2025-01-22T10:10:00Z",
+        "2025-01-23T10:10:00Z",
+        RUN,
+        AFTER_RUN,
+    ] {
+        drop(run(apart.path(), &turns, at)?);
+    }
     assert_eq!(
         (
             report.value["attempts"].as_array().map(Vec::len),
@@ -559,7 +587,9 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
                 .take(3)
                 .collect(),
             rows(temp.path(), "SELECT closed_outside, left_missing FROM runs")?,
-            sessions_asked(&next)
+            sessions_asked(&next),
+            sessions_asked(&turns).join(" ").replace("2025-01-", ""),
+            rows(apart.path(), SESSION_ROWS)?.into_iter().next()
         ),
         (
             Some(2),
@@ -579,7 +609,9 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
             vec!["2|4".to_owned(), "1|0".to_owned()],
             ["01-17", "01-27", "01-21", "01-22", "01-23"]
                 .map(|day| format!("2025-{day}"))
-                .to_vec()
+                .to_vec(),
+            "15 16 15 17 16 15 17 16".to_owned(),
+            Some("2025-01-15|outside_history|2025-01-15|2025-01-17".to_owned())
         )
     );
     Ok(())
@@ -591,22 +623,13 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
 #[test]
 fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
     let mut seen = Vec::new();
-    for (at, probe, refused) in [
-        (LATER_RUN, Some(not_served()), "2025-01-15"),
-        (LATER_RUN, Some(under_floor()), "2025-01-15"),
-        ("2025-01-22T10:10:00Z", None, "2025-01-15"),
-        // 2025-01-15 was asked by an earlier run: only an older day is left to ask.
-        ("2025-01-23T10:10:00Z", None, "2025-01-16"),
+    for (at, probe) in [
+        (LATER_RUN, Some(not_served())),
+        (LATER_RUN, Some(under_floor())),
+        ("2025-01-22T10:10:00Z", None),
     ] {
         let temp = TempDir::new()?;
-        if refused != "2025-01-15" {
-            drop(run(
-                temp.path(),
-                &Stub::serving(&[]),
-                "2025-01-22T10:10:00Z",
-            )?);
-        }
-        let stub = refusing(&SEVEN, &[refused]);
+        let stub = refusing(&SEVEN, &["2025-01-15"]);
         let stub = match probe {
             Some(reply) => stub.replacing(&session_url("2025-01-24"), reply),
             None => stub,
@@ -640,14 +663,14 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
             stopped(&["2025-01-15", "2025-01-24"], "refused", 5),
             stopped(&["2025-01-15", "2025-01-24"], "transient", 5),
             stopped(&["2025-01-15"], "refused", 6),
-            stopped(&["2025-01-16"], "refused", 5),
         ]
     );
     Ok(())
 }
 
-/// Rule 5: a refused session stays missing and is counted, with no probe, once it or an older
-/// one was held or answered 200, whatever the body held, by this run or an earlier one.
+/// Rule 5: a refused session stays missing and is counted, with no probe, while an older day
+/// asked by this run or an earlier one is not closed `outside_history`, whatever came back, and
+/// once it was itself answered 200.
 /// Mutations: architecture.md section 13.8, "Step 3a-3 as built" and "Step 3a-3b as built".
 #[test]
 fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history() -> TestResult {
@@ -662,16 +685,14 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
         &refusing(&SEVEN, &["2025-01-15", "2025-01-17"]),
         LATER_RUN,
     )??;
-    let served = TempDir::new()?;
-    let unheld = |older: Reply| {
-        refusing(&SEVEN, &["2025-01-16"]).replacing(&session_url("2025-01-15"), older)
-    };
-    let no_rows = Reply::Status(OK, br#"{"status":"OK"}"#.to_vec());
-    let in_this_run = run(served.path(), &unheld(no_rows), RUN)??;
-    // In the next run 2025-01-15 answers no 200: only the store's read precedes 2025-01-16.
-    let partial = Reply::OverLimit(PARTIAL, NOT_JSON.to_vec());
-    let in_an_earlier_run = run(served.path(), &unheld(partial), NEXT_RUN)??;
-    drop(run(served.path(), &Stub::serving(&PLANNED), AFTER_NEXT)?);
+    let asked = TempDir::new()?;
+    // An earlier run's 503 for 2025-01-15: the next asks 2025-01-16 first, and only the store's
+    // read of that attempt precedes it.
+    let once_lost = refusing(&SEVEN, &["2025-01-16"])
+        .replacing(&session_url("2025-01-15"), Reply::Status(503, Vec::new()))
+        .answering(&session_url("2025-01-15"), usable());
+    drop(run(asked.path(), &once_lost, "2025-01-22T10:10:00Z")?);
+    let after_an_older_ask = run(asked.path(), &once_lost, LATER_RUN)??;
     let own = TempDir::new()?;
     let under = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), under_floor());
     drop(run(own.path(), &under, RUN)?);
@@ -684,11 +705,13 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
                 after_its_own_200.value["sessions"].clone(),
                 after_its_own_200.value["stopped_by"].clone()
             ),
-            [in_this_run, in_an_earlier_run]
-                .map(|report| report.value["sessions"]["closed_outside"].clone()),
+            (
+                sessions_asked(&once_lost).into_iter().take(3).collect(),
+                after_an_older_ask.value["sessions"].clone()
+            ),
             rows(
-                served.path(),
-                "SELECT session, state FROM sessions ORDER BY session"
+                asked.path(),
+                "SELECT session, state FROM sessions ORDER BY session LIMIT 2"
             )?,
             sessions_asked(&stub),
             report.value["sessions"].clone(),
@@ -714,8 +737,13 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
                 json!({"planned": 5, "asked": 5, "held": 2, "closed_outside": 0, "left_missing": 3}),
                 json!("refused")
             ),
-            [json!(0), json!(0)],
-            ["15", "16", "17", "21"]
+            (
+                ["15", "16", "17"]
+                    .map(|day| format!("2025-01-{day}"))
+                    .to_vec(),
+                json!({"planned": 7, "asked": 7, "held": 6, "closed_outside": 0, "left_missing": 1})
+            ),
+            ["15", "17"]
                 .map(|day| format!("2025-01-{day}|held"))
                 .to_vec(),
             PLANNED.map(str::to_owned).to_vec(),
@@ -749,8 +777,8 @@ const AFTER_DAILY: &str = "2025-02-05T12:00:00Z";
 const OPENING: [&str; 4] = ["2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30"];
 
 /// Section 13.4's order over [`DAILY`], a row per set of standing answers: the days each run
-/// asked, what it held, closed and ended as, `off-plan` where it left its dry run's order and
-/// `unstated` where `ledger check` did not state it. Mutations: 13.8, "Step 3a-3b as built".
+/// asked, what it held, closed and ended as; none is `off-plan`, its dry run's order left, or
+/// `unstated`, that order not `ledger check`'s. Mutations: 13.8, "Step 3a-3b as built".
 #[test]
 fn standing_refusals_are_asked_after_the_sessions_never_asked_least_recently_asked_first(
 ) -> TestResult {
@@ -832,13 +860,14 @@ fn standing_refusals_are_asked_after_the_sessions_never_asked_least_recently_ask
         later("15 16 17 21 22 23 24|4|0|partial_collect", ["22 23 24"; 4]),
         "8 held, 0 outside, 3 missing",
     );
-    let probed = [
-        "15 16 24|0|0|vendor_refused_all off-plan",
-        "17 27 21 22 23 15 16 24|4|2|partial_collect off-plan",
-        "28 15 24|1|0|partial_collect",
-        "29 15 24|1|0|partial_collect",
-        "30 15 24|1|0|partial_collect",
-        "7 held, 2 outside, 2 missing",
+    // 2025-01-15 is asked and never closed, so the 403s of the 16th and 17th are counted.
+    let preceded = [
+        "15 16 17|0|0|vendor_refused_all",
+        "21 22 23 24|3|0|partial_collect",
+        "27 28 15 16 17|2|0|partial_collect",
+        "29 24|1|0|partial_collect",
+        "30 15 16 17|1|0|partial_collect",
+        "7 held, 0 outside, 4 missing",
     ];
     assert_eq!(
         seen,
@@ -865,7 +894,7 @@ fn standing_refusals_are_asked_after_the_sessions_never_asked_least_recently_ask
                 "30 22 23 24|1|0|partial_collect".to_owned(),
                 "7 held, 0 outside, 4 missing".to_owned(),
             ],
-            probed.map(str::to_owned).to_vec(),
+            preceded.map(str::to_owned).to_vec(),
         ]
     );
     Ok(())

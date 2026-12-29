@@ -30,7 +30,7 @@ pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
 pub const SCHEMA_VERSION: i64 = 2;
 /// `runs.stopped_by` of a run a dead writer left open.
 pub const INTERRUPTED: &str = "interrupted";
-/// `attempts.status` of an answer that precedes its day and every later one (section 13.4):
+/// `attempts.status` of an answer that keeps its own day from `outside_history` (section 13.4):
 /// the vendor answered that day, whatever the body held.
 pub const ANSWERED_STATUS: u16 = 200;
 const DAY: &str = "%Y-%m-%d";
@@ -90,8 +90,8 @@ const HOLD: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?2, 'held', seq, seq FROM attempts WHERE attempt_id = ?1";
 /// `outside_history` (section 13.4) as the store reads it at the close `?1` of a run: `?2` is
-/// that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is `?2` or a usable attempt; no
-/// older session is held; no session up to `?3` was answered 200; the run holds a later one.
+/// that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is `?2` or a usable attempt; `?3`
+/// was not answered 200; no older day asked is left not closed so; the run holds a later one.
 const CLOSE_OUTSIDE: &str = "
 INSERT INTO sessions (session, state, answer_seq, decided_seq)
 SELECT ?3, 'outside_history', a.seq, d.seq
@@ -99,9 +99,11 @@ SELECT ?3, 'outside_history', a.seq, d.seq
  WHERE d.attempt_id = ?1 AND a.attempt_id = ?2
    AND a.target = ?3 AND a.refusal = 'not_authorized'
    AND d.kind = 'grouped_daily' AND (d.seq = a.seq OR d.verdict = 'usable')
-   AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.state = 'held' AND h.session < ?3)
-   AND NOT EXISTS (SELECT 1 FROM attempts o WHERE o.kind = 'grouped_daily' AND o.status = 200
-                    AND o.target <= ?3)
+   AND NOT EXISTS (SELECT 1 FROM attempts o WHERE o.kind = 'grouped_daily'
+                    AND ((o.target = ?3 AND o.status = 200)
+                      OR (o.target < ?3 AND NOT EXISTS
+                           (SELECT 1 FROM sessions c
+                             WHERE c.session = o.target AND c.state = 'outside_history'))))
    AND EXISTS (SELECT 1 FROM sessions h JOIN attempts p ON p.seq = h.answer_seq
                 WHERE h.state = 'held' AND h.session > ?3 AND p.run_id = d.run_id)";
 
@@ -533,15 +535,30 @@ pub fn closed_sessions(db: &Connection) -> Result<BTreeSet<NaiveDate>, MarketErr
     listed.iter().map(|text| day_of(text)).collect()
 }
 
-/// The oldest session any answer had [`ANSWERED_STATUS`] for, held or not: neither it nor a
-/// session after it is closed `outside_history`.
-pub fn oldest_answered(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
+/// The oldest day with a `grouped_daily` attempt, open or closed and whatever came back, whose
+/// session is not closed `outside_history`: no later session is closed so while it stands.
+pub fn oldest_asked_inside(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
     let oldest: Option<String> = db.query_row(
-        "SELECT min(target) FROM attempts WHERE kind = ?1 AND status = ?2",
-        params![Kind::GroupedDaily.name(), ANSWERED_STATUS],
+        "SELECT min(a.target) FROM attempts a WHERE a.kind = ?1 AND NOT EXISTS
+           (SELECT 1 FROM sessions c WHERE c.session = a.target AND c.state = ?2)",
+        params![Kind::GroupedDaily.name(), OUTSIDE_HISTORY],
         |row| row.get(0),
     )?;
     oldest.as_deref().map(day_of).transpose()
+}
+
+/// Whether a `grouped_daily` attempt for `session` has [`ANSWERED_STATUS`]: its own answer keeps
+/// a session from `outside_history`.
+pub fn answered(db: &Connection, session: NaiveDate) -> Result<bool, MarketError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM attempts WHERE kind = ?1 AND status = ?2 AND target = ?3)",
+        params![
+            Kind::GroupedDaily.name(),
+            ANSWERED_STATUS,
+            day_text(session)
+        ],
+        |row| row.get(0),
+    )?)
 }
 
 /// Each session with a closed `grouped_daily` attempt and its latest close: what orders the plan.
@@ -807,16 +824,14 @@ mod tests {
                     (attempt_id, run_id, kind, target, url, opened_at, refusal, status)
              VALUES ('n15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'not_authorized', 403),
                     ('n16', 'one', 'grouped_daily', '2025-01-16', 'u', 't', 'not_authorized', 403),
+                    ('n21', 'one', 'grouped_daily', '2025-01-21', 'u', 't', 'not_authorized', 403),
                     ('r15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'refused', 204),
                     ('f17', 'one', 'grouped_daily', '2025-01-17', 'u', 't', 'under_floor', 200),
-                    ('u14', 'one', 'grouped_daily', '2025-01-14', 'u', 't', NULL, NULL),
                     ('u24', 'one', 'grouped_daily', '2025-01-24', 'u', 't', NULL, 200),
                     ('rob', 'one', 'robots', '2025-01-01', 'u', 't', NULL, 200),
-                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL, 200),
-                    ('n13', 'two', 'grouped_daily', '2025-01-13', 'u', 't', 'not_authorized', 403);
+                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL, 200);
              UPDATE attempts SET verdict = 'usable' WHERE refusal IS NULL;",
         )?;
-        // `u14` states no status: after it only the clause of an older held session refuses.
         // The only session rows are those of the attempts named, each held.
         let hold = |attempts: &[&str]| -> rusqlite::Result<()> {
             db.execute("DELETE FROM sessions", [])?;
@@ -833,35 +848,41 @@ mod tests {
         let close =
             |by: &str, answered: &str, day: &str| db.execute(CLOSE_OUTSIDE, [by, answered, day]);
         hold(&["u24"])?;
-        let proved = (
+        // Closed, 2025-01-15 no longer keeps 2025-01-16; the attempt of 2025-01-17 keeps 2025-01-21.
+        let in_turn = (
             close("u24", "n15", "2025-01-15")?,
             close("n16", "n16", "2025-01-16")?,
+            close("n21", "n21", "2025-01-21")?,
         );
-        hold(&["u14", "u24"])?;
-        let after_a_held_session = close("n16", "n16", "2025-01-16")?;
+        // The older day has a session row, and it is no `outside_history` one.
+        hold(&["r15", "u24"])?;
+        let after_an_older_held = close("n16", "n16", "2025-01-16")?;
         hold(&["u24"])?;
         let of_another_refusal = close("u24", "r15", "2025-01-15")?;
-        let of_another_session = close("u24", "n15", "2025-01-16")?;
-        let held_by_another_run = close("n13", "n13", "2025-01-13")?;
+        let of_another_session = close("u24", "n16", "2025-01-15")?;
         let by_no_usable_session_attempt = (
             close("f17", "n15", "2025-01-15")?,
             close("rob", "n15", "2025-01-15")?,
         );
         hold(&["u24", "u22"])?;
         let answered_in_another_run = close("u22", "n15", "2025-01-15")?;
+        hold(&["u22"])?;
+        let held_by_another_run = close("n15", "n15", "2025-01-15")?;
         hold(&[])?;
         let with_no_later_session_held = close("n15", "n15", "2025-01-15")?;
         hold(&["u24"])?;
-        // A 200 with no `results` stores no row count.
+        // Another run's attempt that states no status: first for an older day, then for the day
+        // itself, as a 200 cut at the limit.
         db.execute_batch(
-            "INSERT INTO attempts
-                    (attempt_id, run_id, kind, target, url, opened_at, refusal, status)
-             VALUES ('a15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'results_absent', 200)",
+            "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+             VALUES ('e14', 'two', 'grouped_daily', '2025-01-14', 'u', 't')",
         )?;
-        let after_a_200_older_or_its_own = (
-            close("n16", "n16", "2025-01-16")?,
-            close("u24", "n15", "2025-01-15")?,
-        );
+        let after_an_older_ask = close("u24", "n15", "2025-01-15")?;
+        db.execute_batch(
+            "UPDATE attempts SET target = '2025-01-15', status = 200, refusal = 'over_limit'
+              WHERE attempt_id = 'e14'",
+        )?;
+        let after_its_own_200 = close("u24", "n15", "2025-01-15")?;
         let own = AttemptId::recorded("n15");
         writer.stage(Commit {
             outside: vec![Outside {
@@ -873,18 +894,19 @@ mod tests {
         let through_the_writer = writer.write(&closing(&own, Verdict::PermanentFailure));
         assert_eq!(
             (
-                proved,
-                after_a_held_session,
+                in_turn,
+                after_an_older_held,
                 of_another_refusal,
                 of_another_session,
-                held_by_another_run,
                 by_no_usable_session_attempt,
                 answered_in_another_run,
+                held_by_another_run,
                 with_no_later_session_held,
-                after_a_200_older_or_its_own,
+                after_an_older_ask,
+                after_its_own_200,
                 matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
             ),
-            ((1, 1), 0, 0, 0, 0, (0, 0), 0, 0, (0, 0), true)
+            ((1, 1, 0), 0, 0, 0, (0, 0), 0, 0, 0, 0, 0, true)
         );
         Ok(())
     }

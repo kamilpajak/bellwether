@@ -275,8 +275,9 @@ struct Driver<'a> {
     transient: usize,
     /// Answers since the last session held or closed that each left its own session missing.
     in_a_row: usize,
-    /// [`store::oldest_answered`], kept current over this run's answers.
-    oldest_answered: Option<NaiveDate>,
+    /// [`store::oldest_asked_inside`] at the run's start, lowered by each session the run asks
+    /// and read again after a close, which may be of the day it names.
+    oldest_asked: Option<NaiveDate>,
     /// The newest session this run holds: what proves the key is served.
     newest_held_here: Option<NaiveDate>,
     /// The first `limit` session attempts whose answer held nothing.
@@ -462,7 +463,7 @@ impl Driver<'_> {
             let pending = vec![Outside { session, answered }];
             match self.ask_session(newest, rules.as_ref(), pending)? {
                 Err(stop) => return Ok(Some(stop)),
-                Ok(After::Held) => {}
+                Ok(After::Held) => self.closed_one()?,
                 Ok(After::GoOn | After::Unproved(_)) => return Ok(Some(self.stop_here())),
             }
         }
@@ -478,9 +479,17 @@ impl Driver<'_> {
         }
     }
 
+    /// A session closed `outside_history` starts the count again and leaves the days asked.
+    fn closed_one(&mut self) -> Result<(), MarketError> {
+        self.closed_outside += 1;
+        self.in_a_row = 0;
+        self.oldest_asked = store::oldest_asked_inside(self.writer.db())?;
+        Ok(())
+    }
+
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
     /// and closes `pending` in its attempt's close; a 403 `NOT_AUTHORIZED` closes its own session
-    /// there when neither it nor an older one was answered 200 and the run holds a later one.
+    /// there unless `preceded`, when the run holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
@@ -491,11 +500,10 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        let preceded = self
-            .oldest_answered
-            .is_some_and(|answered| answered <= session);
+        // Rule 5: an older day was asked and is not closed `outside_history`, or this day's own 200.
+        let preceded = self.oldest_asked.is_some_and(|asked| asked < session)
+            || store::answered(self.writer.db(), session)?;
         let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
-        let closed_with_it = pending.len();
         let turn = match self.turn(described, &request, |answer| {
             let read = read_session(answer);
             let usable = read.verdict == Verdict::Usable;
@@ -521,13 +529,9 @@ impl Driver<'_> {
         };
         self.asked += 1;
         let read = turn.got;
-        if turn.status == Some(store::ANSWERED_STATUS) {
-            let oldest = self.oldest_answered.map_or(session, |day| day.min(session));
-            self.oldest_answered = Some(oldest);
-        }
+        self.oldest_asked = Some(self.oldest_asked.map_or(session, |day| day.min(session)));
         if read.verdict == Verdict::Usable {
             self.held += 1;
-            self.closed_outside += closed_with_it;
             self.in_a_row = 0;
             self.newest_held_here = self.newest_held_here.max(Some(session));
             return Ok(Ok(After::Held));
@@ -551,8 +555,7 @@ impl Driver<'_> {
         });
         Ok(match read.refusal {
             Some(Refusal::NotAuthorized) if proved => {
-                self.closed_outside += 1;
-                self.in_a_row = 0;
+                self.closed_one()?;
                 Ok(After::GoOn)
             }
             Some(Refusal::NotAuthorized) if !preceded => Ok(After::Unproved(turn.attempt_id)),
@@ -679,7 +682,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
     let closed = store::closed_sessions(writer.db())?;
     let asked = store::last_asked(writer.db())?;
     let planned = plan::missing(&ask.calendar, &closed, &asked, started)?;
-    let oldest_answered = store::oldest_answered(writer.db())?;
+    let oldest_asked = store::oldest_asked_inside(writer.db())?;
     writer.start_run(started, ask.calendar.sha256())?;
     let mut driver = Driver {
         writer,
@@ -698,7 +701,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         permanent: 0,
         transient: 0,
         in_a_row: 0,
-        oldest_answered,
+        oldest_asked,
         newest_held_here: None,
         attempts: Vec::new(),
         last_unusable: None,
