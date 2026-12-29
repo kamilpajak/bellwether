@@ -1,7 +1,7 @@
 //! What a store's `blobs pack` needs whatever it stores: the backup folder as its caller states
 //! it (each pack's length and sha256, and the manifests), and one tar of store-relative members
 //! with the manifest written after it (architecture.md section 10, N1, "Packs"). Which members a
-//! log names, and how each is read, stay with the store's own command.
+//! log names stays with the store's own command, which hands [`pack_blobs`] their entry lines.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -10,8 +10,18 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
+use crate::blobs::BlobStore;
+use crate::BlobError;
+
 /// A manifest is named by its pack's file name plus this.
 pub const MANIFEST_SUFFIX: &str = ".manifest";
+/// The kind of a blob file's entry line: `blob <digest>`.
+pub const BLOB: &str = "blob";
+const DRY_RUN: &str = "dry_run";
+const ABSENT: &str = "absent";
+const DIGEST_MISMATCH: &str = "digest_mismatch";
+const ANSWER_IS_NO: u8 = 1;
+const INCOMPLETE: u8 = 8;
 const PACK: &str = "pack";
 const END: &str = "end";
 const MEMBER_MODE: u32 = 0o644;
@@ -245,4 +255,163 @@ pub fn remove_partial(out: &Path) {
         )]
         let _ = fs::remove_file(path);
     }
+}
+
+/// Every failure of [`pack_blobs`]: the folder's and the tar's, or a blob the store cannot read.
+#[derive(Debug, thiserror::Error)]
+pub enum PackError {
+    #[error(transparent)]
+    Folder(#[from] FolderError),
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+}
+
+/// One blob the log names that this run put in no pack.
+#[derive(Debug)]
+pub struct NotPacked {
+    pub digest: String,
+    /// `dry_run`; `absent`; `digest_mismatch` for a file that does not read back to its digest.
+    pub reason: &'static str,
+    pub message: String,
+}
+
+/// What one run of a store's `blobs pack` did, or under a dry run would do.
+#[derive(Debug)]
+pub struct Packed {
+    pub named: usize,
+    /// The named blobs a pack that counts holds already.
+    pub held: usize,
+    /// The members written; under a dry run, the members left to write.
+    pub packed: usize,
+    /// The file name of the pack written; `None` when no member was.
+    pub pack: Option<String>,
+    pub pack_bytes: u64,
+    pub lost: Vec<String>,
+    pub unrecorded: Vec<String>,
+    pub not_packed: Vec<NotPacked>,
+    pub dry_run: bool,
+}
+
+impl Packed {
+    /// 1 for a dry run with members left to pack; 8 for a folder or store that is not whole: a
+    /// lost or unrecorded pack, or a blob the store could not give; else 0.
+    #[must_use]
+    pub fn exit(&self) -> u8 {
+        if self.dry_run && self.named > self.held {
+            ANSWER_IS_NO
+        } else if self.lost.is_empty() && self.unrecorded.is_empty() && self.not_packed.is_empty() {
+            0
+        } else {
+            INCOMPLETE
+        }
+    }
+}
+
+fn digest_of(line: &str) -> &str {
+    line.strip_prefix(BLOB)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .unwrap_or_default()
+}
+
+/// One member the store could not give: absent, or not reading back to its digest.
+fn left_out(hex: &str, failure: &BlobError) -> NotPacked {
+    let reason = match failure {
+        BlobError::BlobAbsent { .. } | BlobError::DictionaryAbsent { .. } => ABSENT,
+        _ => DIGEST_MISMATCH,
+    };
+    NotPacked {
+        digest: hex.to_owned(),
+        reason,
+        message: failure.to_string(),
+    }
+}
+
+/// The members appended and those left out; the caller removes a partial pack on an error.
+fn append_each(
+    blobs: &BlobStore,
+    tar: &mut Writer,
+    pending: &[&str],
+) -> Result<Vec<NotPacked>, PackError> {
+    let mut not_packed = Vec::new();
+    for line in pending {
+        let hex = digest_of(line);
+        let stored = blobs
+            .named(hex)
+            .ok_or_else(|| BlobError::BlobAbsent {
+                digest: hex.to_owned(),
+            })
+            .and_then(|digest| blobs.stored_file(&digest));
+        match stored {
+            Ok(file) => {
+                tar.append(&file.path, &file.bytes)?;
+                tar.entry((*line).to_owned());
+            }
+            Err(failure @ (BlobError::Io(_) | BlobError::BlobStray { .. })) => {
+                return Err(failure.into())
+            }
+            Err(failure) => not_packed.push(left_out(hex, &failure)),
+        }
+    }
+    Ok(not_packed)
+}
+
+/// Packs the lines of `named` (`blob <digest>`, as a store's log names its blobs) that `folder`
+/// does not hold, read from `blobs` under `store`. With `out`, writes the tar and then its
+/// manifest beside it; with no member left, neither file. `None` plans and writes nothing.
+pub fn pack_blobs(
+    blobs: &BlobStore,
+    store: &Path,
+    folder: Folder,
+    named: &[String],
+    out: Option<&Path>,
+) -> Result<Packed, PackError> {
+    let pending: Vec<&str> = named
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !folder.held.contains(*line))
+        .collect();
+    let (mut pack, mut pack_bytes, mut packed, mut not_packed) = (None, 0, pending.len(), vec![]);
+    if let Some(out) = out.filter(|_| !pending.is_empty()) {
+        let mut tar = Writer::create(out, store)?;
+        let written = match append_each(blobs, &mut tar, &pending) {
+            Ok(left) => tar
+                .finish(out)
+                .map_err(PackError::from)
+                .map(|done| (left, done)),
+            Err(failure) => Err(failure),
+        };
+        let (left, (length, members)) = match written {
+            Ok(written) => written,
+            Err(failure) => {
+                remove_partial(out);
+                return Err(failure);
+            }
+        };
+        if members > 0 {
+            pack = out
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+        }
+        (pack_bytes, packed, not_packed) = (length, members, left);
+    } else if out.is_none() {
+        not_packed = pending
+            .iter()
+            .map(|line| NotPacked {
+                digest: digest_of(line).to_owned(),
+                reason: DRY_RUN,
+                message: String::new(),
+            })
+            .collect();
+    }
+    Ok(Packed {
+        named: named.len(),
+        held: named.len() - pending.len(),
+        packed,
+        pack,
+        pack_bytes,
+        lost: folder.lost,
+        unrecorded: folder.unrecorded,
+        not_packed,
+        dry_run: out.is_none(),
+    })
 }
