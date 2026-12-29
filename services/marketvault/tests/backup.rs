@@ -4,11 +4,12 @@
 
 mod support;
 
-use std::path::Path;
-use std::process::{Command, Output};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::MarketError;
+use marketvault::pack::PACK_SCHEMA;
 use marketvault::snapshot::SNAPSHOT_SCHEMA;
 use marketvault::store::{BLOBS, LOCK, LOG, SCHEMA_VERSION, WRITE_POLICY};
 use marketvault::verify::VERIFY_SCHEMA;
@@ -19,11 +20,19 @@ use vault_core::blobs::BlobStore;
 use vault_core::lease::Lease;
 use vault_core::CopyError;
 
-fn marketvault(args: &[&str]) -> Result<Output, std::io::Error> {
-    Command::new(env!("CARGO_BIN_EXE_marketvault"))
+/// The binary on `args` with the key's variable removed, its streams kept.
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_marketvault"));
+    command
         .args(args)
         .env_remove(KEY_FILE_VARIABLE)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn marketvault(args: &[&str]) -> Result<Output, std::io::Error> {
+    command(args).output()
 }
 
 fn text(path: &Path) -> &str {
@@ -81,8 +90,8 @@ fn snapshot(store: &Path, out: &Path, extra: &[&str]) -> Result<Output, std::io:
     marketvault(&args)
 }
 
-/// The copy holds the rows of each table of the log at its version, and its report states the
-/// copy; a dry run states the source and writes nothing; neither leaves a file in the store.
+/// The copy holds each table's rows at the log's version and its report states the copy; a dry
+/// run states the source and writes nothing; neither leaves a file in the store.
 /// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> TestResult {
@@ -146,10 +155,9 @@ fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> 
     Ok(())
 }
 
-/// Each refusal by its code and exit, stdout empty and no copy written: `--out` exists (2), no
-/// log, named by its own path (4), no output directory (4), the lease held (7, retryable, its
-/// argv suggested), an option left out (2); and the two refusals of the copy no test reaches.
-/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// Each refusal by its code, stdout empty and no copy written: `--out` exists; no log; no output
+/// directory; the lease held, its argv suggested; an option left out; and the two refusals of
+/// the copy no run here reaches. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
     let store = collected()?;
@@ -237,17 +245,15 @@ fn digests(store: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
 }
 
 /// The `.zst` file of the blob `hex` names, and its raw twin's path.
-fn files_of(store: &Path, hex: &str) -> Result<[std::path::PathBuf; 2], &'static str> {
+fn files_of(store: &Path, hex: &str) -> Result<[PathBuf; 2], &'static str> {
     let blobs = BlobStore::new(store.join(BLOBS), WRITE_POLICY);
     let digest = blobs.named(hex).ok_or("a blob row names no blob")?;
     Ok([blobs.compressed_path_of(&digest), blobs.path_of(&digest)])
 }
 
-/// A whole store answers 0 and states each count, a raw twin and two staging leftovers counted
-/// and not held against it. A store with a frame that is no frame, a row of another length, a
-/// row whose blob is gone and two stray files answers 1, each named in its own member, the
-/// failures listed up to `--limit`. No log is 4, a log of another version 2.
-/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// A whole store answers 0, a raw twin and two staging leftovers counted. A frame that is none,
+/// a row of another length, a row with no blob and two stray files answer 1, each in its own
+/// member, listed up to `--limit`. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_without_one(
 ) -> TestResult {
@@ -363,6 +369,385 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
         "{} {}",
         report(&sound),
         report(&unsound)
+    );
+    Ok(())
+}
+
+/// The backup folder as a night states it to `blobs pack`: `have`, a line for each `.tar` with
+/// its length and sha256, and `manifests`, a directory of the folder's `.manifest` files.
+fn folder_stated(folder: &Path, work: &Path) -> Result<(), std::io::Error> {
+    let manifests = work.join("manifests");
+    std::fs::create_dir_all(&manifests)?;
+    let mut have = String::new();
+    for name in names(folder)? {
+        let path = folder.join(&name);
+        if name.ends_with(".tar") {
+            let bytes = std::fs::read(&path)?;
+            let digest = canon::FileDigest::of(&bytes);
+            have.push_str(&format!("{name} {} {}\n", bytes.len(), digest.hex()));
+        } else if name.ends_with(".manifest") {
+            std::fs::copy(&path, manifests.join(&name))?;
+        }
+    }
+    std::fs::write(work.join("have"), have)
+}
+
+/// `blobs pack` over `log` with the folder as `work` states it; `extra` ends the argv.
+fn pack(store: &Path, log: &Path, work: &Path, extra: &[&str]) -> Result<Output, std::io::Error> {
+    let (have, manifests) = (work.join("have"), work.join("manifests"));
+    let mut args = vec!["blobs", "pack", "--store", text(store), "--log", text(log)];
+    args.extend_from_slice(&["--have", text(&have), "--manifests", text(&manifests)]);
+    args.extend_from_slice(&["--non-interactive", "--format", "json"]);
+    args.extend_from_slice(extra);
+    marketvault(&args)
+}
+
+/// What one night left: the exit and the report of its pack, its snapshot and its pack's path.
+struct Night {
+    packed: (Option<i32>, Value),
+    log: PathBuf,
+    tar: PathBuf,
+}
+
+/// One night by hand: the snapshot into the folder, then `blobs pack` over the folder as it is.
+fn night(store: &Path, folder: &Path, stamp: &str) -> Result<Night, Box<dyn std::error::Error>> {
+    let work = TempDir::new()?;
+    let log = folder.join(format!("log-{stamp}.sqlite3"));
+    let tar = folder.join(format!("blobs-{stamp}.tar"));
+    if snapshot(store, &log, &[])?.status.code() != Some(0) {
+        return Err("the snapshot failed".into());
+    }
+    folder_stated(folder, work.path())?;
+    let packed = pack(store, &log, work.path(), &["--out", text(&tar)])?;
+    Ok(Night {
+        packed: (packed.status.code(), report(&packed)),
+        log,
+        tar,
+    })
+}
+
+/// A new root holding `log` as the store's log and every pack of `packs` unpacked: the restore.
+fn restored(log: &Path, packs: &[&Path]) -> Result<TempDir, Box<dyn std::error::Error>> {
+    let root = TempDir::new()?;
+    std::fs::copy(log, root.path().join(LOG))?;
+    for pack in packs {
+        let done = Command::new("tar")
+            .arg("-xf")
+            .arg(pack)
+            .arg("-C")
+            .arg(root.path())
+            .status()?;
+        if !done.success() {
+            return Err(format!("tar -xf {}: {done}", pack.display()).into());
+        }
+    }
+    Ok(root)
+}
+
+/// What `blobs verify` says of a restore: its exit, its blobs, and its rows with those absent.
+fn verified(root: &Path) -> Result<(Option<i32>, Value, Value), std::io::Error> {
+    let out = verify(root, &[])?;
+    let said = report(&out);
+    Ok((
+        out.status.code(),
+        said["blobs"].clone(),
+        said["indexed"].clone(),
+    ))
+}
+
+/// Night one packs every blob its snapshot names, night two the one blob a later run added,
+/// night three none. The newest snapshot and both packs, unpacked into a new root, verify;
+/// without the second pack they do not. Mutations: architecture.md section 13.8, "Step 3a-5".
+#[test]
+fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
+    let store = collected()?;
+    let folder = TempDir::new()?;
+    let first_blobs = digests(store.path())?;
+    let first = night(store.path(), folder.path(), "1")?;
+    hold(store.path(), &["2025-01-21"], NEXT_RUN)?;
+    let second = night(store.path(), folder.path(), "2")?;
+    let third = night(store.path(), folder.path(), "3")?;
+    let new_blob: Vec<String> = digests(store.path())?
+        .into_iter()
+        .filter(|digest| !first_blobs.contains(digest))
+        .collect();
+    let stated =
+        |log: &str, counts: [u64; 3], tar: Option<&Path>| -> Result<Value, std::io::Error> {
+            let [named, held, packed] = counts;
+            let bytes = tar
+                .map(std::fs::metadata)
+                .transpose()?
+                .map(|file| file.len());
+            Ok(json!({
+                "schema": PACK_SCHEMA,
+                "store": text(store.path()),
+                "log": text(&folder.path().join(log)),
+                "named": named,
+                "held": held,
+                "packed": packed,
+                "pack": tar.and_then(Path::file_name).map(|name| name.to_string_lossy()),
+                "pack_bytes": bytes.unwrap_or(0),
+                "lost": [],
+                "unrecorded": [],
+                "not_packed": [],
+                "dry_run": false,
+                "changed": packed > 0,
+            }))
+        };
+    let manifest = |tar: &Path| -> Result<Vec<String>, std::io::Error> {
+        let text = std::fs::read_to_string(vault_core::pack::manifest_of(tar))?;
+        Ok(text.lines().skip(1).map(str::to_owned).collect())
+    };
+    let whole = restored(&third.log, &[&first.tar, &second.tar])?;
+    let without_the_second = restored(&third.log, &[&first.tar])?;
+    assert_eq!(
+        (
+            first.packed,
+            second.packed,
+            third.packed,
+            manifest(&first.tar)?.last().cloned(),
+            manifest(&second.tar)?,
+            names(folder.path())?,
+            names(whole.path())?,
+            verified(whole.path())?,
+            verified(without_the_second.path())?,
+        ),
+        (
+            (
+                Some(0),
+                stated("log-1.sqlite3", [4, 0, 4], Some(&first.tar))?
+            ),
+            (
+                Some(0),
+                stated("log-2.sqlite3", [5, 4, 1], Some(&second.tar))?
+            ),
+            (Some(0), stated("log-3.sqlite3", [5, 5, 0], None)?),
+            Some("end 4".to_owned()),
+            vec![format!("blob {}", new_blob.join(" ")), "end 1".to_owned()],
+            [
+                "blobs-1.tar",
+                "blobs-1.tar.manifest",
+                "blobs-2.tar",
+                "blobs-2.tar.manifest",
+                "log-1.sqlite3",
+                "log-2.sqlite3",
+                "log-3.sqlite3"
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            vec![BLOBS.to_owned(), LOG.to_owned()],
+            (
+                Some(0),
+                json!(5),
+                json!({"rows": 5, "absent": 0, "length_differs": 0})
+            ),
+            (
+                Some(1),
+                json!(4),
+                json!({"rows": 5, "absent": 1, "length_differs": 0})
+            ),
+        )
+    );
+    Ok(())
+}
+
+/// A dry run over an empty folder answers 1 with every blob left and writes nothing; each
+/// refusal has its code, the folder's before the log's, and `--out` is given exactly when
+/// `--dry-run` is not. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+#[test]
+fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_blobs_left(
+) -> TestResult {
+    let store = collected()?;
+    let (out, work) = (TempDir::new()?, TempDir::new()?);
+    folder_stated(out.path(), work.path())?;
+    let copy = out.path().join(LOG);
+    snapshot(store.path(), &copy, &[])?;
+    let taken = out.path().join("taken.tar");
+    std::fs::write(&taken, "kept")?;
+    let planned = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
+    let left: Vec<Value> = digests(store.path())?
+        .iter()
+        .map(|digest| json!({"kind": "blob", "digest": digest, "reason": "dry_run", "message": ""}))
+        .collect();
+    let replaced = pack(store.path(), &copy, work.path(), &["--out", text(&taken)])?;
+    let no_log = pack(
+        store.path(),
+        &out.path().join("absent"),
+        work.path(),
+        &["--dry-run"],
+    )?;
+    let neither = pack(store.path(), &copy, work.path(), &[])?;
+    let both = pack(
+        store.path(),
+        &copy,
+        work.path(),
+        &["--dry-run", "--out", text(&out.path().join("p.tar"))],
+    )?;
+    let empty = TempDir::new()?;
+    let unlisted = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    std::fs::write(empty.path().join("have"), "one-word\n")?;
+    let no_line = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    std::fs::write(empty.path().join("have"), "")?;
+    let no_manifests = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    std::fs::write(empty.path().join("manifests"), "a file")?;
+    let no_directory = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    rusqlite::Connection::open(&copy)?.execute_batch("PRAGMA user_version = 1")?;
+    let older = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
+    std::fs::remove_file(work.path().join("have"))?;
+    let unlisted_and_older = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
+    let invalid = (Some(2), true, json!("invalid_argument"));
+    let absent = (Some(4), true, json!("input_absent"));
+    assert_eq!(
+        (
+            planned.status.code(),
+            report(&planned),
+            (refusal(&replaced), std::fs::read(&taken)?),
+            (refusal(&no_log), refusal(&unlisted), refusal(&no_manifests)),
+            (refusal(&no_line), refusal(&no_directory)),
+            (refusal(&older), refusal(&unlisted_and_older)),
+            (refusal(&neither), refusal(&both)),
+            names(out.path())?,
+        ),
+        (
+            Some(1),
+            json!({
+                "schema": PACK_SCHEMA,
+                "store": text(store.path()),
+                "log": text(&copy),
+                "named": 4,
+                "held": 0,
+                "packed": 4,
+                "pack": null,
+                "pack_bytes": 0,
+                "lost": [],
+                "unrecorded": [],
+                "not_packed": left,
+                "dry_run": true,
+                "changed": false,
+            }),
+            (invalid.clone(), b"kept".to_vec()),
+            (absent.clone(), absent.clone(), absent.clone()),
+            (
+                (Some(2), true, json!("input_unparseable")),
+                (Some(2), true, json!("io_failed"))
+            ),
+            ((Some(2), true, json!("input_schema_mismatch")), absent),
+            (invalid.clone(), invalid),
+            vec![LOG.to_owned(), "taken.tar".to_owned()],
+        )
+    );
+    Ok(())
+}
+
+/// An unrecorded pack, a lost one and an absent blob are each named in their own member, the
+/// rest is packed and the exit is 8. A blob the store cannot read is `io_failed` and leaves no
+/// pack and no manifest. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+#[test]
+fn blobs_pack_answers_8_for_a_folder_or_store_not_whole_and_stops_on_an_unreadable_blob(
+) -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let store = collected()?;
+    let (out, work) = (TempDir::new()?, TempDir::new()?);
+    folder_stated(out.path(), work.path())?;
+    let copy = out.path().join(LOG);
+    snapshot(store.path(), &copy, &[])?;
+    let named = digests(store.path())?;
+    let [sealed, _] = files_of(store.path(), &named[3])?;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000))?;
+    let tar = out.path().join("p.tar");
+    let unreadable = pack(store.path(), &copy, work.path(), &["--out", text(&tar)])?;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o644))?;
+    let left = names(out.path())?;
+    std::fs::write(work.path().join("have"), "ghost.tar 10 abc\n")?;
+    std::fs::write(
+        work.path().join("manifests/old.tar.manifest"),
+        "pack x 1 y\nend 0\n",
+    )?;
+    let [gone, _] = files_of(store.path(), &named[0])?;
+    std::fs::remove_file(&gone)?;
+    let partial = pack(store.path(), &copy, work.path(), &["--out", text(&tar)])?;
+    let mut said = report(&partial);
+    let message = said["not_packed"][0]["message"].take();
+    assert_eq!(
+        (
+            refusal(&unreadable),
+            left,
+            partial.status.code(),
+            said,
+            message
+                .as_str()
+                .is_some_and(|text| text.contains(&named[0])),
+            names(out.path())?,
+        ),
+        (
+            (Some(2), true, json!("io_failed")),
+            vec![LOG.to_owned()],
+            Some(8),
+            json!({
+                "schema": PACK_SCHEMA,
+                "store": text(store.path()),
+                "log": text(&copy),
+                "named": 4,
+                "held": 0,
+                "packed": 3,
+                "pack": "p.tar",
+                "pack_bytes": std::fs::metadata(&tar)?.len(),
+                "lost": ["old.tar"],
+                "unrecorded": ["ghost.tar"],
+                "not_packed": [
+                    {"kind": "blob", "digest": named[0], "reason": "absent", "message": null}
+                ],
+                "dry_run": false,
+                "changed": true,
+            }),
+            true,
+            vec![
+                LOG.to_owned(),
+                "p.tar".to_owned(),
+                "p.tar.manifest".to_owned()
+            ],
+        )
+    );
+    Ok(())
+}
+
+/// A connection from outside this context keeps the log locked: past SQLite's busy wait each
+/// reader ends `lease_held`, exit 7, stdout empty. The two run at once: one busy wait.
+#[test]
+fn a_log_another_connection_keeps_locked_is_lease_held_for_blobs_verify_and_blobs_pack(
+) -> TestResult {
+    let store = collected()?;
+    let work = TempDir::new()?;
+    folder_stated(work.path(), work.path())?;
+    let log = store.path().join(LOG);
+    let (have, manifests) = (work.path().join("have"), work.path().join("manifests"));
+    let other = rusqlite::Connection::open(&log)?;
+    other.execute_batch("BEGIN EXCLUSIVE")?;
+    let verifying =
+        command(&["blobs", "verify", "--store", text(store.path()), "--json"]).spawn()?;
+    let packing = command(&[
+        "blobs",
+        "pack",
+        "--store",
+        text(store.path()),
+        "--log",
+        text(&log),
+        "--have",
+        text(&have),
+        "--manifests",
+        text(&manifests),
+        "--dry-run",
+        "--json",
+    ])
+    .spawn()?;
+    let (verifying, packing) = (verifying.wait_with_output()?, packing.wait_with_output()?);
+    other.execute_batch("ROLLBACK")?;
+    assert_eq!(
+        (refusal(&verifying), refusal(&packing)),
+        (
+            (Some(7), true, json!("lease_held")),
+            (Some(7), true, json!("lease_held"))
+        )
     );
     Ok(())
 }

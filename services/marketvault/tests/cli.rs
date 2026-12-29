@@ -232,6 +232,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["ledger", "check"]),
                 json!(["snapshot"]),
                 json!(["blobs", "verify"]),
+                json!(["blobs", "pack"]),
                 json!(["schema"])
             ],
             vec![
@@ -248,6 +249,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             ],
             vec![
                 json!([true, true, ["MASSIVE_API_KEY_FILE"]]),
+                json!([false, false, []]),
                 json!([false, false, []]),
                 json!([false, false, []]),
                 json!([false, false, []]),
@@ -456,6 +458,40 @@ fn the_schema_states_the_backup_commands_as_readers_that_send_nothing() -> TestR
             "help_states_stdout": true,
         })
     );
+    assert_eq!(
+        stated(&["blobs", "pack"], "0 or 1 or 8")?,
+        json!({
+            "options": [
+                ["store", true, "path", null],
+                ["log", true, "path", null],
+                ["have", true, "path", null],
+                ["manifests", true, "path", null],
+                ["out", false, "path", null],
+                ["dry-run", false, "flag", false],
+                ["non-interactive", false, "flag", false],
+                ["format", false, "enum", "human"],
+                ["json", false, "flag", false],
+            ],
+            "output": "marketvault.blobs.pack/1",
+            "effects": [false, false, []],
+            "exits": {
+                "0": "every blob the log names is in a pack that counts, and the folder is whole",
+                "1": "a dry run with blobs left to pack: the result on stdout",
+                "2": "invalid_argument (--out or its manifest exists), input_unparseable (a pack \
+                      listing line), input_schema_mismatch (the log's user_version), io_failed: \
+                      stdout empty",
+                "4": "input_absent (the log, the pack listing or the manifest directory): \
+                      stdout empty",
+                "7": "lease_held (another connection kept --log locked past SQLite's busy \
+                      wait): retryable, stdout empty",
+                "8": "a pack is lost or unrecorded, or a blob the log names is absent or does \
+                      not read back; every other blob left is packed, and the next night tries \
+                      again: the result on stdout",
+            },
+            "example_parses": true,
+            "help_states_stdout": true,
+        })
+    );
     Ok(())
 }
 
@@ -557,6 +593,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         &["snapshot", "--help"],
         &["blobs", "--help"],
         &["blobs", "verify", "--help"],
+        &["blobs", "pack", "--help"],
         &["schema", "--help"],
     ] {
         let help = marketvault(level, None)?;
@@ -597,7 +634,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0),
             true,
-            vec![(Some(0), 0, [true; 5]); 9],
+            vec![(Some(0), 0, [true; 5]); 10],
             true,
             (true, true)
         )

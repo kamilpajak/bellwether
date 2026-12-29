@@ -23,11 +23,12 @@ use vault_core::blobs::BlobStore;
 const TOKEN: &str = "QJXMARKEDVALUE7F3A9C1E";
 const NUMBER: u64 = 918_273_645_546;
 /// The commands this test runs: equal to `schema`'s list, or the test is red.
-const COMMANDS: [&[&str]; 5] = [
+const COMMANDS: [&[&str]; 6] = [
     &["sessions", "collect"],
     &["ledger", "check"],
     &["snapshot"],
     &["blobs", "verify"],
+    &["blobs", "pack"],
     &["schema"],
 ];
 /// After every run below has ended: `ledger check` reads each attempt the run closed.
@@ -67,22 +68,38 @@ fn dispatched(words: &[&str]) -> Result<(u8, [String; 2]), clap::Error> {
     Ok((exit, shown))
 }
 
-/// The backup's commands over `store` in each format, the copy written under `work` with `tag`
-/// in its name: each exit in turn, and every stream into `texts`.
+/// The backup's commands over `store` in each format, the copy and the pack written under `work`
+/// with `tag` in their names, the folder empty: each exit in turn, and every stream into `texts`.
 fn backed_up(
     store: &Path,
     work: &Path,
     tag: &str,
     texts: &mut Vec<String>,
-) -> Result<Vec<u8>, clap::Error> {
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let store = store.to_str().unwrap_or_default();
+    let (have, manifests) = (work.join("have"), work.join("manifests"));
+    std::fs::write(&have, "")?;
+    std::fs::create_dir_all(&manifests)?;
+    let folder = [have, manifests].map(|path| path.to_string_lossy().into_owned());
     let mut exits = Vec::new();
     for format in FORMATS {
         let copy = work.join(format!("{tag}-{format}.sqlite3"));
         let copy = copy.to_str().unwrap_or_default();
+        let tar = work.join(format!("{tag}-{format}.tar"));
+        let tar = tar.to_str().unwrap_or_default();
+        let pack = ["blobs", "pack", "--store", store, "--log", copy];
+        let stated = [
+            "--have",
+            &folder[0],
+            "--manifests",
+            &folder[1],
+            "--out",
+            tar,
+        ];
         for words in [
             vec!["snapshot", "--store", store, "--out", copy],
             vec!["blobs", "verify", "--store", store],
+            [pack, stated].concat(),
         ] {
             let (exit, shown) = dispatched(&[&words[..], &["--format", format]].concat())?;
             exits.push(exit);
@@ -289,8 +306,8 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             ]
             .concat(),
             (
-                vec![vec![0, 0, 0, 0]; stores],
-                vec![vec![0, 1, 0, 1]; stores]
+                vec![vec![0, 0, 0, 0, 0, 0]; stores],
+                vec![vec![0, 1, 8, 0, 1, 8]; stores]
             ),
             Some(ran),
             Vec::new()
