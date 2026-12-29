@@ -2,15 +2,19 @@
 //! `schema` and a `--help` generated from the parser. The binary the tests spawn sends to the
 //! loopback only, so no command below reaches the vendor.
 
+mod support;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
+use chrono::{DateTime, Utc};
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
 use marketvault::store::{Writer, LOCK};
 use serde_json::{json, Value};
+use support::files_under;
 use tempfile::TempDir;
 use vault_core::lease::Lease;
 use vendor_wire::RunId;
@@ -88,20 +92,6 @@ fn refusal(out: &Output) -> Result<(Option<i32>, usize, Value), serde_json::Erro
         out.stdout.len(),
         serde_json::from_slice::<Value>(&out.stderr)?["code"].clone(),
     ))
-}
-
-/// Every file under `dir`, read whole.
-fn files_under(dir: &Path) -> Result<Vec<Vec<u8>>, std::io::Error> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            found.extend(files_under(&path)?);
-        } else {
-            found.push(std::fs::read(&path)?);
-        }
-    }
-    Ok(found)
 }
 
 fn holds(haystack: &[u8], needle: &str) -> bool {
@@ -246,6 +236,10 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["store", true, "path", null, null]),
                 json!(["pace-root", true, "path", null, null]),
                 json!(["calendar", true, "path", null, null]),
+                json!(["deadline", false, "string", null, null]),
+                json!(["deadline-after", false, "integer", null, null]),
+                json!(["dry-run", false, "flag", false, null]),
+                json!(["limit", false, "integer", "50", null]),
                 json!(["non-interactive", false, "flag", false, null]),
                 json!(["format", false, "enum", "human", ["human", "json"]]),
                 json!(["json", false, "flag", false, null]),
@@ -391,8 +385,8 @@ fn the_schema_of_one_command_is_that_command_alone_and_an_unknown_path_is_refuse
     Ok(())
 }
 
-/// Section 5.1's iff rule. Mutations 2026-12-28, each red here: the error object written to
-/// stdout; the human error line written to stdout.
+/// Section 5.1's iff rule; a retryable error suggests its argv unless that holds `--deadline`.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
     let (store, root) = (TempDir::new()?, TempDir::new()?);
@@ -408,15 +402,25 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         &collect(store.path(), root.path(), text(&calendar)),
         Some(&key),
     )?;
+    let argv = collect(store.path(), root.path(), text(&calendar));
+    let dated = marketvault(
+        &[&argv[..], &["--deadline", "2030-01-01T00:00:00Z"]].concat(),
+        Some(&key),
+    )?;
     drop(held);
     let human = marketvault(
         &collect(store.path(), root.path(), text(&absent))[..8],
         Some(&key),
     )?;
+    let suggested = |out: &Output| -> Result<Option<usize>, serde_json::Error> {
+        let object: Value = serde_json::from_slice(&out.stderr)?;
+        Ok(object["suggestions"].as_array().map(Vec::len))
+    };
     assert_eq!(
         (
             refusal(&missing)?,
             refusal(&leased)?,
+            (refusal(&dated)?, suggested(&leased)?, suggested(&dated)?),
             human.stdout.len(),
             String::from_utf8_lossy(&human.stderr)
                 .starts_with("error: input_absent (retryable false): ")
@@ -424,6 +428,7 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
         (
             (Some(4), 0, json!("input_absent")),
             (Some(7), 0, json!("lease_held")),
+            ((Some(7), 0, json!("lease_held")), Some(1), Some(0)),
             0,
             true
         )
@@ -440,7 +445,7 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
 #[test]
 fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> TestResult {
     let refused = marketvault(&["sessions", "collect", "--format", "json"], None)?;
-    let unknown = marketvault(&["sessions", "collect", "--limit", "5", "--json"], None)?;
+    let unknown = marketvault(&["sessions", "collect", "--bogus", "5", "--json"], None)?;
     let help_word = marketvault(&["ledger", "help"], None)?;
     let mut headed = Vec::new();
     for level in [
@@ -612,14 +617,18 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
         .lines()
         .filter_map(|line| line.split(' ').next())
         .collect();
+    let sessions: Value = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("sessions "))
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
     assert_eq!(
         (
             (no.status.code(), no.stderr.len(), missing(&no)?),
             (yes.status.code(), yes.stderr.len(), missing(&yes)?),
             human.status.code(),
-            shown
-                .lines()
-                .any(|line| line.starts_with("sessions ") && line.ends_with(r#""missing":3}"#)),
+            json!([sessions["missing"], sessions["outside_history"]]),
             named == members,
             plain.stdout == human.stdout,
             refusal(&check("not-an-instant", "--json")?)?
@@ -628,7 +637,7 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
             (Some(1), 0, json!(3)),
             (Some(0), 0, json!(0)),
             Some(1),
-            true,
+            json!([3, 0]),
             true,
             true,
             (Some(2), 0, json!("invalid_argument"))
@@ -676,19 +685,94 @@ fn a_missing_or_exposed_key_is_refused_before_the_store_and_names_only_the_varia
     Ok(())
 }
 
+/// `--dry-run` from the binary: the key is read, the pace root resolved and left empty, the plan
+/// is the result, no store is made, nothing is sent; the deadline options exclude each other.
+/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+#[test]
+fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
+    let (temp, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
+    let store = temp.path().join("store");
+    let calendar = far_calendar(keys.path())?;
+    let argv = collect(&store, root.path(), text(&calendar));
+    let with = |more: &[&str], key: Option<&Path>| marketvault(&[&argv[..], more].concat(), key);
+    let key = key_file(keys.path(), 0o600)?;
+    let keyless = with(&["--dry-run"], None)?;
+    let dry = with(
+        &[
+            "--dry-run",
+            "--limit",
+            "3",
+            "--deadline",
+            "2030-01-01T00:00:00Z",
+        ],
+        Some(&key),
+    )?;
+    let report: Value = serde_json::from_slice(&dry.stdout)?;
+    let counted = with(&["--dry-run", "--deadline-after", "1"], Some(&key))?;
+    let counted: Value = serde_json::from_slice(&counted.stdout)?;
+    let instant = |member: &Value| member.as_str().unwrap_or_default().parse::<DateTime<Utc>>();
+    let after = (instant(&counted["deadline"])? - instant(&counted["at"])?).num_seconds();
+    let both = with(
+        &[
+            "--deadline",
+            "2030-01-01T00:00:00Z",
+            "--deadline-after",
+            "60",
+        ],
+        Some(&key),
+    )?;
+    let none = with(&["--deadline-after", "0"], Some(&key))?;
+    let no_root = keys.path().join("no-root");
+    let nowhere = collect(&store, &no_root, text(&calendar));
+    let rootless = marketvault(&[&nowhere[..], &["--dry-run"]].concat(), Some(&key))?;
+    assert_eq!(
+        (
+            refusal(&keyless)?,
+            (dry.status.code(), dry.stderr.len()),
+            json!([report["dry_run"], report["run_id"], report["deadline"]]),
+            after,
+            report["planned"].as_array().map(Vec::len),
+            report["sessions"]["planned"]
+                .as_u64()
+                .is_some_and(|planned| planned > 3),
+            store.exists(),
+            files_under(root.path())?.len(),
+            refusal(&both)?,
+            serde_json::from_slice::<Value>(&both.stderr)?["suggestions"][0][3].clone(),
+            refusal(&none)?,
+            refusal(&rootless)?
+        ),
+        (
+            (Some(2), 0, json!("credential_key_missing")),
+            (Some(0), 0),
+            json!([true, null, "2030-01-01T00:00:00.000000Z"]),
+            1,
+            Some(3),
+            true,
+            false,
+            0,
+            (Some(2), 0, json!("invalid_argument")),
+            json!("--help"),
+            (Some(2), 0, json!("invalid_argument")),
+            (Some(4), 0, json!("input_absent"))
+        )
+    );
+    Ok(())
+}
+
 /// The loopback guard refuses the vendor's host, so a run of the binary with a key ends
-/// `robots_stopped` with its rows written. Mutations 2026-12-28, each red here: the key printed
-/// beside the error; the key written into the error's text.
+/// `robots_stopped` with its rows written, under the `--deadline-after` and `--limit` given.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
 #[test]
 fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
     let (store, root, keys) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let key = key_file(keys.path(), 0o600)?;
     let calendar = far_calendar(keys.path())?;
-    let out = marketvault(
-        &collect(store.path(), root.path(), text(&calendar)),
-        Some(&key),
-    )?;
+    let argv = collect(store.path(), root.path(), text(&calendar));
+    let bounded = [&argv[..], &["--deadline-after", "60", "--limit", "1"]].concat();
+    let out = marketvault(&bounded, Some(&key))?;
     let object: Value = serde_json::from_slice(&out.stderr)?;
+    let report = &object["details"]["report"];
     let mut written = files_under(store.path())?;
     written.extend(files_under(root.path())?);
     let leaks = [&out.stdout, &out.stderr]
@@ -702,7 +786,9 @@ fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
             out.stdout.len(),
             object["code"].clone(),
             object["details"]["reason"].clone(),
-            object["details"]["report"]["robots"]["outcome"].clone(),
+            report["robots"]["outcome"].clone(),
+            report["deadline"].is_string(),
+            report["planned"].as_array().map(Vec::len),
             written.len() >= 2,
             leaks
         ),
@@ -712,6 +798,8 @@ fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
             json!("robots_stopped"),
             json!("not_answered"),
             json!("failed"),
+            true,
+            Some(1),
             true,
             0
         )

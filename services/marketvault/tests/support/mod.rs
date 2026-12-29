@@ -11,7 +11,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use marketvault::calendar::{self, Calendar};
-use marketvault::collect::{self, Ask, Report, ADJUSTED, INCLUDE_OTC};
+use marketvault::collect::{self, Ask, Deadline, Report, ADJUSTED, INCLUDE_OTC};
 use marketvault::error::MarketError;
 use marketvault::ledger::{self, Checked};
 use marketvault::store::LOG;
@@ -19,8 +19,8 @@ use pit::ObservationTime;
 use rusqlite::Connection;
 use vault_core::sqlite::read_only;
 use vendor_wire::{
-    BudgetError, Clock, Exchange, Headers, RawResponse, Request, SendFailure, SendPermit,
-    TransportError, TransportKind,
+    BudgetError, Clock, Exchange, Headers, RawResponse, Request, Reservation, SendFailure,
+    SendPermit, TransportError, TransportKind, Unreserved,
 };
 
 pub type TestResult = Result<(), Box<dyn Error>>;
@@ -32,6 +32,20 @@ pub const RUN: &str = "2025-01-24T10:10:00Z";
 pub const PLANNED: [&str; 3] = ["2025-01-15", "2025-01-16", "2025-01-17"];
 /// A day later the session of 2025-01-21 may be asked too.
 pub const NEXT_RUN: &str = "2025-01-25T10:10:00Z";
+/// A run at this instant plans seven sessions: 2025-01-24 opens at 08:00 UTC that day.
+pub const LATER_RUN: &str = "2025-01-30T10:10:00Z";
+pub const SEVEN: [&str; 7] = [
+    "2025-01-15",
+    "2025-01-16",
+    "2025-01-17",
+    "2025-01-21",
+    "2025-01-22",
+    "2025-01-23",
+    "2025-01-24",
+];
+/// The body of a 403 for a session the key is not served, written by hand.
+pub const NOT_SERVED: &[u8] =
+    br#"{"status":"NOT_AUTHORIZED","request_id":"synthetic","message":"ZZ synthetic"}"#;
 pub const ROBOTS: &[u8] = b"User-agent: *\nDisallow: /private\n";
 pub const COMMITTED_CALENDAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/sessions.json");
 pub const OK: u16 = 200;
@@ -54,6 +68,19 @@ pub fn grouped_body(rows: usize, mark: &str, number: u64) -> Vec<u8> {
 
 /// As [`grouped_body`], its three count members stating `stated` whatever `rows` is.
 pub fn grouped_body_stating(rows: usize, stated: usize, mark: &str, number: u64) -> Vec<u8> {
+    grouped_body_saying(rows, stated, (mark, number), r#""adjusted":false,"#, "OK")
+}
+
+/// As [`grouped_body_stating`], with `adjusted` written as its whole member, or as nothing, and
+/// `status` as the body's `status` member. `marked` is the mark and the number.
+pub fn grouped_body_saying(
+    rows: usize,
+    stated: usize,
+    marked: (&str, u64),
+    adjusted: &str,
+    status: &str,
+) -> Vec<u8> {
+    let (mark, number) = marked;
     let results: Vec<String> = (0..rows)
         .map(|index| {
             format!(
@@ -62,7 +89,7 @@ pub fn grouped_body_stating(rows: usize, stated: usize, mark: &str, number: u64)
         })
         .collect();
     format!(
-        r#"{{"adjusted":false,"count":{stated},"queryCount":{stated},"resultsCount":{stated},"request_id":"synthetic","results":[{}],"status":"OK"}}"#,
+        r#"{{{adjusted}"count":{stated},"queryCount":{stated},"resultsCount":{stated},"request_id":"synthetic","results":[{}],"status":"{status}"}}"#,
         results.join(",")
     )
     .into_bytes()
@@ -73,15 +100,53 @@ pub fn usable() -> Reply {
     Reply::Status(OK, grouped_body(FLOOR, "", 1))
 }
 
+/// One row under the floor.
+pub fn under_floor() -> Reply {
+    Reply::Status(OK, grouped_body(FLOOR - 1, "", 1))
+}
+
+pub fn not_served() -> Reply {
+    Reply::Status(403, NOT_SERVED.to_vec())
+}
+
+/// Each of `sessions` answered 403 `NOT_AUTHORIZED`, every other one of `served` usable.
+pub fn refusing(served: &[&str], sessions: &[&str]) -> Stub {
+    sessions.iter().fold(Stub::serving(served), |stub, text| {
+        stub.replacing(&session_url(text), not_served())
+    })
+}
+
 pub fn calendar() -> Result<Calendar, MarketError> {
     calendar::read(Path::new(COMMITTED_CALENDAR))
 }
 
 pub fn ask(store: &Path) -> Result<Ask, MarketError> {
+    ask_by(store, None, collect::DEFAULT_LIMIT)
+}
+
+/// An `Ask` under a deadline, listing `limit` planned sessions and attempts.
+pub fn ask_by(store: &Path, deadline: Option<Deadline>, limit: usize) -> Result<Ask, MarketError> {
     Ok(Ask {
         store: store.to_path_buf(),
         calendar: calendar()?,
+        deadline,
+        limit,
     })
+}
+
+/// Every file under `dir`, read whole, sorted.
+pub fn files_under(dir: &Path) -> Result<Vec<Vec<u8>>, std::io::Error> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files_under(&path)?);
+        } else {
+            found.push(std::fs::read(&path)?);
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 /// A clock that moves on one second each time it is read.
@@ -108,6 +173,10 @@ pub enum Reply {
     /// A 200 whose body is over the limit, cut at it.
     OverLimit(Vec<u8>),
     GateHeld,
+    /// The gate owed a wait longer than the run had left before its deadline.
+    DeadlineOwed,
+    /// The gate was free and the deadline had passed before the stamp: no wait owed, none left.
+    DeadlineFree,
     /// A pace file the gate cannot read: a budget error that is no gate refusal.
     Budget,
     NoCredential,
@@ -121,6 +190,12 @@ pub struct Stub {
     pub sent: RefCell<Vec<Request>>,
     /// Called at each send with the attempt id, before the answer is made.
     pub on_send: Option<OnSend>,
+    /// The deadline each reservation was handed, in order.
+    pub reserved: RefCell<Vec<Option<DateTime<Utc>>>>,
+    /// The url whose slot opens after any deadline handed over.
+    pub late: Option<String>,
+    /// Whether a server's hold, not the pace, moved that slot past the deadline.
+    pub by_server: bool,
 }
 
 impl Stub {
@@ -159,6 +234,24 @@ impl Stub {
 }
 
 impl Exchange for Stub {
+    fn reserve(
+        &self,
+        request: &Request,
+        _clock: &dyn Clock,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<Reservation, Unreserved> {
+        self.reserved.borrow_mut().push(deadline);
+        Ok(match deadline {
+            Some(by) if self.late.as_deref() == Some(request.url.as_str()) => {
+                Reservation::PastDeadline {
+                    go_at: by + TimeDelta::seconds(1),
+                    by_server: self.by_server,
+                }
+            }
+            _ => Reservation::Go,
+        })
+    }
+
     fn send(
         &self,
         permit: SendPermit,
@@ -202,6 +295,14 @@ impl Exchange for Stub {
                 path: "pace/api.massive.com.per-host.sent".into(),
                 waited: std::time::Duration::from_secs(416),
             })),
+            Some(Reply::DeadlineOwed) => Err(SendFailure::Budget(BudgetError::PastDeadline {
+                owed: std::time::Duration::from_secs(13),
+                left: std::time::Duration::from_secs(1),
+            })),
+            Some(Reply::DeadlineFree) => Err(SendFailure::Budget(BudgetError::PastDeadline {
+                owed: std::time::Duration::ZERO,
+                left: std::time::Duration::ZERO,
+            })),
             Some(Reply::Budget) => Err(SendFailure::Budget(BudgetError::NoPace)),
             Some(Reply::NoCredential) => Err(SendFailure::CredentialMissing(
                 massive::KEY_CREDENTIAL.to_owned(),
@@ -216,7 +317,16 @@ pub fn run(
     stub: &Stub,
     at: &str,
 ) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
-    Ok(collect::run(&ask(store)?, stub, &Tick::at(at)?))
+    run_asking(&ask(store)?, stub, at)
+}
+
+/// A run under an `Ask` a test changed.
+pub fn run_asking(
+    ask: &Ask,
+    stub: &Stub,
+    at: &str,
+) -> Result<Result<Report, MarketError>, Box<dyn Error>> {
+    Ok(collect::run(ask, stub, &Tick::at(at)?))
 }
 
 /// `ledger check --at` over the committed calendar.

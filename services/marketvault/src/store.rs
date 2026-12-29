@@ -1,9 +1,9 @@
 //! The market store: `LOCK`, `market.sqlite3` and `blobs/` under `--store` (architecture.md
-//! section 13.4). Schema version 1 is created and another version refused. The writer is the
+//! section 13.4). Schema version 2 is created and another version refused. The writer is the
 //! attempt sink: `Opened` is committed before the slot hands out its permit, and `Finalised`
-//! commits the answer's blob row, its row count, why it was not held, and the session a usable
-//! answer holds. A session is held once: the plan asks no held session, and a second insert
-//! fails the close on the primary key.
+//! commits the answer's blob row, its row count, why it was not held, the session a usable
+//! answer holds and each session the close decides `outside_history`. A session is closed once:
+//! the plan asks no closed session, and a second insert fails the close on the primary key.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -26,7 +26,7 @@ pub const LOG: &str = "market.sqlite3";
 pub const BLOBS: &str = "blobs";
 /// One form for every payload: a plain zstd frame, as the filings store writes (section 13.6).
 pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 /// `runs.stopped_by` of a run a dead writer left open.
 pub const INTERRUPTED: &str = "interrupted";
 const DAY: &str = "%Y-%m-%d";
@@ -38,10 +38,11 @@ CREATE TABLE runs (
     finished_at     TEXT,
     exit            INTEGER,
     stopped_by      TEXT CHECK (stopped_by IN ('robots', 'gate_refused', 'refused', 'transient',
-                                               'error', 'interrupted')),
+                                               'deadline', 'error', 'interrupted')),
     calendar_sha256 TEXT NOT NULL,
     planned         INTEGER,
     held            INTEGER,
+    closed_outside  INTEGER,
     left_missing    INTEGER
 );
 CREATE TABLE blobs (
@@ -69,13 +70,36 @@ CREATE TABLE attempts (
     response_headers TEXT,
     rows             INTEGER,
     refusal          TEXT CHECK (refusal IN ('under_floor', 'results_absent', 'unparseable',
-                                             'over_limit', 'refused'))
+                                             'status_not_ok', 'adjusted_not_as_asked',
+                                             'over_limit', 'not_authorized', 'refused'))
 );
 CREATE TABLE sessions (
-    session TEXT PRIMARY KEY CHECK (session GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
-    seq     INTEGER NOT NULL REFERENCES attempts (seq)
+    session     TEXT PRIMARY KEY CHECK (session GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    state       TEXT NOT NULL CHECK (state IN ('held', 'outside_history')),
+    answer_seq  INTEGER NOT NULL REFERENCES attempts (seq),
+    decided_seq INTEGER NOT NULL REFERENCES attempts (seq),
+    CHECK (state <> 'held' OR answer_seq = decided_seq)
 );
 ";
+/// A usable answer holds its session: the attempt that answered is the one that decided.
+const HOLD: &str = "
+INSERT INTO sessions (session, state, answer_seq, decided_seq)
+SELECT ?2, 'held', seq, seq FROM attempts WHERE attempt_id = ?1";
+/// `outside_history` (section 13.4) as the store reads it at the close `?1` of a run: `?2` is
+/// that run's own 403 `NOT_AUTHORIZED` for the session `?3`; `?1` is `?2` or a usable attempt; no
+/// older session is held; no session up to `?3` was answered with rows; the run holds a later one.
+const CLOSE_OUTSIDE: &str = "
+INSERT INTO sessions (session, state, answer_seq, decided_seq)
+SELECT ?3, 'outside_history', a.seq, d.seq
+  FROM attempts a JOIN attempts d ON d.run_id = a.run_id
+ WHERE d.attempt_id = ?1 AND a.attempt_id = ?2
+   AND a.target = ?3 AND a.refusal = 'not_authorized'
+   AND d.kind = 'grouped_daily' AND (d.seq = a.seq OR d.verdict = 'usable')
+   AND NOT EXISTS (SELECT 1 FROM sessions h WHERE h.state = 'held' AND h.session < ?3)
+   AND NOT EXISTS (SELECT 1 FROM attempts o WHERE o.kind = 'grouped_daily' AND o.rows > 0
+                    AND o.target <= ?3)
+   AND EXISTS (SELECT 1 FROM sessions h JOIN attempts p ON p.seq = h.answer_seq
+                WHERE h.state = 'held' AND h.session > ?3 AND p.run_id = d.run_id)";
 
 /// The RFC 3339 text every instant is stored as: microseconds and `Z`, so text order is time order.
 #[must_use]
@@ -113,13 +137,20 @@ impl Kind {
     }
 }
 
-/// Why a grouped-daily answer holds no session, `attempts.refusal`.
+/// Why a grouped-daily answer holds no session, `attempts.refusal`: a name of this list, never
+/// a text or a number of the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     UnderFloor,
     ResultsAbsent,
     Unparseable,
+    /// The body's `status` member is not `OK`.
+    StatusNotOk,
+    /// The body's `adjusted` member is not the value asked.
+    AdjustedNotAsAsked,
     OverLimit,
+    /// A 403 whose body's `status` member is `NOT_AUTHORIZED`.
+    NotAuthorized,
     Refused,
 }
 
@@ -130,7 +161,10 @@ impl Refusal {
             Self::UnderFloor => "under_floor",
             Self::ResultsAbsent => "results_absent",
             Self::Unparseable => "unparseable",
+            Self::StatusNotOk => "status_not_ok",
+            Self::AdjustedNotAsAsked => "adjusted_not_as_asked",
             Self::OverLimit => "over_limit",
+            Self::NotAuthorized => "not_authorized",
             Self::Refused => "refused",
         }
     }
@@ -163,6 +197,17 @@ pub struct Body {
     pub headers: String,
 }
 
+/// `sessions.state` of a session not served to this key: older than the vendor's history
+/// (section 13.4). Like a held one, it is never asked again.
+pub const OUTSIDE_HISTORY: &str = "outside_history";
+
+/// A session a close decides `outside_history`, and the attempt that answered its 403.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outside {
+    pub session: NaiveDate,
+    pub answered: AttemptId,
+}
+
 /// What the next `Finalised` commits in its transaction, beside the outcome.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commit {
@@ -172,13 +217,18 @@ pub struct Commit {
     pub refusal: Option<Refusal>,
     /// The session a usable answer holds.
     pub held: Option<NaiveDate>,
+    /// Each session this close decides `outside_history`; the close fails unless the store
+    /// holds the rule's evidence for each.
+    pub outside: Vec<Outside>,
 }
 
-/// A run's counts at its close: sessions missing at its start, held by it, missing at its end.
+/// A run's counts at its close: sessions missing at its start, held by it, closed
+/// `outside_history` by it, missing at its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunCounts {
     pub planned: usize,
     pub held: usize,
+    pub closed_outside: usize,
     pub left_missing: usize,
 }
 
@@ -213,7 +263,7 @@ fn one_row(changed: usize) -> Result<(), rusqlite::Error> {
 }
 
 impl Writer {
-    /// Takes the lease without waiting, then creates schema version 1 or refuses another.
+    /// Takes the lease without waiting, then creates this schema version or refuses another.
     pub fn open(store: &Path, run: &RunId) -> Result<Self, MarketError> {
         std::fs::create_dir_all(store)?;
         let lease = Lease::take(&store.join(LOCK)).map_err(|why| match why {
@@ -260,7 +310,7 @@ impl Writer {
         opened
     }
 
-    /// What the next `Finalised` commits with the outcome.
+    /// What the next `Finalised` commits with the outcome, unless the attempt is abandoned first.
     pub fn stage(&mut self, commit: Commit) {
         self.staged = Some(commit);
     }
@@ -288,7 +338,7 @@ impl Writer {
     ) -> Result<(), MarketError> {
         self.db.execute(
             "UPDATE runs SET finished_at = ?2, exit = ?3, stopped_by = ?4, planned = ?5,
-                             held = ?6, left_missing = ?7
+                             held = ?6, closed_outside = ?7, left_missing = ?8
               WHERE run_id = ?1",
             params![
                 self.run.as_str(),
@@ -297,6 +347,7 @@ impl Writer {
                 stopped_by,
                 counts.map(|counts| count(counts.planned)),
                 counts.map(|counts| count(counts.held)),
+                counts.map(|counts| count(counts.closed_outside)),
                 counts.map(|counts| count(counts.left_missing)),
             ],
         )?;
@@ -326,16 +377,6 @@ impl Writer {
             [stamp(at).as_str(), INTERRUPTED],
         )?;
         Ok((open.len(), runs))
-    }
-
-    /// Every session the store has closed: what the plan never asks again.
-    pub fn closed_sessions(&self) -> Result<BTreeSet<NaiveDate>, MarketError> {
-        let listed: Vec<String> = self
-            .db
-            .prepare("SELECT session FROM sessions")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        listed.iter().map(|text| day_of(text)).collect()
     }
 
     fn opened(&mut self, event: &AttemptEvent) -> Result<(), LedgerError> {
@@ -421,10 +462,16 @@ impl Writer {
         )?)?;
         let usable = outcome.verdict() == Some(vendor_wire::Verdict::Usable);
         if let (Some(session), true) = (staged.held, usable) {
+            one_row(transaction.execute(HOLD, params![attempt_id.hex(), day_text(session)])?)?;
+        }
+        for outside in &staged.outside {
             one_row(transaction.execute(
-                "INSERT INTO sessions (session, seq)
-                 SELECT ?2, seq FROM attempts WHERE attempt_id = ?1",
-                params![attempt_id.hex(), day_text(session)],
+                CLOSE_OUTSIDE,
+                params![
+                    attempt_id.hex(),
+                    outside.answered.hex(),
+                    day_text(outside.session)
+                ],
             )?)?;
         }
         transaction.commit()
@@ -463,10 +510,34 @@ impl Sink for Writer {
             } => self
                 .finalised(attempt_id, outcome, *closed_at)
                 .map_err(|why| write_failed("finalised", why)),
-            // The `Finalised` that follows it closes the row `interrupted`.
-            AttemptEvent::Abandoned { .. } => Ok(()),
+            // The `Finalised` that follows closes the row `interrupted` and commits nothing of a
+            // close that failed at `Answered` with its commit still staged.
+            AttemptEvent::Abandoned { .. } => {
+                self.staged = None;
+                Ok(())
+            }
         }
     }
+}
+
+/// Every session the store has closed, held or `outside_history`: what the plan never asks again.
+pub fn closed_sessions(db: &Connection) -> Result<BTreeSet<NaiveDate>, MarketError> {
+    let listed: Vec<String> = db
+        .prepare("SELECT session FROM sessions")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    listed.iter().map(|text| day_of(text)).collect()
+}
+
+/// The oldest session any answer held rows for, held or not: neither it nor a session after it
+/// is closed `outside_history`.
+pub fn oldest_with_rows(db: &Connection) -> Result<Option<NaiveDate>, MarketError> {
+    let oldest: Option<String> = db.query_row(
+        "SELECT min(target) FROM attempts WHERE kind = ?1 AND rows > 0",
+        [Kind::GroupedDaily.name()],
+        |row| row.get(0),
+    )?;
+    oldest.as_deref().map(day_of).transpose()
 }
 
 fn mismatch(log: &Path, found: i64) -> MarketError {
@@ -553,7 +624,9 @@ mod tests {
         }
     }
 
-    /// Mutations 2026-12-28, each red here: `SCHEMA_VERSION` 2; any `user_version` accepted.
+    /// A store of step 3a-2, version 1, lacks the columns of this one and is refused by number.
+    /// Mutations 2026-12-28, each red here: `SCHEMA_VERSION` 1; `SCHEMA_VERSION` 3; any
+    /// `user_version` accepted.
     #[test]
     fn a_store_is_created_once_and_another_version_is_refused() -> TestResult {
         let temp = TempDir::new()?;
@@ -562,12 +635,17 @@ mod tests {
         let created: i64 = writer
             .db()
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        writer.db().execute_batch("PRAGMA user_version = 2")?;
         drop(writer);
-        let refused = Writer::open(temp.path(), &run()).err();
+        let mut refused = Vec::new();
+        for another in [3, 1] {
+            Connection::open(temp.path().join(LOG))?
+                .execute_batch(&format!("PRAGMA user_version = {another}"))?;
+            let opened = Writer::open(temp.path(), &run()).err();
+            refused.push(opened.map(|why| why.code().name()));
+        }
         assert_eq!(
-            (created, refused.map(|why| why.code().name())),
-            (1, Some("input_schema_mismatch"))
+            (created, refused),
+            (2, vec![Some("input_schema_mismatch"); 2])
         );
         Ok(())
     }
@@ -667,7 +745,9 @@ mod tests {
         let usable = writer.write(&closing(opened.attempt_id(), Verdict::Usable));
         let held: Vec<String> = writer
             .db()
-            .prepare("SELECT session FROM sessions")?
+            .prepare(
+                "SELECT session || '|' || state || '|' || (answer_seq = decided_seq) FROM sessions",
+            )?
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         drop(opened);
@@ -684,8 +764,97 @@ mod tests {
                 true,
                 true,
                 true,
-                vec!["2025-01-15".to_owned()]
+                vec!["2025-01-15|held|1".to_owned()]
             )
+        );
+        Ok(())
+    }
+
+    /// Section 13.4's rule as the store holds it, each close over the sessions held at it; a
+    /// close through the writer that the store holds no evidence for fails.
+    /// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+    #[test]
+    fn a_session_is_closed_outside_history_only_on_the_evidence_of_its_own_run() -> TestResult {
+        let temp = TempDir::new()?;
+        let mut writer = Writer::open(temp.path(), &run())?;
+        let db = writer.db();
+        db.execute_batch(
+            "INSERT INTO runs (run_id, started_at, calendar_sha256)
+             VALUES ('one', 't', 'c'), ('two', 't', 'c');
+             INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at, refusal, rows)
+             VALUES ('n15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'not_authorized', NULL),
+                    ('n16', 'one', 'grouped_daily', '2025-01-16', 'u', 't', 'not_authorized', NULL),
+                    ('r15', 'one', 'grouped_daily', '2025-01-15', 'u', 't', 'refused', NULL),
+                    ('f17', 'one', 'grouped_daily', '2025-01-17', 'u', 't', 'under_floor', NULL),
+                    ('u14', 'one', 'grouped_daily', '2025-01-14', 'u', 't', NULL, NULL),
+                    ('u24', 'one', 'grouped_daily', '2025-01-24', 'u', 't', NULL, NULL),
+                    ('rob', 'one', 'robots', '2025-01-01', 'u', 't', NULL, 1),
+                    ('u22', 'two', 'grouped_daily', '2025-01-22', 'u', 't', NULL, NULL),
+                    ('n23', 'two', 'grouped_daily', '2025-01-23', 'u', 't', 'not_authorized', NULL);
+             UPDATE attempts SET verdict = 'usable' WHERE refusal IS NULL;",
+        )?;
+        // The only session rows are those of the attempts named, each held.
+        let hold = |attempts: &[&str]| -> rusqlite::Result<()> {
+            db.execute("DELETE FROM sessions", [])?;
+            for attempt in attempts {
+                db.execute(
+                    "INSERT INTO sessions SELECT target, 'held', seq, seq FROM attempts
+                      WHERE attempt_id = ?1",
+                    [*attempt],
+                )?;
+            }
+            Ok(())
+        };
+        // The deciding attempt, the answering one and the session: the rows the close wrote.
+        let close =
+            |by: &str, answered: &str, day: &str| db.execute(CLOSE_OUTSIDE, [by, answered, day]);
+        hold(&["u24"])?;
+        let proved = (
+            close("u24", "n15", "2025-01-15")?,
+            close("n16", "n16", "2025-01-16")?,
+        );
+        hold(&["u14", "u24"])?;
+        let after_a_held_session = close("n16", "n16", "2025-01-16")?;
+        hold(&["u24"])?;
+        let of_another_refusal = close("u24", "r15", "2025-01-15")?;
+        let of_another_session = close("u24", "n15", "2025-01-16")?;
+        let held_by_another_run = close("n23", "n23", "2025-01-23")?;
+        let by_no_usable_session_attempt = (
+            close("f17", "n15", "2025-01-15")?,
+            close("rob", "n15", "2025-01-15")?,
+        );
+        db.execute("UPDATE attempts SET rows = 1 WHERE attempt_id = 'r15'", [])?;
+        let after_an_answer_with_rows_older_or_its_own = (
+            close("n16", "n16", "2025-01-16")?,
+            close("u24", "n15", "2025-01-15")?,
+        );
+        hold(&["u24", "u22"])?;
+        let answered_in_another_run = close("u22", "n15", "2025-01-15")?;
+        hold(&[])?;
+        let with_no_later_session_held = close("n15", "n15", "2025-01-15")?;
+        let own = AttemptId::recorded("n15");
+        writer.stage(Commit {
+            outside: vec![Outside {
+                session: day_of("2025-01-15")?,
+                answered: own.clone(),
+            }],
+            ..Commit::default()
+        });
+        let through_the_writer = writer.write(&closing(&own, Verdict::PermanentFailure));
+        assert_eq!(
+            (
+                proved,
+                after_a_held_session,
+                of_another_refusal,
+                of_another_session,
+                held_by_another_run,
+                by_no_usable_session_attempt,
+                after_an_answer_with_rows_older_or_its_own,
+                answered_in_another_run,
+                with_no_later_session_held,
+                matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
+            ),
+            ((1, 1), 0, 0, 0, 0, (0, 0), (0, 0), 0, 0, true)
         );
         Ok(())
     }
@@ -733,9 +902,8 @@ mod tests {
         Ok(())
     }
 
-    /// Each row the schema excludes is refused, and the control beside each is taken. Mutations
-    /// 2026-12-28, each red here: the `foreign_keys` pragma dropped; each of the 8 `CHECK`s
-    /// dropped alone.
+    /// Each row the schema excludes is refused, and the control beside each is taken.
+    /// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3a-3 as built".
     #[test]
     fn the_store_refuses_a_row_its_schema_does_not_describe() -> TestResult {
         let temp = TempDir::new()?;
@@ -759,12 +927,25 @@ mod tests {
                 .execute("UPDATE runs SET stopped_by = ?1", [by])
                 .is_ok()
         };
-        let session = |day: &str, seq: i64| {
+        let session = |day: &str, state: &str, answer: i64, decided: i64| {
             writer
                 .db()
                 .execute(
-                    "INSERT INTO sessions (session, seq) VALUES (?1, ?2)",
-                    params![day, seq],
+                    "INSERT INTO sessions (session, state, answer_seq, decided_seq)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![day, state, answer, decided],
+                )
+                .is_ok()
+        };
+        let raw = |values: &str| {
+            writer
+                .db()
+                .execute(
+                    &format!(
+                        "INSERT INTO sessions (session, state, answer_seq, decided_seq)
+                         VALUES ({values})"
+                    ),
+                    [],
                 )
                 .is_ok()
         };
@@ -776,8 +957,14 @@ mod tests {
                 "kind, target, outcome, verdict, truncated, refusal",
                 "'robots', 'h', 'ok', 'usable', 1, 'refused'",
             ),
-            run_stopped("transient"),
-            session("2025-01-15", 1),
+            run_stopped("deadline"),
+            session("2025-01-15", "held", 1, 1),
+            session("2025-01-14", "outside_history", 1, 2),
+            attempt(
+                "k",
+                "kind, target, refusal",
+                "'robots', 'h', 'not_authorized'",
+            ),
         ];
         let refused = [
             attempt("d", "kind, target", "'listing', 'h'"),
@@ -785,21 +972,23 @@ mod tests {
             attempt("f", "kind, target, outcome", "'robots', 'h', 'done'"),
             attempt("g", "kind, target, verdict", "'robots', 'h', 'fine'"),
             attempt("h", "kind, target, truncated", "'robots', 'h', 2"),
-            attempt(
-                "i",
-                "kind, target, refusal",
-                "'robots', 'h', 'not_authorized'",
-            ),
+            attempt("i", "kind, target, refusal", "'robots', 'h', 'not_served'"),
             attempt(
                 "j",
                 "kind, target, raw_blob",
                 "'robots', 'h', 'no such digest'",
             ),
-            run_stopped("deadline"),
-            session("2025-1-15", 1),
-            session("2025-01-16", 99),
+            run_stopped("budget"),
+            session("2025-1-15", "held", 1, 1),
+            session("2025-01-16", "held", 99, 99),
+            session("2025-01-17", "pending", 1, 1),
+            session("2025-01-21", "held", 1, 2),
+            session("2025-01-22", "outside_history", 1, 99),
+            session("2025-01-23", "outside_history", 99, 1),
+            raw("'2025-01-24', 'outside_history', 1, NULL"),
+            raw("'2025-01-27', NULL, 1, 1"),
         ];
-        assert_eq!((taken, refused), ([true; 5], [false; 10]));
+        assert_eq!((taken, refused), ([true; 7], [false; 16]));
         Ok(())
     }
 }

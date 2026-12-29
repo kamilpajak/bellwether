@@ -1,11 +1,13 @@
 //! No command prints a price, a volume or a return (architecture.md section 13.5). Every command
 //! `schema` lists is run in process over a stub that answers bodies of marked values, and its
 //! result is written through `cli::render`, the function the binary writes its streams with;
-//! `ledger check` is run from its argv through `cli::run`, the binary's dispatch.
+//! `ledger check` is run from its argv through `cli::run`, the binary's dispatch. A dry run of
+//! `sessions collect` is written over each store the run left.
 
 mod support;
 
 use marketvault::cli::{self, render, schema, Format};
+use marketvault::collect::dry_run;
 use marketvault::error::MarketError;
 use marketvault::store::{BLOBS, WRITE_POLICY};
 use serde_json::{json, Value};
@@ -56,13 +58,9 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
     texts
 }
 
-/// Mutations 2026-12-28, each red here: every report row given the body's first bytes as
-/// `first_row`; `reason` given the body's text; each report row given a `{:?}` print of its
-/// body's bytes; `schema` left out of `COMMANDS`; no body committed, so no blob holds a mark.
-/// Mutations 2026-12-28, each red here: `ledger check` left out of `COMMANDS`; its report
-/// given the first bytes of each stored body, in `ledger::check` or at the dispatch;
-/// `CHECKED_AT` past the calendar, so no report names a closed attempt. A report names one, in
-/// each form, exactly when its run asked a session.
+/// Every command over stores of marked bodies, a dry run after each run. A report names an
+/// attempt, in each form, exactly when its run left a session it asked missing.
+/// Mutations: architecture.md section 13.8, "Step 3a-2", "Step 3a-2b" and "Step 3a-3 as built".
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
@@ -92,6 +90,26 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         )),
         after_one_held(Reply::Status(OK, grouped_body(FLOOR - 1, TOKEN, NUMBER))),
         after_one_held(Reply::Status(
+            OK,
+            grouped_body_saying(
+                FLOOR,
+                FLOOR,
+                (TOKEN, NUMBER),
+                r#""adjusted":false,"#,
+                &format!("ZZ{TOKEN}"),
+            ),
+        )),
+        after_one_held(Reply::Status(
+            OK,
+            grouped_body_saying(
+                FLOOR,
+                FLOOR,
+                (TOKEN, NUMBER),
+                &format!(r#""adjusted":"ZZ{TOKEN}","#),
+                "OK",
+            ),
+        )),
+        after_one_held(Reply::Status(
             403,
             marked(r#"{"status":"NOT_AUTHORIZED","message":"NAME NUMBER"}"#),
         )),
@@ -100,6 +118,16 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         Stub::serving(&[]).answering(&first, Reply::Status(OK, grouped_body(3, TOKEN, NUMBER))),
         Stub::serving(&[]).answering(&first, Reply::Status(401, marked("NAME NUMBER"))),
     ];
+    let closing = [Stub::serving(&[])
+        .answering(
+            &first,
+            Reply::Status(
+                403,
+                marked(r#"{"status":"NOT_AUTHORIZED","message":"NAME NUMBER"}"#),
+            ),
+        )
+        .answering(&session_url("2025-01-16"), held.clone())
+        .answering(&session_url("2025-01-17"), held.clone())];
     let stopped_at_robots = [
         Stub::serving(&[]).replacing(
             &massive::robots_url(),
@@ -113,13 +141,35 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let mut texts = Vec::new();
     let mut blobs_marked = Vec::new();
     let mut naming_an_attempt = Vec::new();
-    for stub in asking.iter().chain(&stopped_at_robots) {
+    let mut listing = Vec::new();
+    for stub in asking.iter().chain(&closing).chain(&stopped_at_robots) {
         let temp = TempDir::new()?;
         let ended = run(temp.path(), stub, RUN)?;
         let debug = format!("{ended:?}");
+        let report = match &ended {
+            Ok(report) => report.value.clone(),
+            Err(
+                MarketError::RobotsStopped { report, .. }
+                | MarketError::VendorUnreachable { report, .. },
+            ) => report.clone(),
+            Err(other) => return Err(format!("another error: {other:?}").into()),
+        };
         texts.extend(written(
             debug,
             &ended.map(|report| (report.value, report.exit)),
+        ));
+        let planned = dry_run(&ask(temp.path())?, &Tick::at(CHECKED_AT)?);
+        let again = planned.as_ref().map_or(0, |plan| {
+            plan.value["planned"].as_array().map_or(0, Vec::len)
+        });
+        listing.push((
+            report["attempts"].as_array().map_or(0, Vec::len),
+            report["sessions"]["closed_outside"].clone(),
+            again,
+        ));
+        texts.extend(written(
+            format!("{planned:?}"),
+            &planned.map(|plan| (plan.value, plan.exit)),
         ));
         texts.push(format!("{:?}", checked(temp.path(), CHECKED_AT)?));
         for format in FORMATS {
@@ -153,9 +203,11 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         .iter()
         .filter(|text| needles().iter().any(|needle| text.contains(needle)))
         .collect();
+    let told = |attempts: usize, closed: u64, planned: usize| (attempts, json!(closed), planned);
     assert_eq!(
         (
             blobs_marked,
+            listing,
             naming_an_attempt,
             listed["commands"].as_array().map(|commands| commands
                 .iter()
@@ -164,10 +216,17 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             leaks
         ),
         (
-            vec![true; asking.len() + stopped_at_robots.len()],
+            vec![true; asking.len() + closing.len() + stopped_at_robots.len()],
+            [
+                vec![told(2, 0, 2); 8],
+                vec![told(1, 0, 2), told(2, 0, 2), told(2, 0, 3), told(1, 0, 3)],
+                vec![told(1, 1, 0)],
+                vec![told(0, 0, 3); 2]
+            ]
+            .concat(),
             [
                 vec![true; reports(asking.len())],
-                vec![false; reports(stopped_at_robots.len())]
+                vec![false; reports(closing.len() + stopped_at_robots.len())]
             ]
             .concat(),
             Some(ran),

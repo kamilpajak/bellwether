@@ -1,7 +1,8 @@
 //! `marketvault ledger check --at`: of the sessions that may be asked at an instant, which the
-//! store holds and which are missing, read from the rows closed by that instant (architecture.md
-//! section 13.4). A reader: no lease, no clock, no request, nothing written. Exit 1 is "the
-//! answer is no": a session that may be asked is missing. No field holds a byte of a vendor body.
+//! store holds, which it closed `outside_history` and which are missing, read from the rows
+//! closed by that instant (architecture.md section 13.4). A reader: no lease, no clock, no
+//! request, nothing written. Exit 1 is "the answer is no": a session that may be asked is
+//! missing. No field holds a byte of a vendor body.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -13,22 +14,25 @@ use serde_json::{json, Value};
 use crate::calendar::Calendar;
 use crate::error::MarketError;
 use crate::plan;
-use crate::store::{self, Kind, INTERRUPTED};
+use crate::store::{self, Kind, INTERRUPTED, OUTSIDE_HISTORY};
 
 pub const LEDGER_SCHEMA: &str = "marketvault.ledger/1";
 pub const ANSWER_IS_NO: u8 = 1;
 
-/// Every session attempt opened by `?2`, oldest first, with whether it holds its session.
+/// Every session attempt opened by `?2`, oldest first, with its session's state and when the
+/// attempt that decided that state closed.
 const SESSION_ATTEMPTS: &str = "
 SELECT a.target, a.requested_at, a.received_at, a.status, a.outcome, a.verdict, a.closed_at,
-       a.truncated, a.rows, a.refusal, s.seq IS NOT NULL
-  FROM attempts a LEFT JOIN sessions s ON s.session = a.target AND s.seq = a.seq
+       a.truncated, a.rows, a.refusal, s.state, d.closed_at
+  FROM attempts a
+  LEFT JOIN sessions s ON s.session = a.target
+  LEFT JOIN attempts d ON d.seq = s.decided_seq
  WHERE a.kind = ?1 AND a.opened_at <= ?2
  ORDER BY a.seq";
 /// Every run started by `?1`, oldest first.
 const RUNS: &str = "
 SELECT run_id, started_at, finished_at, exit, stopped_by, calendar_sha256, planned, held,
-       left_missing
+       closed_outside, left_missing
   FROM runs WHERE started_at <= ?1 ORDER BY started_at";
 /// The payloads of the answers closed by `?1`, robots.txt included.
 const BLOBS: &str = "
@@ -59,12 +63,20 @@ struct Asks {
     in_flight: bool,
 }
 
-/// The sessions held by an attempt closed by `until`, and each session's attempts opened by it.
+/// The sessions closed by `until` and those of them closed `outside_history`.
+#[derive(Debug, Default)]
+struct Closed {
+    all: BTreeSet<NaiveDate>,
+    outside: BTreeSet<NaiveDate>,
+}
+
+/// The sessions whose deciding attempt closed by `until`, and each session's attempts opened by
+/// it. A refused session is closed from the close that decided it, not from its own 403.
 fn session_attempts(
     db: &Connection,
     until: &str,
-) -> Result<(BTreeSet<NaiveDate>, BTreeMap<String, Asks>), MarketError> {
-    let mut held = BTreeSet::new();
+) -> Result<(Closed, BTreeMap<String, Asks>), MarketError> {
+    let mut closed = Closed::default();
     let mut asks: BTreeMap<String, Asks> = BTreeMap::new();
     let mut statement = db.prepare(SESSION_ATTEMPTS)?;
     let mut rows = statement.query(params![Kind::GroupedDaily.name(), until])?;
@@ -88,11 +100,16 @@ fn session_attempts(
             "rows": row.get::<_, Option<i64>>(8)?,
             "refusal": row.get::<_, Option<String>>(9)?,
         }));
-        if row.get(10)? {
-            held.insert(store::day_of(&session)?);
+        let decided: Option<String> = row.get(11)?;
+        if decided.as_deref().is_some_and(|at| at <= until) {
+            let day = store::day_of(&session)?;
+            closed.all.insert(day);
+            if row.get::<_, Option<String>>(10)?.as_deref() == Some(OUTSIDE_HISTORY) {
+                closed.outside.insert(day);
+            }
         }
     }
-    Ok((held, asks))
+    Ok((closed, asks))
 }
 
 /// The runs started by `until`: how many, how many had no close by it, how many a sweep had
@@ -119,20 +136,26 @@ fn runs(db: &Connection, until: &str) -> Result<(Value, Value), MarketError> {
             "calendar_sha256": row.get::<_, String>(5)?,
             "planned": row.get::<_, Option<i64>>(6)?.filter(|_| closed),
             "held": row.get::<_, Option<i64>>(7)?.filter(|_| closed),
-            "left_missing": row.get::<_, Option<i64>>(8)?.filter(|_| closed),
+            "closed_outside": row.get::<_, Option<i64>>(8)?.filter(|_| closed),
+            "left_missing": row.get::<_, Option<i64>>(9)?.filter(|_| closed),
         });
     }
     let counts = json!({"started": started, "in_flight": in_flight, "interrupted": interrupted});
     Ok((counts, last))
 }
 
-/// The plan `sessions collect` asks by, read at `asked.at` over the sessions held by it.
+/// The plan `sessions collect` asks by, read at `asked.at` over the sessions closed by it.
 pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
-    let may_be_asked = plan::missing(&asked.calendar, &BTreeSet::new(), asked.at)?.len();
+    let may_be_asked = plan::missing(&asked.calendar, &BTreeSet::new(), asked.at)?;
     let db = store::open_read(&asked.store)?;
     let until = store::stamp(asked.at);
-    let (held, mut asks) = session_attempts(&db, &until)?;
-    let missing: Vec<Value> = plan::missing(&asked.calendar, &held, asked.at)?
+    let (closed, mut asks) = session_attempts(&db, &until)?;
+    let outside: Vec<String> = may_be_asked
+        .iter()
+        .filter(|session| closed.outside.contains(session))
+        .map(|session| store::day_text(*session))
+        .collect();
+    let missing: Vec<Value> = plan::missing(&asked.calendar, &closed.all, asked.at)?
         .into_iter()
         .map(|session| {
             let session = store::day_text(session);
@@ -155,10 +178,12 @@ pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
         "at": until,
         "calendar": asked.calendar.named(),
         "sessions": {
-            "may_be_asked": may_be_asked,
-            "held": may_be_asked.saturating_sub(missing.len()),
+            "may_be_asked": may_be_asked.len(),
+            "held": may_be_asked.len().saturating_sub(missing.len() + outside.len()),
+            "outside_history": outside.len(),
             "missing": missing.len(),
         },
+        "outside_history_span": {"oldest": outside.first(), "newest": outside.last()},
         "missing": missing,
         "runs": runs,
         "last_run": last_run,
