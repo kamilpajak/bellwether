@@ -155,10 +155,11 @@ fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> 
 }
 
 /// Each refusal by its code, stdout empty and no copy written: `--out` exists; no log; no output
-/// directory; the lease held, its argv suggested; an option left out; and the two refusals of
-/// the copy no run here reaches. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// directory, or one that takes no file; a partial that is a directory; the lease held; an option
+/// left out; and the two no run here reaches. Mutations: architecture.md section 13.8, "Step 3a-5".
 #[test]
 fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
     let store = collected()?;
     let out = TempDir::new()?;
     let exists = out.path().join("exists.sqlite3");
@@ -182,6 +183,12 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
         text(&exists),
     ];
     let plain = plainly(&marketvault(&unasked)?, "input_absent");
+    let sealed = TempDir::new()?;
+    std::fs::create_dir(sealed.path().join(".copy.sqlite3.partial"))?;
+    let partial_kept = snapshot(store.path(), &sealed.path().join("copy.sqlite3"), &[])?;
+    std::fs::set_permissions(sealed.path(), std::fs::Permissions::from_mode(0o555))?;
+    let unwritable = snapshot(store.path(), &sealed.path().join("other.sqlite3"), &[])?;
+    std::fs::set_permissions(sealed.path(), std::fs::Permissions::from_mode(0o755))?;
     let no_out = marketvault(&["snapshot", "--store", text(store.path()), "--json"])?;
     let no_store = marketvault(&["snapshot", "--out", text(&exists), "--json"])?;
     let no_log_said: Value = serde_json::from_slice(&no_log.stderr)?;
@@ -208,6 +215,7 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
             (refusal(&leased), refusal(&leased_dry)),
             suggested["suggestions"][0].as_array().map(Vec::len),
             (refusal(&no_out), refusal(&no_store), plain),
+            (refusal(&partial_kept), refusal(&unwritable)),
             names(out.path())?,
             unreached,
         ),
@@ -226,6 +234,10 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
                 (Some(2), true, json!("invalid_argument")),
                 (Some(2), true, json!("invalid_argument")),
                 true
+            ),
+            (
+                (Some(2), true, json!("io_failed")),
+                (Some(2), true, json!("io_failed"))
             ),
             vec!["exists.sqlite3".to_owned()],
             [("lease_held", true), ("input_unparseable", true)],
