@@ -424,8 +424,8 @@ impl Driver<'_> {
     }
 
     /// robots.txt first, then each planned session in the plan's order; a plan of no session asks
-    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest later day not
-    /// asked yet: held, it closes the refused one; anything else, or no later day, stops the run.
+    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest day not asked
+    /// yet: held, it closes the refused one; anything else, or no session left, stops the run.
     fn collect(&mut self, planned: &[NaiveDate]) -> Result<Option<Stop>, MarketError> {
         if planned.is_empty() {
             return Ok(None);
@@ -456,7 +456,9 @@ impl Driver<'_> {
                 Ok(After::Held | After::GoOn) => continue,
                 Ok(After::Unproved(answered)) => answered,
             };
-            let Some(newest) = left.iter().copied().filter(|day| *day > session).max() else {
+            // Rejected: the probe among later days only. No older day is left here: one asked
+            // before would precede `session`, and those never asked are asked oldest first.
+            let Some(newest) = left.iter().copied().max() else {
                 return Ok(Some(self.stop_here()));
             };
             left.retain(|day| *day != newest);
