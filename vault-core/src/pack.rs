@@ -415,3 +415,48 @@ pub fn pack_blobs(
         dry_run: out.is_none(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::blobs::WritePolicy;
+
+    /// The exit rule, which the services reach only through their binaries. Mutations
+    /// 2026-12-29, each red here: architecture.md section 13.8, "Step 3a-4 as built".
+    #[test]
+    fn the_exit_is_1_for_a_dry_run_with_members_left_8_for_a_folder_or_store_not_whole_else_0(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = TempDir::new()?;
+        let blobs = BlobStore::new(store.path().join("blobs"), WritePolicy::PlainZstd);
+        let named = [format!(
+            "{BLOB} {}",
+            blobs.put("a-run", b"a payload")?.digest.hex()
+        )];
+        let absent = [format!("{BLOB} {}", "0".repeat(64))];
+        let out = store.path().join("p.tar");
+        let folder = |held: &[String], lost: &[&str], unrecorded: &[&str]| Folder {
+            held: held.iter().cloned().collect(),
+            lost: lost.iter().map(|pack| (*pack).to_owned()).collect(),
+            unrecorded: unrecorded.iter().map(|pack| (*pack).to_owned()).collect(),
+        };
+        let exit = |folder: Folder, named: &[String], out: Option<&Path>| {
+            pack_blobs(&blobs, store.path(), folder, named, out).map(|packed| packed.exit())
+        };
+        assert_eq!(
+            (
+                exit(folder(&[], &[], &[]), &named, None)?,
+                exit(folder(&[], &["lost.tar"], &[]), &named, None)?,
+                exit(folder(&named, &[], &[]), &named, None)?,
+                exit(folder(&named, &["lost.tar"], &[]), &named, None)?,
+                exit(folder(&named, &[], &["ghost.tar"]), &named, Some(&out))?,
+                exit(folder(&[], &[], &[]), &absent, Some(&out))?,
+                exit(folder(&[], &[], &[]), &named, Some(&out))?,
+                exit(folder(&named, &[], &[]), &named, Some(&out))?,
+            ),
+            (1, 1, 0, 8, 8, 8, 0, 0)
+        );
+        Ok(())
+    }
+}
