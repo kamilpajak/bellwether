@@ -13,3 +13,4 @@ pub mod pace_option;
 pub mod plan;
 pub mod snapshot;
 pub mod store;
+pub mod verify;

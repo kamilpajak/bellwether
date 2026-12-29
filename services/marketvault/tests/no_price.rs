@@ -3,8 +3,11 @@
 //! result is written through `cli::render`, the function the binary writes its streams with;
 //! `ledger check` and the backup's commands are run from their argv through `cli::run`, the
 //! binary's dispatch. A dry run of `sessions collect` is written over each store the run left.
+//! The backup's commands run over each store twice: whole, then with a marked blob's file cut.
 
 mod support;
+
+use std::path::Path;
 
 use marketvault::cli::{self, render, schema, Format};
 use marketvault::collect::dry_run;
@@ -20,10 +23,11 @@ use vault_core::blobs::BlobStore;
 const TOKEN: &str = "QJXMARKEDVALUE7F3A9C1E";
 const NUMBER: u64 = 918_273_645_546;
 /// The commands this test runs: equal to `schema`'s list, or the test is red.
-const COMMANDS: [&[&str]; 4] = [
+const COMMANDS: [&[&str]; 5] = [
     &["sessions", "collect"],
     &["ledger", "check"],
     &["snapshot"],
+    &["blobs", "verify"],
     &["schema"],
 ];
 /// After every run below has ended: `ledger check` reads each attempt the run closed.
@@ -61,6 +65,31 @@ fn dispatched(words: &[&str]) -> Result<(u8, [String; 2]), clap::Error> {
     let exit = cli::run(&cli::parse(&argv)?, &argv, &mut out, &mut err);
     let shown = [out, err].map(|stream| String::from_utf8_lossy(&stream).into_owned());
     Ok((exit, shown))
+}
+
+/// The backup's commands over `store` in each format, the copy written under `work` with `tag`
+/// in its name: each exit in turn, and every stream into `texts`.
+fn backed_up(
+    store: &Path,
+    work: &Path,
+    tag: &str,
+    texts: &mut Vec<String>,
+) -> Result<Vec<u8>, clap::Error> {
+    let store = store.to_str().unwrap_or_default();
+    let mut exits = Vec::new();
+    for format in FORMATS {
+        let copy = work.join(format!("{tag}-{format}.sqlite3"));
+        let copy = copy.to_str().unwrap_or_default();
+        for words in [
+            vec!["snapshot", "--store", store, "--out", copy],
+            vec!["blobs", "verify", "--store", store],
+        ] {
+            let (exit, shown) = dispatched(&[&words[..], &["--format", format]].concat())?;
+            exits.push(exit);
+            texts.extend(shown);
+        }
+    }
+    Ok(exits)
 }
 
 /// Every text one command's result is written as: its `{:?}`, and both streams of both formats.
@@ -160,7 +189,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let mut blobs_marked = Vec::new();
     let mut naming_an_attempt = Vec::new();
     let mut listing = Vec::new();
-    let mut backed_up = Vec::new();
+    let (mut whole, mut cut) = (Vec::new(), Vec::new());
     for stub in asking.iter().chain(&closing).chain(&stopped_at_robots) {
         let temp = TempDir::new()?;
         let ended = run(temp.path(), stub, RUN)?;
@@ -205,27 +234,29 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             texts.push(exit.to_string());
             naming_an_attempt.push(shown[0].contains(r#""last_attempt":{"#));
             texts.extend(shown);
-            let copy = backup.path().join(format!("{format}.sqlite3"));
-            let copy = copy.to_str().unwrap_or_default();
-            let (exit, shown) = dispatched(&[
-                "snapshot", "--store", store, "--out", copy, "--format", format,
-            ])?;
-            backed_up.push(exit);
-            texts.extend(shown);
         }
+        whole.push(backed_up(temp.path(), backup.path(), "whole", &mut texts)?);
         let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
-        let mut marked = false;
+        let mut marked = None;
         for digest in rows(temp.path(), "SELECT digest FROM blobs")? {
             let digest = blobs.named(&digest).ok_or("a blob row names no blob")?;
             let payload = String::from_utf8_lossy(&blobs.read_verified(&digest)?).into_owned();
-            marked |= needles()[..2].iter().all(|needle| payload.contains(needle));
+            if needles()[..2].iter().all(|needle| payload.contains(needle)) {
+                marked = Some(blobs.compressed_path_of(&digest));
+            }
         }
-        blobs_marked.push(marked);
+        blobs_marked.push(marked.is_some());
+        if let Some(frame) = marked {
+            let stored = std::fs::read(&frame)?;
+            std::fs::write(&frame, &stored[..stored.len() / 2])?;
+        }
+        cut.push(backed_up(temp.path(), backup.path(), "cut", &mut texts)?);
     }
     let listed = schema(&[])?;
     texts.push(listed.to_string());
     let ran: Vec<Value> = COMMANDS.iter().map(|path| json!(path)).collect();
     let reports = |stubs: usize| stubs * FORMATS.len();
+    let stores = asking.len() + closing.len() + stopped_at_robots.len();
     let leaks: Vec<&String> = texts
         .iter()
         .filter(|text| needles().iter().any(|needle| text.contains(needle)))
@@ -236,7 +267,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             blobs_marked,
             listing,
             naming_an_attempt,
-            backed_up,
+            (whole, cut),
             listed["commands"].as_array().map(|commands| commands
                 .iter()
                 .map(|command| command["path"].clone())
@@ -244,7 +275,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             leaks
         ),
         (
-            vec![true; asking.len() + closing.len() + stopped_at_robots.len()],
+            vec![true; stores],
             [
                 vec![told(2, 0, 2); 8],
                 vec![told(1, 0, 2), told(2, 0, 2), told(2, 0, 3), told(1, 0, 3)],
@@ -257,7 +288,10 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
                 vec![false; reports(closing.len() + stopped_at_robots.len())]
             ]
             .concat(),
-            vec![0; reports(asking.len() + closing.len() + stopped_at_robots.len())],
+            (
+                vec![vec![0, 0, 0, 0]; stores],
+                vec![vec![0, 1, 0, 1]; stores]
+            ),
             Some(ran),
             Vec::new()
         )

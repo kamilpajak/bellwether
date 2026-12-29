@@ -10,10 +10,12 @@ use std::process::{Command, Output};
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::MarketError;
 use marketvault::snapshot::SNAPSHOT_SCHEMA;
-use marketvault::store::{LOCK, LOG, SCHEMA_VERSION};
+use marketvault::store::{BLOBS, LOCK, LOG, SCHEMA_VERSION, WRITE_POLICY};
+use marketvault::verify::VERIFY_SCHEMA;
 use serde_json::{json, Value};
 use support::*;
 use tempfile::TempDir;
+use vault_core::blobs::BlobStore;
 use vault_core::lease::Lease;
 use vault_core::CopyError;
 
@@ -212,6 +214,155 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
             vec!["exists.sqlite3".to_owned()],
             [("lease_held", true), ("input_unparseable", true)],
         )
+    );
+    Ok(())
+}
+
+fn verify(store: &Path, extra: &[&str]) -> Result<Output, std::io::Error> {
+    let mut args = vec![
+        "blobs",
+        "verify",
+        "--store",
+        text(store),
+        "--format",
+        "json",
+    ];
+    args.extend_from_slice(extra);
+    marketvault(&args)
+}
+
+/// The digests the log's `blobs` rows name, in digest order.
+fn digests(store: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    rows(store, "SELECT digest FROM blobs ORDER BY digest")
+}
+
+/// The `.zst` file of the blob `hex` names, and its raw twin's path.
+fn files_of(store: &Path, hex: &str) -> Result<[std::path::PathBuf; 2], &'static str> {
+    let blobs = BlobStore::new(store.join(BLOBS), WRITE_POLICY);
+    let digest = blobs.named(hex).ok_or("a blob row names no blob")?;
+    Ok([blobs.compressed_path_of(&digest), blobs.path_of(&digest)])
+}
+
+/// A whole store answers 0 and states each count, a raw twin and two staging leftovers counted
+/// and not held against it. A store with a frame that is no frame, a row of another length, a
+/// row whose blob is gone and two stray files answers 1, each named in its own member, the
+/// failures listed up to `--limit`. No log is 4, a log of another version 2.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+#[test]
+fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_without_one(
+) -> TestResult {
+    let whole = collected()?;
+    let named = digests(whole.path())?;
+    let [frame, raw] = files_of(whole.path(), &named[0])?;
+    let blobs = BlobStore::new(whole.path().join(BLOBS), WRITE_POLICY);
+    let payload = blobs.read_verified(&blobs.named(&named[0]).ok_or("no blob")?)?;
+    std::fs::write(&raw, &payload)?;
+    let space = frame.ancestors().nth(3).ok_or("no blob space")?;
+    for leftover in [".tmp-a-run-1", ".tmp-a-run-2"] {
+        std::fs::write(space.join(leftover), b"a staged file a crash left")?;
+    }
+    let sound = verify(whole.path(), &[])?;
+
+    let damaged = collected()?;
+    let named = digests(damaged.path())?;
+    let [altered, _] = files_of(damaged.path(), &named[0])?;
+    std::fs::write(&altered, b"not the stored frame")?;
+    rusqlite::Connection::open(damaged.path().join(LOG))?.execute(
+        "UPDATE blobs SET bytes = bytes + 1 WHERE digest = ?1",
+        [&named[1]],
+    )?;
+    let [gone, _] = files_of(damaged.path(), &named[2])?;
+    std::fs::remove_file(&gone)?;
+    for stray in ["stray-1", "stray-2"] {
+        std::fs::write(altered.with_file_name(stray), b"names no digest")?;
+    }
+    let unsound = verify(damaged.path(), &[])?;
+    let cut = verify(damaged.path(), &["--limit", "2"])?;
+    let mut codes: Vec<Value> = report(&unsound)["failures"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|failure| failure["code"].clone())
+        .collect();
+    codes.sort_by_key(Value::to_string);
+    let counts = |out: &Output| {
+        let mut said = report(out);
+        let listed = said["failures"].as_array().map(Vec::len);
+        let encodings: Vec<(String, Value)> = said["by_encoding"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, tally)| (name.clone(), tally["blobs"].clone()))
+            .collect();
+        for member in ["failures", "by_encoding"] {
+            said.as_object_mut().and_then(|said| said.remove(member));
+        }
+        (out.status.code(), said, encodings, listed)
+    };
+    let absent = verify(&whole.path().join("absent"), &[])?;
+    rusqlite::Connection::open(damaged.path().join(LOG))?
+        .execute_batch("PRAGMA user_version = 1")?;
+    let older = verify(damaged.path(), &[])?;
+    let no_store = marketvault(&["blobs", "verify", "--json"])?;
+    assert_eq!(
+        (
+            counts(&sound),
+            counts(&unsound),
+            codes,
+            counts(&cut).3,
+            (refusal(&absent), refusal(&older), refusal(&no_store)),
+        ),
+        (
+            (
+                Some(0),
+                json!({
+                    "schema": VERIFY_SCHEMA,
+                    "store": text(whole.path()),
+                    "blobs": 4,
+                    "verified": 4,
+                    "failed": 0,
+                    "listing_failed": 0,
+                    "both_copies": 1,
+                    "staging_leftovers": 2,
+                    "indexed": {"rows": 4, "absent": 0, "length_differs": 0},
+                    "changed": false,
+                }),
+                vec![("raw".to_owned(), json!(1)), ("zstd".to_owned(), json!(4))],
+                Some(0),
+            ),
+            (
+                Some(1),
+                json!({
+                    "schema": VERIFY_SCHEMA,
+                    "store": text(damaged.path()),
+                    "blobs": 3,
+                    "verified": 2,
+                    "failed": 1,
+                    "listing_failed": 2,
+                    "both_copies": 0,
+                    "staging_leftovers": 0,
+                    "indexed": {"rows": 4, "absent": 1, "length_differs": 1},
+                    "changed": false,
+                }),
+                vec![("zstd".to_owned(), json!(2))],
+                Some(3),
+            ),
+            vec![
+                json!("blob_stray"),
+                json!("blob_stray"),
+                json!("blob_undecodable")
+            ],
+            Some(2),
+            (
+                (Some(4), true, json!("input_absent")),
+                (Some(2), true, json!("input_schema_mismatch")),
+                (Some(2), true, json!("invalid_argument")),
+            ),
+        ),
+        "{} {}",
+        report(&sound),
+        report(&unsound)
     );
     Ok(())
 }

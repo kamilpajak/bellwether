@@ -231,6 +231,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["sessions", "collect"]),
                 json!(["ledger", "check"]),
                 json!(["snapshot"]),
+                json!(["blobs", "verify"]),
                 json!(["schema"])
             ],
             vec![
@@ -247,6 +248,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             ],
             vec![
                 json!([true, true, ["MASSIVE_API_KEY_FILE"]]),
+                json!([false, false, []]),
                 json!([false, false, []]),
                 json!([false, false, []]),
                 json!([false, false, []])
@@ -427,6 +429,33 @@ fn the_schema_states_the_backup_commands_as_readers_that_send_nothing() -> TestR
             "help_states_stdout": true,
         })
     );
+    assert_eq!(
+        stated(&["blobs", "verify"], "0 or 1")?,
+        json!({
+            "options": [
+                ["store", true, "path", null],
+                ["limit", false, "integer", "50"],
+                ["format", false, "enum", "human"],
+                ["json", false, "flag", false],
+            ],
+            "output": "marketvault.blobs.verify/1",
+            "effects": [false, false, []],
+            "exits": {
+                "0": "every blob read back to its digest, the tree was walked whole, and every \
+                      row of blobs names a blob of its length; staging leftovers and digests \
+                      held as both files are counted and do not change the exit",
+                "1": "a blob failed, a directory could not be listed, or a row names a blob \
+                      absent or of another length: the result on stdout",
+                "2": "invalid_argument, input_schema_mismatch (another user_version), io_failed: \
+                      stdout empty",
+                "4": "input_absent (no market.sqlite3): stdout empty",
+                "7": "lease_held (another connection kept the log locked past SQLite's busy \
+                      wait): retryable, stdout empty",
+            },
+            "example_parses": true,
+            "help_states_stdout": true,
+        })
+    );
     Ok(())
 }
 
@@ -526,6 +555,8 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         &["ledger", "--help"],
         &["ledger", "check", "--help"],
         &["snapshot", "--help"],
+        &["blobs", "--help"],
+        &["blobs", "verify", "--help"],
         &["schema", "--help"],
     ] {
         let help = marketvault(level, None)?;
@@ -566,7 +597,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0),
             true,
-            vec![(Some(0), 0, [true; 5]); 7],
+            vec![(Some(0), 0, [true; 5]); 9],
             true,
             (true, true)
         )

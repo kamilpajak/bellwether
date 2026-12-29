@@ -18,6 +18,7 @@ use crate::error::{ErrorCode, MarketError, ERROR_SCHEMA};
 use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
 use crate::snapshot::{self, SNAPSHOT_SCHEMA};
+use crate::verify::{self, VERIFY_SCHEMA};
 
 pub const SCHEMA_SCHEMA: &str = "marketvault.schema/1";
 /// The file holding the vendor's key. No variable holds the key itself (section 13.6).
@@ -55,6 +56,11 @@ pub enum Command {
     },
     /// One consistent copy of market.sqlite3, taken under the store's lease, for the backup.
     Snapshot(SnapshotArgs),
+    /// Read the blob tree against the log.
+    Blobs {
+        #[command(subcommand)]
+        action: BlobsAction,
+    },
     /// The command tree, its outputs, exits and error codes.
     Schema(SchemaArgs),
 }
@@ -135,6 +141,24 @@ pub struct SnapshotArgs {
     /// Accepted for scripts: the command never prompts.
     #[arg(long)]
     pub non_interactive: bool,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BlobsAction {
+    /// Every blob read back to its digest, and the log's rows compared with the tree.
+    Verify(VerifyArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The store directory: market.sqlite3 and blobs/, read only.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The failures listed; `failed` and `listing_failed` count them all.
+    #[arg(long, default_value_t = verify::DEFAULT_LIMIT)]
+    pub limit: usize,
     #[command(flatten)]
     pub output: Output,
 }
@@ -283,7 +307,25 @@ const SNAPSHOT: Leaf = Leaf {
     ],
     example: "marketvault snapshot --store /var/lib/marketvault --out /var/backup/market.sqlite3 --format json",
 };
-const LEAVES: [&Leaf; 4] = [&COLLECT, &CHECK, &SNAPSHOT, &SCHEMA];
+const VERIFY: Leaf = Leaf {
+    path: "blobs verify",
+    output: VERIFY_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length; staging leftovers and digests held as both files are counted and do not change the exit",
+    no: Some("a blob failed, a directory could not be listed, or a row names a blob absent or of another length"),
+    codes: &[
+        (ErrorCode::InvalidArgument, ""),
+        (ErrorCode::InputAbsent, "no market.sqlite3"),
+        (ErrorCode::InputSchemaMismatch, "another user_version"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "another connection kept the log locked past SQLite's busy wait"),
+    ],
+    example: "marketvault blobs verify --store /var/lib/marketvault --format json",
+};
+const LEAVES: [&Leaf; 5] = [&COLLECT, &CHECK, &SNAPSHOT, &VERIFY, &SCHEMA];
 
 /// A leaf's exit lines, from [`ErrorCode`]'s table: under each exit its codes, then what that
 /// exit's class does to the streams.
@@ -543,6 +585,12 @@ pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write)
             action: LedgerAction::Check(args),
         } => (check(args), args.output.or(CHECK.format)),
         Command::Snapshot(args) => (snapshot(args), args.output.or(SNAPSHOT.format)),
+        Command::Blobs {
+            action: BlobsAction::Verify(args),
+        } => (
+            verify::run(&args.store, args.limit),
+            args.output.or(VERIFY.format),
+        ),
         Command::Schema(args) => (
             schema(&args.command).map(|value| (value, 0)),
             args.output.or(SCHEMA.format),
