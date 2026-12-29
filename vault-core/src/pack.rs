@@ -423,11 +423,13 @@ mod tests {
     use super::*;
     use crate::blobs::WritePolicy;
 
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
     /// The exit rule, which the services reach only through their binaries. Mutations
     /// 2026-12-29, each red here: architecture.md section 13.8, "Step 3a-4 as built".
     #[test]
     fn the_exit_is_1_for_a_dry_run_with_members_left_8_for_a_folder_or_store_not_whole_else_0(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> TestResult {
         let store = TempDir::new()?;
         let blobs = BlobStore::new(store.path().join("blobs"), WritePolicy::PlainZstd);
         let named = [format!(
@@ -456,6 +458,35 @@ mod tests {
                 exit(folder(&named, &[], &[]), &named, Some(&out))?,
             ),
             (1, 1, 0, 8, 8, 8, 0, 0)
+        );
+        Ok(())
+    }
+
+    /// What no service test reads of the report. Mutations 2026-12-29, each red here: the same
+    /// block of section 13.8.
+    #[test]
+    fn a_member_left_out_has_its_reason_and_a_run_that_wrote_none_names_no_pack() -> TestResult {
+        let store = TempDir::new()?;
+        let blobs = BlobStore::new(store.path().join("blobs"), WritePolicy::PlainZstd);
+        let kept = blobs.put("a-run", b"a payload")?.digest;
+        let named = [format!("{BLOB} {}", kept.hex())];
+        let out = store.path().join("p.tar");
+        let planned = pack_blobs(&blobs, store.path(), Folder::default(), &named, None)?;
+        fs::write(blobs.compressed_path_of(&kept), b"no zstd frame")?;
+        let damaged = pack_blobs(&blobs, store.path(), Folder::default(), &named, Some(&out))?;
+        let left = |packed: &Packed| -> Vec<(String, &'static str)> {
+            let each = packed.not_packed.iter();
+            each.map(|left| (left.digest.clone(), left.reason))
+                .collect()
+        };
+        assert_eq!(
+            (left(&planned), left(&damaged), damaged.pack, out.exists()),
+            (
+                vec![(kept.hex().to_owned(), "dry_run")],
+                vec![(kept.hex().to_owned(), "digest_mismatch")],
+                None,
+                false
+            )
         );
         Ok(())
     }
