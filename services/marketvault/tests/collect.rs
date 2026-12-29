@@ -473,7 +473,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-16", partial.clone()),
         ("2025-01-17", partial.clone()),
         ("2025-01-23", partial.clone()),
-        ("2025-01-24", partial),
+        ("2025-01-24", partial.clone()),
     ])
     .answering(&session_url("2025-01-15"), not_served());
     let together = failing(&[
@@ -486,6 +486,18 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-16", under_floor()),
         ("2025-01-17", Reply::Status(401, Vec::new())),
     ]);
+    // The second run counts 2025-01-17 and 2025-01-21, then probes 2025-01-16 for 2025-01-15.
+    let at_a_probe = failing(&[
+        ("2025-01-15", partial.clone()),
+        ("2025-01-16", partial),
+        ("2025-01-17", under_floor()),
+        ("2025-01-21", under_floor()),
+    ])
+    .answering(&session_url("2025-01-15"), not_served())
+    .answering(&session_url("2025-01-16"), under_floor());
+    let probing = TempDir::new()?;
+    drop(run(probing.path(), &at_a_probe, "2025-01-23T10:10:00Z")?);
+    let probed = run(probing.path(), &at_a_probe, NEXT_RUN)??;
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let after_two = run(TempDir::new()?.path(), &key_died, LATER_RUN)??;
     let two_listed = ask_by(first.path(), None, 2)?;
@@ -535,7 +547,9 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             sessions_asked(&together).last().cloned(),
             json!([
                 checked(second.path(), "2025-01-30T12:00:00Z")??.value["last_run"]["stopped_by"],
-                after_two.value["stopped_by"]
+                after_two.value["stopped_by"],
+                probed.value["stopped_by"],
+                probed.value["stopped"]["session"]
             ]),
             last_asked,
             closed_between.value["sessions"].clone(),
@@ -559,7 +573,7 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 json!(4999)
             ),
             Some("2025-01-21".to_owned()),
-            json!(["third_refusal", "refused"]),
+            json!(["third_refusal", "refused", "third_refusal", "2025-01-16"]),
             vec![Some("2025-01-21".to_owned()); 4],
             json!({"planned": 7, "asked": 7, "held": 2, "closed_outside": 1, "left_missing": 4}),
             json!(null)
