@@ -2,11 +2,11 @@
 //! (architecture.md section 5.1), and the one error type every command returns. No text here
 //! carries a byte of a vendor body or of the key.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use serde_json::{json, Value};
-use vault_core::BlobError;
+use vault_core::{BlobError, CopyError};
 use vendor_wire::credential::CredentialError;
 use vendor_wire::{BudgetError, LedgerError, PaceRootError};
 
@@ -126,6 +126,12 @@ pub enum MarketError {
     PaceRoot(#[from] PaceRootError),
     #[error("{} is held by another writer", .0.display())]
     LeaseHeld(PathBuf),
+    /// `snapshot` and `blobs pack` never replace a file.
+    #[error("{} exists, and a copy never replaces a file", .0.display())]
+    OutputExists(PathBuf),
+    /// A connection outside the lease kept the log locked past `vault_core`'s busy wait.
+    #[error("a writer outside the lease kept {} locked past {:?}", .0.display(), vault_core::log_copy::BUSY_WAIT)]
+    SourceBusy(PathBuf),
     /// The report of the run so far rides in `details`, as for the two variants below.
     #[error("robots.txt of {} stops the run: {reason}", massive::HOST)]
     RobotsStopped { reason: &'static str, report: Value },
@@ -154,6 +160,28 @@ pub enum MarketError {
     Io(#[from] std::io::Error),
 }
 
+/// `vault_core`'s log copy refusals in this store's words: the log is named by its path, never as
+/// the news store's commit log.
+impl MarketError {
+    #[must_use]
+    pub fn of_copy(failure: CopyError, log: &Path) -> Self {
+        match failure {
+            CopyError::StoreAbsent(path) | CopyError::OutputDirectoryAbsent(path) => {
+                Self::Absent(path)
+            }
+            CopyError::OutputExists(path) => Self::OutputExists(path),
+            CopyError::LeaseHeld(lock) => Self::LeaseHeld(lock),
+            CopyError::SourceBusy => Self::SourceBusy(log.to_path_buf()),
+            CopyError::CopyMalformed(why) => Self::Unparseable {
+                what: format!("the copy of {}", log.display()),
+                why,
+            },
+            CopyError::Sqlite(why) => Self::Sqlite(why),
+            CopyError::Io(why) => Self::Io(why),
+        }
+    }
+}
+
 /// Another connection kept the log locked past SQLite's busy wait: 5.26 to 5.29 s in 3 runs on
 /// 2026-12-28 for `sessions collect` against a `BEGIN EXCLUSIVE` a second connection held.
 fn is_locked(why: &rusqlite::Error) -> bool {
@@ -171,7 +199,7 @@ impl MarketError {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Usage(_) => ErrorCode::InvalidArgument,
+            Self::Usage(_) | Self::OutputExists(_) => ErrorCode::InvalidArgument,
             Self::Absent(_) => ErrorCode::InputAbsent,
             Self::Unparseable { .. } => ErrorCode::InputUnparseable,
             Self::CalendarUncovered { .. } | Self::CalendarStartsLate { .. } => {
@@ -181,7 +209,7 @@ impl MarketError {
             Self::Key(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::Credential(_) => ErrorCode::CredentialKeyMissing,
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
-            Self::LeaseHeld(_) => ErrorCode::LeaseHeld,
+            Self::LeaseHeld(_) | Self::SourceBusy(_) => ErrorCode::LeaseHeld,
             Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::GateRefused { .. } => ErrorCode::GateRefused,

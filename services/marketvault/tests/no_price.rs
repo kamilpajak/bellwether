@@ -1,8 +1,8 @@
 //! No command prints a price, a volume or a return (architecture.md section 13.5). Every command
 //! `schema` lists is run in process over a stub that answers bodies of marked values, and its
 //! result is written through `cli::render`, the function the binary writes its streams with;
-//! `ledger check` is run from its argv through `cli::run`, the binary's dispatch. A dry run of
-//! `sessions collect` is written over each store the run left.
+//! `ledger check` and the backup's commands are run from their argv through `cli::run`, the
+//! binary's dispatch. A dry run of `sessions collect` is written over each store the run left.
 
 mod support;
 
@@ -20,7 +20,12 @@ use vault_core::blobs::BlobStore;
 const TOKEN: &str = "QJXMARKEDVALUE7F3A9C1E";
 const NUMBER: u64 = 918_273_645_546;
 /// The commands this test runs: equal to `schema`'s list, or the test is red.
-const COMMANDS: [&[&str]; 3] = [&["sessions", "collect"], &["ledger", "check"], &["schema"]];
+const COMMANDS: [&[&str]; 4] = [
+    &["sessions", "collect"],
+    &["ledger", "check"],
+    &["snapshot"],
+    &["schema"],
+];
 /// After every run below has ended: `ledger check` reads each attempt the run closed.
 const CHECKED_AT: &str = "2025-01-24T12:00:00Z";
 /// Each form `ledger check` is run in over each store.
@@ -43,6 +48,19 @@ fn marked(shape: &str) -> Vec<u8> {
         .replace("NAME", &format!("ZZ{TOKEN}"))
         .replace("NUMBER", &NUMBER.to_string())
         .into_bytes()
+}
+
+/// One command from its words through `cli::parse` and `cli::run`: its exit and its two streams.
+fn dispatched(words: &[&str]) -> Result<(u8, [String; 2]), clap::Error> {
+    let argv: Vec<String> = [&["marketvault"], words]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let exit = cli::run(&cli::parse(&argv)?, &argv, &mut out, &mut err);
+    let shown = [out, err].map(|stream| String::from_utf8_lossy(&stream).into_owned());
+    Ok((exit, shown))
 }
 
 /// Every text one command's result is written as: its `{:?}`, and both streams of both formats.
@@ -142,6 +160,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let mut blobs_marked = Vec::new();
     let mut naming_an_attempt = Vec::new();
     let mut listing = Vec::new();
+    let mut backed_up = Vec::new();
     for stub in asking.iter().chain(&closing).chain(&stopped_at_robots) {
         let temp = TempDir::new()?;
         let ended = run(temp.path(), stub, RUN)?;
@@ -172,19 +191,27 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             &planned.map(|plan| (plan.value, plan.exit)),
         ));
         texts.push(format!("{:?}", checked(temp.path(), CHECKED_AT)?));
+        let backup = TempDir::new()?;
         for format in FORMATS {
             let store = temp.path().to_str().unwrap_or_default();
-            let argv: Vec<String> = ["marketvault", "ledger", "check", "--at", CHECKED_AT]
-                .into_iter()
-                .chain(["--store", store, "--calendar", COMMITTED_CALENDAR])
-                .chain(["--format", format])
-                .map(str::to_owned)
-                .collect();
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            texts.push(cli::run(&cli::parse(&argv)?, &argv, &mut out, &mut err).to_string());
-            let out = String::from_utf8_lossy(&out).into_owned();
-            naming_an_attempt.push(out.contains(r#""last_attempt":{"#));
-            texts.extend([out, String::from_utf8_lossy(&err).into_owned()]);
+            let check = ["ledger", "check", "--at", CHECKED_AT, "--store", store];
+            let (exit, shown) = dispatched(
+                &[
+                    &check[..],
+                    &["--calendar", COMMITTED_CALENDAR, "--format", format],
+                ]
+                .concat(),
+            )?;
+            texts.push(exit.to_string());
+            naming_an_attempt.push(shown[0].contains(r#""last_attempt":{"#));
+            texts.extend(shown);
+            let copy = backup.path().join(format!("{format}.sqlite3"));
+            let copy = copy.to_str().unwrap_or_default();
+            let (exit, shown) = dispatched(&[
+                "snapshot", "--store", store, "--out", copy, "--format", format,
+            ])?;
+            backed_up.push(exit);
+            texts.extend(shown);
         }
         let blobs = BlobStore::new(temp.path().join(BLOBS), WRITE_POLICY);
         let mut marked = false;
@@ -209,6 +236,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             blobs_marked,
             listing,
             naming_an_attempt,
+            backed_up,
             listed["commands"].as_array().map(|commands| commands
                 .iter()
                 .map(|command| command["path"].clone())
@@ -229,6 +257,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
                 vec![false; reports(closing.len() + stopped_at_robots.len())]
             ]
             .concat(),
+            vec![0; reports(asking.len() + closing.len() + stopped_at_robots.len())],
             Some(ran),
             Vec::new()
         )

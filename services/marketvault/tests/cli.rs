@@ -152,7 +152,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             ])
         })
         .collect();
-    let format_of_schema = commands.get(2).map(|command| command["options"][1].clone());
+    let format_of_schema = commands.last().map(|command| command["options"][1].clone());
     let codes: Vec<(String, u64, bool)> = schema["error_codes"]
         .as_array()
         .cloned()
@@ -230,6 +230,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             vec![
                 json!(["sessions", "collect"]),
                 json!(["ledger", "check"]),
+                json!(["snapshot"]),
                 json!(["schema"])
             ],
             vec![
@@ -246,6 +247,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
             ],
             vec![
                 json!([true, true, ["MASSIVE_API_KEY_FILE"]]),
+                json!([false, false, []]),
                 json!([false, false, []]),
                 json!([false, false, []])
             ],
@@ -359,6 +361,75 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
     Ok(())
 }
 
+/// One backup command as the manifest states it: each option's name, requiredness, type and
+/// default; its output; whether it writes the store or sends; its exit lines; and whether its
+/// example parses and its help states the exits that write the result.
+fn stated(path: &[&str], on_stdout: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let out = marketvault(&[&["schema"], path].concat(), None)?;
+    let one: Value = serde_json::from_slice(&out.stdout)?;
+    let command = one["commands"][0].clone();
+    let options: Vec<Value> = command["options"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|option| {
+            json!([
+                option["name"],
+                option["required"],
+                option["type"],
+                option["default"]
+            ])
+        })
+        .collect();
+    let example: Vec<String> = serde_json::from_value(command["example"].clone())?;
+    let help = marketvault(&[path, &["--help"]].concat(), None)?;
+    let shown = String::from_utf8_lossy(&help.stdout).into_owned();
+    Ok(json!({
+        "options": options,
+        "output": command["output"],
+        "effects": [command["writes_store"], command["sends_requests"], one["env"]],
+        "exits": command["exits"],
+        "example_parses": marketvault::cli::parse(&example).is_ok(),
+        "help_states_stdout": shown.contains(&format!(
+            "stdout: for exit {on_stdout}, one {} object",
+            command["output"].as_str().unwrap_or_default()
+        )),
+    }))
+}
+
+/// The backup's commands in the manifest and in their help: readers of the store that send
+/// nothing and read no variable. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+#[test]
+fn the_schema_states_the_backup_commands_as_readers_that_send_nothing() -> TestResult {
+    assert_eq!(
+        stated(&["snapshot"], "0")?,
+        json!({
+            "options": [
+                ["store", true, "path", null],
+                ["out", true, "path", null],
+                ["dry-run", false, "flag", false],
+                ["non-interactive", false, "flag", false],
+                ["format", false, "enum", "human"],
+                ["json", false, "flag", false],
+            ],
+            "output": "marketvault.snapshot/1",
+            "effects": [false, false, []],
+            "exits": {
+                "0": "the copy is written, or a dry run found every input",
+                "2": "invalid_argument (--out exists), input_unparseable (the copy fails \
+                      quick_check), io_failed: stdout empty",
+                "4": "input_absent (no market.sqlite3, or no directory for --out): stdout empty",
+                "7": "lease_held (a writer holds the lease, or a connection outside it kept the \
+                      log locked past the busy wait): retryable, stdout empty",
+            },
+            "example_parses": true,
+            "help_states_stdout": true,
+        })
+    );
+    Ok(())
+}
+
 /// `schema <path>` prints that command alone, with the variable it reads, in either spelling of
 /// JSON; a path no command has is refused. Mutations 2026-12-28, each red here: the path
 /// ignored; the manifest's `env` emptied whenever a path is asked.
@@ -454,6 +525,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
         &["sessions", "collect", "--help"],
         &["ledger", "--help"],
         &["ledger", "check", "--help"],
+        &["snapshot", "--help"],
         &["schema", "--help"],
     ] {
         let help = marketvault(level, None)?;
@@ -494,7 +566,7 @@ fn a_parser_refusal_is_an_invalid_argument_object_and_help_is_a_result() -> Test
             (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0),
             true,
-            vec![(Some(0), 0, [true; 5]); 6],
+            vec![(Some(0), 0, [true; 5]); 7],
             true,
             (true, true)
         )

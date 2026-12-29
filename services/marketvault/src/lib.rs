@@ -11,4 +11,5 @@ pub mod error;
 pub mod ledger;
 pub mod pace_option;
 pub mod plan;
+pub mod snapshot;
 pub mod store;

@@ -17,6 +17,7 @@ use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, MarketError, ERROR_SCHEMA};
 use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA};
 use crate::pace_option::Pace;
+use crate::snapshot::{self, SNAPSHOT_SCHEMA};
 
 pub const SCHEMA_SCHEMA: &str = "marketvault.schema/1";
 /// The file holding the vendor's key. No variable holds the key itself (section 13.6).
@@ -52,6 +53,8 @@ pub enum Command {
         #[command(subcommand)]
         action: LedgerAction,
     },
+    /// One consistent copy of market.sqlite3, taken under the store's lease, for the backup.
+    Snapshot(SnapshotArgs),
     /// The command tree, its outputs, exits and error codes.
     Schema(SchemaArgs),
 }
@@ -114,6 +117,24 @@ pub struct CheckArgs {
     /// The session calendar, a marketvault.sessions/1 file.
     #[arg(long)]
     pub calendar: PathBuf,
+    #[command(flatten)]
+    pub output: Output,
+}
+
+#[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    /// The store directory.
+    #[arg(long)]
+    pub store: PathBuf,
+    /// The file the copy is written to; never replaced, its directory must exist.
+    #[arg(long)]
+    pub out: PathBuf,
+    /// Check the inputs and the lease, read the source's version and size, write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Accepted for scripts: the command never prompts.
+    #[arg(long)]
+    pub non_interactive: bool,
     #[command(flatten)]
     pub output: Output,
 }
@@ -244,7 +265,25 @@ const CHECK: Leaf = Leaf {
     ],
     example: "marketvault ledger check --at 2026-12-28T10:30:00Z --store /var/lib/marketvault --calendar sessions.json --format json",
 };
-const LEAVES: [&Leaf; 3] = [&COLLECT, &CHECK, &SCHEMA];
+const SNAPSHOT: Leaf = Leaf {
+    path: "snapshot",
+    output: SNAPSHOT_SCHEMA,
+    format: Format::Human,
+    writes_store: false,
+    sends_requests: false,
+    env: &[],
+    done: "the copy is written, or a dry run found every input",
+    no: None,
+    codes: &[
+        (ErrorCode::InvalidArgument, "--out exists"),
+        (ErrorCode::InputAbsent, "no market.sqlite3, or no directory for --out"),
+        (ErrorCode::InputUnparseable, "the copy fails quick_check"),
+        (ErrorCode::IoFailed, ""),
+        (ErrorCode::LeaseHeld, "a writer holds the lease, or a connection outside it kept the log locked past the busy wait"),
+    ],
+    example: "marketvault snapshot --store /var/lib/marketvault --out /var/backup/market.sqlite3 --format json",
+};
+const LEAVES: [&Leaf; 4] = [&COLLECT, &CHECK, &SNAPSHOT, &SCHEMA];
 
 /// A leaf's exit lines, from [`ErrorCode`]'s table: under each exit its codes, then what that
 /// exit's class does to the streams.
@@ -484,6 +523,16 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), MarketError> {
     Ok((checked.value, checked.exit))
 }
 
+/// The copy goes to `--out`, outside the store, which is only read.
+fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), MarketError> {
+    let ask = snapshot::Ask {
+        store: args.store.clone(),
+        out: args.out.clone(),
+        dry_run: args.dry_run,
+    };
+    Ok((snapshot::run(&ask)?, 0))
+}
+
 /// Runs one command and writes its streams through [`render`]. Returns the exit.
 pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (answered, format) = match &cli.command {
@@ -493,6 +542,7 @@ pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write)
         Command::Ledger {
             action: LedgerAction::Check(args),
         } => (check(args), args.output.or(CHECK.format)),
+        Command::Snapshot(args) => (snapshot(args), args.output.or(SNAPSHOT.format)),
         Command::Schema(args) => (
             schema(&args.command).map(|value| (value, 0)),
             args.output.or(SCHEMA.format),
