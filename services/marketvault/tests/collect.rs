@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use marketvault::cli::{render, Format};
 use marketvault::collect::{dry_run, Deadline, DEFAULT_LIMIT};
 use marketvault::error::MarketError;
-use marketvault::store::{stamp, Writer, BLOBS, LOG, WRITE_POLICY};
+use marketvault::store::{stamp, Writer, BLOBS, LOG, SCHEMA_VERSION, WRITE_POLICY};
 use serde_json::{json, Value};
 use support::*;
 use tempfile::TempDir;
@@ -145,18 +145,18 @@ fn a_run_with_no_session_to_ask_asks_nothing_and_exits_0() -> TestResult {
     Ok(())
 }
 
-/// Section 13.6: an answer that disallows the path stops the run before any session. Mutation
-/// 2026-12-28, the path check dropped: red here.
+/// Section 13.6: an answer that disallows the path stops the run before any session, and says
+/// no. Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3b-1 as built".
 #[test]
-fn robots_that_disallow_the_grouped_daily_path_ask_nothing_else_and_exit_7() -> TestResult {
+fn robots_that_disallow_the_grouped_daily_path_ask_nothing_else() -> TestResult {
     let temp = TempDir::new()?;
     let stub = Stub::serving(&PLANNED).replacing(
         &robots_url(),
         Reply::Status(OK, b"User-agent: *\nDisallow: /v2/aggs\n".to_vec()),
     );
     let refused = run(temp.path(), &stub, RUN)?;
-    let Err(MarketError::RobotsStopped { reason, report }) = &refused else {
-        return Err(format!("not stopped by robots: {refused:?}").into());
+    let Err(MarketError::RobotsRefused { reason, report }) = &refused else {
+        return Err(format!("not refused by robots: {refused:?}").into());
     };
     assert_eq!(
         (
@@ -168,9 +168,9 @@ fn robots_that_disallow_the_grouped_daily_path_ask_nothing_else_and_exit_7() -> 
         ),
         (
             "disallowed",
-            json!({"code": 7, "error_code": "robots_stopped", "retryable": true}),
+            json!({"code": 2, "error_code": "robots_refused", "retryable": false}),
             vec![robots_url()],
-            vec!["7|robots".to_owned()],
+            vec!["2|robots".to_owned()],
             vec!["robots|usable".to_owned()]
         )
     );
@@ -178,13 +178,17 @@ fn robots_that_disallow_the_grouped_daily_path_ask_nothing_else_and_exit_7() -> 
 }
 
 /// Every answer but a 200 that parses and a 404 stops the run, each under its reason, with the
-/// attempt closed under `verdict_of`'s verdict. Mutation 2026-12-28, a stop of the reading
-/// read as no rules: red here.
+/// attempt closed under `verdict_of`'s verdict: a no under `robots_refused`, exit 2, suggesting
+/// nothing; an outage under `robots_stopped`, exit 7, suggesting its argv.
+/// Mutations: architecture.md section 13.8, "Step 3a-2 as built" and "Step 3b-1 as built".
 #[test]
 fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult {
     let mut seen = Vec::new();
     for reply in [
+        Reply::Status(401, Vec::new()),
         Reply::Status(403, Vec::new()),
+        Reply::OverLimit(OK, ROBOTS.to_vec()),
+        Reply::Status(429, Vec::new()),
         Reply::Status(503, Vec::new()),
         Reply::Transport,
         Reply::Status(OK, NOT_JSON.to_vec()),
@@ -192,21 +196,35 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
     ] {
         let temp = TempDir::new()?;
         let stub = Stub::serving(&PLANNED).replacing(&robots_url(), reply);
-        let reason = match run(temp.path(), &stub, RUN)? {
-            Err(MarketError::RobotsStopped { reason, .. }) => reason,
-            other => return Err(format!("not stopped by robots: {other:?}").into()),
-        };
+        let ended = run(temp.path(), &stub, RUN)?.map(|report| (report.value, report.exit));
+        let (argv, mut err) = (["marketvault".to_owned()], Vec::new());
+        let exit = render(&ended, Format::Json, &argv, &mut Vec::new(), &mut err);
+        let object: Value = serde_json::from_slice(&err)?;
         let verdict = rows(temp.path(), "SELECT verdict FROM attempts")?.join(",");
-        seen.push((reason, verdict, stub.asked().len()));
+        seen.push((
+            object["details"]["reason"].clone(),
+            verdict,
+            json!([exit, object["code"], object["suggestions"]]),
+            object["details"]["report"]["exit"]["error_code"] == object["code"],
+            stub.asked().len(),
+        ));
     }
+    let ended = |reason: &str, verdict: &str, told: Value| {
+        (json!(reason), verdict.to_owned(), told, true, 1)
+    };
+    let refused = json!([2, "robots_refused", []]);
+    let stopped = json!([7, "robots_stopped", [["marketvault"]]]);
     assert_eq!(
         seen,
         vec![
-            ("not_answered", "permanent_failure".to_owned(), 1),
-            ("not_answered", "transient_failure".to_owned(), 1),
-            ("not_answered", "transient_failure".to_owned(), 1),
-            ("unparseable", "usable".to_owned(), 1),
-            ("crawl_delay_over_interval", "usable".to_owned(), 1),
+            ended("not_answered", "permanent_failure", refused.clone()),
+            ended("not_answered", "permanent_failure", refused.clone()),
+            ended("not_answered", "permanent_failure", refused.clone()),
+            ended("not_answered", "transient_failure", stopped.clone()),
+            ended("not_answered", "transient_failure", stopped.clone()),
+            ended("not_answered", "transient_failure", stopped),
+            ended("unparseable", "usable", refused.clone()),
+            ended("crawl_delay_over_interval", "usable", refused),
         ]
     );
     Ok(())
@@ -366,8 +384,8 @@ fn an_answer_that_is_not_held_keeps_its_body_and_names_why() -> TestResult {
         let stub = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), reply);
         let ended = run(temp.path(), &stub, RUN)?;
         let listed = match &ended {
-            Ok(report) => report.value["attempts"][0].clone(),
-            Err(MarketError::VendorUnreachable { report, .. }) => report["attempts"][0].clone(),
+            Ok(report) => report.value["unusable"][0].clone(),
+            Err(MarketError::VendorUnreachable { report, .. }) => report["unusable"][0].clone(),
             Err(other) => return Err(format!("another error: {other:?}").into()),
         };
         let attempt = rows(
@@ -427,8 +445,9 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
 /// The run stops at the third answer in a row that left its session missing, whatever the
-/// refusal; a session held or closed starts the count again; `--limit` bounds only the list.
-/// Mutations: architecture.md section 13.8, "Step 3a-3 as built" and "Step 3a-3b as built".
+/// refusal, `third_refusal` in the run's row and in `ledger check`; a 401 after two is `refused`;
+/// a session held or closed starts the count again; `--limit` bounds only the list.
+/// Mutations: architecture.md section 13.8, "Step 3a-3", "3a-3b" and "Step 3b-1 as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
 {
@@ -462,7 +481,13 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
         ("2025-01-17", absent),
         ("2025-01-21", cut),
     ]);
+    let key_died = failing(&[
+        ("2025-01-15", under_floor()),
+        ("2025-01-16", under_floor()),
+        ("2025-01-17", Reply::Status(401, Vec::new())),
+    ]);
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
+    let after_two = run(TempDir::new()?.path(), &key_died, LATER_RUN)??;
     let two_listed = ask_by(first.path(), None, 2)?;
     let went_on = run_asking(&two_listed, &apart, LATER_RUN)??;
     let two_of_three = ask_by(second.path(), None, 2)?;
@@ -496,11 +521,11 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             report.value["sessions"].clone(),
             report.value["stopped_by"].clone(),
             report.value["stopped"]["session"].clone(),
-            report.value["attempts"]
+            report.value["unusable"]
                 .as_array()
                 .map_or(0, std::vec::Vec::len),
             report.value["exit"]["error_code"].clone(),
-            report.value["attempts"][0]["rows"].clone(),
+            report.value["unusable"][0]["rows"].clone(),
         )
     };
     assert_eq!(
@@ -508,6 +533,10 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             told(&went_on),
             told(&stopped),
             sessions_asked(&together).last().cloned(),
+            json!([
+                checked(second.path(), "2025-01-30T12:00:00Z")??.value["last_run"]["stopped_by"],
+                after_two.value["stopped_by"]
+            ]),
             last_asked,
             closed_between.value["sessions"].clone(),
             closed_between.value["stopped_by"].clone()
@@ -523,13 +552,14 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
             ),
             (
                 json!({"planned": 7, "asked": 4, "held": 1, "closed_outside": 0, "left_missing": 6}),
-                json!("refused"),
+                json!("third_refusal"),
                 json!("2025-01-21"),
                 2,
                 json!("partial_collect"),
                 json!(4999)
             ),
             Some("2025-01-21".to_owned()),
+            json!(["third_refusal", "refused"]),
             vec![Some("2025-01-21".to_owned()); 4],
             json!({"planned": 7, "asked": 7, "held": 2, "closed_outside": 1, "left_missing": 4}),
             json!(null)
@@ -579,7 +609,7 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
     }
     assert_eq!(
         (
-            report.value["attempts"].as_array().map(Vec::len),
+            report.value["unusable"].as_array().map(Vec::len),
             (report.exit, report.value["sessions"].clone()),
             (again.exit, again.value["sessions"].clone()),
             rows(temp.path(), SESSION_ROWS)?
@@ -721,7 +751,7 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
                 report.value["stopped_by"].clone(),
                 report.value["exit"]["error_code"].clone()
             ),
-            report.value["attempts"][0]["refusal"].clone(),
+            report.value["unusable"][0]["refusal"].clone(),
             sessions_asked(&next),
             again.value["sessions"].clone(),
             rows(temp.path(), "SELECT session, state FROM sessions")?,
@@ -737,7 +767,7 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
                     .map(|day| format!("2025-01-{day}"))
                     .to_vec(),
                 json!({"planned": 5, "asked": 5, "held": 2, "closed_outside": 0, "left_missing": 3}),
-                json!("refused")
+                json!("third_refusal")
             ),
             (
                 ["15", "16", "17"]
@@ -817,7 +847,7 @@ fn standing_refusals_are_asked_after_the_sessions_never_asked_least_recently_ask
             let stub = replies.iter().fold(served, |stub, (day, reply)| {
                 stub.replacing(&session_url(&format!("2025-01-{day}")), reply.clone())
             });
-            let planned = days(&dry_run(&ask(temp.path())?, &Tick::at(at)?)?.value["planned"]);
+            let planned = days(&dry_run(&ask(temp.path())?, &Tick::at(at)?)?.value["plan"]);
             let stated = match checked(temp.path(), at)? {
                 Ok(read) => days(&read.value["missing"]) == planned,
                 Err(_) => !temp.path().join(LOG).exists(),
@@ -1046,6 +1076,7 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
             .answering(&third, under_floor()),
         Stub::serving(&PLANNED).replacing(&first, Reply::GateHeld),
         Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(500, Vec::new())),
+        Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(403, Vec::new())),
         late(Stub::serving(&PLANNED), &first),
         late(
             Stub::serving(&PLANNED).replacing(&first, under_floor()),
@@ -1087,11 +1118,12 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
             bucket(json!("partial_collect"), 8, Some(true), "refused"),
             bucket(json!("partial_collect"), 8, Some(true), "null"),
             bucket(json!("vendor_refused_all"), 8, Some(false), "refused"),
-            bucket(json!("vendor_refused_all"), 8, Some(false), "transient"),
+            bucket(json!("vendor_refused_all"), 8, Some(false), "third_refusal"),
             bucket(json!("vendor_unreachable"), 7, None, "transient"),
-            bucket(json!("vendor_unreachable"), 7, None, "transient"),
+            bucket(json!("vendor_unreachable"), 7, None, "third_refusal"),
             bucket(json!("gate_refused"), 7, None, "gate_refused"),
             bucket(json!("robots_stopped"), 7, None, "robots"),
+            bucket(json!("robots_refused"), 2, None, "robots"),
             bucket(json!("partial_collect"), 8, Some(false), "deadline"),
             bucket(json!("vendor_unreachable"), 7, None, "deadline"),
         ]
@@ -1430,7 +1462,7 @@ fn a_gate_refusal_closes_the_attempt_not_sent_and_ends_gate_refused_or_deadline(
             )?,
             rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
             report["past_deadline"].clone(),
-            dry_run(&ask(temp.path())?, &Tick::at(AFTER_RUN)?)?.value["planned"].clone(),
+            dry_run(&ask(temp.path())?, &Tick::at(AFTER_RUN)?)?.value["plan"].clone(),
             checked(temp.path(), AFTER_RUN)??.value["missing"][0]["session"].clone(),
         ));
     }
@@ -1563,11 +1595,15 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
     let planned = dry_run(&two_listed, &Tick::at("2025-02-04T10:10:00Z")?)?;
     let after = files_under(&store)?;
     drop(live);
-    rusqlite::Connection::open(store.join(LOG))?.execute_batch("PRAGMA user_version = 1")?;
+    let at_version = |version: i64| {
+        rusqlite::Connection::open(store.join(LOG))?
+            .execute_batch(&format!("PRAGMA user_version = {version}"))
+    };
+    at_version(SCHEMA_VERSION - 1)?;
     let older = dry_run(&ask(&store)?, &Tick::at(RUN)?)
         .err()
         .map(|why| why.code().name());
-    rusqlite::Connection::open(store.join(LOG))?.execute_batch("PRAGMA user_version = 2")?;
+    at_version(SCHEMA_VERSION)?;
     let digest = canon::FileDigest::of(&std::fs::read(COMMITTED_CALENDAR)?);
     assert_eq!(
         (
@@ -1575,7 +1611,7 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
             whole.exit,
             whole.value,
             absent.exists(),
-            planned.value["planned"].clone(),
+            planned.value["plan"].clone(),
             planned.value["limit"].clone(),
             planned.value["sessions"].clone(),
             planned.value["deadline"].clone(),
@@ -1593,11 +1629,11 @@ fn a_dry_run_plans_from_the_store_and_the_calendar_and_creates_nothing() -> Test
                 "deadline": null,
                 "calendar": {"sha256": digest.hex(), "first": "2025-01-02", "last": "2027-12-31"},
                 "limit": 50,
-                "planned": PLANNED,
+                "plan": PLANNED,
                 "swept": {"attempts": 0, "runs": 0},
                 "robots": null,
                 "sessions": {"planned": 3, "asked": 0, "held": 0, "closed_outside": 0, "left_missing": 3},
-                "attempts": [],
+                "unusable": [],
                 "stopped_by": null,
                 "stopped": null,
                 "past_deadline": null,

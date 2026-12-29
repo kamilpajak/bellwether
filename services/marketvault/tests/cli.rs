@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Utc};
 use marketvault::cli::KEY_FILE_VARIABLE;
 use marketvault::error::ErrorCode;
-use marketvault::store::{Writer, LOCK};
+use marketvault::store::{Writer, LOCK, LOG, SCHEMA_VERSION};
 use serde_json::{json, Value};
 use support::files_under;
 use tempfile::TempDir;
@@ -116,7 +116,8 @@ fn the_binary_the_tests_spawn_sends_to_loopback_only() {
 /// `string`; `sessions collect` stated to send nothing; a code left out of the command's
 /// list; `lease_held` given exit 4 in the error table; an exit line listing the codes of
 /// every exit above it too; the retryable clause on the exits that are not; the stdout clause
-/// on the exits that leave it empty; `sessions collect` stated to read no variable.
+/// on the exits that leave it empty; `sessions collect` stated to read no variable. Since
+/// 2026-12-30: architecture.md section 13.8, "Step 3b-1 as built".
 #[test]
 fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
     let out = marketvault(&["schema"], None)?;
@@ -176,6 +177,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
         ("credential_key_exposed", 2, false),
         ("io_failed", 2, false),
         ("pace_root_split", 2, false),
+        ("robots_refused", 2, false),
         ("lease_held", 7, true),
         ("robots_stopped", 7, true),
         ("gate_refused", 7, true),
@@ -242,7 +244,7 @@ fn the_schema_names_every_command_option_exit_and_error_code() -> TestResult {
                 json!(["deadline", false, "string", null, null]),
                 json!(["deadline-after", false, "integer", null, null]),
                 json!(["dry-run", false, "flag", false, null]),
-                json!(["limit", false, "integer", "50", null]),
+                json!(["limit", false, "integer", 50, null]),
                 json!(["non-interactive", false, "flag", false, null]),
                 json!(["format", false, "enum", "human", ["human", "json"]]),
                 json!(["json", false, "flag", false, null]),
@@ -436,7 +438,7 @@ fn the_schema_states_the_backup_commands_as_readers_that_send_nothing() -> TestR
         json!({
             "options": [
                 ["store", true, "path", null],
-                ["limit", false, "integer", "50"],
+                ["limit", false, "integer", 50],
                 ["format", false, "enum", "human"],
                 ["json", false, "flag", false],
             ],
@@ -570,6 +572,31 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
             true
         )
     );
+    Ok(())
+}
+
+/// Another `user_version` is refused with the log's path and both numbers in `details`, by the
+/// writer and by a reader. Mutations: architecture.md section 13.8, "Step 3b-1 as built".
+#[test]
+fn a_store_of_another_version_is_named_in_details() -> TestResult {
+    let (store, root) = (TempDir::new()?, TempDir::new()?);
+    let key = key_file(root.path(), 0o600)?;
+    let calendar = far_calendar(root.path())?;
+    let log = store.path().join(LOG);
+    let older = SCHEMA_VERSION - 1;
+    rusqlite::Connection::open(&log)?.execute_batch(&format!("PRAGMA user_version = {older}"))?;
+    let reader = ["blobs", "verify", "--store", text(store.path()), "--json"];
+    let argv = collect(store.path(), root.path(), text(&calendar));
+    for out in [marketvault(&argv, Some(&key))?, marketvault(&reader, None)?] {
+        let object: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(
+            (refusal(&out)?, object["details"].clone()),
+            (
+                (Some(2), 0, json!("input_schema_mismatch")),
+                json!({"path": text(&log), "found": older, "expected": SCHEMA_VERSION})
+            )
+        );
+    }
     Ok(())
 }
 
@@ -872,7 +899,7 @@ fn a_dry_run_reads_the_key_plans_and_sends_nothing() -> TestResult {
             (dry.status.code(), dry.stderr.len()),
             json!([report["dry_run"], report["run_id"], report["deadline"]]),
             after,
-            report["planned"].as_array().map(Vec::len),
+            report["plan"].as_array().map(Vec::len),
             report["sessions"]["planned"]
                 .as_u64()
                 .is_some_and(|planned| planned > 3),
@@ -929,7 +956,7 @@ fn no_row_of_the_store_and_no_stream_holds_the_key() -> TestResult {
             object["details"]["reason"].clone(),
             report["robots"]["outcome"].clone(),
             report["deadline"].is_string(),
-            report["planned"].as_array().map(Vec::len),
+            report["plan"].as_array().map(Vec::len),
             written.len() >= 2,
             leaks
         ),

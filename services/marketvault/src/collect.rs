@@ -56,7 +56,7 @@ pub struct Ask {
     pub calendar: Calendar,
     /// No request is reserved after it; `None` is no deadline.
     pub deadline: Option<Deadline>,
-    /// How many planned sessions, and how many attempts that held nothing, the report lists.
+    /// How many sessions of the report's `plan`, and how many attempts of its `unusable`, it lists.
     pub limit: usize,
 }
 
@@ -148,7 +148,8 @@ pub struct Report {
 /// Why a run stopped before its plan ended.
 #[derive(Debug)]
 enum Stop {
-    Robots(RunStop),
+    /// `refused` when robots.txt said no, so a later run would be told the same.
+    Robots { why: RunStop, refused: bool },
     Gate {
         attempt_id: String,
         why: BudgetError,
@@ -156,22 +157,34 @@ enum Stop {
     /// A reservation past the run's deadline, or a gate wait owed past it: the report's
     /// `past_deadline`.
     Deadline(Value),
-    /// An answer the run does not go on after: the table's stop rows, the last of
-    /// [`REFUSALS_IN_A_ROW`], and a 403 `NOT_AUTHORIZED` the run could not prove.
-    Answer {
-        permanent: bool,
-    },
+    /// An answer the run does not go on after: the table's stop rows, and a 403
+    /// `NOT_AUTHORIZED` the run could not prove.
+    Answer { permanent: bool },
+    /// The last of [`REFUSALS_IN_A_ROW`].
+    ThirdRefusal,
 }
 
 impl Stop {
-    /// `runs.stopped_by`: an answer stops the run under its verdict's name.
+    /// An answer that is no 200 and no 404 says no when its verdict is `permanent`, as a 401 or a
+    /// 403 is; a 429, a 5xx and a transport error are an outage.
+    const fn robots(why: RunStop, permanent: bool) -> Self {
+        let refused = match why {
+            RunStop::Disallowed | RunStop::Unparseable | RunStop::CrawlDelayOverInterval => true,
+            RunStop::NotAnswered => permanent,
+        };
+        Self::Robots { why, refused }
+    }
+
+    /// `runs.stopped_by`: an answer stops the run under its verdict's name, the third refusal in
+    /// a row under its own.
     const fn name(&self) -> &'static str {
         match self {
-            Self::Robots(_) => "robots",
+            Self::Robots { .. } => "robots",
             Self::Gate { .. } => "gate_refused",
             Self::Deadline(_) => "deadline",
             Self::Answer { permanent: true } => "refused",
             Self::Answer { permanent: false } => "transient",
+            Self::ThirdRefusal => "third_refusal",
         }
     }
 }
@@ -281,7 +294,7 @@ struct Driver<'a> {
     /// The newest session this run holds: what proves the key is served.
     newest_held_here: Option<NaiveDate>,
     /// The first `limit` session attempts whose answer held nothing.
-    attempts: Vec<Value>,
+    unusable: Vec<Value>,
     /// The last of them, whatever the limit.
     last_unusable: Option<Unusable>,
     /// The attempt whose answer stopped the run.
@@ -433,11 +446,10 @@ impl Driver<'_> {
         let interval = transport().budget.per_host.unwrap_or_default();
         let (described, request) = robots_request();
         let robots = match self.turn(described, &request, |answer| {
-            (
-                verdict_of(answer),
-                Commit::default(),
-                rules_for_a_run(answer, interval),
-            )
+            let verdict = verdict_of(answer);
+            let rules = rules_for_a_run(answer, interval)
+                .map_err(|why| Stop::robots(why, verdict == Verdict::PermanentFailure));
+            (verdict, Commit::default(), rules)
         })? {
             Ok(turn) => turn,
             Err(stop) => return Ok(Some(stop)),
@@ -447,7 +459,7 @@ impl Driver<'_> {
         self.robots["reading"] = json!(reading.map(|rules| rules.reading().name()));
         let rules: Option<Robots> = match robots.got {
             Ok(rules) => rules,
-            Err(stop) => return Ok(Some(Stop::Robots(stop))),
+            Err(stop) => return Ok(Some(stop)),
         };
         let mut left: VecDeque<NaiveDate> = planned.iter().copied().collect();
         while let Some(session) = left.pop_front() {
@@ -472,10 +484,14 @@ impl Driver<'_> {
         Ok(None)
     }
 
-    /// The run stops at the last answer that held nothing, under that answer's verdict.
+    /// The run stops at the last answer that held nothing: the third in a row, or under that
+    /// answer's verdict.
     fn stop_here(&mut self) -> Stop {
         let last = self.last_unusable.as_ref();
         self.stopped = last.map_or(Value::Null, |last| last.row.clone());
+        if self.in_a_row >= REFUSALS_IN_A_ROW {
+            return Stop::ThirdRefusal;
+        }
         Stop::Answer {
             permanent: last.is_some_and(|last| last.permanent),
         }
@@ -500,7 +516,7 @@ impl Driver<'_> {
     ) -> Result<Result<After, Stop>, MarketError> {
         let (described, request) = session_request(session);
         if !allows_url(rules, &request.url) {
-            return Ok(Err(Stop::Robots(RunStop::Disallowed)));
+            return Ok(Err(Stop::robots(RunStop::Disallowed, false)));
         }
         // Rule 5: an older day asked is not closed `outside_history`, or this day was answered 200.
         let preceded = self.oldest_asked.is_some_and(|asked| asked < session)
@@ -546,8 +562,8 @@ impl Driver<'_> {
         row["rows"] = json!(read.rows);
         row["refusal"] = json!(read.refusal.map(Refusal::name));
         row["reason"] = json!(read.reason);
-        if self.attempts.len() < self.limit {
-            self.attempts.push(row.clone());
+        if self.unusable.len() < self.limit {
+            self.unusable.push(row.clone());
         }
         self.last_unusable = Some(Unusable {
             row,
@@ -584,7 +600,7 @@ struct Done {
     asked: usize,
     held: usize,
     closed_outside: usize,
-    attempts: Vec<Value>,
+    unusable: Vec<Value>,
     stopped_by: Option<&'static str>,
     stopped: Value,
     past_deadline: Value,
@@ -616,7 +632,7 @@ fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done)
         "deadline": deadline.map(store::stamp),
         "calendar": ask.calendar.named(),
         "limit": ask.limit,
-        "planned": listed,
+        "plan": listed,
         "swept": {"attempts": done.swept.0, "runs": done.swept.1},
         "robots": done.robots,
         "sessions": {
@@ -626,7 +642,7 @@ fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done)
             "closed_outside": done.closed_outside,
             "left_missing": left_missing(planned, done),
         },
-        "attempts": done.attempts,
+        "unusable": done.unusable,
         "stopped_by": done.stopped_by,
         "stopped": done.stopped,
         "past_deadline": done.past_deadline,
@@ -644,7 +660,8 @@ fn report(ask: &Ask, started: DateTime<Utc>, planned: &[NaiveDate], done: &Done)
 /// A run the deadline stopped before any answer failed is partial.
 fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option<ErrorCode> {
     match stop {
-        Some(Stop::Robots(_)) => Some(ErrorCode::RobotsStopped),
+        Some(Stop::Robots { refused: true, .. }) => Some(ErrorCode::RobotsRefused),
+        Some(Stop::Robots { .. }) => Some(ErrorCode::RobotsStopped),
         Some(Stop::Gate { .. }) => Some(ErrorCode::GateRefused),
         _ if missing == 0 => None,
         _ if driver.held > 0 => Some(ErrorCode::PartialCollect),
@@ -705,7 +722,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         in_a_row: 0,
         oldest_asked,
         newest_held_here: None,
-        attempts: Vec::new(),
+        unusable: Vec::new(),
         last_unusable: None,
         stopped: Value::Null,
     };
@@ -729,7 +746,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         asked: driver.asked,
         held: driver.held,
         closed_outside: driver.closed_outside,
-        attempts: std::mem::take(&mut driver.attempts),
+        unusable: std::mem::take(&mut driver.unusable),
         stopped_by: stop.as_ref().map(Stop::name),
         stopped: driver.stopped.take(),
         past_deadline: match &stop {
@@ -751,10 +768,20 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         .finish_run(clock.now(), exit, done.stopped_by, Some(counts))?;
     let value = report(ask, started, &planned, &done);
     match stop {
-        Some(Stop::Robots(reason)) => Err(MarketError::RobotsStopped {
-            reason: reason.reason(),
-            report: value,
-        }),
+        Some(Stop::Robots { why, refused }) => {
+            let reason = why.reason();
+            Err(if refused {
+                MarketError::RobotsRefused {
+                    reason,
+                    report: value,
+                }
+            } else {
+                MarketError::RobotsStopped {
+                    reason,
+                    report: value,
+                }
+            })
+        }
         Some(Stop::Gate { attempt_id, why }) => Err(MarketError::GateRefused {
             attempt_id,
             why,
