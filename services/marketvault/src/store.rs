@@ -854,6 +854,12 @@ mod tests {
             close("n16", "n16", "2025-01-16")?,
             close("n21", "n21", "2025-01-21")?,
         );
+        // The driver's two reads: the 17th is the oldest day asked and not closed so, and the
+        // 200 of a robots.txt attempt is no session's.
+        let read_by_the_run = (
+            oldest_asked_inside(db)?.map(day_text),
+            answered(db, day_of("2025-01-01")?)?,
+        );
         // The older day has a session row, and it is no `outside_history` one.
         hold(&["r15", "u24"])?;
         let after_an_older_held = close("n16", "n16", "2025-01-16")?;
@@ -892,9 +898,11 @@ mod tests {
             ..Commit::default()
         });
         let through_the_writer = writer.write(&closing(&own, Verdict::PermanentFailure));
+        let read = (Some("2025-01-17".to_owned()), false);
         assert_eq!(
             (
                 in_turn,
+                read_by_the_run,
                 after_an_older_held,
                 of_another_refusal,
                 of_another_session,
@@ -906,7 +914,7 @@ mod tests {
                 after_its_own_200,
                 matches!(through_the_writer, Err(LedgerError::WriteFailed { .. }))
             ),
-            ((1, 1, 0), 0, 0, 0, (0, 0), 0, 0, 0, 0, 0, true)
+            ((1, 1, 0), read, 0, 0, 0, (0, 0), 0, 0, 0, 0, 0, true)
         );
         Ok(())
     }

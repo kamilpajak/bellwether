@@ -694,8 +694,10 @@ fn a_403_not_authorized_for_a_session_a_held_one_precedes_is_not_outside_history
     drop(run(asked.path(), &once_lost, "2025-01-22T10:10:00Z")?);
     let after_an_older_ask = run(asked.path(), &once_lost, LATER_RUN)??;
     let own = TempDir::new()?;
-    let under = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), under_floor());
-    drop(run(own.path(), &under, RUN)?);
+    // A 200 cut at the limit stores no row count and holds nothing: its status alone is read.
+    let cut = Reply::OverLimit(OK, NOT_JSON.to_vec());
+    let answered = Stub::serving(&PLANNED).replacing(&session_url("2025-01-15"), cut);
+    drop(run(own.path(), &answered, RUN)?);
     let thrice = refusing(&SEVEN, &["2025-01-15", "2025-01-23", "2025-01-24"]);
     let after_its_own_200 = run(own.path(), &thrice, LATER_RUN)??;
     assert_eq!(
