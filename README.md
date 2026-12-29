@@ -63,7 +63,7 @@ keep passing.
 | `vendor-wire/` | the vendor conversation: the coverage ledger's write half, the pace, and the one HTTP client that talks to a data vendor — a send consumes a permit that only a written attempt row hands out |
 | `news-provider/` | the news skeleton over it: the adapter trait, the driver that opens and closes every slot, and the conformance checks an adapter runs. It holds no HTTP client and re-exports `vendor-wire` |
 | `providers/` | one crate per vendor adapter, and two crates of a vendor's facts: `sec-edgar`, what is true of SEC's host for every caller, and `massive`, what is true of the price vendor's host for its one caller. Each declares no HTTP dependency at all |
-| `vault-core/` | store mechanics every archive needs, whatever it stores: the content-addressed blob store and its error type. It depends on no other crate of this repository |
+| `vault-core/` | store mechanics every archive needs, whatever it stores: the blob store and its verify walk, the lease, the one SQLite opener, the log copy and the backup's pack. It depends on no other crate of this repository |
 | `services/newsvault/` | the archive: the commit log, the coverage reader and the segment export, in Rust |
 | `services/filingvault/` | the filings context: which annual reports SEC lists per index day, with an attempt row for every call and `ledger check` over days. It has never sent a request to SEC |
 | `services/marketvault/` | the market context: which sessions' daily bars the price vendor served, with an attempt row for every call and a committed session calendar. No command prints a price. It has never sent a request to the vendor |

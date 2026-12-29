@@ -1,7 +1,8 @@
 //! What a store's `blobs pack` needs whatever it stores: the backup folder as its caller states
 //! it (each pack's length and sha256, and the manifests), and one tar of store-relative members
 //! with the manifest written after it (architecture.md section 10, N1, "Packs"). Which members a
-//! log names stays with the store's own command, which hands [`pack_blobs`] their entry lines.
+//! log names stays with the store's own command; one that packs blobs alone hands [`pack_blobs`]
+//! their entry lines.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
