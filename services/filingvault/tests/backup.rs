@@ -493,6 +493,7 @@ fn blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version() -> TestResu
     let unlisted = pack(&copy, &out.path().join("absent"), &["--dry-run"])?;
     rusqlite::Connection::open(&copy)?.execute_batch("PRAGMA user_version = 1")?;
     let older = pack(&copy, &have, &["--dry-run"])?;
+    let both = pack(&copy, &out.path().join("absent"), &["--dry-run"])?;
     let rows = support::rows(store.path(), "SELECT count(*) FROM blobs")?.join("");
     let read = |out: &Output| (out.status.code(), error_code(out));
     assert_eq!(
@@ -500,17 +501,25 @@ fn blobs_pack_plans_refuses_by_name_and_reads_only_its_own_version() -> TestResu
             planned.status.code(),
             json(&planned)["packed"].to_string(),
             json(&planned)["named"].to_string(),
+            json(&planned)["dry_run"].clone(),
+            json(&planned)["changed"].clone(),
             read(&replaced),
+            taken.exists(),
             read(&unlisted),
             read(&older),
+            read(&both),
         ),
         (
             Some(1),
             rows.clone(),
             rows,
+            serde_json::json!(true),
+            serde_json::json!(false),
             (Some(2), serde_json::json!("invalid_argument")),
+            true,
             (Some(4), serde_json::json!("input_absent")),
             (Some(2), serde_json::json!("input_schema_mismatch")),
+            (Some(4), serde_json::json!("input_absent")),
         )
     );
     Ok(())
@@ -607,6 +616,7 @@ fn blobs_pack_exits_8_for_an_absent_blob_an_unrecorded_pack_and_a_lost_one() -> 
         (
             gone.status.code(),
             json(&gone)["not_packed"][0]["reason"].clone(),
+            json(&gone)["not_packed"][0]["kind"].clone(),
             unrecorded.status.code(),
             json(&unrecorded)["unrecorded"].clone(),
             lost.status.code(),
@@ -615,6 +625,7 @@ fn blobs_pack_exits_8_for_an_absent_blob_an_unrecorded_pack_and_a_lost_one() -> 
         (
             Some(8),
             serde_json::json!("absent"),
+            serde_json::json!("blob"),
             Some(8),
             serde_json::json!(["ghost.tar"]),
             Some(8),
