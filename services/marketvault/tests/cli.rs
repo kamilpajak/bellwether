@@ -446,8 +446,9 @@ fn the_schema_states_the_backup_commands_as_readers_that_send_nothing() -> TestR
                 "0": "every blob read back to its digest, the tree was walked whole, and every \
                       row of blobs names a blob of its length; staging leftovers and digests \
                       held as both files are counted and do not change the exit",
-                "1": "a blob failed, a directory could not be listed, or a row names a blob \
-                      absent or of another length: the result on stdout",
+                "1": "a blob failed, a file in the tree names no digest, a directory could not \
+                      be listed, or a row names a blob absent or of another length: the result \
+                      on stdout",
                 "2": "invalid_argument, input_schema_mismatch (another user_version), io_failed: \
                       stdout empty",
                 "4": "input_absent (no market.sqlite3): stdout empty",

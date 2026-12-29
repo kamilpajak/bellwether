@@ -352,7 +352,7 @@ const VERIFY: Leaf = Leaf {
     sends_requests: false,
     env: &[],
     done: "every blob read back to its digest, the tree was walked whole, and every row of blobs names a blob of its length; staging leftovers and digests held as both files are counted and do not change the exit",
-    no: Some("a blob failed, a directory could not be listed, or a row names a blob absent or of another length"),
+    no: Some("a blob failed, a file in the tree names no digest, a directory could not be listed, or a row names a blob absent or of another length"),
     incomplete: None,
     codes: &[
         (ErrorCode::InvalidArgument, ""),
@@ -628,7 +628,7 @@ fn check(args: &CheckArgs) -> Result<(Value, u8), MarketError> {
     Ok((checked.value, checked.exit))
 }
 
-/// The copy goes to `--out`, outside the store, which is only read.
+/// The copy goes where `--out` says; an `--out` inside the store is not refused.
 fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), MarketError> {
     let ask = snapshot::Ask {
         store: args.store.clone(),
@@ -638,7 +638,7 @@ fn snapshot(args: &SnapshotArgs) -> Result<(Value, u8), MarketError> {
     Ok((snapshot::run(&ask)?, 0))
 }
 
-/// The pack goes to `--out`, outside the store, which is only read.
+/// The pack goes where `--out` says; an `--out` inside the store is not refused.
 fn pack(args: &PackArgs) -> Result<(Value, u8), MarketError> {
     pack::run(&pack::Ask {
         store: args.store.clone(),

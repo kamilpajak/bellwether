@@ -124,7 +124,7 @@ fn written(debug: String, answered: &Result<(Value, u8), MarketError>) -> Vec<St
 
 /// Every command over stores of marked bodies, a dry run after each run. A report names an
 /// attempt, in each form, exactly when its run left a session it asked missing.
-/// Mutations: architecture.md section 13.8, "Step 3a-2", "Step 3a-2b" and "Step 3a-3 as built".
+/// Mutations: architecture.md section 13.8, "Step 3a-2", "3a-2b", "3a-3" and "Step 3a-5 as built".
 #[test]
 fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_prints_none(
 ) -> TestResult {
