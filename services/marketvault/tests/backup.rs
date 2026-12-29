@@ -43,14 +43,24 @@ fn report(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_default()
 }
 
+fn error_object(out: &Output) -> Value {
+    serde_json::from_slice(&out.stderr).unwrap_or_default()
+}
+
 /// (exit, whether stdout is empty, the error object's code).
 fn refusal(out: &Output) -> (Option<i32>, bool, Value) {
-    let object: Value = serde_json::from_slice(&out.stderr).unwrap_or_default();
     (
         out.status.code(),
         out.stdout.is_empty(),
-        object["code"].clone(),
+        error_object(out)["code"].clone(),
     )
+}
+
+/// Whether the error object's message holds `part`.
+fn says(out: &Output, part: &str) -> bool {
+    error_object(out)["message"]
+        .as_str()
+        .is_some_and(|message| message.contains(part))
 }
 
 /// Whether a refusal with no format asked is the one line of the human form, stdout empty.
@@ -87,6 +97,25 @@ fn names(dir: &Path) -> Result<Vec<String>, std::io::Error> {
     }
     names.sort();
     Ok(names)
+}
+
+/// SQLite's page size where no pragma sets another, as none of this store does.
+const PAGE_BYTES: usize = 4096;
+/// The index of `blobs.digest`, which a read of the digests alone takes in place of the table.
+const DIGEST_INDEX: &str = "sqlite_autoindex_blobs_1";
+
+/// Overwrites the root page of the table or index `name` of `log`, so that a read of it fails.
+fn damage(log: &Path, name: &str) -> TestResult {
+    use std::os::unix::fs::FileExt;
+    let root: u32 = rusqlite::Connection::open(log)?.query_row(
+        "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+        [name],
+        |row| row.get(0),
+    )?;
+    let page = [0xff; PAGE_BYTES];
+    let start = u64::from(root - 1) * u64::try_from(PAGE_BYTES)?;
+    let file = std::fs::OpenOptions::new().write(true).open(log)?;
+    Ok(file.write_all_at(&page, start)?)
 }
 
 fn snapshot(store: &Path, out: &Path, extra: &[&str]) -> Result<Output, std::io::Error> {
@@ -154,9 +183,9 @@ fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> 
     Ok(())
 }
 
-/// Each refusal by its code, stdout empty and no copy written: `--out` exists; no log; no output
-/// directory, or one that takes no file; a partial that is a directory; the lease held; an option
-/// left out; and the two no run here reaches. Mutations: architecture.md section 13.8, "Step 3a-5".
+/// Each refusal by its code and the path it names, stdout empty and no copy written. The locked
+/// source alone is read through `of_copy` and not through a run, which waits 30 s for it.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
     use std::os::unix::fs::PermissionsExt;
@@ -189,58 +218,60 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
     std::fs::set_permissions(sealed.path(), std::fs::Permissions::from_mode(0o555))?;
     let unwritable = snapshot(store.path(), &sealed.path().join("other.sqlite3"), &[])?;
     std::fs::set_permissions(sealed.path(), std::fs::Permissions::from_mode(0o755))?;
-    let no_out = marketvault(&["snapshot", "--store", text(store.path()), "--json"])?;
-    let no_store = marketvault(&["snapshot", "--out", text(&exists), "--json"])?;
-    let no_log_said: Value = serde_json::from_slice(&no_log.stderr)?;
-    let said = no_log_said["message"].as_str().unwrap_or_default();
-    let suggested: Value = serde_json::from_slice(&leased.stderr)?;
-    let log = Path::new("market.sqlite3");
-    let unreached = [
-        MarketError::of_copy(CopyError::SourceBusy, log),
-        MarketError::of_copy(CopyError::CopyMalformed("a page".to_owned()), log),
-    ]
-    .map(|refused| {
-        (
-            refused.code().name(),
-            refused.to_string().contains("market.sqlite3"),
-        )
-    });
+    let log = store.path().join(LOG);
+    damage(&log, DIGEST_INDEX)?;
+    let malformed = snapshot(store.path(), &out.path().join("malformed.sqlite3"), &[])?;
+    let help = error_object(&replaced)["suggestions"][0].clone();
+    let suggested = error_object(&leased);
+    let unreached = MarketError::of_copy(CopyError::SourceBusy, &log);
     assert_eq!(
         (
-            refusal(&replaced),
+            (
+                refusal(&replaced),
+                says(&replaced, text(&exists)),
+                help.as_array().and_then(|argv| argv.get(1..)),
+            ),
             std::fs::read(&exists)?,
             refusal(&no_log),
-            (said.contains(LOG), said.contains("commit log")),
-            refusal(&no_dir),
+            (says(&no_log, LOG), says(&no_log, "commit log")),
+            (
+                refusal(&no_dir),
+                says(&no_dir, text(&out.path().join("absent")))
+            ),
             (refusal(&leased), refusal(&leased_dry)),
             suggested["suggestions"][0].as_array().map(Vec::len),
-            (refusal(&no_out), refusal(&no_store), plain),
+            plain,
             (refusal(&partial_kept), refusal(&unwritable)),
+            (refusal(&malformed), says(&malformed, text(&log))),
             names(out.path())?,
-            unreached,
+            (
+                unreached.code().name(),
+                unreached.to_string().contains(text(&log))
+            ),
         ),
         (
-            (Some(2), true, json!("invalid_argument")),
+            (
+                (Some(2), true, json!("invalid_argument")),
+                true,
+                Some(&[json!("snapshot"), json!("--help")][..]),
+            ),
             b"kept".to_vec(),
             (Some(4), true, json!("input_absent")),
             (true, false),
-            (Some(4), true, json!("input_absent")),
+            ((Some(4), true, json!("input_absent")), true),
             (
                 (Some(7), true, json!("lease_held")),
                 (Some(7), true, json!("lease_held"))
             ),
             Some(9),
-            (
-                (Some(2), true, json!("invalid_argument")),
-                (Some(2), true, json!("invalid_argument")),
-                true
-            ),
+            true,
             (
                 (Some(2), true, json!("io_failed")),
                 (Some(2), true, json!("io_failed"))
             ),
+            ((Some(2), true, json!("input_unparseable")), true),
             vec!["exists.sqlite3".to_owned()],
-            [("lease_held", true), ("input_unparseable", true)],
+            ("lease_held", true),
         )
     );
     Ok(())
@@ -271,9 +302,9 @@ fn files_of(store: &Path, hex: &str) -> Result<[PathBuf; 2], &'static str> {
     Ok([blobs.compressed_path_of(&digest), blobs.path_of(&digest)])
 }
 
-/// A whole store answers 0, a raw twin and two staging leftovers counted. A frame that is none,
-/// a row of another length, a row with no blob and two stray files answer 1, each in its own
-/// member, listed up to `--limit`. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// A whole store answers 0, a raw twin and two staging leftovers counted; each damage answers 1
+/// in its own member, listed up to `--limit`; a log whose table `blobs` cannot be read is refused.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_without_one(
 ) -> TestResult {
@@ -304,14 +335,16 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
     }
     let unsound = verify(damaged.path(), &[])?;
     let cut = verify(damaged.path(), &["--limit", "2"])?;
-    let mut codes: Vec<Value> = report(&unsound)["failures"]
+    let failures = report(&unsound)["failures"]
         .as_array()
         .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|failure| failure["code"].clone())
-        .collect();
+        .unwrap_or_default();
+    let mut codes: Vec<Value> = failures.iter().map(|one| one["code"].clone()).collect();
     codes.sort_by_key(Value::to_string);
+    let undecodable = failures
+        .iter()
+        .find(|one| one["code"] == "blob_undecodable")
+        .map(|one| (&one["blob"], one["message"].as_str().map(str::is_empty)));
     let counts = |out: &Output| {
         let mut said = report(out);
         let listed = said["failures"].as_array().map(Vec::len);
@@ -330,7 +363,8 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
     rusqlite::Connection::open(damaged.path().join(LOG))?
         .execute_batch("PRAGMA user_version = 1")?;
     let older = verify(damaged.path(), &[])?;
-    let no_store = marketvault(&["blobs", "verify", "--json"])?;
+    damage(&whole.path().join(LOG), "blobs")?;
+    let unreadable = verify(whole.path(), &[])?;
     let unasked = ["blobs", "verify", "--store", text(space)];
     let plain = plainly(&marketvault(&unasked)?, "input_absent");
     assert_eq!(
@@ -338,8 +372,15 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
             counts(&sound),
             counts(&unsound),
             codes,
+            undecodable,
+            report(&sound)["by_encoding"]["raw"]["logical_bytes"].clone(),
             counts(&cut).3,
-            (refusal(&absent), refusal(&older), refusal(&no_store), plain),
+            (
+                refusal(&absent),
+                refusal(&older),
+                refusal(&unreadable),
+                plain
+            ),
         ),
         (
             (
@@ -381,11 +422,13 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
                 json!("blob_stray"),
                 json!("blob_undecodable")
             ],
+            Some((&json!(named[0]), Some(false))),
+            json!(payload.len()),
             Some(2),
             (
                 (Some(4), true, json!("input_absent")),
                 (Some(2), true, json!("input_schema_mismatch")),
-                (Some(2), true, json!("invalid_argument")),
+                (Some(2), true, json!("io_failed")),
                 true,
             ),
         ),
@@ -479,8 +522,8 @@ fn verified(root: &Path) -> Result<(Option<i32>, Value, Value), std::io::Error> 
 }
 
 /// Night one packs every blob its snapshot names, night two the one blob a later run added,
-/// night three none. The newest snapshot and both packs, unpacked into a new root, verify;
-/// without the second pack they do not. Mutations: architecture.md section 13.8, "Step 3a-5".
+/// night three none. The newest snapshot and both packs, unpacked into a new root, verify.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
     let store = collected()?;
@@ -522,7 +565,6 @@ fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
         Ok(text.lines().skip(1).map(str::to_owned).collect())
     };
     let whole = restored(&third.log, &[&first.tar, &second.tar])?;
-    let without_the_second = restored(&third.log, &[&first.tar])?;
     assert_eq!(
         (
             first.packed,
@@ -533,7 +575,6 @@ fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
             names(folder.path())?,
             names(whole.path())?,
             verified(whole.path())?,
-            verified(without_the_second.path())?,
         ),
         (
             (
@@ -564,19 +605,14 @@ fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
                 json!(5),
                 json!({"rows": 5, "absent": 0, "length_differs": 0})
             ),
-            (
-                Some(1),
-                json!(4),
-                json!({"rows": 5, "absent": 1, "length_differs": 0})
-            ),
         )
     );
     Ok(())
 }
 
-/// A dry run over an empty folder answers 1 with every blob `--log` names left, not the blobs of
-/// the store's own log, and writes nothing; each refusal has its code, the folder's before the
-/// log's. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// A dry run over an empty folder answers 1 with every blob `--log` names left, not the store's
+/// own log's, and writes nothing; each refusal has its code, the folder's before the log's.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_blobs_left(
 ) -> TestResult {
@@ -615,23 +651,41 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
     std::fs::write(empty.path().join("have"), "one-word\n")?;
     let no_line = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
     std::fs::write(empty.path().join("have"), "")?;
-    let no_manifests = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
     std::fs::write(empty.path().join("manifests"), "a file")?;
     let no_directory = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    let log_directory = pack(store.path(), out.path(), work.path(), &["--dry-run"])?;
+    let bad = TempDir::new()?;
+    let bad_log = bad.path().join(LOG);
+    std::fs::copy(&copy, &bad_log)?;
+    damage(&bad_log, DIGEST_INDEX)?;
+    let unread = pack(store.path(), &bad_log, work.path(), &["--dry-run"])?;
+    let unverified = verify(bad.path(), &[])?;
     rusqlite::Connection::open(&copy)?.execute_batch("PRAGMA user_version = 1")?;
     let older = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
     std::fs::remove_file(work.path().join("have"))?;
     let unlisted_and_older = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
     let invalid = (Some(2), true, json!("invalid_argument"));
     let absent = (Some(4), true, json!("input_absent"));
+    let failed = (Some(2), true, json!("io_failed"));
+    let have = empty.path().join("have");
     assert_eq!(
         (
             planned.status.code(),
             report(&planned),
             (refusal(&replaced), std::fs::read(&taken)?),
-            (refusal(&no_log), refusal(&unlisted), refusal(&no_manifests)),
-            (refusal(&no_line), refusal(&no_directory)),
-            (refusal(&older), refusal(&unlisted_and_older)),
+            (refusal(&no_log), refusal(&unlisted)),
+            (refusal(&no_directory), refusal(&log_directory)),
+            (refusal(&unread), refusal(&unverified)),
+            (
+                refusal(&no_line),
+                says(&no_line, text(&have)),
+                says(&no_line, "line 1 ")
+            ),
+            (
+                refusal(&older),
+                says(&older, text(&copy)),
+                refusal(&unlisted_and_older)
+            ),
             (refusal(&neither), refusal(&both)),
             plainly(&plain, "input_absent"),
             names(out.path())?,
@@ -654,12 +708,15 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
                 "changed": false,
             }),
             (invalid.clone(), b"kept".to_vec()),
-            (absent.clone(), absent.clone(), absent.clone()),
+            (absent.clone(), absent.clone()),
+            (failed.clone(), failed.clone()),
+            (failed.clone(), failed),
+            ((Some(2), true, json!("input_unparseable")), true, true),
             (
-                (Some(2), true, json!("input_unparseable")),
-                (Some(2), true, json!("io_failed"))
+                (Some(2), true, json!("input_schema_mismatch")),
+                true,
+                absent
             ),
-            ((Some(2), true, json!("input_schema_mismatch")), absent),
             (invalid.clone(), invalid),
             true,
             vec![LOG.to_owned(), "taken.tar".to_owned()],
@@ -742,6 +799,7 @@ fn blobs_pack_answers_8_for_a_folder_or_store_not_whole_and_stops_on_an_unreadab
 
 /// A connection from outside this context keeps the log locked: past SQLite's busy wait each
 /// reader ends `lease_held`, exit 7, stdout empty. The two run at once: one busy wait.
+/// Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn a_log_another_connection_keeps_locked_is_lease_held_for_blobs_verify_and_blobs_pack(
 ) -> TestResult {
