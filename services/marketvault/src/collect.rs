@@ -1,8 +1,8 @@
 //! `marketvault sessions collect`: one ledgered conversation with the price vendor
 //! (architecture.md section 13.4). Order: the calendar check, the lease, the sweep, the run row,
-//! robots.txt, then each missing session, oldest first. No in-run retry. What each answer does
-//! to its session and to the run is section 13.4's answer table and its `outside_history` rule.
-//! No request is reserved after the run's deadline. A dry run plans and does nothing else.
+//! robots.txt, then each missing session in the plan's order. No in-run retry. What each answer
+//! does to its session and to the run is section 13.4's answer table and its `outside_history`
+//! rule. No request is reserved after the run's deadline. A dry run plans and does nothing else.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use vendor_wire::{
 
 use crate::calendar::Calendar;
 use crate::error::{ErrorCode, MarketError};
-use crate::plan;
+use crate::plan::{self, Asked};
 use crate::store::{
     self, Ask as Described, Body, Commit, Kind, Outside, Refusal, RunCounts, Writer,
 };
@@ -254,7 +254,7 @@ enum After {
     Held,
     /// The session stays missing, or closed `outside_history` in its own attempt.
     GoOn,
-    /// A 403 `NOT_AUTHORIZED` the run cannot prove yet: the newest missing session is next.
+    /// A 403 `NOT_AUTHORIZED` the run cannot prove yet: the newest session not asked is next.
     Unproved(AttemptId),
 }
 
@@ -275,8 +275,9 @@ struct Driver<'a> {
     transient: usize,
     /// Answers since the last session held or closed that each left its own session missing.
     in_a_row: usize,
-    /// [`store::oldest_with_rows`], kept current over this run's answers.
-    oldest_with_rows: Option<NaiveDate>,
+    /// [`store::oldest_asked_inside`] at the run's start, lowered by each session the run asks
+    /// and read again after a close, which may be of the day it names.
+    oldest_asked: Option<NaiveDate>,
     /// The newest session this run holds: what proves the key is served.
     newest_held_here: Option<NaiveDate>,
     /// The first `limit` session attempts whose answer held nothing.
@@ -422,9 +423,9 @@ impl Driver<'_> {
         }))
     }
 
-    /// robots.txt first, then each planned session, oldest first; a plan of no session asks
-    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest missing
-    /// session: held, it closes the refused one; anything else, or no session left, stops the run.
+    /// robots.txt first, then each planned session in the plan's order; a plan of no session asks
+    /// nothing. A 403 `NOT_AUTHORIZED` the run cannot prove is followed by the newest day not asked
+    /// yet: held, it closes the refused one; anything else, or no session left, stops the run.
     fn collect(&mut self, planned: &[NaiveDate]) -> Result<Option<Stop>, MarketError> {
         if planned.is_empty() {
             return Ok(None);
@@ -455,13 +456,16 @@ impl Driver<'_> {
                 Ok(After::Held | After::GoOn) => continue,
                 Ok(After::Unproved(answered)) => answered,
             };
-            let Some(newest) = left.pop_back() else {
+            // Rejected: the probe among later days only. No older day is left here: one asked
+            // before would precede `session`, and those never asked are asked oldest first.
+            let Some(newest) = left.iter().copied().max() else {
                 return Ok(Some(self.stop_here()));
             };
+            left.retain(|day| *day != newest);
             let pending = vec![Outside { session, answered }];
             match self.ask_session(newest, rules.as_ref(), pending)? {
                 Err(stop) => return Ok(Some(stop)),
-                Ok(After::Held) => {}
+                Ok(After::Held) => self.closed_one()?,
                 Ok(After::GoOn | After::Unproved(_)) => return Ok(Some(self.stop_here())),
             }
         }
@@ -477,9 +481,17 @@ impl Driver<'_> {
         }
     }
 
+    /// A session closed `outside_history` starts the count again and leaves the days asked.
+    fn closed_one(&mut self) -> Result<(), MarketError> {
+        self.closed_outside += 1;
+        self.in_a_row = 0;
+        self.oldest_asked = store::oldest_asked_inside(self.writer.db())?;
+        Ok(())
+    }
+
     /// One session: its url checked against robots.txt, then its turn. A usable answer holds it
     /// and closes `pending` in its attempt's close; a 403 `NOT_AUTHORIZED` closes its own session
-    /// there when neither it nor an older one was answered with rows and the run holds a later one.
+    /// there unless `preceded`, when the run holds a later one.
     fn ask_session(
         &mut self,
         session: NaiveDate,
@@ -490,11 +502,10 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        let preceded = self
-            .oldest_with_rows
-            .is_some_and(|served| served <= session);
+        // Rule 5: an older day asked is not closed `outside_history`, or this day was answered 200.
+        let preceded = self.oldest_asked.is_some_and(|asked| asked < session)
+            || store::answered(self.writer.db(), session)?;
         let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
-        let closed_with_it = pending.len();
         let turn = match self.turn(described, &request, |answer| {
             let read = read_session(answer);
             let usable = read.verdict == Verdict::Usable;
@@ -520,15 +531,9 @@ impl Driver<'_> {
         };
         self.asked += 1;
         let read = turn.got;
-        if read.rows.is_some_and(|rows| rows > 0) {
-            let oldest = self
-                .oldest_with_rows
-                .map_or(session, |day| day.min(session));
-            self.oldest_with_rows = Some(oldest);
-        }
+        self.oldest_asked = Some(self.oldest_asked.map_or(session, |day| day.min(session)));
         if read.verdict == Verdict::Usable {
             self.held += 1;
-            self.closed_outside += closed_with_it;
             self.in_a_row = 0;
             self.newest_held_here = self.newest_held_here.max(Some(session));
             return Ok(Ok(After::Held));
@@ -552,8 +557,7 @@ impl Driver<'_> {
         });
         Ok(match read.refusal {
             Some(Refusal::NotAuthorized) if proved => {
-                self.closed_outside += 1;
-                self.in_a_row = 0;
+                self.closed_one()?;
                 Ok(After::GoOn)
             }
             Some(Refusal::NotAuthorized) if !preceded => Ok(After::Unproved(turn.attempt_id)),
@@ -651,16 +655,16 @@ fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option
 }
 
 /// `--dry-run`: the plan from the calendar and the store read only; nothing is made, leased,
-/// reserved or sent. Not what a run does in two cases: the deadline is stated and not read, and
-/// a log at `user_version` 0 is refused where a run creates the schema.
+/// swept, reserved or sent. Not a run's plan in three cases: the deadline is not read; a log at
+/// `user_version` 0 is refused; an attempt left open, which a run's sweep closes, is no ask yet.
 pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
-    let closed = match store::open_read(&ask.store) {
-        Ok(db) => store::closed_sessions(&db)?,
-        Err(MarketError::Absent(_)) => BTreeSet::new(),
+    let (closed, asked) = match store::open_read(&ask.store) {
+        Ok(db) => (store::closed_sessions(&db)?, store::last_asked(&db)?),
+        Err(MarketError::Absent(_)) => (BTreeSet::new(), Asked::new()),
         Err(other) => return Err(other),
     };
-    let planned = plan::missing(&ask.calendar, &closed, started)?;
+    let planned = plan::missing(&ask.calendar, &closed, &asked, started)?;
     Ok(Report {
         value: report(ask, started, &planned, &Done::default()),
         exit: 0,
@@ -672,14 +676,15 @@ pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
 /// read once before the store is opened, so a run past the calendar's last day writes nothing.
 pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
-    plan::missing(&ask.calendar, &BTreeSet::new(), started)?;
+    plan::missing(&ask.calendar, &BTreeSet::new(), &Asked::new(), started)?;
     let run_id = format!("{RUN_PREFIX}-{}", started.format(RUN_ID_FORMAT));
     let run = RunId::new(run_id.clone());
     let mut writer = Writer::open(&ask.store, &run)?;
     let swept = writer.sweep(started)?;
     let closed = store::closed_sessions(writer.db())?;
-    let planned = plan::missing(&ask.calendar, &closed, started)?;
-    let oldest_with_rows = store::oldest_with_rows(writer.db())?;
+    let asked = store::last_asked(writer.db())?;
+    let planned = plan::missing(&ask.calendar, &closed, &asked, started)?;
+    let oldest_asked = store::oldest_asked_inside(writer.db())?;
     writer.start_run(started, ask.calendar.sha256())?;
     let mut driver = Driver {
         writer,
@@ -698,7 +703,7 @@ pub fn run(ask: &Ask, exchange: &dyn Exchange, clock: &dyn Clock) -> Result<Repo
         permanent: 0,
         transient: 0,
         in_a_row: 0,
-        oldest_with_rows,
+        oldest_asked,
         newest_held_here: None,
         attempts: Vec::new(),
         last_unusable: None,

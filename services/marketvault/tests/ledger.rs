@@ -14,7 +14,8 @@ use vendor_wire::RunId;
 
 /// After the run of [`RUN`] has ended, before the one of [`NEXT_RUN`] starts.
 const BETWEEN: &str = "2025-01-24T12:00:00Z";
-const AFTER: &str = "2025-01-25T12:00:00Z";
+/// 2025-01-22 may be asked from 08:00 that day, and no run of a test here is later.
+const LATER: &str = "2025-01-28T12:00:00Z";
 /// Every session that may be asked from [`NEXT_RUN`] to the end of 2025-01-27.
 const FOUR: [&str; 4] = ["2025-01-15", "2025-01-16", "2025-01-17", "2025-01-21"];
 
@@ -33,10 +34,10 @@ fn second_run(store: &Path) -> TestResult {
 }
 
 /// "Asked and failed" and "never asked" stay apart, a session asked twice names its last
-/// attempt, and the exit follows the missing list alone. Mutations 2026-12-28, each red here:
-/// exit 0 whatever is missing; the missing list newest first; `last_attempt` the session's
-/// first attempt; `rows` read from `status`; a payload counted once for each attempt that
-/// shares it.
+/// attempt, the list is in a run's order and the exit follows it alone. Mutations 2026-12-28, each
+/// red here: exit 0 whatever is missing; the missing list newest first; `last_attempt` the
+/// session's first attempt; `rows` read from `status`; a payload counted once for each attempt
+/// that shares it. Of the order: architecture.md section 13.8, "Step 3a-3b as built".
 #[test]
 fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_missing_answers_0(
 ) -> TestResult {
@@ -48,7 +49,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
         Reply::Status(503, b"synthetic".to_vec()),
     );
     drop(run(temp.path(), &failing, NEXT_RUN)?);
-    let no = checked(temp.path(), AFTER)??;
+    let no = checked(temp.path(), LATER)??;
     run(temp.path(), &Stub::serving(&FOUR), "2025-01-26T10:10:00Z")??;
     let yes = checked(temp.path(), "2025-01-26T12:00:00Z")??;
     let never = |session: &str| json!({"session": session, "attempts": 0, "last_attempt": null, "in_flight": false});
@@ -81,24 +82,9 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                 "in_flight": false,
             }),
             1,
-            json!({"may_be_asked": 4, "held": 1, "outside_history": 0, "missing": 3}),
+            json!({"may_be_asked": 5, "held": 2, "outside_history": 0, "missing": 3}),
             json!([
-                {
-                    "session": "2025-01-16",
-                    "attempts": 2,
-                    "last_attempt": {
-                        "requested_at": "2025-01-25T10:10:06.000000Z",
-                        "received_at": "2025-01-25T10:10:07.000000Z",
-                        "status": 503,
-                        "outcome": "failed",
-                        "verdict": "transient_failure",
-                        "closed_at": "2025-01-25T10:10:08.000000Z",
-                        "truncated": false,
-                        "rows": null,
-                        "refusal": null,
-                    },
-                    "in_flight": false,
-                },
+                never("2025-01-22"),
                 {
                     "session": "2025-01-17",
                     "attempts": 1,
@@ -115,7 +101,22 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                     },
                     "in_flight": false,
                 },
-                never("2025-01-21"),
+                {
+                    "session": "2025-01-16",
+                    "attempts": 2,
+                    "last_attempt": {
+                        "requested_at": "2025-01-25T10:10:10.000000Z",
+                        "received_at": "2025-01-25T10:10:11.000000Z",
+                        "status": 503,
+                        "outcome": "failed",
+                        "verdict": "transient_failure",
+                        "closed_at": "2025-01-25T10:10:12.000000Z",
+                        "truncated": false,
+                        "rows": null,
+                        "refusal": null,
+                    },
+                    "in_flight": false,
+                },
             ]),
             json!(4),
             0,
@@ -155,9 +156,9 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
     Ok(())
 }
 
-/// `outside_history` as of an instant: a refused session is missing, named by its 403, until the
-/// attempt that decided it closed; then it is counted apart, inside the span the report names.
-/// Mutations: architecture.md section 13.8, "Step 3a-3 as built".
+/// `outside_history` as of an instant: a refused session is missing, named by its 403 and listed
+/// after those never asked, until the attempt that decided it closed; then it is counted apart,
+/// inside the span the report names. Mutations: section 13.8, "Step 3a-3 as built".
 #[test]
 fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_counted_apart(
 ) -> TestResult {
@@ -184,12 +185,14 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
         "2025-01-30T12:00:00Z".to_owned(),
     ] {
         let read = checked(temp.path(), &at)??;
+        let last = read.value["missing"].as_array().and_then(|all| all.last());
         seen.push((
             read.exit,
             read.value["sessions"].clone(),
             json!([
                 read.value["missing"][0]["session"],
-                read.value["missing"][0]["last_attempt"]["refusal"]
+                last.map(|last| &last["session"]),
+                last.map(|last| &last["last_attempt"]["refusal"])
             ]),
             read.value["last_run"]["closed_outside"].clone(),
             read.value["outside_history_span"].clone(),
@@ -205,32 +208,38 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
             (
                 1,
                 counted(0, 0, 7),
-                json!(["2025-01-15", "not_authorized"]),
+                json!(["2025-01-16", "2025-01-15", "not_authorized"]),
                 json!(null),
                 span(None, None)
             ),
             (
                 1,
                 counted(0, 0, 7),
-                json!(["2025-01-15", "not_authorized"]),
+                json!(["2025-01-16", "2025-01-15", "not_authorized"]),
                 json!(null),
                 span(None, None)
             ),
             (
                 1,
                 counted(1, 1, 5),
-                json!(["2025-01-16", null]),
+                json!(["2025-01-16", "2025-01-23", null]),
                 json!(null),
                 span(Some("2025-01-15"), Some("2025-01-15"))
             ),
             (
                 1,
                 counted(1, 2, 4),
-                json!(["2025-01-17", null]),
+                json!(["2025-01-17", "2025-01-23", null]),
                 json!(null),
                 both.clone()
             ),
-            (0, counted(5, 2, 0), json!([null, null]), json!(2), both),
+            (
+                0,
+                counted(5, 2, 0),
+                json!([null, null, null]),
+                json!(2),
+                both
+            ),
         ]
     );
     Ok(())
@@ -337,7 +346,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
     let unopened = checked(temp.path(), "2025-01-24T10:10:04Z")??;
     let open = checked(temp.path(), "2025-01-24T10:10:05Z")??;
     drop(writer);
-    drop(run(temp.path(), &Stub::serving(&[]), NEXT_RUN)?);
+    let sweeping = Stub::serving(&[]);
+    drop(run(temp.path(), &sweeping, NEXT_RUN)?);
     let open_again = checked(temp.path(), "2025-01-24T10:10:05Z")??;
     let swept = checked(temp.path(), NEXT_RUN)??;
     assert_eq!(
@@ -348,9 +358,10 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
             open.value["runs"].clone(),
             open.value["last_run"].clone(),
             open_again.value == open.value,
-            first(&swept),
+            swept.value["missing"][3].clone(),
             swept.value["runs"].clone(),
-            swept.value["last_run"]["run_id"].clone()
+            swept.value["last_run"]["run_id"].clone(),
+            sweeping.asked().last().cloned()
         ),
         (
             json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": false}),
@@ -388,7 +399,8 @@ fn what_a_writer_left_open_is_in_flight_until_a_sweep_closes_it_interrupted() ->
                 "in_flight": false,
             }),
             json!({"started": 2, "in_flight": 1, "interrupted": 1}),
-            json!("sessions-20250125T101000.000000Z")
+            json!("sessions-20250125T101000.000000Z"),
+            Some(session_url("2025-01-16"))
         )
     );
     Ok(())

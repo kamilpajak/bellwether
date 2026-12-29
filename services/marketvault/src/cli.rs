@@ -58,7 +58,8 @@ pub enum Command {
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsAction {
-    /// One ledgered run: robots.txt, then each missing session, oldest first.
+    /// One ledgered run: robots.txt, then each missing session: those never asked, oldest first,
+    /// then the others, least recently asked first.
     Collect(CollectArgs),
 }
 
@@ -80,7 +81,9 @@ pub struct CollectArgs {
     /// form; not with --deadline.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub deadline_after: Option<u32>,
-    /// Plan from the calendar and the store, read only: nothing is made and nothing sent.
+    /// Plan from the calendar and the store, read only: nothing is made, swept or sent. The order
+    /// is a run's, but a run first closes an attempt a dead writer left open and so asks that
+    /// session last.
     #[arg(long)]
     pub dry_run: bool,
     /// How many planned sessions, and how many attempts that held nothing, the report lists.
@@ -95,7 +98,8 @@ pub struct CollectArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum LedgerAction {
-    /// Of the sessions that may be asked at --at, which are held and which are missing.
+    /// Of the sessions that may be asked at --at, which are held and which are missing, the
+    /// missing in the order a run started at --at asks them.
     Check(CheckArgs),
 }
 

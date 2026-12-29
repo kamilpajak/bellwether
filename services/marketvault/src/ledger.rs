@@ -1,8 +1,8 @@
 //! `marketvault ledger check --at`: of the sessions that may be asked at an instant, which the
-//! store holds, which it closed `outside_history` and which are missing, read from the rows
-//! closed by that instant (architecture.md section 13.4). A reader: no lease, no clock, no
-//! request, nothing written. Exit 1 is "the answer is no": a session that may be asked is
-//! missing. No field holds a byte of a vendor body.
+//! store holds, which it closed `outside_history` and which are missing, in the order a run asks
+//! them, read from the rows closed by that instant (architecture.md section 13.4). A reader: no
+//! lease, no clock, no request, nothing written. Exit 1 is "the answer is no": a session that may
+//! be asked is missing. No field holds a byte of a vendor body.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -58,6 +58,8 @@ pub struct Checked {
 struct Asks {
     /// Its attempts closed by the instant.
     closed: u32,
+    /// The latest close among them, in the stored form.
+    last_closed: Option<String>,
     last: Option<Value>,
     /// One of its attempts was open at the instant.
     in_flight: bool,
@@ -89,6 +91,7 @@ fn session_attempts(
             continue;
         }
         of_session.closed += 1;
+        of_session.last_closed = of_session.last_closed.take().max(closed_at.clone());
         of_session.last = Some(json!({
             "requested_at": row.get::<_, Option<String>>(1)?,
             "received_at": row.get::<_, Option<String>>(2)?,
@@ -144,9 +147,11 @@ fn runs(db: &Connection, until: &str) -> Result<(Value, Value), MarketError> {
     Ok((counts, last))
 }
 
-/// The plan `sessions collect` asks by, read at `asked.at` over the sessions closed by it.
+/// The plan `sessions collect` asks by, in its order, read at `asked.at` over the sessions closed
+/// by it and the attempts closed by it.
 pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
-    let may_be_asked = plan::missing(&asked.calendar, &BTreeSet::new(), asked.at)?;
+    let never = plan::Asked::new();
+    let may_be_asked = plan::missing(&asked.calendar, &BTreeSet::new(), &never, asked.at)?;
     let db = store::open_read(&asked.store)?;
     let until = store::stamp(asked.at);
     let (closed, mut asks) = session_attempts(&db, &until)?;
@@ -155,7 +160,14 @@ pub fn check(asked: &Asked) -> Result<Checked, MarketError> {
         .filter(|session| closed.outside.contains(session))
         .map(|session| store::day_text(*session))
         .collect();
-    let missing: Vec<Value> = plan::missing(&asked.calendar, &closed.all, asked.at)?
+    let mut last_asked = plan::Asked::new();
+    for (session, of_session) in &asks {
+        if let Some(closed_at) = &of_session.last_closed {
+            last_asked.insert(store::day_of(session)?, closed_at.clone());
+        }
+    }
+    let planned = plan::missing(&asked.calendar, &closed.all, &last_asked, asked.at)?;
+    let missing: Vec<Value> = planned
         .into_iter()
         .map(|session| {
             let session = store::day_text(session);

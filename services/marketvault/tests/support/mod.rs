@@ -170,8 +170,8 @@ impl Clock for Tick {
 pub enum Reply {
     Status(u16, Vec<u8>),
     Transport,
-    /// A 200 whose body is over the limit, cut at it.
-    OverLimit(Vec<u8>),
+    /// A body over the limit, cut at it, under this status.
+    OverLimit(u16, Vec<u8>),
     GateHeld,
     /// The gate owed a wait longer than the run had left before its deadline.
     DeadlineOwed,
@@ -285,9 +285,9 @@ impl Exchange for Stub {
                     )),
                 )
             }
-            Some(Reply::OverLimit(cut)) => Err(SendFailure::Transport(
+            Some(Reply::OverLimit(status, cut)) => Err(SendFailure::Transport(
                 failed()
-                    .with_status(OK)
+                    .with_status(status)
                     .with_cut_body(cut)
                     .of_kind(TransportKind::BodyOverLimit),
             )),
