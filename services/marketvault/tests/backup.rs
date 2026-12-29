@@ -53,6 +53,12 @@ fn refusal(out: &Output) -> (Option<i32>, bool, Value) {
     )
 }
 
+/// Whether a refusal with no format asked is the one line of the human form, stdout empty.
+fn plainly(out: &Output, code: &str) -> bool {
+    let line = format!("error: {code} (retryable false): ");
+    out.stdout.is_empty() && String::from_utf8_lossy(&out.stderr).starts_with(&line)
+}
+
 /// One stub run at `at` that holds each of `sessions` under a body of its own, so each is a
 /// blob of its own beside robots.txt's.
 fn hold(store: &Path, sessions: &[&str], at: &str) -> TestResult {
@@ -168,6 +174,14 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
         &["--dry-run"],
     )?;
     drop(held);
+    let unasked = [
+        "snapshot",
+        "--store",
+        text(out.path()),
+        "--out",
+        text(&exists),
+    ];
+    let plain = plainly(&marketvault(&unasked)?, "input_absent");
     let no_out = marketvault(&["snapshot", "--store", text(store.path()), "--json"])?;
     let no_store = marketvault(&["snapshot", "--out", text(&exists), "--json"])?;
     let no_log_said: Value = serde_json::from_slice(&no_log.stderr)?;
@@ -193,7 +207,7 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
             refusal(&no_dir),
             (refusal(&leased), refusal(&leased_dry)),
             suggested["suggestions"][0].as_array().map(Vec::len),
-            (refusal(&no_out), refusal(&no_store)),
+            (refusal(&no_out), refusal(&no_store), plain),
             names(out.path())?,
             unreached,
         ),
@@ -210,7 +224,8 @@ fn a_snapshot_refuses_by_name_and_writes_nothing_to_stdout() -> TestResult {
             Some(9),
             (
                 (Some(2), true, json!("invalid_argument")),
-                (Some(2), true, json!("invalid_argument"))
+                (Some(2), true, json!("invalid_argument")),
+                true
             ),
             vec!["exists.sqlite3".to_owned()],
             [("lease_held", true), ("input_unparseable", true)],
@@ -304,13 +319,15 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
         .execute_batch("PRAGMA user_version = 1")?;
     let older = verify(damaged.path(), &[])?;
     let no_store = marketvault(&["blobs", "verify", "--json"])?;
+    let unasked = ["blobs", "verify", "--store", text(space)];
+    let plain = plainly(&marketvault(&unasked)?, "input_absent");
     assert_eq!(
         (
             counts(&sound),
             counts(&unsound),
             codes,
             counts(&cut).3,
-            (refusal(&absent), refusal(&older), refusal(&no_store)),
+            (refusal(&absent), refusal(&older), refusal(&no_store), plain),
         ),
         (
             (
@@ -357,6 +374,7 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_a_damaged_blob_or_a_row_wi
                 (Some(4), true, json!("input_absent")),
                 (Some(2), true, json!("input_schema_mismatch")),
                 (Some(2), true, json!("invalid_argument")),
+                true,
             ),
         ),
         "{} {}",
@@ -544,9 +562,9 @@ fn two_nights_pack_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
     Ok(())
 }
 
-/// A dry run over an empty folder answers 1 with every blob left and writes nothing; each
-/// refusal has its code, the folder's before the log's, and `--out` is given exactly when
-/// `--dry-run` is not. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
+/// A dry run over an empty folder answers 1 with every blob `--log` names left, not the blobs of
+/// the store's own log, and writes nothing; each refusal has its code, the folder's before the
+/// log's. Mutations: architecture.md section 13.8, "Step 3a-5 as built".
 #[test]
 fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_blobs_left(
 ) -> TestResult {
@@ -555,10 +573,11 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
     folder_stated(out.path(), work.path())?;
     let copy = out.path().join(LOG);
     snapshot(store.path(), &copy, &[])?;
+    hold(store.path(), &["2025-01-21"], NEXT_RUN)?;
     let taken = out.path().join("taken.tar");
     std::fs::write(&taken, "kept")?;
     let planned = pack(store.path(), &copy, work.path(), &["--dry-run"])?;
-    let left: Vec<Value> = digests(store.path())?
+    let left: Vec<Value> = digests(out.path())?
         .iter()
         .map(|digest| json!({"kind": "blob", "digest": digest, "reason": "dry_run", "message": ""}))
         .collect();
@@ -578,6 +597,9 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
     )?;
     let empty = TempDir::new()?;
     let unlisted = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
+    let unasked = ["blobs", "pack", "--store", text(store.path()), "--log"];
+    let folder = ["--have", "absent", "--manifests", "absent", "--dry-run"];
+    let plain = marketvault(&[&unasked[..], &[text(&copy)], &folder].concat())?;
     std::fs::write(empty.path().join("have"), "one-word\n")?;
     let no_line = pack(store.path(), &copy, empty.path(), &["--dry-run"])?;
     std::fs::write(empty.path().join("have"), "")?;
@@ -599,6 +621,7 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
             (refusal(&no_line), refusal(&no_directory)),
             (refusal(&older), refusal(&unlisted_and_older)),
             (refusal(&neither), refusal(&both)),
+            plainly(&plain, "input_absent"),
             names(out.path())?,
         ),
         (
@@ -626,6 +649,7 @@ fn blobs_pack_refuses_a_log_of_another_version_and_answers_1_on_a_dry_run_with_b
             ),
             ((Some(2), true, json!("input_schema_mismatch")), absent),
             (invalid.clone(), invalid),
+            true,
             vec![LOG.to_owned(), "taken.tar".to_owned()],
         )
     );
