@@ -81,8 +81,9 @@ pub struct CollectArgs {
     /// form; not with --deadline.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub deadline_after: Option<u32>,
-    /// Plan from the calendar and the store, read only, in the order a run asks: nothing is made
-    /// and nothing sent.
+    /// Plan from the calendar and the store, read only: nothing is made, swept or sent. The order
+    /// is a run's, but a run first closes an attempt a dead writer left open and so asks that
+    /// session after those never asked.
     #[arg(long)]
     pub dry_run: bool,
     /// How many planned sessions, and how many attempts that held nothing, the report lists.

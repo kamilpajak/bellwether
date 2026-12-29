@@ -848,7 +848,7 @@ mod tests {
         let close =
             |by: &str, answered: &str, day: &str| db.execute(CLOSE_OUTSIDE, [by, answered, day]);
         hold(&["u24"])?;
-        // Closed, 2025-01-15 no longer keeps 2025-01-16; the attempt of 2025-01-17 keeps 2025-01-21.
+        // Closed, 2025-01-15 no longer keeps 2025-01-16; the attempt of the 17th keeps the 21st.
         let in_turn = (
             close("u24", "n15", "2025-01-15")?,
             close("n16", "n16", "2025-01-16")?,

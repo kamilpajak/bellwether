@@ -502,7 +502,7 @@ impl Driver<'_> {
         if !allows_url(rules, &request.url) {
             return Ok(Err(Stop::Robots(RunStop::Disallowed)));
         }
-        // Rule 5: an older day was asked and is not closed `outside_history`, or this day's own 200.
+        // Rule 5: an older day asked is not closed `outside_history`, or this day was answered 200.
         let preceded = self.oldest_asked.is_some_and(|asked| asked < session)
             || store::answered(self.writer.db(), session)?;
         let proved = !preceded && self.newest_held_here.is_some_and(|held| held > session);
@@ -655,8 +655,8 @@ fn exit_code(stop: Option<&Stop>, missing: usize, driver: &Driver<'_>) -> Option
 }
 
 /// `--dry-run`: the plan from the calendar and the store read only; nothing is made, leased,
-/// reserved or sent. Not what a run does in two cases: the deadline is stated and not read, and
-/// a log at `user_version` 0 is refused where a run creates the schema.
+/// swept, reserved or sent. Not a run's plan in three cases: the deadline is not read; a log at
+/// `user_version` 0 is refused; an attempt left open, which a run's sweep closes, is no ask yet.
 pub fn dry_run(ask: &Ask, clock: &dyn Clock) -> Result<Report, MarketError> {
     let started = clock.now();
     let (closed, asked) = match store::open_read(&ask.store) {
