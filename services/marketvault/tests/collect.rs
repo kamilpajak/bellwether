@@ -591,13 +591,22 @@ fn a_403_not_authorized_closes_outside_history_by_a_later_usable_answer_of_its_r
 #[test]
 fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session() -> TestResult {
     let mut seen = Vec::new();
-    for (at, probe) in [
-        (LATER_RUN, Some(not_served())),
-        (LATER_RUN, Some(under_floor())),
-        ("2025-01-22T10:10:00Z", None),
+    for (at, probe, refused) in [
+        (LATER_RUN, Some(not_served()), "2025-01-15"),
+        (LATER_RUN, Some(under_floor()), "2025-01-15"),
+        ("2025-01-22T10:10:00Z", None, "2025-01-15"),
+        // 2025-01-15 was asked by an earlier run: only an older day is left to ask.
+        ("2025-01-23T10:10:00Z", None, "2025-01-16"),
     ] {
         let temp = TempDir::new()?;
-        let stub = refusing(&SEVEN, &["2025-01-15"]);
+        if refused != "2025-01-15" {
+            drop(run(
+                temp.path(),
+                &Stub::serving(&[]),
+                "2025-01-22T10:10:00Z",
+            )?);
+        }
+        let stub = refusing(&SEVEN, &[refused]);
         let stub = match probe {
             Some(reply) => stub.replacing(&session_url("2025-01-24"), reply),
             None => stub,
@@ -631,6 +640,7 @@ fn a_run_that_cannot_hold_its_newest_missing_session_stops_and_closes_no_session
             stopped(&["2025-01-15", "2025-01-24"], "refused", 5),
             stopped(&["2025-01-15", "2025-01-24"], "transient", 5),
             stopped(&["2025-01-15"], "refused", 6),
+            stopped(&["2025-01-16"], "refused", 5),
         ]
     );
     Ok(())
