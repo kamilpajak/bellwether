@@ -113,44 +113,37 @@ fn a_snapshot_is_the_logs_rows_at_its_version_and_a_dry_run_writes_nothing() -> 
         .map(|sql| rows(dir, sql))
         .collect()
     };
-    let stated = |out: &Output, bytes: u64, dry_run: bool| {
-        (
-            out.status.code(),
-            report(out)
-                == json!({
-                    "schema": SNAPSHOT_SCHEMA,
-                    "store": text(store.path()),
-                    "out": text(&copy),
-                    "user_version": SCHEMA_VERSION,
-                    "bytes": bytes,
-                    "dry_run": dry_run,
-                    "changed": !dry_run,
-                }),
-        )
+    let stated = |log: &Path, dry_run: bool| -> Result<Value, std::io::Error> {
+        Ok(json!({
+            "schema": SNAPSHOT_SCHEMA,
+            "store": text(store.path()),
+            "out": text(&copy),
+            "user_version": SCHEMA_VERSION,
+            "bytes": std::fs::metadata(log)?.len(),
+            "dry_run": dry_run,
+            "changed": !dry_run,
+        }))
     };
     let copied = tables(out.path())?;
     assert_eq!(
         (
-            stated(&dry, std::fs::metadata(store.path().join(LOG))?.len(), true),
+            (dry.status.code(), report(&dry)),
             dry_wrote,
-            stated(&written, std::fs::metadata(&copy)?.len(), false),
+            (written.status.code(), report(&written)),
             copied.iter().map(Vec::len).collect::<Vec<usize>>(),
             copied,
             names(store.path())?,
             names(out.path())?,
         ),
         (
-            (Some(0), true),
+            (Some(0), stated(&store.path().join(LOG), true)?),
             false,
-            (Some(0), true),
+            (Some(0), stated(&copy, false)?),
             vec![1, 4, 4, 3],
             tables(store.path())?,
             before,
             vec![LOG.to_owned()],
-        ),
-        "{} {}",
-        report(&dry),
-        report(&written)
+        )
     );
     Ok(())
 }

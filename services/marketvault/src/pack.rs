@@ -1,8 +1,8 @@
 //! `marketvault blobs pack`: the blobs a copy of `market.sqlite3` names that no pack of the
 //! backup folder holds, as one tar of store-relative paths and its manifest (architecture.md
-//! section 13.6). The run and its exit rule are `vault_core::pack::pack_blobs`; here
-//! are which blobs this store's log names, its error codes and the report. A pack holds vendor
-//! bodies as the store holds them; the report holds digests, counts and reasons (section 13.5).
+//! section 13.6). The run and its exit rule are `vault_core::pack::pack_blobs`; here are which
+//! blobs this store's log names, its error codes and the report. A pack holds vendor bodies as
+//! the store holds them; the report holds digests, counts and reasons (section 13.5).
 
 use std::path::{Path, PathBuf};
 
