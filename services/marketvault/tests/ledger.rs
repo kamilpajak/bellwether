@@ -82,7 +82,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
                 "in_flight": false,
             }),
             1,
-            json!({"may_be_asked": 5, "held": 2, "outside_history": 0, "missing": 3}),
+            json!({"may_be_asked": 5, "held": 2, "outside_history": 0, "missing": 3, "missing_from_an_earlier_run": 2}),
             json!([
                 never("2025-01-22"),
                 {
@@ -120,7 +120,7 @@ fn a_missing_session_answers_1_named_with_its_last_attempt_or_none_and_none_miss
             ]),
             json!(4),
             0,
-            json!({"may_be_asked": 4, "held": 4, "outside_history": 0, "missing": 0}),
+            json!({"may_be_asked": 4, "held": 4, "outside_history": 0, "missing": 0, "missing_from_an_earlier_run": 0}),
             json!([])
         )
     );
@@ -149,7 +149,7 @@ fn ledger_check_answers_as_of_at_and_a_later_run_changes_nothing() -> TestResult
         (
             1,
             before.value,
-            json!({"may_be_asked": 3, "held": 0, "outside_history": 0, "missing": 3}),
+            json!({"may_be_asked": 3, "held": 0, "outside_history": 0, "missing": 3, "missing_from_an_earlier_run": 0}),
             json!({"session": "2025-01-15", "attempts": 0, "last_attempt": null, "in_flight": true})
         )
     );
@@ -198,7 +198,7 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
             read.value["outside_history_span"].clone(),
         ));
     }
-    let counted = |held: u32, outside: u32, missing: u32| json!({"may_be_asked": 7, "held": held, "outside_history": outside, "missing": missing});
+    let counted = |held: u32, outside: u32, missing: u32| json!({"may_be_asked": 7, "held": held, "outside_history": outside, "missing": missing, "missing_from_an_earlier_run": 0});
     let span =
         |oldest: Option<&str>, newest: Option<&str>| json!({"oldest": oldest, "newest": newest});
     let both = span(Some("2025-01-15"), Some("2025-01-16"));
@@ -240,6 +240,78 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
                 json!(2),
                 both
             ),
+        ]
+    );
+    Ok(())
+}
+
+/// `missing_from_an_earlier_run` counts a missing session once a run before the last one started
+/// by `--at` closed an attempt of it, however often: 0 before any run and while the asking run is
+/// the last; from the next run's start until the close that holds it. A session only the last run
+/// asked, one never asked and an attempt still open count for nothing.
+/// Mutations: architecture.md section 13.8, "Step 3b-4 as built".
+#[test]
+fn a_missing_session_counts_from_the_start_of_the_run_after_the_one_that_asked_it() -> TestResult {
+    let temp = TempDir::new()?;
+    first_run(temp.path())?;
+    let second = Stub::serving(&FOUR)
+        .replacing(&session_url("2025-01-16"), under_floor())
+        .replacing(&session_url("2025-01-21"), under_floor());
+    run(temp.path(), &second, NEXT_RUN)??;
+    let closed = |target: &str| -> Result<String, Box<dyn std::error::Error>> {
+        Ok(rows(
+            temp.path(),
+            &format!("SELECT max(closed_at) FROM attempts WHERE target = '{target}'"),
+        )?
+        .concat())
+    };
+    let mut seen = Vec::new();
+    for at in [
+        "2025-01-24T10:09:59Z",
+        "2025-01-25T10:09:59.999999Z",
+        NEXT_RUN,
+        &closed("2025-01-21")?,
+        &closed("2025-01-17")?,
+        LATER,
+    ] {
+        let sessions = checked(temp.path(), at)??.value["sessions"].clone();
+        seen.push(json!([
+            sessions["missing"],
+            sessions["missing_from_an_earlier_run"]
+        ]));
+    }
+    let writer = Writer::open(temp.path(), &RunId::new("sessions-dead"))?;
+    writer.start_run(LATER.parse()?, "a digest")?;
+    writer.db().execute(
+        "INSERT INTO attempts (attempt_id, run_id, kind, target, url, opened_at)
+         VALUES ('dead', 'sessions-dead', 'grouped_daily', '2025-01-22', 'u',
+                 '2025-01-28T12:00:05.000000Z')",
+        [],
+    )?;
+    drop(writer);
+    drop(run(
+        temp.path(),
+        &Stub::serving(&[]),
+        "2025-01-28T14:00:00Z",
+    )?);
+    for at in ["2025-01-28T13:59:59Z", "2025-01-28T14:00:00Z"] {
+        let sessions = checked(temp.path(), at)??.value["sessions"].clone();
+        seen.push(json!([
+            sessions["missing"],
+            sessions["missing_from_an_earlier_run"]
+        ]));
+    }
+    assert_eq!(
+        seen,
+        vec![
+            json!([3, 0]),
+            json!([3, 0]),
+            json!([3, 2]),
+            json!([3, 2]),
+            json!([2, 1]),
+            json!([3, 1]),
+            json!([3, 2]),
+            json!([3, 3]),
         ]
     );
     Ok(())

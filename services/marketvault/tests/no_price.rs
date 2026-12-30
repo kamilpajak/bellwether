@@ -33,8 +33,10 @@ const COMMANDS: [&[&str]; 6] = [
 ];
 /// After every run below has ended: `ledger check` reads each attempt the run closed.
 const CHECKED_AT: &str = "2025-01-24T12:00:00Z";
-/// Each form `ledger check` is run in over each store.
+/// Each form the backup's commands are run in over each store.
 const FORMATS: [&str; 2] = ["human", "json"];
+/// Each form `ledger check` is run in over each store; the third names no attempt.
+const CHECK_FORMATS: [&str; 3] = [FORMATS[0], FORMATS[1], "prometheus"];
 
 /// The token, the number's digits, and the token as a `{:?}` print of its bytes shows it.
 fn needles() -> [String; 3] {
@@ -209,6 +211,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let mut texts = Vec::new();
     let mut blobs_marked = Vec::new();
     let mut naming_an_attempt = Vec::new();
+    let mut gauged = 0;
     let mut listing = Vec::new();
     let (mut whole, mut cut) = (Vec::new(), Vec::new());
     for stub in asking.iter().chain(&closing).chain(&stopped_at_robots) {
@@ -243,7 +246,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         ));
         texts.push(format!("{:?}", checked(temp.path(), CHECKED_AT)?));
         let backup = TempDir::new()?;
-        for format in FORMATS {
+        for format in CHECK_FORMATS {
             let store = temp.path().to_str().unwrap_or_default();
             let check = ["ledger", "check", "--at", CHECKED_AT, "--store", store];
             let (exit, shown) = dispatched(
@@ -255,6 +258,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             )?;
             texts.push(exit.to_string());
             naming_an_attempt.push(shown[0].contains(r#""last_attempt":{"#));
+            gauged += usize::from(shown[0].starts_with("# TYPE marketvault_"));
             texts.extend(shown);
         }
         whole.push(backed_up(temp.path(), backup.path(), "whole", &mut texts)?);
@@ -277,7 +281,6 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
     let listed = schema(&[])?;
     texts.push(listed.to_string());
     let ran: Vec<Value> = COMMANDS.iter().map(|path| json!(path)).collect();
-    let reports = |stubs: usize| stubs * FORMATS.len();
     let stores = asking.len() + closing.len() + stopped_at_robots.len();
     let leaks: Vec<&String> = texts
         .iter()
@@ -288,7 +291,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         (
             blobs_marked,
             listing,
-            naming_an_attempt,
+            (naming_an_attempt, gauged),
             (whole, cut),
             listed["commands"].as_array().map(|commands| commands
                 .iter()
@@ -305,11 +308,15 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
                 vec![told(0, 0, 3); 3]
             ]
             .concat(),
-            [
-                vec![true; reports(asking.len())],
-                vec![false; reports(closing.len() + stopped_at_robots.len())]
-            ]
-            .concat(),
+            (
+                [
+                    vec![[true, true, false]; asking.len()],
+                    vec![[false; 3]; closing.len() + stopped_at_robots.len()]
+                ]
+                .concat()
+                .concat(),
+                stores
+            ),
             (
                 vec![vec![0, 0, 0, 0, 0, 0]; stores],
                 vec![vec![0, 1, 8, 0, 1, 8]; stores]

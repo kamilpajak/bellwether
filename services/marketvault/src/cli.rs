@@ -15,7 +15,7 @@ use vendor_wire::{credential, SystemClock};
 use crate::calendar;
 use crate::collect::{self, COLLECT_SCHEMA};
 use crate::error::{ErrorCode, MarketError, ERROR_SCHEMA};
-use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA};
+use crate::ledger::{self, ANSWER_IS_NO, LEDGER_SCHEMA, PROM_SCHEMA};
 use crate::pace_option::Pace;
 use crate::pack::{self, PACK_SCHEMA};
 use crate::snapshot::{self, SNAPSHOT_SCHEMA};
@@ -126,7 +126,7 @@ pub struct CheckArgs {
     #[arg(long)]
     pub calendar: PathBuf,
     #[command(flatten)]
-    pub output: Output,
+    pub output: CheckOutput,
 }
 
 #[derive(Args, Debug)]
@@ -227,6 +227,9 @@ impl Output {
 pub enum Format {
     Human,
     Json,
+    /// No command's but `ledger check`'s, through [`CheckFormat`].
+    #[value(skip)]
+    Prometheus,
 }
 
 impl Format {
@@ -234,6 +237,38 @@ impl Format {
         match self {
             Self::Human => "human",
             Self::Json => "json",
+            Self::Prometheus => "prometheus",
+        }
+    }
+}
+
+/// `ledger check`'s own output options: [`Output`]'s, with the gauges as a third format.
+#[derive(Args, Debug)]
+pub struct CheckOutput {
+    /// Without it: human. prometheus: the gauges the alerts read, for a node-exporter textfile.
+    #[arg(long, value_enum)]
+    pub format: Option<CheckFormat>,
+    /// Alias of --format json.
+    #[arg(long, conflicts_with = "format")]
+    pub json: bool,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckFormat {
+    Human,
+    Json,
+    Prometheus,
+}
+
+impl From<&CheckOutput> for Output {
+    fn from(output: &CheckOutput) -> Self {
+        Self {
+            format: output.format.map(|format| match format {
+                CheckFormat::Human => Format::Human,
+                CheckFormat::Json => Format::Json,
+                CheckFormat::Prometheus => Format::Prometheus,
+            }),
+            json: output.json,
         }
     }
 }
@@ -242,6 +277,8 @@ impl Format {
 struct Leaf {
     path: &'static str,
     output: &'static str,
+    /// The schema of what `--format prometheus` writes, for the command that takes it.
+    gauges: Option<&'static str>,
     /// The format without `--format` and `--json`.
     format: Format,
     /// What a run does to the world.
@@ -263,6 +300,7 @@ struct Leaf {
 const COLLECT: Leaf = Leaf {
     path: "sessions collect",
     output: COLLECT_SCHEMA,
+    gauges: None,
     format: Format::Human,
     writes_store: true,
     sends_requests: true,
@@ -293,6 +331,7 @@ const COLLECT: Leaf = Leaf {
 const SCHEMA: Leaf = Leaf {
     path: "schema",
     output: SCHEMA_SCHEMA,
+    gauges: None,
     format: Format::Json,
     writes_store: false,
     sends_requests: false,
@@ -309,6 +348,7 @@ const SCHEMA: Leaf = Leaf {
 const CHECK: Leaf = Leaf {
     path: "ledger check",
     output: LEDGER_SCHEMA,
+    gauges: Some(PROM_SCHEMA),
     format: Format::Human,
     writes_store: false,
     sends_requests: false,
@@ -330,6 +370,7 @@ const CHECK: Leaf = Leaf {
 const SNAPSHOT: Leaf = Leaf {
     path: "snapshot",
     output: SNAPSHOT_SCHEMA,
+    gauges: None,
     format: Format::Human,
     writes_store: false,
     sends_requests: false,
@@ -349,6 +390,7 @@ const SNAPSHOT: Leaf = Leaf {
 const VERIFY: Leaf = Leaf {
     path: "blobs verify",
     output: VERIFY_SCHEMA,
+    gauges: None,
     format: Format::Human,
     writes_store: false,
     sends_requests: false,
@@ -368,6 +410,7 @@ const VERIFY: Leaf = Leaf {
 const PACK: Leaf = Leaf {
     path: "blobs pack",
     output: PACK_SCHEMA,
+    gauges: None,
     format: Format::Human,
     writes_store: false,
     sends_requests: false,
@@ -445,13 +488,19 @@ fn leaf_help(leaf: &Leaf, positional: bool) -> String {
         .iter()
         .map(|(name, holds)| format!("  {name}  {holds}\n"))
         .collect();
+    let (gauges, or_gauges) = leaf.gauges.map_or_else(Default::default, |schema| {
+        (
+            format!(", or the gauges of {schema} under --format prometheus"),
+            " or prometheus",
+        )
+    });
     let environment = if variables.is_empty() {
         variables
     } else {
         format!("ENVIRONMENT:\n{variables}\n")
     };
     format!(
-        "{HEAD}\n{arguments}OPTIONS:\n{{options}}\n\n{environment}OUTPUT:\n  stdout: for exit {}, one {} object under --format json or its fields, one a line, under --format human; nothing otherwise.\n  stderr: for every other exit, one {ERROR_SCHEMA} object under --format json or `error: <code> (retryable <bool>): <text>` under --format human.\n  Without --format and --json: {}.\n  No stream holds a price, a volume or a return.\n\nEXIT CODES:\n{lines}\nEXAMPLES:\n  {}\n",
+        "{HEAD}\n{arguments}OPTIONS:\n{{options}}\n\n{environment}OUTPUT:\n  stdout: for exit {}, one {} object under --format json or its fields, one a line, under --format human{gauges}; nothing otherwise.\n  stderr: for every other exit, one {ERROR_SCHEMA} object under --format json{or_gauges} or `error: <code> (retryable <bool>): <text>` under --format human.\n  Without --format and --json: {}.\n  No stream holds a price, a volume or a return.\n\nEXIT CODES:\n{lines}\nEXAMPLES:\n  {}\n",
         on_stdout.join(" or "),
         leaf.output,
         leaf.format.name(),
@@ -564,6 +613,7 @@ pub fn schema(asked: &[String]) -> Result<Value, MarketError> {
                 "doc": command.get_about().map(ToString::to_string),
                 "options": options,
                 "output": leaf.map(|leaf| leaf.output),
+                "gauges": leaf.and_then(|leaf| leaf.gauges),
                 "writes_store": leaf.map(|leaf| leaf.writes_store),
                 "sends_requests": leaf.map(|leaf| leaf.sends_requests),
                 "env": leaf.map(|leaf| leaf.env
@@ -662,7 +712,7 @@ pub fn run(cli: &Cli, argv: &[String], out: &mut dyn Write, err: &mut dyn Write)
         } => (collect(args), args.output.or(COLLECT.format)),
         Command::Ledger {
             action: LedgerAction::Check(args),
-        } => (check(args), args.output.or(CHECK.format)),
+        } => (check(args), Output::from(&args.output).or(CHECK.format)),
         Command::Snapshot(args) => (snapshot(args), args.output.or(SNAPSHOT.format)),
         Command::Blobs {
             action: BlobsAction::Verify(args),
@@ -693,7 +743,10 @@ pub fn render(
     let written = match (answered, format) {
         (Ok((value, _)), Format::Json) => writeln!(out, "{value}"),
         (Ok((value, _)), Format::Human) => render_human(value, out),
-        (Err(why), Format::Json) => writeln!(err, "{}", why.object(argv, &help_of(argv))),
+        (Ok((value, _)), Format::Prometheus) => ledger::prometheus(value, out),
+        (Err(why), Format::Json | Format::Prometheus) => {
+            writeln!(err, "{}", why.object(argv, &help_of(argv)))
+        }
         (Err(why), Format::Human) => writeln!(
             err,
             "error: {} (retryable {}): {}",
@@ -747,15 +800,17 @@ pub fn refused(why: &clap::Error, argv: &[String], out: &mut dyn Write, err: &mu
         }
         _ => text.strip_prefix("error: ").unwrap_or(&text).to_owned(),
     };
-    let asked = [Format::Json, Format::Human].into_iter().find(|format| {
-        let name = format.name();
-        argv.iter()
-            .any(|arg| *arg == format!("--{FORMAT_OPTION}={name}"))
-            || argv
-                .windows(2)
-                .any(|pair| pair[0] == format!("--{FORMAT_OPTION}") && pair[1] == name)
-            || (*format == Format::Json && argv.iter().any(|arg| arg == "--json"))
-    });
+    let asked = [Format::Json, Format::Prometheus, Format::Human]
+        .into_iter()
+        .find(|format| {
+            let name = format.name();
+            argv.iter()
+                .any(|arg| *arg == format!("--{FORMAT_OPTION}={name}"))
+                || argv
+                    .windows(2)
+                    .any(|pair| pair[0] == format!("--{FORMAT_OPTION}") && pair[1] == name)
+                || (*format == Format::Json && argv.iter().any(|arg| arg == "--json"))
+        });
     let format = asked
         .or_else(|| leaf_of(argv).map(|leaf| leaf.format))
         .unwrap_or(Format::Human);
