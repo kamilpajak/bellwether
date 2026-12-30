@@ -299,7 +299,8 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
                 option["name"],
                 option["required"],
                 option["type"],
-                option["default"]
+                option["default"],
+                option["values"]
             ])
         })
         .collect();
@@ -315,23 +316,34 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
     assert_eq!(
         (
             options,
-            check["output"].clone(),
+            json!([check["output"], check["gauges"]]),
             json!([check["writes_store"], check["sends_requests"]]),
             exits,
             one["env"].clone(),
             marketvault::cli::parse(&example).is_ok(),
-            String::from_utf8_lossy(&help.stdout)
-                .contains("stdout: for exit 0 or 1, one marketvault.ledger/1 object")
+            String::from_utf8_lossy(&help.stdout).contains(
+                "stdout: for exit 0 or 1, one marketvault.ledger/1 object under --format json or \
+                 its fields, one a line, under --format human, or the gauges of \
+                 marketvault.prom/1 under --format prometheus; nothing otherwise.\n  stderr: for \
+                 every other exit, one marketvault.error/1 object under --format json or \
+                 prometheus or `error: "
+            )
         ),
         (
             vec![
-                json!(["at", true, "string", null]),
-                json!(["store", true, "path", null]),
-                json!(["calendar", true, "path", null]),
-                json!(["format", false, "enum", "human"]),
-                json!(["json", false, "flag", false]),
+                json!(["at", true, "string", null, null]),
+                json!(["store", true, "path", null, null]),
+                json!(["calendar", true, "path", null, null]),
+                json!([
+                    "format",
+                    false,
+                    "enum",
+                    "human",
+                    ["human", "json", "prometheus"]
+                ]),
+                json!(["json", false, "flag", false, null]),
             ],
-            json!("marketvault.ledger/1"),
+            json!(["marketvault.ledger/1", "marketvault.prom/1"]),
             json!([false, false]),
             [
                 ("0", "no session that may be asked at --at is missing"),
@@ -818,6 +830,101 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
             true,
             true,
             (Some(2), 0, json!("invalid_argument"))
+        )
+    );
+    Ok(())
+}
+
+/// `--format prometheus`: the read's instant and the three gauges on stdout for exits 0 and 1, and
+/// every refusal as the JSON object on stderr with stdout empty, the parser's own among them. A
+/// report without a gauge's member writes no gauge, never a 0 (section 8 row R6). Every
+/// `marketvault_` name an alert rule reads is one of the gauges.
+/// Mutations: architecture.md section 13.8, "Step 3b-4 as built".
+#[test]
+fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
+    let temp = TempDir::new()?;
+    support::run(
+        temp.path(),
+        &support::Stub::serving(&support::PLANNED)
+            .replacing(&support::session_url("2025-01-16"), support::under_floor()),
+        support::RUN,
+    )??;
+    support::run(temp.path(), &support::Stub::serving(&[]), support::NEXT_RUN)?
+        .err()
+        .ok_or("a run every answer failed ended well")?;
+    let check = |store: &Path, at: &str| {
+        marketvault(
+            &[
+                "ledger",
+                "check",
+                "--at",
+                at,
+                "--store",
+                text(store),
+                "--calendar",
+                CALENDAR,
+                "--format",
+                "prometheus",
+            ],
+            None,
+        )
+    };
+    let stored = support::rows(temp.path(), "SELECT sum(stored_bytes) FROM blobs")?.concat();
+    let gauges = |at: &str,
+                  missing: u32,
+                  earlier: u32,
+                  stored: &str|
+     -> Result<String, chrono::ParseError> {
+        Ok(format!(
+            "# TYPE marketvault_ledger_at_timestamp_seconds gauge\n\
+             marketvault_ledger_at_timestamp_seconds{{schema=\"marketvault.prom/1\"}} {}\n\
+             # TYPE marketvault_sessions_missing gauge\n\
+             marketvault_sessions_missing {missing}\n\
+             # TYPE marketvault_sessions_missing_from_an_earlier_run gauge\n\
+             marketvault_sessions_missing_from_an_earlier_run {earlier}\n\
+             # TYPE marketvault_blob_stored_bytes gauge\n\
+             marketvault_blob_stored_bytes {stored}\n",
+            at.parse::<DateTime<Utc>>()?.timestamp()
+        ))
+    };
+    let (no_at, yes_at) = ("2025-01-25T12:00:00.5Z", "2025-01-21T10:10:00Z");
+    let (no, yes) = (check(temp.path(), no_at)?, check(temp.path(), yes_at)?);
+    let mut report = support::checked(temp.path(), no_at)??.value;
+    if let Some(sessions) = report["sessions"].as_object_mut() {
+        sessions.remove("missing");
+    }
+    let mut partial = Vec::new();
+    let lacking = marketvault::ledger::prometheus(&report, &mut partial).is_err();
+    let rules = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/prometheus/newsvault.rules.yml"
+    ))?;
+    let written = gauges(no_at, 2, 1, &stored)?;
+    let unwritten: Vec<&str> = rules
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| word.starts_with("marketvault_"))
+        .filter(|word| !written.contains(&format!("# TYPE {word} gauge\n")))
+        .collect();
+    assert_eq!(
+        (
+            (
+                no.status.code(),
+                String::from_utf8(no.stdout)?,
+                no.stderr.len()
+            ),
+            (yes.status.code(), String::from_utf8(yes.stdout)?),
+            refusal(&check(&temp.path().join("absent"), no_at)?)?,
+            refusal(&check(temp.path(), "not-an-instant")?)?,
+            (lacking, partial.len()),
+            unwritten,
+        ),
+        (
+            (Some(1), written, 0),
+            (Some(0), gauges(yes_at, 0, 0, "0")?),
+            (Some(4), 0, json!("input_absent")),
+            (Some(2), 0, json!("invalid_argument")),
+            (true, 0),
+            Vec::new(),
         )
     );
     Ok(())

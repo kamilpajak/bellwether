@@ -1,4 +1,5 @@
-# One market collect run a day (architecture.md section 13.6; section 13.8, "Step 3b-3 as built").
+# One market collect run a day (architecture.md section 13.6; section 13.8, "Step 3b-3 as built"
+# and "Step 3b-4 as built").
 # services/newsvault/tests/deploy.rs holds each line of [Service] below, and sees no line added
 # under a key it does not name; repo-invariants reads the lock and the mount of the pace root.
 [Unit]
@@ -30,9 +31,13 @@ ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-marketv
     -- /usr/local/bin/marketvault sessions collect --store /marketvault --pace-root /shared \
     --calendar /usr/share/bellwether/marketvault/sessions.json \
     --deadline-after 7080 --non-interactive --format json
-# The run's result as metrics; first, and `-`, so it never changes the unit's result.
+# MarketvaultCollectFailed's and MarketvaultCollectMissed's input; first, and `-`, so it never
+# changes the unit's result.
 ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result market
 ExecStopPost=-/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force marketvault-collect; fi'
+# The ledger's gauges, read after every run whatever its result; bounded by the script inside
+# TimeoutStopSec. A failed read keeps the last file (a killed run's hot journal: section 12.6).
+ExecStopPost=-%h/.local/lib/bellwether/marketvault-coverage
 # Exit 8 is a partial run: a session that may be asked is still missing (section 13.4).
 SuccessExitStatus=8
 # The filings collect's two bounds. No Restart=, and no Persistent= on the timer: the next run asks
