@@ -4,7 +4,9 @@
 # `newsvault blobs pack` of the blobs no pack in the folder holds, then one .tar.gz of the snapshot
 # and every other store entry but the live log, `LOCK` and `blobs`. `filingvault`, run by
 # filingvault-backup.service under the filings lock: the same with `filingvault snapshot` and
-# `filingvault blobs pack` of filings.sqlite3 (section 12.2). `modelgate`, run by modelgate-backup.service:
+# `filingvault blobs pack` of filings.sqlite3 (section 12.2). `marketvault`, run by
+# marketvault-backup.service under the market lock: the same with `marketvault snapshot` and
+# `marketvault blobs pack` of market.sqlite3 (section 13.6). `modelgate`, run by modelgate-backup.service:
 # `modelgate snapshot` under the shadow lock, `modelgate verify` of the copy, one .tar.gz of it.
 # Each file is written into the data directory through the AIO container as www-data and renamed,
 # the folder registered with `occ files:scan`, each file found by `occ info:file`, then all but the
@@ -57,6 +59,19 @@ case $#:${1-} in
         entry='--entrypoint /usr/bin/tini'
         binary='-- /usr/local/bin/filingvault'
         ;;
+    1:marketvault)
+        what=marketvault
+        base=bellwether-marketvault-log
+        packs=bellwether-marketvault-blobs
+        packs_metric=marketvault_backup_packs_bytes
+        prom=marketvault-backup.prom
+        stamp=marketvault_backup_last_success_timestamp_seconds
+        size=marketvault_backup_last_success_bytes
+        log=market.sqlite3
+        runner=marketvault-backup
+        entry='--entrypoint /usr/bin/tini'
+        binary='-- /usr/local/bin/marketvault'
+        ;;
     1:modelgate)
         what=modelgate
         base=bellwether-modelgate
@@ -65,7 +80,7 @@ case $#:${1-} in
         size=modelgate_backup_last_success_bytes
         : "${XDG_RUNTIME_DIR:?not set: run as the unit does, or from a login session}"
         ;;
-    *) echo "usage: newsvault-backup [modelgate | filingvault]" >&2; exit 2 ;;
+    *) echo "usage: newsvault-backup [modelgate | filingvault | marketvault]" >&2; exit 2 ;;
 esac
 store="$HOME/.bellwether/$what"
 stamped='-[0-9]\{8\}T[0-9]\{6\}Z\.tar'
@@ -169,7 +184,7 @@ else
         --cap-drop ALL --security-opt no-new-privileges \
         --mount "type=bind,src=$store,dst=/$what,readonly" \
         --mount "type=bind,src=$work,dst=/out"
-    # newsvault reads its store from the image's BELLWETHER_VAULT=/vault; filingvault is told.
+    # newsvault reads its store from the image's BELLWETHER_VAULT=/vault; the other two are told.
     named=''
     [ "$what" = vault ] || named="--store /$what"
     # $entry, $binary and $named are fixed words of this file, split on purpose.

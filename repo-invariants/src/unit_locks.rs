@@ -203,9 +203,12 @@ mod tests {
                     "newsvault-unit-result",
                 ],
                 vec![
+                    "marketvault-backup.service",
+                    "marketvault-backup.timer",
                     "marketvault-collect.service",
                     "marketvault-collect.timer",
                     "marketvault-coverage",
+                    "newsvault-backup",
                     "newsvault-unit-result",
                 ],
             ]

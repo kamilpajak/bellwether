@@ -1528,7 +1528,7 @@ tests:
               summary: no marketvault ledger read has been written for over a day, or none of this schema; the session gauges are not current.
 
   # No market run and no ledger read ever, and a ledger read of another schema: missed and stale, not
-  # silent; the failed and the refused-again alerts have no series to read.
+  # silent, and no copy ever is stale; the failed and the refused-again alerts have no series to read.
   - interval: 5m
     input_series:
       - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
@@ -1557,4 +1557,58 @@ tests:
         exp_alerts: []
       - eval_time: 0m
         alertname: MarketvaultSessionRefusedAgain
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: MarketvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the marketvault store has reached Nextcloud for over 2 days, or none ever.
+
+  # A copy of the market store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
+  # alerts by its own unit label, and the filings backup's and the market collect's stay quiet. The
+  # series carry a scrape's labels, two of the stamp: a bare selector or min() goes red, as
+  # does a rule that reads the failed roster.
+  - interval: 5m
+    input_series:
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="a",job="node"}'
+        values: '0x720'
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="b",job="node"}'
+        values: '-1000x720'
+      - series: 'newsvault_unit_result_success{unit="marketbackup",instance="a",job="node"}'
+        values: '1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="roster"}'
+        values: '0x23'
+      - series: 'newsvault_unit_result_success{unit="filingsbackup"}'
+        values: '1x23'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x23'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: MarketvaultBackupStale
+        exp_alerts: []
+      - eval_time: 48h35m
+        alertname: MarketvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the marketvault store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 55m
+        alertname: MarketvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: MarketvaultBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: marketbackup
+            exp_annotations:
+              summary: the last marketvault backup run failed; at exit 2 a killed collect run may have left a write the next collect run undoes, at exit 7 a market run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+      - eval_time: 1h
+        alertname: FilingvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h10m
+        alertname: MarketvaultCollectFailed
         exp_alerts: []

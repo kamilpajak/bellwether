@@ -1,0 +1,15 @@
+# The daily copy of the market store to Nextcloud (architecture.md section 13.6, "Backup"). The
+# market lock, without waiting: a backup that meets a collect run, or a second backup, exits 7.
+# services/newsvault/tests/deploy.rs reads ExecStart, the ExecStopPost lines and TimeoutStartSec.
+[Unit]
+Description=marketvault daily backup of the market store to Nextcloud
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/bellwether/newsvault.env
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-marketvault.lock \
+    %h/.local/lib/bellwether/newsvault-backup marketvault
+ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result marketbackup
+ExecStopPost=-/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force marketvault-backup; fi'
+TimeoutStartSec=1800

@@ -1,7 +1,11 @@
 //! What a backup runs against the market store (architecture.md section 13.6): `snapshot` under
-//! the lease, `blobs verify`, `blobs pack`, and the restore of the copy and the packs. Every
-//! store is written by the stub of `tests/support`; no command here builds a wire.
+//! the lease, `blobs verify`, `blobs pack`, the restore of the copy and the packs, and the script
+//! that runs them. Every store is written by the stub of `tests/support`; no command here builds
+//! a wire.
 
+/// The script's nights, shared with the filings store's test.
+#[path = "../../filingvault/tests/support/nights.rs"]
+mod nights;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -835,6 +839,157 @@ fn a_log_another_connection_keeps_locked_is_lease_held_for_blobs_verify_and_blob
             (Some(7), true, json!("lease_held")),
             (Some(7), true, json!("lease_held"))
         )
+    );
+    Ok(())
+}
+
+/// The rollback journal SQLite keeps beside the log during a write.
+fn journal(store: &Path) -> PathBuf {
+    store.join(format!("{LOG}-journal"))
+}
+
+/// A copy of `store` as a writer killed inside a transaction leaves it: committed `blobs` rows
+/// overwritten and beside the log the journal that undoes that. SQLite writes before the commit
+/// once its cache is over both sizes; Apple's 3.54.0 has `cache_spill` 20,000 (2026-12-30).
+fn interrupted(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
+    let left = TempDir::new()?;
+    let writer = rusqlite::Connection::open(store.join(LOG))?;
+    writer.execute_batch(
+        "PRAGMA cache_size = 1; PRAGMA cache_spill = 1;
+         BEGIN; UPDATE blobs SET bytes = bytes + 1;
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+         INSERT INTO runs (run_id, started_at, calendar_sha256)
+         SELECT 'unfinished ' || i, '', '' FROM n",
+    )?;
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(store.join("."))
+        .arg(left.path())
+        .status()?;
+    writer.execute_batch("ROLLBACK")?;
+    if !copied.success() {
+        return Err(format!("cp -R of the store: {copied}").into());
+    }
+    Ok(left)
+}
+
+/// The reads of a backup are refused while an interrupted write's journal stands; one collect run,
+/// with nothing to ask or with a session to ask, undoes the write, and the copy and the store then
+/// hold the committed rows alone. Two controls: the refusal before the run, and the same log without
+/// its journal, whose four rows then state another length.
+/// Mutations: architecture.md section 13.8, "Step 3b-5 as built".
+#[test]
+fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
+    let torn = interrupted(collected()?.path())?;
+    std::fs::remove_file(journal(torn.path()))?;
+    let without_journal = verified(torn.path())?;
+    assert_eq!(
+        (without_journal.0, &without_journal.2["length_differs"]),
+        (Some(1), &json!(4)),
+        "{without_journal:?}"
+    );
+    for (at, asked, rows) in [("2025-01-24T12:30:00Z", 0, 4), (NEXT_RUN, 2, 5)] {
+        let store = interrupted(collected()?.path())?;
+        let out = TempDir::new()?;
+        let copy = out.path().join(LOG);
+        let refused = [
+            snapshot(store.path(), &copy, &[])?,
+            verify(store.path(), &[])?,
+        ];
+        let journalled = journal(store.path()).exists();
+        let stub = Stub::serving(&["2025-01-21"]);
+        run(store.path(), &stub, at)??;
+        let copied = snapshot(store.path(), &copy, &[])?;
+        assert_eq!(
+            (
+                refused.each_ref().map(refusal),
+                journalled,
+                stub.asked().len(),
+                journal(store.path()).exists(),
+                copied.status.code(),
+                digests(out.path())?.len(),
+                verified(store.path())?,
+            ),
+            (
+                [(); 2].map(|()| (Some(2), true, json!("io_failed"))),
+                true,
+                asked,
+                false,
+                Some(0),
+                rows,
+                (
+                    Some(0),
+                    json!(rows),
+                    json!({"rows": rows, "absent": 0, "length_differs": 0})
+                ),
+            ),
+            "{at}"
+        );
+    }
+    Ok(())
+}
+
+/// The script over a store as a killed writer left it ends 2 with nothing in the folder and no
+/// metric; after the next collect run a night packs every blob and the night after it none. That
+/// one's archive is its snapshot, not the live log a writer changed later, and with the pack it
+/// unpacks to a store `blobs verify` accepts.
+/// Mutations: architecture.md section 13.8, "Step 3b-5 as built".
+#[test]
+fn the_script_copies_the_store_night_by_night_and_the_restore_verifies() -> TestResult {
+    let vault = ("marketvault", env!("CARGO_BIN_EXE_marketvault"));
+    let store = interrupted(collected()?.path())?;
+    let bench = nights::bench(vault.0, store.path())?;
+    let folder = bench.path().join(nights::FOLDER);
+    let textfile = bench.path().join("textfile");
+    let after = bench.path().join("stub").join(LOG);
+    let run_night = |stamp: &str, after: Option<&Path>| -> Result<_, std::io::Error> {
+        let ran = nights::night(vault, bench.path(), stamp, after)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        Ok((ran.status.code(), said))
+    };
+    let killed = run_night("20261230T123000Z", None)?;
+    let left = [nights::listed(&folder), nights::listed(&textfile)].concat();
+    hold(store.path(), &["2025-01-21"], NEXT_RUN)?;
+    std::fs::copy(store.path().join(LOG), &after)?;
+    rusqlite::Connection::open(&after)?.execute_batch("CREATE TABLE written_after (x)")?;
+    let first = run_night("20261231T123000Z", None)?;
+    let second = run_night("20270101T123000Z", Some(&after))?;
+    let restored = nights::restore(&folder)?;
+    let late = "SELECT count(*) FROM sqlite_master WHERE name = 'written_after'";
+    let prom = std::fs::read_to_string(textfile.join("marketvault-backup.prom"))?;
+    assert_eq!(
+        (
+            [killed.0, first.0, second.0],
+            left,
+            nights::listed(&folder),
+            names(restored.path())?,
+            verified(restored.path())?,
+            rows(restored.path(), late)?.concat(),
+            rows(store.path(), late)?.concat(),
+            prom.contains("marketvault_backup_packs_bytes "),
+        ),
+        (
+            [Some(2), Some(0), Some(0)],
+            Vec::<String>::new(),
+            [
+                "bellwether-marketvault-blobs-20261231T123000Z.tar",
+                "bellwether-marketvault-blobs-20261231T123000Z.tar.manifest",
+                "bellwether-marketvault-log-20261231T123000Z.tar.gz",
+                "bellwether-marketvault-log-20270101T123000Z.tar.gz",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            vec![BLOBS.to_owned(), LOG.to_owned()],
+            (
+                Some(0),
+                json!(5),
+                json!({"rows": 5, "absent": 0, "length_differs": 0})
+            ),
+            "0".to_owned(),
+            "1".to_owned(),
+            true,
+        ),
+        "{killed:?} {first:?} {second:?}"
     );
     Ok(())
 }

@@ -838,7 +838,7 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
 /// `--format prometheus`: the read's instant and the three gauges on stdout for exits 0 and 1, and
 /// every refusal as the JSON object on stderr with stdout empty, the parser's own among them. A
 /// report without a gauge's member writes no gauge, never a 0 (section 8 row R6). Every
-/// `marketvault_` name an alert rule reads is one of the gauges.
+/// `marketvault_` name an alert rule reads is one of the gauges, or one the backup script writes.
 /// Mutations: architecture.md section 13.8, "Step 3b-4 as built".
 #[test]
 fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
@@ -895,15 +895,15 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
     }
     let mut partial = Vec::new();
     let lacking = marketvault::ledger::prometheus(&report, &mut partial).is_err();
-    let rules = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/prometheus/newsvault.rules.yml"
-    ))?;
+    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy");
+    let rules = std::fs::read_to_string(deploy.join("prometheus/newsvault.rules.yml"))?;
+    let backup = std::fs::read_to_string(deploy.join("systemd/newsvault-backup"))?;
     let written = gauges(no_at, 2, 1, &stored)?;
     let unwritten: Vec<&str> = rules
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .filter(|word| word.starts_with("marketvault_"))
         .filter(|word| !written.contains(&format!("# TYPE {word} gauge\n")))
+        .filter(|word| !backup.contains(&format!("={word}\n")))
         .collect();
     assert_eq!(
         (
