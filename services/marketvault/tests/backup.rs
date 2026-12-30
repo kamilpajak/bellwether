@@ -930,8 +930,8 @@ fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
 }
 
 /// The script over a store as a killed writer left it ends 2 with nothing in the folder and no
-/// metric; after the next collect run a night packs every blob and the night after it none. That
-/// one's archive is its snapshot, not the live log a writer changed later, and with the pack it
+/// metric; after the next collect run a night packs every blob and the night after it none, with a
+/// conflict copy of the pack and of its manifest beside them. That one's archive is its snapshot, not the live log a writer changed later, and with the pack it
 /// unpacks to a store `blobs verify` accepts.
 /// Mutations: architecture.md section 13.8, "Step 3b-5 as built".
 #[test]
@@ -953,6 +953,11 @@ fn the_script_copies_the_store_night_by_night_and_the_restore_verifies() -> Test
     std::fs::copy(store.path().join(LOG), &after)?;
     rusqlite::Connection::open(&after)?.execute_batch("CREATE TABLE written_after (x)")?;
     let first = run_night("20261231T123000Z", None)?;
+    let pack = "bellwether-marketvault-blobs-20261231T123000Z";
+    for end in ["tar", "tar.manifest"] {
+        let copy = folder.join(format!("{pack} (conflicted copy).{end}"));
+        std::fs::copy(folder.join(format!("{pack}.{end}")), copy)?;
+    }
     let second = run_night("20270101T123000Z", Some(&after))?;
     let restored = nights::restore(&folder)?;
     let late = "SELECT count(*) FROM sqlite_master WHERE name = 'written_after'";
@@ -972,6 +977,8 @@ fn the_script_copies_the_store_night_by_night_and_the_restore_verifies() -> Test
             [Some(2), Some(0), Some(0)],
             Vec::<String>::new(),
             [
+                "bellwether-marketvault-blobs-20261231T123000Z (conflicted copy).tar",
+                "bellwether-marketvault-blobs-20261231T123000Z (conflicted copy).tar.manifest",
                 "bellwether-marketvault-blobs-20261231T123000Z.tar",
                 "bellwether-marketvault-blobs-20261231T123000Z.tar.manifest",
                 "bellwether-marketvault-log-20261231T123000Z.tar.gz",

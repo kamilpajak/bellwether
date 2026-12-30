@@ -301,6 +301,19 @@ fn a_missing_session_counts_from_the_start_of_the_run_after_the_one_that_asked_i
             sessions["missing_from_an_earlier_run"]
         ]));
     }
+    // A run stopped at robots.txt asks no session and is the last run all the same.
+    let stopped = TempDir::new()?;
+    first_run(stopped.path())?;
+    drop(run(
+        stopped.path(),
+        &Stub::default(),
+        "2025-01-24T14:00:00Z",
+    )?);
+    let report = checked(stopped.path(), "2025-01-24T15:00:00Z")??.value;
+    seen.push(json!([
+        report["last_run"]["stopped_by"],
+        report["sessions"]["missing_from_an_earlier_run"]
+    ]));
     assert_eq!(
         seen,
         vec![
@@ -312,6 +325,7 @@ fn a_missing_session_counts_from_the_start_of_the_run_after_the_one_that_asked_i
             json!([3, 1]),
             json!([3, 2]),
             json!([3, 3]),
+            json!(["robots", 2]),
         ]
     );
     Ok(())

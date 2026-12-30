@@ -889,6 +889,22 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
     };
     let (no_at, yes_at) = ("2025-01-25T12:00:00.5Z", "2025-01-21T10:10:00Z");
     let (no, yes) = (check(temp.path(), no_at)?, check(temp.path(), yes_at)?);
+    let both = marketvault(
+        &[
+            "ledger",
+            "check",
+            "--at",
+            no_at,
+            "--store",
+            text(temp.path()),
+            "--calendar",
+            CALENDAR,
+            "--format",
+            "prometheus",
+            "--json",
+        ],
+        None,
+    )?;
     let mut report = support::checked(temp.path(), no_at)??.value;
     if let Some(sessions) = report["sessions"].as_object_mut() {
         sessions.remove("missing");
@@ -915,6 +931,7 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
             (yes.status.code(), String::from_utf8(yes.stdout)?),
             refusal(&check(&temp.path().join("absent"), no_at)?)?,
             refusal(&check(temp.path(), "not-an-instant")?)?,
+            refusal(&both)?,
             (lacking, partial.len()),
             unwritten,
         ),
@@ -922,6 +939,7 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
             (Some(1), written, 0),
             (Some(0), gauges(yes_at, 0, 0, "0")?),
             (Some(4), 0, json!("input_absent")),
+            (Some(2), 0, json!("invalid_argument")),
             (Some(2), 0, json!("invalid_argument")),
             (true, 0),
             Vec::new(),

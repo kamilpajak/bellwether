@@ -45,7 +45,9 @@ const VALIDATORS: [(&str, &str); 9] = [
     ),
     (
         "prometheus-rules",
-        "--entrypoint /bin/promtool \"$PROMETHEUS\" test rules newsvault.rules.test.yml",
+        "run: cd deploy/prometheus && printf '%s\\n' *.rules.test.yml | xargs -P 4 -I '{}' \
+         docker run --rm --volume \"$PWD:/rules:ro\" --workdir /rules \
+         --entrypoint /bin/promtool \"$PROMETHEUS\" test rules '{}'",
     ),
     (
         "kubernetes-manifests",
@@ -2858,7 +2860,7 @@ fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
         "BackupFailed",
     ];
     assert_eq!(held_both_ways("Modelgate")?, expected);
-    let never_written = read("deploy/prometheus/newsvault.rules.test.yml")?
+    let never_written = rule_cases()?
         .split("\n  - interval:")
         .filter(|group| !group.contains(GATE_BACKUP_FAMILIES[0]))
         .any(|group| {
@@ -3592,8 +3594,8 @@ const COVERED: [(&str, &str); 2] = [
     ),
 ];
 
-/// The exit, the textfile directory's names, `<vault>.prom` and the stub's calls.
-type Covered = (Option<i32>, Vec<String>, String, String);
+/// The exit, the textfile directory's names, `<vault>.prom`, the stubs' calls and stderr.
+type Covered = (Option<i32>, Vec<String>, String, String, String);
 
 /// One run of a vault's coverage script, docker and `timeout` replaced by stubs.
 fn coverage(vault: &str, status: i32) -> Result<Covered, Box<dyn Error>> {
@@ -3611,9 +3613,13 @@ fn coverage(vault: &str, status: i32) -> Result<Covered, Box<dyn Error>> {
     std::fs::write(
         &stub,
         "echo \"$*\" >>\"$STUB_CALLS\"\n[ \"$1\" = rm ] && exit 0\n\
+         echo said >&2\n\
          printf 'vault_stub{exit=\"%s\"} 1\\n' \"$STUB_EXIT\"\nexit \"$STUB_EXIT\"\n",
     )?;
-    executable(&bin.join("timeout"), "#!/bin/sh\nshift 3\nexec \"$@\"\n")?;
+    executable(
+        &bin.join("timeout"),
+        "#!/bin/sh\necho \"$1 $2 $3\" >>\"$STUB_CALLS\"\nshift 3\nexec \"$@\"\n",
+    )?;
     let text = read(&format!("deploy/systemd/{vault}-coverage"))?;
     std::fs::write(
         &script,
@@ -3636,23 +3642,26 @@ fn coverage(vault: &str, status: i32) -> Result<Covered, Box<dyn Error>> {
         sorted_names(&textfile)?,
         read_or_empty(&textfile.join(&prom)),
         read_or_empty(&calls),
+        String::from_utf8(output.stderr)?,
     ))
 }
 
 /// The ledger's 0 and 1 replace `<vault>.prom` with what it printed; an error keeps the last file
 /// and writes no 0 in its place (section 8 row R6), and a run past its bound, ended by TERM (124) or
 /// by `--kill-after` (137), is exit 7 with its container removed. The read is `ledger check` over the
-/// store read-only with no network. Mutation 2026-12-01, the file renamed for every exit: red here.
+/// store read-only with no network, by the binary of the env file's image under the script's two
+/// bounds; what the container says on stderr reaches the journal and not the file.
+/// Mutation 2026-12-01, the file renamed for every exit: red here.
 #[test]
 fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -> TestResult {
     for (vault, asked) in COVERED {
         let mut got = Vec::new();
         for status in [0, 1, 2, 124, 137] {
-            let (exit, names, prom, calls) = coverage(vault, status)?;
+            let (exit, names, prom, calls, _) = coverage(vault, status)?;
             let removed = calls.contains(&format!("rm --force {vault}-coverage"));
             got.push((status, exit, names, prom, removed));
         }
-        let (_, _, _, calls) = coverage(vault, 0)?;
+        let (_, _, _, calls, said) = coverage(vault, 0)?;
         let (shape, words) = calls.split_once(" ledger check --at ").unwrap_or_default();
         let fresh = |status: i32| format!("vault_stub{{exit=\"{status}\"}} 1\n");
         let kept = vec![format!("{vault}.prom")];
@@ -3661,12 +3670,17 @@ fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -
             (
                 got,
                 words.trim_end().split_once(' ').map(|(_, asked)| asked),
+                said.as_str(),
                 [
-                    &format!("run --rm --name {vault}-coverage --pull never --user ")[..],
+                    &format!(
+                        "--kill-after 20 240\nrun --rm --name {vault}-coverage --pull never --user "
+                    )[..],
                     " --read-only --network none --cap-drop ALL \
                      --security-opt no-new-privileges --mount ",
                     &format!("/.bellwether/{vault},dst=/{vault},readonly "),
-                    &format!("-- /usr/local/bin/{vault}"),
+                    &format!(
+                        " --entrypoint /usr/bin/tini newsvault:test -- /usr/local/bin/{vault}"
+                    ),
                 ]
                 .map(|part| shape.contains(part)),
             ),
@@ -3679,6 +3693,7 @@ fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -
                     (137, Some(7), kept, old, true),
                 ],
                 Some(asked),
+                "said\n",
                 [true; 4],
             ),
             "{vault}"
@@ -3690,12 +3705,24 @@ fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -
 /// An alert's name without its prefix, its quiet and its firing expectations.
 type AlertCases = (String, usize, usize);
 
+/// The text of every file `deploy.yml` hands to `promtool test rules`, by the same name pattern.
+fn rule_cases() -> Result<String, Box<dyn Error>> {
+    let mut texts = Vec::new();
+    for entry in std::fs::read_dir(repo().join("deploy/prometheus"))? {
+        let path = entry?.path();
+        if path.to_string_lossy().ends_with(".rules.test.yml") {
+            texts.push(std::fs::read_to_string(path)?);
+        }
+    }
+    Ok(texts.join("\n"))
+}
+
 /// Each alert of the rules file whose name starts with `prefix`, and how often
 /// `promtool`'s cases expect it quiet and firing: `promtool` counts no case, so a removed one is
 /// seen here alone.
 fn promtool_cases(prefix: &str) -> Result<Vec<AlertCases>, Box<dyn Error>> {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
-    let cases = trimmed(&read("deploy/prometheus/newsvault.rules.test.yml")?);
+    let cases = trimmed(&rule_cases()?);
     let mut seen = Vec::new();
     for alert in rules
         .lines()
@@ -3753,7 +3780,7 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
 #[test]
 fn each_marketvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
     let expected = [
-        ("CollectFailed", 28, 15),
+        ("CollectFailed", 30, 27),
         ("CollectMissed", 1, 2),
         ("SessionRefusedAgain", 2, 2),
         ("LedgerStale", 1, 2),
@@ -3951,7 +3978,7 @@ fn the_image_carries_marketvault_and_its_calendar_and_each_image_job_runs_it_on_
 fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
     for (vault, _) in COVERED {
         let before = Utc::now();
-        let (_, _, _, calls) = coverage(vault, 0)?;
+        let (_, _, _, calls, _) = coverage(vault, 0)?;
         let at = calls
             .split_whitespace()
             .skip_while(|word| *word != "--at")
