@@ -21,7 +21,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker run --rm --volume "$PWD/deploy/prometheus:/rules:ro" --workdir /rules --entrypoint /bin/promtool "$PROMETHEUS" check rules newsvault.rules.yml
       - if: ${{ !cancelled() }}
-        run: docker run --rm --volume "$PWD/deploy/prometheus:/rules:ro" --workdir /rules --entrypoint /bin/promtool "$PROMETHEUS" test rules newsvault.rules.test.yml
+        # One promtool per file of cases, side by side on the runner's four cores: one process over
+        # all of them runs them one after another. xargs exits 123 when any of them fails.
+        run: cd deploy/prometheus && printf '%s\n' *.rules.test.yml | xargs -P 4 -I '{}' docker run --rm --volume "$PWD:/rules:ro" --workdir /rules --entrypoint /bin/promtool "$PROMETHEUS" test rules '{}'
 
   kubernetes-manifests:
     runs-on: ubuntu-24.04

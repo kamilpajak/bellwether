@@ -45,7 +45,9 @@ const VALIDATORS: [(&str, &str); 9] = [
     ),
     (
         "prometheus-rules",
-        "--entrypoint /bin/promtool \"$PROMETHEUS\" test rules newsvault.rules.test.yml",
+        "run: cd deploy/prometheus && printf '%s\\n' *.rules.test.yml | xargs -P 4 -I '{}' \
+         docker run --rm --volume \"$PWD:/rules:ro\" --workdir /rules \
+         --entrypoint /bin/promtool \"$PROMETHEUS\" test rules '{}'",
     ),
     (
         "kubernetes-manifests",
@@ -2858,7 +2860,7 @@ fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
         "BackupFailed",
     ];
     assert_eq!(held_both_ways("Modelgate")?, expected);
-    let never_written = read("deploy/prometheus/newsvault.rules.test.yml")?
+    let never_written = rule_cases()?
         .split("\n  - interval:")
         .filter(|group| !group.contains(GATE_BACKUP_FAMILIES[0]))
         .any(|group| {
@@ -3690,12 +3692,24 @@ fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -
 /// An alert's name without its prefix, its quiet and its firing expectations.
 type AlertCases = (String, usize, usize);
 
+/// The text of every file `deploy.yml` hands to `promtool test rules`, by the same name pattern.
+fn rule_cases() -> Result<String, Box<dyn Error>> {
+    let mut texts = Vec::new();
+    for entry in std::fs::read_dir(repo().join("deploy/prometheus"))? {
+        let path = entry?.path();
+        if path.to_string_lossy().ends_with(".rules.test.yml") {
+            texts.push(std::fs::read_to_string(path)?);
+        }
+    }
+    Ok(texts.join("\n"))
+}
+
 /// Each alert of the rules file whose name starts with `prefix`, and how often
 /// `promtool`'s cases expect it quiet and firing: `promtool` counts no case, so a removed one is
 /// seen here alone.
 fn promtool_cases(prefix: &str) -> Result<Vec<AlertCases>, Box<dyn Error>> {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
-    let cases = trimmed(&read("deploy/prometheus/newsvault.rules.test.yml")?);
+    let cases = trimmed(&rule_cases()?);
     let mut seen = Vec::new();
     for alert in rules
         .lines()

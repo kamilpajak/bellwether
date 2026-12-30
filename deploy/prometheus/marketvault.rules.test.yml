@@ -1,0 +1,447 @@
+# The Marketvault alerts' cases; what they are and how they run: newsvault.rules.test.yml.
+rule_files:
+  - newsvault.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The market store with two sessions that keep refusing, one run a day at 10:10 UTC written at
+  # 10:15, from a Friday 00:00: exit 8 on a day a session opens and is held, 7 on Sunday, Monday and a
+  # Tuesday after a holiday, 8 to Saturday, 7 on the next Sunday and Monday. The failed alert is quiet
+  # throughout, at 9d11h too, where the exit is 7 now and 353,100 s before and 8 between; the
+  # refused-again alert names the two.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '8x698 7x863 8x1151 7x575 8x287'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x698 0x863 1x1151 0x575 1x287'
+      - series: 'marketvault_sessions_missing'
+        values: '2x3578'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="a",job="node"}'
+        values: '2x3578'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="b",job="node"}'
+        values: '1x3578'
+    alert_rule_test:
+      - eval_time: 1d12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 2d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 3d12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 5d10h5m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 5d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 9d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 9d11h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 10d12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 11d10h5m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 11d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 2d12h
+        alertname: MarketvaultSessionRefusedAgain
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: marketvault still misses 2 sessions that a run before the last one already asked; ledger check names each with its last answer. Read the last run in the journal too, because its exit 7 raises no alert of its own meanwhile.
+
+  # A key that is refused from a Saturday's run on, over a store with nothing missing: every run ends
+  # 8, the day's new session is missing, and no session opens on Sunday or Monday. The failed alert
+  # fires with the first refused run, 10 minutes after its exit, and stays; the refused-again alert
+  # from the second.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '0x410 8x1316'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x1727'
+      - series: 'marketvault_sessions_missing{instance="a",job="node"}'
+        values: '0x410 1x863 2x287 3x164'
+      - series: 'marketvault_sessions_missing{instance="b",job="node"}'
+        values: '0x1727'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="a",job="node"}'
+        values: '0x698 1x863 2x164'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="b",job="node"}'
+        values: '0x1727'
+    alert_rule_test:
+      - eval_time: 1d10h10m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d10h24m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d10h25m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 2d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 3d23h
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 4d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 5d12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 1d12h
+        alertname: MarketvaultSessionRefusedAgain
+        exp_alerts: []
+      - eval_time: 2d10h15m
+        alertname: MarketvaultSessionRefusedAgain
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: marketvault still misses 1 sessions that a run before the last one already asked; ledger check names each with its last answer. Read the last run in the journal too, because its exit 7 raises no alert of its own meanwhile.
+
+  # The same over a store with two sessions that keep refusing, so every exit is 8 before and after,
+  # and with no session opening from Sunday to Tuesday, the longest such stretch: firing without a
+  # break until the run that a served key lets hold the new sessions.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '8x1901'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x1901'
+      - series: 'marketvault_sessions_missing'
+        values: '2x410 3x1151 4x287 2x50'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run'
+        values: '2x1901'
+    alert_rule_test:
+      - eval_time: 1d10h10m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 5d10h10m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 5d10h20m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 6d10h20m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+
+  # Exit 7 with no session missing from an earlier run fires; from the next day on, with one, it is
+  # quiet until every run of 353,100 s ended 7: 7 since 10:15 on day 0, so 108 h 20 min plus 10.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '0x122 7x1300'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x122 0x1300'
+      - series: 'marketvault_sessions_missing'
+        values: '0x122 1x1300'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="a",job="node"}'
+        values: '0x410 1x1012'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="b",job="node"}'
+        values: '0x1423'
+    alert_rule_test:
+      - eval_time: 10h10m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 10h25m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 1d10h
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 1d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 4d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 4d12h29m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 4d12h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+
+  # Exit 7 from the first sample on, one exit 2, then 7 again, a session missing from an earlier run
+  # throughout: only the exit 2 fires, not a series younger than 353,100 s and not one with the 2 in it.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '7x410 2x287 7x860'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '0x1559'
+      - series: 'marketvault_sessions_missing'
+        values: '1x1559'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run'
+        values: '1x1559'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 2d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 5d10h
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+
+  # A failed unit whose exit reads 8 or 0, and a run a signal ended (-1), fire.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '0x11 8x11 0x11 -1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x11 0x11 1x11 1x11 0x11'
+      - series: 'marketvault_sessions_missing'
+        values: '1x59'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run'
+        values: '1x59'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1h15m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 2h15m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 3h15m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+      - eval_time: 4h15m
+        alertname: MarketvaultCollectFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+
+  # A day's new session lost to an outage (7), held the next day beside a refused one (8): the exit is
+  # written at 10:15 and the gauges at 10:20, so for 5 minutes an 8 stands beside the old count of 3.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_exit_status{unit="market"}'
+        values: '8x122 7x287 8x49'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x122 0x287 1x49'
+      - series: 'marketvault_sessions_missing'
+        values: '2x122 3x288 2x48'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run'
+        values: '2x460'
+    alert_rule_test:
+      - eval_time: 1d10h16m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d10h19m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 1d10h30m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+
+  # One run and one ledger read that ended at t=0: quiet at 93,600 s, missed and stale at 94,200 s.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="market"}'
+        values: '0x400'
+      - series: 'marketvault_ledger_at_timestamp_seconds{schema="marketvault.prom/1"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: MarketvaultCollectMissed
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: MarketvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no marketvault collect run has ended for over a day, or none ever.
+      - eval_time: 26h
+        alertname: MarketvaultLedgerStale
+        exp_alerts: []
+      - eval_time: 26h10m
+        alertname: MarketvaultLedgerStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: no marketvault ledger read has been written for over a day, or none of this schema; the session gauges are not current.
+
+  # No market run and no ledger read ever, and a ledger read of another schema: missed and stale, not
+  # silent, and no copy ever is stale; the failed and the refused-again alerts have no series to read.
+  - interval: 5m
+    input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
+        values: '0'
+      - series: 'marketvault_ledger_at_timestamp_seconds{schema="marketvault.prom/2"}'
+        values: '0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: MarketvaultCollectMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: market
+            exp_annotations:
+              summary: no marketvault collect run has ended for over a day, or none ever.
+      - eval_time: 0m
+        alertname: MarketvaultLedgerStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              schema: marketvault.prom/1
+            exp_annotations:
+              summary: no marketvault ledger read has been written for over a day, or none of this schema; the session gauges are not current.
+      - eval_time: 0m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: MarketvaultSessionRefusedAgain
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: MarketvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the marketvault store has reached Nextcloud for over 2 days, or none ever.
+
+  # A copy of the market store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
+  # alerts by its own unit label, and the filings backup's and the market collect's stay quiet. The
+  # series carry a scrape's labels, two of the stamp: a bare selector or min() goes red, as
+  # does a rule that reads the failed roster.
+  - interval: 5m
+    input_series:
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="a",job="node"}'
+        values: '0x720'
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="b",job="node"}'
+        values: '-1000x720'
+      - series: 'newsvault_unit_result_success{unit="marketbackup",instance="a",job="node"}'
+        values: '1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="roster"}'
+        values: '0x23'
+      - series: 'newsvault_unit_result_success{unit="filingsbackup"}'
+        values: '1x23'
+      - series: 'newsvault_unit_result_success{unit="market"}'
+        values: '1x23'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: MarketvaultBackupStale
+        exp_alerts: []
+      - eval_time: 48h35m
+        alertname: MarketvaultBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no copy of the marketvault store has reached Nextcloud for over 2 days, or none ever.
+      - eval_time: 55m
+        alertname: MarketvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: MarketvaultBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              unit: marketbackup
+            exp_annotations:
+              summary: the last marketvault backup run failed; at exit 2 a killed collect run may have left a write the next collect run undoes, at exit 7 a market run held the lock or a step to Nextcloud failed, at exit 8 the copy is up and old copies were not deleted, or a blob pack is lost or the store could not give a blob.
+      - eval_time: 1h
+        alertname: FilingvaultBackupFailed
+        exp_alerts: []
+      - eval_time: 1h10m
+        alertname: MarketvaultCollectFailed
+        exp_alerts: []
