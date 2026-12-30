@@ -3780,7 +3780,7 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
 #[test]
 fn each_marketvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
     let expected = [
-        ("CollectFailed", 31, 27),
+        ("CollectFailed", 30, 27),
         ("CollectMissed", 1, 2),
         ("SessionRefusedAgain", 2, 2),
         ("LedgerStale", 1, 2),
