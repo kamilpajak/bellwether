@@ -96,7 +96,8 @@ pub struct CollectArgs {
     /// session last.
     #[arg(long)]
     pub dry_run: bool,
-    /// How many planned sessions, and how many attempts that held nothing, the report lists.
+    /// How many sessions of `plan`, and how many attempts of `unusable`, those that held nothing,
+    /// the report lists.
     #[arg(long, default_value_t = collect::DEFAULT_LIMIT)]
     pub limit: usize,
     /// Accepted for scripts: the command never prompts.
@@ -279,8 +280,9 @@ const COLLECT: Leaf = Leaf {
         (ErrorCode::CredentialKeyExposed, ""),
         (ErrorCode::IoFailed, ""),
         (ErrorCode::PaceRootSplit, ""),
+        (ErrorCode::RobotsRefused, "robots.txt disallows the path, does not parse, states a Crawl-delay over the pace, is over the body limit or is answered a status that is not 200, 404, 429 or 5xx; the run's report in details"),
         (ErrorCode::LeaseHeld, "another writer holds the lease, or another connection kept the log locked past SQLite's busy wait"),
-        (ErrorCode::RobotsStopped, "the run's report in details"),
+        (ErrorCode::RobotsStopped, "robots.txt was answered 429 or 5xx, or not at all; the run's report in details"),
         (ErrorCode::GateRefused, "the run's report in details"),
         (ErrorCode::VendorUnreachable, "a session stays missing, the run held none and each answer that held none was a transient failure; the run's report in details"),
         (ErrorCode::PartialCollect, "a session stays missing, and the run held one or the deadline came before any answer failed"),
@@ -504,15 +506,18 @@ fn option(arg: &clap::Arg, leaf: Option<&Leaf>) -> Value {
         (false, true, _) if counted => "integer",
         (false, true, _) => "string",
     };
+    let stated = arg
+        .get_default_values()
+        .first()
+        .map(|value| value.to_string_lossy());
     let default = if flag {
         json!(false)
     } else if name == FORMAT_OPTION {
         json!(leaf.map(|leaf| leaf.format.name()))
+    } else if kind == "integer" {
+        json!(stated.and_then(|value| value.parse::<u64>().ok()))
     } else {
-        json!(arg
-            .get_default_values()
-            .first()
-            .map(|value| value.to_string_lossy()))
+        json!(stated)
     };
     json!({
         "name": name,

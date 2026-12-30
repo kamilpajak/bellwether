@@ -422,10 +422,15 @@ fn no_store_another_version_and_an_instant_past_the_calendar_are_refused_and_not
     let (older, no_day) = (temp.path().join("older"), temp.path().join("no-day"));
     let made = RunId::new("sessions-made");
     let writer = Writer::open(&another, &made)?;
-    writer.db().execute_batch("PRAGMA user_version = 3")?;
+    let at_version = |version: i64| format!("PRAGMA user_version = {version}");
+    writer
+        .db()
+        .execute_batch(&at_version(store::SCHEMA_VERSION + 1))?;
     drop(writer);
     let writer = Writer::open(&older, &made)?;
-    writer.db().execute_batch("PRAGMA user_version = 1")?;
+    writer
+        .db()
+        .execute_batch(&at_version(store::SCHEMA_VERSION - 1))?;
     drop(writer);
     let writer = Writer::open(&no_day, &made)?;
     writer.start_run(RUN.parse()?, "a digest")?;

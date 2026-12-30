@@ -201,6 +201,10 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             &massive::robots_url(),
             Reply::Status(OK, marked("User-agent: *\nCrawl-delay: NAME NUMBER\n")),
         ),
+        Stub::serving(&[]).replacing(
+            &massive::robots_url(),
+            Reply::Status(503, marked("NAME NUMBER")),
+        ),
     ];
     let mut texts = Vec::new();
     let mut blobs_marked = Vec::new();
@@ -214,7 +218,8 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
         let report = match &ended {
             Ok(report) => report.value.clone(),
             Err(
-                MarketError::RobotsStopped { report, .. }
+                MarketError::RobotsRefused { report, .. }
+                | MarketError::RobotsStopped { report, .. }
                 | MarketError::VendorUnreachable { report, .. },
             ) => report.clone(),
             Err(other) => return Err(format!("another error: {other:?}").into()),
@@ -224,11 +229,11 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
             &ended.map(|report| (report.value, report.exit)),
         ));
         let planned = dry_run(&ask(temp.path())?, &Tick::at(CHECKED_AT)?);
-        let again = planned.as_ref().map_or(0, |plan| {
-            plan.value["planned"].as_array().map_or(0, Vec::len)
-        });
+        let again = planned
+            .as_ref()
+            .map_or(0, |plan| plan.value["plan"].as_array().map_or(0, Vec::len));
         listing.push((
-            report["attempts"].as_array().map_or(0, Vec::len),
+            report["unusable"].as_array().map_or(0, Vec::len),
             report["sessions"]["closed_outside"].clone(),
             again,
         ));
@@ -297,7 +302,7 @@ fn every_command_the_schema_lists_is_run_over_a_store_of_marked_values_and_print
                 vec![told(2, 0, 2); 8],
                 vec![told(1, 0, 2), told(2, 0, 2), told(2, 0, 3), told(1, 0, 3)],
                 vec![told(1, 1, 0)],
-                vec![told(0, 0, 3); 2]
+                vec![told(0, 0, 3); 3]
             ]
             .concat(),
             [

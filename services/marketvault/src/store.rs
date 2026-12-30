@@ -1,5 +1,5 @@
 //! The market store: `LOCK`, `market.sqlite3` and `blobs/` under `--store` (architecture.md
-//! section 13.4). Schema version 2 is created and another version refused. The writer is the
+//! section 13.4). Schema version 3 is created and another version refused. The writer is the
 //! attempt sink: `Opened` is committed before the slot hands out its permit, and `Finalised`
 //! commits the answer's blob row, its row count, why it was not held, the session a usable
 //! answer holds and each session the close decides `outside_history`. A session is closed once:
@@ -27,7 +27,7 @@ pub const LOG: &str = "market.sqlite3";
 pub const BLOBS: &str = "blobs";
 /// One form for every payload: a plain zstd frame, as the filings store writes (section 13.6).
 pub const WRITE_POLICY: WritePolicy = WritePolicy::PlainZstd;
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 /// `runs.stopped_by` of a run a dead writer left open.
 pub const INTERRUPTED: &str = "interrupted";
 /// `attempts.status` of an answer that keeps its own day from `outside_history` (section 13.4):
@@ -42,7 +42,8 @@ CREATE TABLE runs (
     finished_at     TEXT,
     exit            INTEGER,
     stopped_by      TEXT CHECK (stopped_by IN ('robots', 'gate_refused', 'refused', 'transient',
-                                               'deadline', 'error', 'interrupted')),
+                                               'third_refusal', 'deadline', 'error',
+                                               'interrupted')),
     calendar_sha256 TEXT NOT NULL,
     planned         INTEGER,
     held            INTEGER,
@@ -667,9 +668,8 @@ mod tests {
         }
     }
 
-    /// A store of step 3a-2, version 1, lacks the columns of this one and is refused by number.
-    /// Mutations 2026-12-28, each red here: `SCHEMA_VERSION` 1; `SCHEMA_VERSION` 3; any
-    /// `user_version` accepted.
+    /// Each earlier version has another shape or another `CHECK` list and is refused by number.
+    /// Mutations: architecture.md section 13.8, "Step 3b-1 as built".
     #[test]
     fn a_store_is_created_once_and_another_version_is_refused() -> TestResult {
         let temp = TempDir::new()?;
@@ -680,7 +680,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         drop(writer);
         let mut refused = Vec::new();
-        for another in [3, 1] {
+        for another in [4, 2, 1] {
             Connection::open(temp.path().join(LOG))?
                 .execute_batch(&format!("PRAGMA user_version = {another}"))?;
             let opened = Writer::open(temp.path(), &run()).err();
@@ -688,7 +688,7 @@ mod tests {
         }
         assert_eq!(
             (created, refused),
-            (2, vec![Some("input_schema_mismatch"); 2])
+            (3, vec![Some("input_schema_mismatch"); 3])
         );
         Ok(())
     }
@@ -1022,6 +1022,7 @@ mod tests {
                 "'robots', 'h', 'ok', 'usable', 1, 'refused'",
             ),
             run_stopped("deadline"),
+            run_stopped("third_refusal"),
             session("2025-01-15", "held", 1, 1),
             session("2025-01-14", "outside_history", 1, 2),
             attempt(
@@ -1052,7 +1053,7 @@ mod tests {
             raw("'2025-01-24', 'outside_history', 1, NULL"),
             raw("'2025-01-27', NULL, 1, 1"),
         ];
-        assert_eq!((taken, refused), ([true; 7], [false; 16]));
+        assert_eq!((taken, refused), ([true; 8], [false; 16]));
         Ok(())
     }
 }

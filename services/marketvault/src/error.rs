@@ -25,6 +25,7 @@ pub enum ErrorCode {
     CredentialKeyExposed,
     IoFailed,
     PaceRootSplit,
+    RobotsRefused,
     LeaseHeld,
     RobotsStopped,
     GateRefused,
@@ -34,7 +35,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::InvalidArgument,
         Self::InputAbsent,
         Self::InputUnparseable,
@@ -44,6 +45,7 @@ impl ErrorCode {
         Self::CredentialKeyExposed,
         Self::IoFailed,
         Self::PaceRootSplit,
+        Self::RobotsRefused,
         Self::LeaseHeld,
         Self::RobotsStopped,
         Self::GateRefused,
@@ -64,6 +66,7 @@ impl ErrorCode {
             Self::CredentialKeyExposed => "credential_key_exposed",
             Self::IoFailed => "io_failed",
             Self::PaceRootSplit => "pace_root_split",
+            Self::RobotsRefused => "robots_refused",
             Self::LeaseHeld => "lease_held",
             Self::RobotsStopped => "robots_stopped",
             Self::GateRefused => "gate_refused",
@@ -132,7 +135,11 @@ pub enum MarketError {
     /// A connection outside the lease kept the log locked past `vault_core`'s busy wait.
     #[error("a writer outside the lease kept {} locked past {:?}", .0.display(), vault_core::log_copy::BUSY_WAIT)]
     SourceBusy(PathBuf),
-    /// The report of the run so far rides in `details`, as for the two variants below.
+    /// robots.txt says no, so the run is not suggested again. The report of the run so far rides
+    /// in `details`, as for the three variants below.
+    #[error("robots.txt of {} refuses the run: {reason}", massive::HOST)]
+    RobotsRefused { reason: &'static str, report: Value },
+    /// An outage: robots.txt was answered 429 or 5xx, or not at all.
     #[error("robots.txt of {} stops the run: {reason}", massive::HOST)]
     RobotsStopped { reason: &'static str, report: Value },
     #[error("the send gate refused attempt {attempt_id} before the socket: {why}")]
@@ -211,6 +218,7 @@ impl MarketError {
             Self::PaceRoot(why) => ErrorCode::named(why.code()).unwrap_or(ErrorCode::IoFailed),
             Self::LeaseHeld(_) | Self::SourceBusy(_) => ErrorCode::LeaseHeld,
             Self::Sqlite(why) if is_locked(why) => ErrorCode::LeaseHeld,
+            Self::RobotsRefused { .. } => ErrorCode::RobotsRefused,
             Self::RobotsStopped { .. } => ErrorCode::RobotsStopped,
             Self::GateRefused { .. } => ErrorCode::GateRefused,
             Self::VendorUnreachable { .. } => ErrorCode::VendorUnreachable,
@@ -227,7 +235,14 @@ impl MarketError {
     pub fn object(&self, argv: &[String], help: &[String]) -> Value {
         let code = self.code();
         let details = match self {
-            Self::RobotsStopped { reason, report } => json!({"reason": reason, "report": report}),
+            Self::SchemaMismatch {
+                path,
+                found,
+                expected,
+            } => json!({"path": path.display().to_string(), "found": found, "expected": expected}),
+            Self::RobotsRefused { reason, report } | Self::RobotsStopped { reason, report } => {
+                json!({"reason": reason, "report": report})
+            }
             Self::GateRefused {
                 attempt_id,
                 why,
