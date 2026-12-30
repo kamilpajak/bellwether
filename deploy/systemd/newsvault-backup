@@ -193,12 +193,13 @@ else
         snapshot $named --out "/out/$log" --non-interactive --format json || exit
     folder
     # What the folder holds, for `blobs pack` to judge: each pack's length and sha256, then every
-    # manifest under its own name. Only www-data reads the data directory, so the container's
-    # sha256sum reads the packs and its tar carries the manifests out.
+    # manifest under its own name. The `Z` ends the stamp: a sync client's conflict copy, whose
+    # name goes on after it, is neither. Only www-data reads the data directory, so the
+    # container's sha256sum reads the packs and its tar carries the manifests out.
     mkdir "$work/manifests" || exit 2
-    if ! docker exec -u www-data "$container" sh -c 'cd "$1" || exit; for f in "$2"-*.tar; do [ -f "$f" ] || continue; n=$(wc -c <"$f") && s=$(sha256sum <"$f") || exit; echo "$f" $n "${s%% *}"; done' \
+    if ! docker exec -u www-data "$container" sh -c 'cd "$1" || exit; for f in "$2"-*Z.tar; do [ -f "$f" ] || continue; n=$(wc -c <"$f") && s=$(sha256sum <"$f") || exit; echo "$f" $n "${s%% *}"; done' \
         sh "$dir" "$packs" >"$work/have" ||
-        ! docker exec -u www-data "$container" sh -c 'cd "$1" || exit; set -- "$2"-*.tar.manifest; [ -f "$1" ] || exit 0; tar -cf - "$@"' \
+        ! docker exec -u www-data "$container" sh -c 'cd "$1" || exit; set -- "$2"-*Z.tar.manifest; [ -f "$1" ] || exit 0; tar -cf - "$@"' \
             sh "$dir" "$packs" >"$work/manifests.tar" ||
         { [ -s "$work/manifests.tar" ] && ! tar -xf "$work/manifests.tar" -C "$work/manifests"; }; then
         echo "reading the packs and manifests in $dir failed" >&2
