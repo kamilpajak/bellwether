@@ -1,7 +1,11 @@
 //! What a backup runs against the market store (architecture.md section 13.6): `snapshot` under
-//! the lease, `blobs verify`, `blobs pack`, and the restore of the copy and the packs. Every
-//! store is written by the stub of `tests/support`; no command here builds a wire.
+//! the lease, `blobs verify`, `blobs pack`, the restore of the copy and the packs, and the script
+//! that runs them. Every store is written by the stub of `tests/support`; no command here builds
+//! a wire.
 
+/// The script's nights, shared with the filings store's test.
+#[path = "../../filingvault/tests/support/nights.rs"]
+mod nights;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -909,5 +913,70 @@ fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
             "{at}"
         );
     }
+    Ok(())
+}
+
+/// The script over a store as a killed writer left it ends 2 with nothing in the folder and no
+/// metric; after the next collect run a night packs every blob and the night after it none. That
+/// one's archive is its snapshot, not the live log a writer changed later, and with the pack it
+/// unpacks to a store `blobs verify` accepts.
+/// Mutations: architecture.md section 13.8, "Step 3b-5 as built".
+#[test]
+fn the_script_copies_the_store_night_by_night_and_the_restore_verifies() -> TestResult {
+    let vault = ("marketvault", env!("CARGO_BIN_EXE_marketvault"));
+    let store = interrupted(collected()?.path())?;
+    let bench = nights::bench(vault.0, store.path())?;
+    let folder = bench.path().join(nights::FOLDER);
+    let textfile = bench.path().join("textfile");
+    let after = bench.path().join("stub").join(LOG);
+    let run_night = |stamp: &str, after: Option<&Path>| -> Result<_, std::io::Error> {
+        let ran = nights::night(vault, bench.path(), stamp, after)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        Ok((ran.status.code(), said))
+    };
+    let killed = run_night("20261230T123000Z", None)?;
+    let left = [nights::listed(&folder), nights::listed(&textfile)].concat();
+    hold(store.path(), &["2025-01-21"], NEXT_RUN)?;
+    std::fs::copy(store.path().join(LOG), &after)?;
+    rusqlite::Connection::open(&after)?.execute_batch("CREATE TABLE written_after (x)")?;
+    let first = run_night("20261231T123000Z", None)?;
+    let second = run_night("20270101T123000Z", Some(&after))?;
+    let restored = nights::restore(&folder)?;
+    let late = "SELECT count(*) FROM sqlite_master WHERE name = 'written_after'";
+    let prom = std::fs::read_to_string(textfile.join("marketvault-backup.prom"))?;
+    assert_eq!(
+        (
+            [killed.0, first.0, second.0],
+            left,
+            nights::listed(&folder),
+            names(restored.path())?,
+            verified(restored.path())?,
+            rows(restored.path(), late)?.concat(),
+            rows(store.path(), late)?.concat(),
+            prom.contains("marketvault_backup_packs_bytes "),
+        ),
+        (
+            [Some(2), Some(0), Some(0)],
+            Vec::<String>::new(),
+            [
+                "bellwether-marketvault-blobs-20261231T123000Z.tar",
+                "bellwether-marketvault-blobs-20261231T123000Z.tar.manifest",
+                "bellwether-marketvault-log-20261231T123000Z.tar.gz",
+                "bellwether-marketvault-log-20270101T123000Z.tar.gz",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            vec![BLOBS.to_owned(), LOG.to_owned()],
+            (
+                Some(0),
+                json!(5),
+                json!({"rows": 5, "absent": 0, "length_differs": 0})
+            ),
+            "0".to_owned(),
+            "1".to_owned(),
+            true,
+        ),
+        "{killed:?} {first:?} {second:?}"
+    );
     Ok(())
 }

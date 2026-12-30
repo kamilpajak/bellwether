@@ -87,10 +87,11 @@ const IMAGE_IDENTITY: &str =
     "docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}'";
 const IMAGE_IDENTITY_EXPECTED: &str =
     "| grep -Fx '10001 [\"/usr/bin/tini\",\"--\",\"/usr/local/bin/newsvault\"]'";
-const SERVICES: [&str; 11] = [
+const SERVICES: [&str; 12] = [
     "filingvault-backup.service",
     "filingvault-collect.service",
     "filingvault-extract.service",
+    "marketvault-backup.service",
     "marketvault-collect.service",
     "modelgate-backup.service",
     "modelgate-shadow.service",
@@ -175,9 +176,15 @@ const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
     "filingvault_backup_last_success_bytes",
     "filingvault_backup_packs_bytes",
 ];
+/// `deploy/systemd/newsvault-backup marketvault`'s.
+const MARKET_BACKUP_FAMILIES: [&str; 3] = [
+    "marketvault_backup_last_success_timestamp_seconds",
+    "marketvault_backup_last_success_bytes",
+    "marketvault_backup_packs_bytes",
+];
 /// Written for a person reading the textfile or a dashboard; no alert reads them. The filings
 /// fill's open days page nobody (section 12.2).
-const UNREAD_FAMILIES: [&str; 10] = [
+const UNREAD_FAMILIES: [&str; 12] = [
     "newsvault_backup_last_success_bytes",
     "newsvault_backup_packs_bytes",
     "modelgate_backup_last_success_bytes",
@@ -188,6 +195,8 @@ const UNREAD_FAMILIES: [&str; 10] = [
     "filingvault_backup_last_success_bytes",
     "filingvault_backup_packs_bytes",
     "marketvault_blob_stored_bytes",
+    "marketvault_backup_last_success_bytes",
+    "marketvault_backup_packs_bytes",
 ];
 /// The roster fetch's requests: one robots.txt and one file (`cmd_roster::FILES`).
 const ROSTER_REQUESTS: i32 = 2;
@@ -436,6 +445,7 @@ fn every_metric_written_has_an_alert_rule_and_no_rule_reads_another() -> TestRes
         .chain(&COVERAGE_FAMILIES)
         .chain(&MARKET_COVERAGE_FAMILIES)
         .chain(&FILINGS_BACKUP_FAMILIES)
+        .chain(&MARKET_BACKUP_FAMILIES)
         .filter(|family| !UNREAD_FAMILIES.contains(family))
         .map(|family| (*family).to_owned())
         .collect();
@@ -453,7 +463,8 @@ fn every_metric_written_has_an_alert_rule_and_no_rule_reads_another() -> TestRes
                 &[
                     &BACKUP_FAMILIES[..],
                     &GATE_BACKUP_FAMILIES[..],
-                    &FILINGS_BACKUP_FAMILIES[..]
+                    &FILINGS_BACKUP_FAMILIES[..],
+                    &MARKET_BACKUP_FAMILIES[..]
                 ]
                 .concat()
             ),
@@ -592,6 +603,7 @@ fn no_unit_or_script_mounts_a_host_path_with_volume() -> TestResult {
         "deploy/systemd/filingvault-extract.service",
         "deploy/systemd/filingvault-coverage",
         "deploy/systemd/marketvault-collect.service",
+        "deploy/systemd/marketvault-backup.service",
         "deploy/systemd/marketvault-coverage",
     ] {
         let text = read(file)?;
@@ -816,6 +828,7 @@ fn each_timer_starts_its_own_service() -> TestResult {
         "filingvault-backup.timer",
         "filingvault-extract.timer",
         "marketvault-collect.timer",
+        "marketvault-backup.timer",
     ] {
         let unit = read(&format!("deploy/systemd/{timer}"))?;
         started.push((timer, unit_values(&unit, "Unit")));
@@ -862,6 +875,10 @@ fn each_timer_starts_its_own_service() -> TestResult {
             (
                 "marketvault-collect.timer",
                 vec!["marketvault-collect.service".to_owned()]
+            ),
+            (
+                "marketvault-backup.timer",
+                vec!["marketvault-backup.service".to_owned()]
             ),
         ]
     );
@@ -1509,13 +1526,14 @@ struct Trouble {
     /// `STALE_PARTS`.
     copies: Option<usize>,
     folder_absent: bool,
-    /// The script's argument: `None` the news store, `Some("filingvault")` the filings store.
+    /// The script's argument: `None` the news store, else a vault of `BACKED`.
     store: Option<&'static str>,
 }
 
 /// The store directory, its log's name and the metric file of a run for `trouble`.
 fn backed_store(trouble: Trouble) -> (&'static str, &'static str, &'static str) {
     match trouble.store {
+        Some("marketvault") => ("marketvault", "market.sqlite3", "marketvault-backup.prom"),
         Some(store) => (store, "filings.sqlite3", "filingvault-backup.prom"),
         None => ("vault", "commit.sqlite3", BACKUP_PROM),
     }
@@ -3184,25 +3202,57 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
     Ok(())
 }
 
-/// The filings and the market units against the alerts. Each vault's missed and stale thresholds
-/// are one day plus the collect's start and stop bounds; the filings backup's stale threshold is two
-/// days plus its run's bound and systemd's stop timeout, and it fires after the collect's hard
-/// bound. `MarketvaultCollectFailed` reads 4 days plus the run's bounds
+/// Each vault's units against its alerts. The missed and the stale-gauges thresholds are one day
+/// plus the collect's start and stop bounds; the backup fires once a day, on the second and never
+/// late, after the collect's hard bound, and its stale threshold is two days plus its run's bound
+/// and systemd's stop timeout. `MarketvaultCollectFailed` reads 4 days plus the run's bounds
 /// (`marketvault::plan`'s tests hold the 4) and waits longer than the gauges may come late.
 #[test]
 fn the_vaults_schedule_bounds_and_thresholds_derive_from_the_units() -> TestResult {
-    let (collect, timer) = (
-        read(FILINGS_COLLECT)?,
-        read("deploy/systemd/filingvault-collect.timer")?,
-    );
-    let (backup, backup_timer) = (
-        read(FILINGS_BACKUP)?,
-        read("deploy/systemd/filingvault-backup.timer")?,
-    );
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
+    let bound = |unit: &str| {
+        only(unit, "TimeoutStartSec").unwrap_or_default()
+            + only(unit, "TimeoutStopSec").unwrap_or(DEFAULT_TIMEOUT_STOP_S)
+    };
+    for (vault, prefix, gauges_stale) in [
+        ("filingvault", "Filingvault", "CoverageStale"),
+        ("marketvault", "Marketvault", "LedgerStale"),
+    ] {
+        let unit = |name: &str| read(&format!("deploy/systemd/{vault}-{name}"));
+        let (collect, backup) = (unit("collect.service")?, unit("backup.service")?);
+        let backup_timer = unit("backup.timer")?;
+        let collected = daily_times(&unit("collect.timer")?)
+            .first()
+            .copied()
+            .flatten()
+            .map(|fires| fires + bound(&collect));
+        let backups = daily_times(&backup_timer);
+        let limit = |alert: &str| threshold(&rules, &format!("{prefix}{alert}"));
+        assert_eq!(
+            (
+                backups.len(),
+                unit_values(&backup_timer, "Persistent").len(),
+                unit_values(&backup_timer, "AccuracySec"),
+                collected < backups.first().copied().flatten() && collected.is_some(),
+                only(&backup, "TimeoutStartSec"),
+                limit("CollectMissed"),
+                limit(gauges_stale),
+                limit("BackupStale"),
+            ),
+            (
+                1,
+                0,
+                vec!["1s".to_owned()],
+                true,
+                Some(1_800),
+                Some(DAY_S + bound(&collect)),
+                Some(DAY_S + bound(&collect)),
+                Some(2 * DAY_S + bound(&backup)),
+            ),
+            "{vault}"
+        );
+    }
     let market = read(MARKET_COLLECT)?;
-    let market_bound = only(&market, "TimeoutStartSec").unwrap_or_default()
-        + only(&market, "TimeoutStopSec").unwrap_or_default();
     let failed = rules
         .split("- alert: MarketvaultCollectFailed\n")
         .nth(1)
@@ -3214,70 +3264,46 @@ fn the_vaults_schedule_bounds_and_thresholds_derive_from_the_units() -> TestResu
         .and_then(|rest| rest.split_once("m\n"))
         .and_then(|(minutes, _)| minutes.parse::<i64>().ok())
         .map(|minutes| minutes * 60);
-    let window = 4 * DAY_S + market_bound;
-    let start = only(&collect, "TimeoutStartSec").unwrap_or_default();
-    let stop = only(&collect, "TimeoutStopSec").unwrap_or_default();
-    let fires = daily_times(&timer).first().copied().flatten();
-    let collect_end = fires.unwrap_or_default() + start + stop;
-    let backup_start = daily_times(&backup_timer).first().copied().flatten();
-    let missed = DAY_S + start + stop;
-    let backup_stale =
-        2 * DAY_S + only(&backup, "TimeoutStartSec").unwrap_or_default() + DEFAULT_TIMEOUT_STOP_S;
+    let window = 4 * DAY_S + bound(&market);
     assert_eq!(
         (
-            unit_values(&backup_timer, "Persistent").len(),
-            backup_start.is_some_and(|backup| backup > collect_end),
-            threshold(&rules, "FilingvaultCollectMissed"),
-            threshold(&rules, "FilingvaultCoverageStale"),
-            threshold(&rules, "FilingvaultBackupStale"),
-            threshold(&rules, "MarketvaultCollectMissed"),
-            threshold(&rules, "MarketvaultLedgerStale"),
             ranges(&rules, "MarketvaultCollectFailed"),
             failed.matches(&format!("offset {window}s ")).count(),
             waits.is_some_and(|waits| waits > only(&market, "TimeoutStopSec").unwrap_or(waits)),
         ),
-        (
-            0,
-            true,
-            Some(missed),
-            Some(missed),
-            Some(backup_stale),
-            Some(DAY_S + market_bound),
-            Some(DAY_S + market_bound),
-            vec![Some(window); 3],
-            1,
-            true,
-        )
+        (vec![Some(window); 3], 1, true)
     );
     Ok(())
 }
 
-/// The filings backup takes the filings lock without waiting, as the news backup takes the
-/// store's, so a second run or a collect run is exit 7, and names its own container on a
-/// timeout. Mutation 2026-12-01, the lock dropped from `ExecStart`: red here.
+/// Each vault's backup takes its own store's lock without waiting, as the news backup takes the
+/// news store's, so a second run or a collect run is exit 7, and names its own container on a
+/// timeout. Mutation 2026-12-01, the lock dropped from the filings `ExecStart`: red here.
 #[test]
-fn the_filings_backup_takes_the_filings_lock_without_waiting_and_records_its_result() -> TestResult
-{
-    let unit = read(FILINGS_BACKUP)?;
-    assert_eq!(
-        (
-            unit_values(&unit, "ExecStart"),
-            unit_values(&unit, "ExecStopPost"),
-            unit_values(&unit, "Restart").len(),
-            unit_values(&unit, "SuccessExitStatus").len(),
-        ),
-        (
-            vec![format!(
-                "{FILINGS_LOCK} {SCRIPTS}/newsvault-backup filingvault"
-            )],
-            vec![
-                result_line("filingsbackup"),
-                format!("-{}", removal("filingvault-backup"))
-            ],
-            0,
-            0
-        )
-    );
+fn each_vault_backup_takes_its_stores_lock_without_waiting_and_records_its_result() -> TestResult {
+    for (vault, lock, label) in [
+        ("filingvault", FILINGS_LOCK, "filingsbackup"),
+        ("marketvault", MARKET_LOCK, "marketbackup"),
+    ] {
+        let unit = read(&format!("deploy/systemd/{vault}-backup.service"))?;
+        assert_eq!(
+            (
+                unit_values(&unit, "ExecStart"),
+                unit_values(&unit, "ExecStopPost"),
+                unit_values(&unit, "Restart").len(),
+                unit_values(&unit, "SuccessExitStatus").len(),
+            ),
+            (
+                vec![format!("{lock} {SCRIPTS}/newsvault-backup {vault}")],
+                vec![
+                    result_line(label),
+                    format!("-{}", removal(&format!("{vault}-backup")))
+                ],
+                0,
+                0
+            )
+        );
+    }
     Ok(())
 }
 
@@ -3727,72 +3753,84 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
 #[test]
 fn each_marketvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
     let expected = [
-        ("CollectFailed", 27, 15),
+        ("CollectFailed", 28, 15),
         ("CollectMissed", 1, 2),
         ("SessionRefusedAgain", 2, 2),
         ("LedgerStale", 1, 2),
+        ("BackupStale", 1, 2),
+        ("BackupFailed", 1, 1),
     ]
     .map(|(alert, quiet, firing)| (alert.to_owned(), quiet, firing));
     assert_eq!(promtool_cases("Marketvault")?, expected);
     Ok(())
 }
 
-/// The filings copy: filingvault's snapshot and pack behind `--entrypoint`, under the filings
-/// container's own name with the filings store mounted read-only, an archive of the snapshot as
-/// `filings.sqlite3` and every other store entry but the live log, its journal and WAL, `LOCK`
-/// and the blob tree, and its own metric file and families. Mutations 2026-12-01, each red here:
-/// the skip list naming `commit.sqlite3`; the container named `newsvault-backup`; the packs'
-/// gauge named `newsvault_backup_packs_bytes`.
+/// Each vault's copy: its binary's snapshot and pack behind `--entrypoint`, under the backup
+/// container's own name with the store mounted read-only, an archive of the snapshot as the
+/// store's log and every other store entry but the live log, its journal and WAL, `LOCK` and the
+/// blob tree, and its own metric file and families. Mutations 2026-12-01, each red here for the
+/// filings store: the skip list naming `commit.sqlite3`; the container named `newsvault-backup`;
+/// the packs' gauge named `newsvault_backup_packs_bytes`.
 #[test]
-fn the_filings_backup_copies_its_own_log_under_its_own_names() -> TestResult {
-    let backed = backup(Trouble {
-        store: Some("filingvault"),
-        copies: Some(0),
-        ..Trouble::default()
-    })?;
-    let (names, log) = members(&backed.archive)?;
-    let image = "newsvault:test -- /usr/local/bin/filingvault";
-    let runs = &backed.docker_runs;
-    let ran = |words: &str| runs.iter().any(|run| run.contains(words));
-    let families: Vec<&str> = backed
-        .metric
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
-    assert_eq!(
-        (
-            backed.exit,
-            names,
-            log.is_empty(),
-            runs.len(),
-            runs.iter()
-                .all(|run| run.contains("--name filingvault-backup")
-                    && run.contains("dst=/filingvault,readonly")
-                    && run.contains(&format!("--entrypoint /usr/bin/tini {image}"))),
-            ran(&format!(
-                "{image} snapshot --store /filingvault --out /out/filings.sqlite3"
-            )),
-            ran(&format!(
-                "{image} blobs pack --store /filingvault --log /out/filings.sqlite3"
-            )),
-            backed.name.starts_with("bellwether-filingvault-log-"),
-            backed.pack.starts_with("bellwether-filingvault-blobs-"),
-            families,
-        ),
-        (
-            Some(0),
-            sorted(&[".kept", "filings.sqlite3", "runs/20261118T225500Z.json"]),
-            true,
-            2,
-            true,
-            true,
-            true,
-            true,
-            true,
-            FILINGS_BACKUP_FAMILIES.to_vec(),
-        )
-    );
+fn a_vault_store_is_copied_under_its_own_names() -> TestResult {
+    for (vault, families) in [
+        ("filingvault", FILINGS_BACKUP_FAMILIES),
+        ("marketvault", MARKET_BACKUP_FAMILIES),
+    ] {
+        let trouble = Trouble {
+            store: Some(vault),
+            copies: Some(0),
+            ..Trouble::default()
+        };
+        let (_, log, _) = backed_store(trouble);
+        let backed = backup(trouble)?;
+        let (names, news_log) = members(&backed.archive)?;
+        let image = format!("newsvault:test -- /usr/local/bin/{vault}");
+        let runs = &backed.docker_runs;
+        let ran = |words: &str| runs.iter().any(|run| run.contains(words));
+        let written: Vec<&str> = backed
+            .metric
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        assert_eq!(
+            (
+                backed.exit,
+                names,
+                news_log.is_empty(),
+                runs.len(),
+                runs.iter()
+                    .all(|run| run.contains(&format!("--name {vault}-backup "))
+                        && run.contains(&format!("/.bellwether/{vault},dst=/{vault},readonly "))
+                        && run.contains(&format!("--entrypoint /usr/bin/tini {image}"))),
+                ran(&format!(
+                    "{image} snapshot --store /{vault} --out /out/{log} "
+                )),
+                ran(&format!(
+                    "{image} blobs pack --store /{vault} --log /out/{log} "
+                )),
+                backed.name.starts_with(&format!("bellwether-{vault}-log-")),
+                backed
+                    .pack
+                    .starts_with(&format!("bellwether-{vault}-blobs-")),
+                written,
+            ),
+            (
+                Some(0),
+                sorted(&[".kept", log, "runs/20261118T225500Z.json"]),
+                true,
+                2,
+                true,
+                true,
+                true,
+                true,
+                true,
+                families.to_vec(),
+            ),
+            "{vault}"
+        );
+    }
     Ok(())
 }
 

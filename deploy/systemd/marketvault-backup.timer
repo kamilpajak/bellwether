@@ -1,0 +1,14 @@
+# Daily at 12:30 UTC: after the collect run's hard bound (10:10 + 7,200 s + 300 s stop, 12:15),
+# which services/newsvault/tests/deploy.rs derives. No Persistent=: MarketvaultBackupStale names a
+# miss.
+[Unit]
+Description=marketvault backup, daily (UTC)
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Timer]
+OnCalendar=*-*-* 12:30:00 UTC
+AccuracySec=1s
+Unit=marketvault-backup.service
+
+[Install]
+WantedBy=timers.target
