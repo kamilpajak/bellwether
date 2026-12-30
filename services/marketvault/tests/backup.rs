@@ -843,9 +843,14 @@ fn a_log_another_connection_keeps_locked_is_lease_held_for_blobs_verify_and_blob
     Ok(())
 }
 
-/// A copy of `store` as a writer killed inside a transaction leaves it: the log partly written and
-/// beside it the journal that undoes that. SQLite writes before the commit once its cache is over
-/// both sizes; Apple's 3.54.0 has `cache_spill` 20,000 where the plain build has 1 (2026-12-30).
+/// The rollback journal SQLite keeps beside the log during a write.
+fn journal(store: &Path) -> PathBuf {
+    store.join(format!("{LOG}-journal"))
+}
+
+/// A copy of `store` as a writer killed inside a transaction leaves it: committed `blobs` rows
+/// overwritten and beside the log the journal that undoes that. SQLite writes before the commit
+/// once its cache is over both sizes; Apple's 3.54.0 has `cache_spill` 20,000 (2026-12-30).
 fn interrupted(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
     let left = TempDir::new()?;
     let writer = rusqlite::Connection::open(store.join(LOG))?;
@@ -853,7 +858,8 @@ fn interrupted(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
         "PRAGMA cache_size = 1; PRAGMA cache_spill = 1;
          BEGIN; UPDATE blobs SET bytes = bytes + 1;
          WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
-         INSERT INTO blobs SELECT 'unfinished ' || i, 1, 1 FROM n",
+         INSERT INTO runs (run_id, started_at, calendar_sha256)
+         SELECT 'unfinished ' || i, '', '' FROM n",
     )?;
     let copied = Command::new("cp")
         .arg("-R")
@@ -861,20 +867,27 @@ fn interrupted(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
         .arg(left.path())
         .status()?;
     writer.execute_batch("ROLLBACK")?;
-    if !copied.success() || std::fs::read(store.join(LOG))? == std::fs::read(left.path().join(LOG))?
-    {
-        return Err(format!("no interrupted write was copied: cp {copied}").into());
+    if !copied.success() {
+        return Err(format!("cp -R of the store: {copied}").into());
     }
     Ok(left)
 }
 
 /// The reads of a backup are refused while an interrupted write's journal stands; one collect run,
 /// with nothing to ask or with a session to ask, undoes the write, and the copy and the store then
-/// hold the committed rows alone. The refusal before the run is the control.
+/// hold the committed rows alone. Two controls: the refusal before the run, and the same log without
+/// its journal, whose four rows then state another length.
 /// Mutations: architecture.md section 13.8, "Step 3b-5 as built".
 #[test]
 fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
-    let journal = format!("{LOG}-journal");
+    let torn = interrupted(collected()?.path())?;
+    std::fs::remove_file(journal(torn.path()))?;
+    let without_journal = verified(torn.path())?;
+    assert_eq!(
+        (without_journal.0, &without_journal.2["length_differs"]),
+        (Some(1), &json!(4)),
+        "{without_journal:?}"
+    );
     for (at, asked, rows) in [("2025-01-24T12:30:00Z", 0, 4), (NEXT_RUN, 2, 5)] {
         let store = interrupted(collected()?.path())?;
         let out = TempDir::new()?;
@@ -883,7 +896,7 @@ fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
             snapshot(store.path(), &copy, &[])?,
             verify(store.path(), &[])?,
         ];
-        let journalled = names(store.path())?.contains(&journal);
+        let journalled = journal(store.path()).exists();
         let stub = Stub::serving(&["2025-01-21"]);
         run(store.path(), &stub, at)??;
         let copied = snapshot(store.path(), &copy, &[])?;
@@ -892,7 +905,7 @@ fn a_run_heals_an_interrupted_write_and_the_copy_then_succeeds() -> TestResult {
                 refused.each_ref().map(refusal),
                 journalled,
                 stub.asked().len(),
-                names(store.path())?.contains(&journal),
+                journal(store.path()).exists(),
                 copied.status.code(),
                 digests(out.path())?.len(),
                 verified(store.path())?,

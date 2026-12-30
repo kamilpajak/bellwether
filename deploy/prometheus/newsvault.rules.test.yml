@@ -1567,13 +1567,19 @@ tests:
               summary: no copy of the marketvault store has reached Nextcloud for over 2 days, or none ever.
 
   # A copy of the market store at t=0: quiet at 174,600 s, stale at 174,900 s; its failed run
-  # alerts by its own unit label, and the filings backup's and the market collect's stay quiet.
+  # alerts by its own unit label, and the filings backup's and the market collect's stay quiet. The
+  # series carry a scrape's labels, two of the stamp: a bare selector or min() goes red, as
+  # does a rule that reads the failed roster.
   - interval: 5m
     input_series:
-      - series: 'marketvault_backup_last_success_timestamp_seconds'
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="a",job="node"}'
         values: '0x720'
-      - series: 'newsvault_unit_result_success{unit="marketbackup"}'
+      - series: 'marketvault_backup_last_success_timestamp_seconds{instance="b",job="node"}'
+        values: '-1000x720'
+      - series: 'newsvault_unit_result_success{unit="marketbackup",instance="a",job="node"}'
         values: '1x11 0x11'
+      - series: 'newsvault_unit_result_success{unit="roster"}'
+        values: '0x23'
       - series: 'newsvault_unit_result_success{unit="filingsbackup"}'
         values: '1x23'
       - series: 'newsvault_unit_result_success{unit="market"}'
