@@ -41,7 +41,7 @@
 | `ledger` | Reads outcomes, which nothing upstream may see. One-way edge. | none |
 
 - Each service is one deployable.
-- `vault` is one deployable over three contexts (memo §3): `newsvault` and `filingvault` are built (§12, owner decision 2026-11-24); `marketvault` is built in part (§13.8: steps 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-5, 3b-1 and 3b-3; no vendor call), and the roster, which moves to it in §13.8 step 7, lives in `newsvault` (§10). A context is a crate with a store of its own, not a service, and depends on no sibling context (§12.1; §8 row FV1's context clause).
+- `vault` is one deployable over three contexts (memo §3): `newsvault` and `filingvault` are built (§12, owner decision 2026-11-24); `marketvault` is built in part (§13.8: steps 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-5, 3b-1 and 3b-3 to 3b-6; no vendor call), and the roster, which moves to it in §13.8 step 7, lives in `newsvault` (§10). A context is a crate with a store of its own, not a service, and depends on no sibling context (§12.1; §8 row FV1's context clause).
 - Statistics stay in Python, inside this repository, on the far side of a file boundary from
   `derive` (§3.4, §4). Memo D-4 is why they are not a sixth service and not a second repository.
 
@@ -8302,7 +8302,7 @@ Earliest stage times (UTC), if stage 0 is served on its first try; a later first
 | V1 | a backup restores | newest pre-deploy copy into an empty directory; `blobs verify` exit 0; `ledger` for one day at a fixed `--at` before the copy was taken equal to the live store's, each read by a build that reads its schema | **met** 18:09-18:10Z for a whole-store archive: N1's drill table; 1 of 10,358 fields differs, the rows committed after the copy. Since 2026-11-24 the copy is a log archive plus packs: rehearsed on the VPS 2026-11-25 09:36Z, N1's pack-shape drill table: `blobs verify` exit 0, 18,930 of 18,930, 0 failed; user_version, items, `MAX(seq)` and blob rows equal to the live store's; no `ledger` comparison is recorded for that copy | 1 | the `ledger` comparison on a pack-shape copy; a real restore, N1's restore runbook steps 1 and 9 to 11; the Mac sync of `Backups/bellwether` (N1) |
 | V2 | production runs v0.5.1 after a pre-deploy check on a restored copy | on V1's copy: migrate with a v0.5.1 writer (`publish`; `blobs compress` refuses with no active dictionary before it migrates); `items --at` exit 0; a real `cut`; `validate`; rehearse the SQL rollback (§3.1) and compare v0.4.0's `ledger`; then deploy | **met**: copy migrated 15 to 17 by `publish --at 2026-11-22T18:00Z` (attempts: `open_web_wires` 4,853, `robots` 5, all `live_ingest`); `items --at 2026-11-22T18:00Z` exit 0; `cut` exit 0 in 1.05 s; SQL rollback, then v0.4.0 `ledger` equal in every field but `unpublished_seq_ranges`; not rehearsed: production's 16 to 17 step with an active dictionary and `.zst` blobs, since the copy predates v0.4.0's migration and the dictionary (§3.9) and migrated with every blob raw; deployed 18:11Z, image `sha256:24e624e8…`; first run 18:30Z exit 0; user_version 17; 5,066 attempts `live_ingest`; 7 new blob files, all `.zst` | 1 | the SQL rollback on a store with an active dictionary is not rehearsed; production's own 16 to 17 step ran (user_version 17) |
 | V3 | a real cut over production data validates and rebuilds to the same bytes | `cut`; `snapshot-contract validate`; a second `cut` with `--through-seq` on a store that has grown; same `snapshot_id` and `data_sha256`; record peak RSS, file size and ZSTD ratio with no pass condition | **met**, peak RSS not measured: §3.0's first real cut; the rebuild ran on the live store after the deploy | 2 | peak RSS on a real cut |
-| V4 | a `vault` failure reaches the owner without anyone reading `ledger` | (a) `promtool check rules` and `test rules` cover the 44 rules (18 `Newsvault`, 7 `Modelgate`, 13 `Filingvault`, 6 `Marketvault`; `grep -c '^\s*- alert:'`, 2026-12-30), none of the three installed (`.github/workflows/deploy.yml`); (b) the VPS's Prometheus lists them healthy and one test alert reaches the owner and resolves; (c) a named heartbeat fires when Prometheus, Alertmanager or the route is down, or that absence is an accepted risk in N2 | (a) met: each rule has a case in `newsvault.rules.test.yml`; `deploy/` unchanged from v0.4.0 to v0.5.1. (b) met 2026-11-23: `newsvault-monitoring-check` on the VPS, 12:44Z after the roster rules were installed and Prometheus reloaded: exit 0, `no drift`, 17 rules each `health` `ok`, every Newsvault alert routed to `telegram`, the run_date route at 49h (11:26Z, before the install: exit 1 naming only the two roster rules not yet loaded); test alert `NewsvaultTest` added 11:27:52Z with `--start` and `--end` 11:37:52Z, the firing message reached the owner's Telegram at 11:28Z and the resolved one at 11:38Z (owner's screenshot). (c) not met: `NewsvaultWatchdogStale` uses `absent()` and catches a dead watchdog, not a dead Prometheus | 1 | (c): the owner picks an option below |
+| V4 | a `vault` failure reaches the owner without anyone reading `ledger` | (a) `promtool check rules` and `test rules` cover the 44 rules (18 `Newsvault`, 7 `Modelgate`, 13 `Filingvault`, 6 `Marketvault`; `grep -c '^\s*- alert:'`, 2026-12-30), none of the three installed (`.github/workflows/deploy.yml`); (b) the VPS's Prometheus lists them healthy and one test alert reaches the owner and resolves; (c) a named heartbeat fires when Prometheus, Alertmanager or the route is down, or that absence is an accepted risk in N2 | (a) met: each rule has a case in `deploy/prometheus/*.rules.test.yml`, one file for each of the four prefixes since §13.8 step 3b-6 (2026-12-30); `deploy/` unchanged from v0.4.0 to v0.5.1. (b) met 2026-11-23: `newsvault-monitoring-check` on the VPS, 12:44Z after the roster rules were installed and Prometheus reloaded: exit 0, `no drift`, 17 rules each `health` `ok`, every Newsvault alert routed to `telegram`, the run_date route at 49h (11:26Z, before the install: exit 1 naming only the two roster rules not yet loaded); test alert `NewsvaultTest` added 11:27:52Z with `--start` and `--end` 11:37:52Z, the firing message reached the owner's Telegram at 11:28Z and the resolved one at 11:38Z (owner's screenshot). (c) not met: `NewsvaultWatchdogStale` uses `absent()` and catches a dead watchdog, not a dead Prometheus | 1 | (c): the owner picks an option below |
 | V5 | the deployed build runs 7 clean days | `newsvault ledger --source open_web_wires --at <D+1 00:30Z> --from D --to D --expected-runs 31 --check` exit 0 for each day D of 7 consecutive full UTC days after the deploy day on v0.5.1; any other exit resets the count; a later deploy resets it only when it changes how news is collected (owner decision 2026-12-04, below); no `vendor_archive` backfill during the window; per day record continuity, `walk_unread` and `listing_unusable` counts, with no pass condition | not met by 2026-12-03, no 7 consecutive clean days: the count restarts on 2026-12-04 after v0.14.0's deploy (owner decision 2026-12-04, below); 2026-12-04 holds 17 failed document attempts that are no 410 (read 12:54Z, Decision 2026-12-04 below), so the earliest pass is 2026-12-11; the wait that does not block the other hosts (§10 per-host queues, built 2026-12-04, not deployed) changes how news is collected, so its deploy restarts the count; it first started 2026-11-24 under the rule of that day (below); 2026-11-23 is not clean under either rule; of the 9 full days 2026-11-24 to 2026-12-02, read 2026-12-03 with the deployed v0.14.0, which does not hold §8 row R24: 2 exit 0, the longest run 2 (11-28 to 11-29); under row R24's rule 5 would exit 0, the longest run 3 (11-27 to 11-29); 3 days fail only on documents answered 410 (the table below); one earlier day, 2026-11-21, on v0.3.1 at least to 22:55Z (that hour's copy is at user_version 15; v0.4.0's writer migrates to 16): 31 of 31 runs, 323 attempts, 0 failed, 158 new items | none | after 21 days, by 2026-12-13, V5 is reported not met with its causes |
 | C2 | no `items` row with `seq <= seq_high_water` can change | a trigger refuses `UPDATE` and `DELETE` on `items`; a named test goes red without it (§8 rows R1, S1) | not met: owner decision 7 waits for the takedown design (decision i); no production path updates `items`; a changed row older than 7 days is not recoverable from the Nextcloud copies | 3 | design takedown, then the guard |
 | C3 | where each cut was written is recorded | a record of written cuts that decision i reads | not met: "Open since 2026-11-22" above | 3 | with decision i; a cadence once a timer is wanted |
@@ -11236,7 +11236,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - The range is 87,390 s, so the alert holds from the second exit 8 until the next run ends. It starts once the last sample before the first exit 8 leaves the range: the first 8's end plus 87,390 s, less one scrape. For scheduled runs that is at most 1,980 s after the second 8 ends (87,390 less the shortest stretch between two scheduled run ends, 86,400 − 990). A next run ending within one scrape of the bound lets it resolve for at most one scrape; that run ended in `timeout`. Any other exit between two 8s (8, 7, 8) restarts the count, so the alert comes one run later; `FilingvaultExtractFailed` fires for that exit.
   - The exit carries no count; `left` is in the journal's envelope. A document left fires `FilingvaultSectionsWaiting` since 2026-12-02 (below), read after each collect run, not after the extract. Rejected: a `left` gauge. Symptom: the envelope reaches only the journal, so a producer needs a second `ExecStopPost` that parses it.
   - A start by hand counts as a run: two hand starts in a row that exit 8 (the step 15 runbook's step 3, a later `extract_version`) fire the backlog rule, once installed, when the last sample of another exit leaves the 87,390 s range, unless a run ending 0 comes first: on a series with an earlier run, the first 8's end plus 87,390 s; on a new series, at the second 8's end (review of PR #124, 2026-12-02, `promtool` case below).
-  - `promtool` cases (`newsvault.rules.test.yml`): one run's stamp, quiet at 87,300 s and firing at 87,600 s; no stamp ever, firing with the label `unit="filingsextract"`; runs ending 8, 0, 8, 8, 0 a day apart, scraped every 5 min: quiet after the first 8 alone, after the 8 that follows a 0 and at the second 8's end plus 10 min, firing at its end plus 15 min and a day later, quiet at the 0; runs ending 0, 125, 8, 0 and 0, 8, 137, 0: quiet at 49 h; a new series with two runs ending 8 at 0 and 1 h: quiet at 55 min, firing at 1 h 5 min. Mutations 2026-12-02 over the CI image, `--network none`, each alone: the `max_over_time` clause dropped (both exit-above-8 cases red at 49 h), the `changes` clause dropped, the threshold 86,400 or 87,990, `absent` dropped, the exit range 1 h or 86,400 s, `max_over_time` for `min_over_time`: `promtool test rules` exit 1 each.
+  - `promtool` cases (`filingvault.rules.test.yml`): one run's stamp, quiet at 87,300 s and firing at 87,600 s; no stamp ever, firing with the label `unit="filingsextract"`; runs ending 8, 0, 8, 8, 0 a day apart, scraped every 5 min: quiet after the first 8 alone, after the 8 that follows a 0 and at the second 8's end plus 10 min, firing at its end plus 15 min and a day later, quiet at the 0; runs ending 0, 125, 8, 0 and 0, 8, 137, 0: quiet at 49 h; a new series with two runs ending 8 at 0 and 1 h: quiet at 55 min, firing at 1 h 5 min. Mutations 2026-12-02 over the CI image, `--network none`, each alone: the `max_over_time` clause dropped (both exit-above-8 cases red at 49 h), the `changes` clause dropped, the threshold 86,400 or 87,990, `absent` dropped, the exit range 1 h or 86,400 s, `max_over_time` for `min_over_time`: `promtool test rules` exit 1 each.
   - First deploy: `absent` fires where the extract never ended a run. In the step 15 runbook the rules are installed at step 4, after step 3's run, so it is quiet. A rules file carrying it installed before that run (step 17's step 10 from a tag with step 15) fires it until step 3 ends a run. The backlog rule needs two runs: in that case, step 3's "Exit 8: start it again" fires it at the second exit 8's end, until a run ends 0.
 - `FilingvaultExtractWindowMissed` (owner decision 2026-12-02), `warning`:
   - The window is read from the units: 31,800 s into the UTC day (the timer's 08:50:00) to 32,790 s (plus `TimeoutStartSec` 900 and systemd's 90 s stop timeout). The rule computes the last window whose end has passed, `time() - (time() - 32790) % 86400 - 990`, and fires while the newest run stamp is older than its start. `deploy.rs::the_extract_window_and_the_waiting_opening_derive_from_the_timer_and_the_unit` derives both numbers (mutation 2026-12-02, the bound written 32,700: red).
@@ -14309,7 +14309,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
       | one blob stored by two usable attempts with different `truncated` flags: two candidates, the second insert fails on the key and the night's extract errors | real; no stub path makes it | `store::primaries_to_cut` groups by (blob, form) and takes the flag set when any attempt set it: `tests/sections.rs::one_blob_stored_truncated_once_is_one_row_cut_as_truncated` | back to `DISTINCT` over the flag: red in it alone, `UNIQUE constraint failed: sections.raw_blob, …` |
       | `--at` without `--through-seq` shows a cut of a document fetched after `--at` | real; as designed by Q6 | none in code; stated in §12.5 and open to the owner | the probe of §12.5 |
       | the extract alert misses a timer that never fires and a backlog that never drains | real; the second was not stated | `FilingvaultExtractMissed` and `FilingvaultExtractBacklog`, owner decision 2026-12-02 (§12.2's alerts) | §12.2's alerts |
-      | `FilingvaultExtractFailed`'s first clause had no case | real | a failed unit whose exit reads 8: firing case at 4h in `newsvault.rules.test.yml` | the clause dropped: `promtool test rules` exit 1 at 4h |
+      | `FilingvaultExtractFailed`'s first clause had no case | real | a failed unit whose exit reads 8: firing case at 4h in `filingvault.rules.test.yml` (its file since §13.8 step 3b-6) | the clause dropped: `promtool test rules` exit 1 at 4h |
       | `filingvault-extract.service` left out of `unit_locks::WRITERS` stays green in `repo-invariants` | real; gone since §13.8 step 3b-3: no list of writers, every service of a store is read | none: the deploy test holds the extract's lock line | — |
       | the busy spans count one 90 s stop timeout; systemd can spend it again after `ExecStopPost` | real, unreached: `flock` ends at SIGTERM | none; every unit's span uses the same convention | — |
 
@@ -15238,7 +15238,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 ---
 
-## 13. `marketvault` — daily US prices as the market context (design, 2026-12-26; owner decisions `MV-Q1` to `MV-Q4` of 2026-12-27, §13.10; `MV-Q5` open; of §13.8, steps 1, 3a-1, 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-4, 3a-5, 3b-1, 3b-3, 3b-4 and 3b-5 are built and step 2 in part; no vendor call)
+## 13. `marketvault` — daily US prices as the market context (design, 2026-12-26; owner decisions `MV-Q1` to `MV-Q4` of 2026-12-27, §13.10; `MV-Q5` open; of §13.8, steps 1, 3a-1, 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-4, 3a-5, 3b-1 and 3b-3 to 3b-6 are built and step 2 in part; no vendor call)
 
 - Replaces a sketch of 2026-12-07 kept outside the repository, written before the two Massive probes ran (§10, "The Massive probe" and "The Massive revision and as-of reference probes").
 - Vendor terms: read as saved 2026-12-07 (Individuals Terms, updated 2026-11-24; Market Data Terms, "MDT" below, updated 2026-11-03). Not read again on 2026-12-26.
@@ -15542,7 +15542,7 @@ What the terms say:
 - Backup (built 2026-12-30, step 3b-5; not installed): `newsvault-backup marketvault`, one more case of the script (§12.2, "Backup"), under the market lock without waiting; no other store's unit takes that lock.
 - Its files in the backup folder: `bellwether-marketvault-log-*`, of which the 7 newest stay, and `bellwether-marketvault-blobs-*` with their manifests, which nothing deletes; its metric file is `marketvault-backup.prom`.
 - The backup's three commands are built (2026-12-29; §13.8, "Step 3a-5 as built"): `snapshot` copies `market.sqlite3` under `LOCK`; `blobs pack` packs the blobs that copy names and no pack of the folder holds; `blobs verify` reads a store, or a restore, back.
-- The script runs the first two; `blobs verify` is run by hand over a restore (the runbook, step 3b-6).
+- The script runs the first two; `blobs verify` is run by hand over a restore (the runbook below).
 - Alerts of the collect unit, built 2026-12-30 (step 3b-4) and not installed: four rules in `deploy/prometheus/newsvault.rules.yml`, each a `warning`, as a missed day loses nothing while the vendor still serves it (§13.2).
 - Alerts of the backup unit, built 2026-12-30 (step 3b-5) and not installed: the last two rows below, `critical` and `warning` as the filings pair.
 
@@ -15594,6 +15594,188 @@ What the terms say:
 | a fragment after a path: `https://host.test/a#f` | `/a#f` | `/a` |
 
 - Unmeasured: free disk on the VPS against 0.55 to 0.68 GB of backfill before zstd (§13.4), stored once in the store and once in the packs.
+- Deploy runbook for step 3b: the release, the first run, the timers (written 2026-12-30, step 3b-6; no step has been run). The operator's, as the VPS user, from a checkout of the tagged commit. `<image>:<version>` is a placeholder. Times are UTC.
+  - Two yeses of the owner hold it, each asked before the step under it; neither is given by this text or by a merge. The whole runbook costs 0 USD.
+  - Before about 2027-01-15: from then on each session waited loses one old session of prices (§13.1; the 2-year range is assumed, not measured, §13.2). A backfill whose oldest days are all served enters neither case that keeps a session missing for good (§13.8, "Step 3a-3b as built", "The cost of the rule").
+  - The functions below, for `sh`, `bash` or `zsh`, pasted once a session. `first_requests` is the unit's `ExecStart` with `%t`, `%U:%G` and `%h` written out and `--deadline-after 30`; the two others send nothing.
+
+    ```sh
+    IMAGE=$(sed -n 's/^NEWSVAULT_IMAGE=//p' "$HOME/.config/bellwether/newsvault.env")
+    first_requests() {
+        /usr/bin/flock --nonblock --conflict-exit-code 7 "$XDG_RUNTIME_DIR/bellwether-marketvault.lock" \
+            /usr/bin/docker run --rm --name marketvault-collect --pull never \
+            --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,size=16m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$HOME/.bellwether/marketvault,dst=/marketvault" \
+            --mount "type=bind,src=$HOME/.bellwether/shared,dst=/shared" \
+            --mount "type=bind,src=$HOME/.config/bellwether/massive-key,dst=/run/secrets/massive-key,readonly" \
+            --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key \
+            --entrypoint /usr/bin/tini \
+            "$IMAGE" \
+            -- /usr/local/bin/marketvault sessions collect --store /marketvault --pace-root /shared \
+            --calendar /usr/share/bellwether/marketvault/sessions.json \
+            --deadline-after 30 --non-interactive --format json
+    }
+    dry_run() {
+        /usr/bin/docker run --rm --pull never --network none \
+            --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,size=16m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$HOME/.bellwether/marketvault,dst=/marketvault" \
+            --mount "type=bind,src=$HOME/.bellwether/shared,dst=/shared" \
+            --mount "type=bind,src=$HOME/.config/bellwether/massive-key,dst=/run/secrets/massive-key,readonly" \
+            --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key \
+            --entrypoint /usr/bin/tini \
+            "$IMAGE" \
+            -- /usr/local/bin/marketvault sessions collect --store /marketvault --pace-root /shared \
+            --calendar /usr/share/bellwether/marketvault/sessions.json \
+            --deadline-after 7080 --dry-run --non-interactive --format json
+    }
+    # read_store DIRECTORY ARGUMENTS: the binary over that store, mounted read-only.
+    read_store() {
+        root=$1
+        shift
+        /usr/bin/docker run --rm --pull never --network none \
+            --user "$(id -u):$(id -g)" --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$root,dst=/marketvault,readonly" \
+            --entrypoint /usr/bin/tini "$IMAGE" -- /usr/local/bin/marketvault "$@"
+    }
+    # count_blobs GREP-ARGUMENTS: how many stored bodies hold what grep -F is told to find.
+    count_blobs() {
+        find "$HOME/.bellwether/marketvault/blobs" -name '*.zst' | while IFS= read -r blob; do
+            if zstd -dcq "$blob" | grep -F "$@" >/dev/null; then echo "$blob"; fi
+        done | wc -l
+    }
+    # summary FILE: a run's counts, from its report or from the report an error object carries.
+    summary() {
+        jq '{code, message} + ((.details.report // .) | {exit, stopped_by, stopped, past_deadline, robots, sessions, unusable})' "$1"
+    }
+    ```
+
+  - **The owner's first yes, before step 0:** the release, to which the news and filings services move too, and `marketvault` installed with its timers off. It covers steps 0 to 6, which send the vendor nothing.
+
+    | step | what | go on when |
+    |---|---|---|
+    | 0 | Before the tag, `<commit>` the commit to be tagged: `git diff --stat v0.20.0 <commit> -- providers/open-web-feed/src providers/open-web-feed/rules filing-contract`; `git grep -h 'pub const SCHEMA_VERSION' v0.20.0 <commit> -- services/newsvault/src/store.rs services/filingvault/src/store.rs`; `git diff --name-only v0.20.0 <commit> -- deploy/systemd` | the first prints nothing, so neither `extract_version` moves; the second prints 18 and 3 twice, so no store migrates and no reader timer is stopped; the third names `newsvault-backup` and `marketvault-*` alone. Read so on `cb1e64c`, 2026-12-30 |
+    | 1 | Owner: the tag; `image.yml` green, its two `marketvault` smoke steps included. Then §12.2's runbook for step 7, step 1a, and its runbook for step 17, step 2: the image pulled, tagged and named in `NEWSVAULT_IMAGE` | `1a` prints `2`; `docker run --rm --pull never --network none --entrypoint /usr/bin/tini "<image>:<version>" -- /usr/local/bin/marketvault schema --format json \| jq -r .schema` prints `marketvault.schema/1` |
+    | 2 | The release alone for one night: nothing of `marketvault` is installed. It is the first production run of the `vendor-wire` split (§13.7) under the news and the filings collect | on the new image a news slot, the 01:20 roster, the 06:10 filings collect, the 08:50 extract, the 09:10 filings backup and the 22:55 news backup each ended 0 or 8. Else `NEWSVAULT_IMAGE` back to v0.20.0's tag and digest, and stop |
+    | 3 | Reads only: `df -B1 ~`; `command -v zstd jq` | at least 3 GB free above the host alert's 15% line ("Sizes", below); two paths. `zstd` missing: install it before step 8, since step 10 needs it |
+    | 4 | `install -d -m 0700 ~/.bellwether/marketvault`; `install -m 0755 deploy/systemd/newsvault-backup deploy/systemd/marketvault-coverage ~/.local/lib/bellwether/`; `install -m 0644 deploy/systemd/marketvault-collect.service deploy/systemd/marketvault-collect.timer deploy/systemd/marketvault-backup.service deploy/systemd/marketvault-backup.timer ~/.config/systemd/user/`; `systemctl --user daemon-reload`. No timer is enabled, no rule installed | `stat -L -c %a ~/.bellwether/marketvault` prints `700`; `systemctl --user list-timers --all` names no `marketvault`; the next 22:55 news backup exits 0 under the new script |
+    | 5 | Owner: the key in `~/.config/bellwether/massive-key`, written with an editor and never on a command line; `chmod 600` on it | `stat -c '%a %U' ~/.config/bellwether/massive-key` prints `600` and the VPS user |
+    | 6 | Under the unit's user and mounts, sending nothing. The write probe of `/shared` of §12.2's runbook for step 7, step 7; the store's: `docker run --rm --pull never --network none --read-only --user "$(id -u):$(id -g)" --mount "type=bind,src=$HOME/.bellwether/marketvault,dst=/marketvault" --entrypoint /bin/sh "$IMAGE" -c 'touch /marketvault/.probe && rm /marketvault/.probe'; echo "write=$?"`. Then `dry_run >dry.json; echo "exit=$?"`; `jq '{dry_run, planned: .sessions.planned, first: .plan[0]}' dry.json` | `write=0` twice; `exit=0`; `dry_run` true; `first` 2025-01-15; `planned` the count of the next table; `ls -A ~/.bellwether/marketvault \| wc -l` prints `0`. It proves that the container reads the key file, the calendar and the pace root |
+
+    | dry run at or after 08:00 on; before 08:00, the row of the day before | `sessions.planned` | the full run at 13 s a session |
+    |---|---|---|
+    | 2026-12-31 | 489 | 6,357 s |
+    | 2027-01-01 to 01-04 | 490 | 6,370 s |
+    | 2027-01-05 | 491 | 6,383 s |
+    | 2027-01-06 | 492 | 6,396 s |
+    | 2027-01-07 | 493 | 6,409 s |
+    | 2027-01-08 | 494 | 6,422 s |
+    | 2027-01-09 to 01-11 | 495 | 6,435 s |
+    | 2027-01-12 | 496 | 6,448 s |
+    | 2027-01-13 | 497 | 6,461 s |
+    | 2027-01-14 | 498 | 6,474 s |
+
+    - Construction: a script of 2026-12-30 over `services/marketvault/rules/sessions.json` and §13.4's "earliest fetch" rule, an empty store; it gives 486 at 2026-12-27T10:10Z, the count `marketvault::plan`'s test holds, and 488 on 2026-12-30.
+  - **The owner's second yes, before step 7:** the 3-request test, then, when it is clean, the full run of about 490 requests, then the daily timer, which sends requests every day. It covers steps 7 to 15. If the owner wants a yes for each, the one for the full run is needed on the day of the test: a held oldest day makes step 11 due within 24 hours.
+    - No option counts sessions: `--limit` bounds what the report lists, never the requests. `--deadline-after 30` bounds them: at 13 s between two requests, robots.txt included, no request is reserved after second 30, so at most 3 leave. A slow answer makes it fewer.
+    - Asked only if step 8 ends `robots_refused`: whether to go on against a robots.txt that says no, or is answered 401 or 403. Going on needs a code change.
+
+    | step | what | go on when |
+    |---|---|---|
+    | 7 | On the day of step 8: the vendor's Individuals Terms and Market Data Terms opened in a browser and their "Last Updated" dates read. On the host the checks the unit makes and a run by hand skips: `timedatectl show --property=NTPSynchronized --value`; `stat -L -c %a ~/.bellwether/marketvault` | 2026-11-24 and 2026-11-03 (§13); another date goes to the owner first (§13.5). `yes`; `700` |
+    | 8 | Only when step 11 can follow within 24 hours. `first_requests >first.json 2>first.err; echo "exit=$?"`; `summary first.json` at exit 0 or 8, else `summary first.err` | the next table's first two rows |
+
+    | step 8: what came back | requests | exit, `stopped_by` | then |
+    |---|---|---|---|
+    | robots.txt 200 or 404, 2 sessions held | 3 | 8, `deadline` | good: step 9 |
+    | 2025-01-15 a 403 `not_authorized`, the newest session held, `closed_outside` 1 | 3 | 8, `deadline` | good: step 9. The range has moved: tell the owner |
+    | robots.txt 200 or 404, 0 or 1 session held, `unusable` empty | 1 or 2 | 8, `deadline` | the answers were slow: the same command once more |
+    | robots.txt says no: `robots_refused` | 1 | 2, `robots` | stop: owner |
+    | robots.txt not served, a 429, a 5xx or no answer: `robots_stopped` | 1 | 7, `robots` | the same command once, an hour later; a second time: stop |
+    | both sessions a 403 `not_authorized` | 3 | 8, `refused` | stop: the key or the plan serves nothing |
+    | a session a 401, another 403, a 404 or a status no row names | 2 or 3 | 8, `refused` | stop: the key or the url; nothing is closed |
+    | a session a 429, a 5xx, a 408, a timeout or no answer | 2 or 3 | 7, or 8 with one held; `transient` | the same command once, an hour later; a second time: stop |
+    | both sessions a 200 that holds nothing (`under_floor`, `results_absent`, `unparseable`, `status_not_ok`, `adjusted_not_as_asked`) | 3 | 7, `deadline` | stop: our reading of the body is wrong; a fix comes before 490 requests of it |
+    | one session held, the other a 200 that holds nothing | 3 | 8, `deadline` | stop: read which `refusal`; two bodies are too few to go on |
+    | exit 7 and both files empty | 0 | none | another market run holds the host lock: wait for it |
+    | anything no row names | — | — | stop |
+
+    | step | what | go on when |
+    |---|---|---|
+    | 9 | Reads, counts only: `read_store "$HOME/.bellwether/marketvault" ledger check --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --store /marketvault --calendar /usr/share/bellwether/marketvault/sessions.json --format json >ledger.json; echo "exit=$?"`; `jq '{sessions, runs, last_run, blobs}' ledger.json`; `read_store "$HOME/.bellwether/marketvault" blobs verify --store /marketvault --format json; echo "exit=$?"`; `jq '.robots \| {status, reading}' first.json` | `exit=1`, which is right here: the other sessions are missing. `held` 2, or 1 with `outside_history` 1; `runs.interrupted` 0. `blobs verify` `exit=0` with `failed` 0 and `indexed.absent` 0. `reading` is `rules`, or null at a 404; any other reading (`no_rules_no_group`, `no_rules_empty`, `orphan_rules_ignored`) lets a run go on as built, so read that one body by eye first |
+    | 10 | The key check. The control: `count_blobs -e '"results"'`. The check: `count_blobs -f ~/.config/bellwether/massive-key`; `grep -cF -f ~/.config/bellwether/massive-key ~/.bellwether/marketvault/market.sqlite3`. The key stays in its file and no line is printed | the control prints at least the sessions held, and below that the check is broken; the check prints `0` and `0`. Above 0: stop, start no backup, owner. It finds the key written as it is in the file, not an encoded or a shortened one |
+    | 11 | Within 24 hours of step 8, the full run, by hand: `systemctl --user start --no-block marketvault-collect.service`. It ends by itself after about 1 h 50 min; then `systemctl --user show marketvault-collect.service --property=Result --property=ExecMainStatus`; `journalctl --user -u marketvault-collect.service -o cat \| grep '"schema":"marketvault\.' \| tail -n 1 >full.json`; `summary full.json` | `ExecMainStatus=0`, `left_missing` 0. Exit 8 or 7: "When a run ends 8 or 7", below |
+    | 12 | Step 9's two reads and step 10's check again, over every body and before any copy leaves the store; `du -sb ~/.bellwether/marketvault` | `ledger check` `exit=0`, `missing` 0; the control prints at least `held`; `0` and `0`. `held`, `outside_history`, `blobs.bytes`, `blobs.stored_bytes`, the run's seconds and the store's bytes are written into §13.2 and §13.8 with their date |
+    | 13 | `systemctl --user start marketvault-backup.service`; `journalctl --user -u marketvault-backup.service -o cat`; then the restore rehearsal, steps 2 to 8 of the restore below | exit 0; the `marketvault.blobs.pack/1` line reads `held` 0, `packed` equal to `named`, `lost`, `unrecorded` and `not_packed` empty; the folder holds one `bellwether-marketvault-log-*.tar.gz`, one `bellwether-marketvault-blobs-*.tar` and its manifest; the run's seconds are under 900, half its bound |
+    | 14 | After step 13 and on the day of step 11. The rules, by §11.5 step 7, "Alerting", install steps 1, 3 and 5. Then the timers, last: `systemctl --user enable --now marketvault-collect.timer marketvault-backup.timer` | `newsvault-monitoring-check` exits 0 with 44 rules; no `Marketvault` alert fires; `systemctl --user list-timers` shows 10:10 and 12:30 UTC |
+    | 15 | The day after, once 13:02 UTC has passed: both units' `ExecMainStatus`; `summary` of the collect's line as in step 11 | the collect 0 with `left_missing` 0, `asked` 1 on a day a session opened and else 0; the backup 0, `held` step 13's `named` |
+
+    - Step 14 not before step 13: `MarketvaultCollectMissed`, `MarketvaultLedgerStale` and `MarketvaultBackupStale` fire on a series that was never written.
+    - Step 14 not later than the day of step 11: `MarketvaultCollectMissed` fires 93,900 s (26 h 5 min) after that run's end, and the next run starts at 10:10 UTC.
+    - From step 1 to step 14 `newsvault-monitoring-check` from the tag's checkout reports the rules file as drift. That is expected.
+    - To stop a run: `docker stop marketvault-collect` for step 8; for the unit `systemctl --user stop marketvault-collect.service`, then the same `docker stop` if `docker ps` still names it. A stop inside a write leaves a journal that the next collect run undoes (§13.8, "Step 3b-5 as built").
+  - Stop the whole procedure, enable nothing and tell the owner at: a 401; a 404 or a 403 that is not `not_authorized` for a session; `robots_refused`; a key match in step 10 or 12; a changed date of the terms; the same unexplained answer twice.
+  - **When a run ends 8 or 7.** The report is on stdout at exit 8 and in the error object's `details.report` at exit 7; `summary` reads both. In the unit both are lines of its journal, and `ledger check`'s `last_run` keeps `exit` and `stopped_by`.
+
+    | `stopped_by` | what came | then |
+    |---|---|---|
+    | `deadline` | no request fitted before the deadline | start it again; with `past_deadline.by_server` true not before `past_deadline.go_at` |
+    | `transient` | a 429, a 5xx, a 408, a timeout or no answer | again after an hour; the next run goes on from there |
+    | `refused` | a 401, another 403, a 404 or a status no row of §13.4 names; or a 403 `not_authorized` followed by a newest session that was not held | stop; `stopped` holds the session and the status. A 404 for one day: is it a closure the calendar lacks? |
+    | `third_refusal` | below | read each `refusal` in `unusable` |
+    | null | every planned session was asked, and those in `unusable` held nothing | the next run asks them again; the same session twice: read its `refusal` |
+    | `robots`, exit 7 | robots.txt was not served | again after an hour |
+    | `gate_refused` | another sender kept the vendor's pace file locked | find it: only this unit asks this host |
+    | none: `lease_held`, or no JSON at all | another run holds the store's `LOCK`, or the host lock | wait for it to end |
+
+    - `third_refusal` tells: three session answers in a row held nothing, and none of them was of a kind that stops a run at once. Each is a 200 that holds nothing, a body over 8 MiB, or a 403 `not_authorized` for a day an older asked day precedes.
+    - `third_refusal` cannot tell a key that is refused from days the vendor does not serve: both answer 403 `not_authorized`. A refused key may also end `refused` or null (§13.4's table of the three cases).
+    - So when the run held nothing and every `refusal` in `unusable` is `not_authorized`, check the key first: the owner compares the key file and the plan with the vendor's account page. A hint, not a proof.
+    - A run that held a session had a key that worked at that moment: its refused days are the days' own.
+    - `under_floor`, `results_absent`, `unparseable`, `status_not_ok` or `adjusted_not_as_asked` three times: the body changed or our reading is wrong. Not the key; a fix comes first.
+    - Exit 8 every day with the same sessions missing: "The cost of the rule" (§13.8, "Step 3a-3b as built"). One or two extra runs by hand first; step 3b-2's command after them.
+  - Sizes. The first copy's compressed size is unknown, so each row takes the bytes before zstd; 498 sessions of 1,390,686 B, the largest body measured (§13.2), are 0.69 GB.
+
+    | what | at most |
+    |---|---|
+    | kept: the store and one pack | 1.4 GB |
+    | during the first backup: also the work copy and the hidden copy in the folder | 2.8 GB |
+    | each session later: the store and a pack | 2.8 MB |
+    | the first backup at the filings store's rate, 287,332,352 B in 24.5 s (§12.9, 2026-12-02) | 59 s, of 1,800 |
+    | free above the host alert's line, 2026-12-02 (§12.9) | 32.9 GB; read again in step 3 |
+
+  - Back to nothing. No row needs a yes but the two that name the owner.
+
+    | what | how | done when |
+    |---|---|---|
+    | no more requests | `systemctl --user disable --now marketvault-collect.timer marketvault-backup.timer`; `systemctl --user stop marketvault-collect.service marketvault-backup.service` | `systemctl --user is-active marketvault-collect.service marketvault-backup.service` prints `inactive` or `failed` twice; `docker ps` names no `marketvault` container |
+    | the rules, before the units | v0.20.0's rules file installed as in step 14: `git show v0.20.0:deploy/prometheus/newsvault.rules.yml \| install -m 0644 /dev/stdin ~/monitoring/prometheus/newsvault.rules`, then the reload | `newsvault-monitoring-check` from a v0.20.0 checkout reports no drift, 38 rules |
+    | the units and the script | the four `marketvault-*` unit files and `marketvault-coverage` removed; `systemctl --user daemon-reload`. `newsvault-backup` may stay: its other cases run as v0.20.0's do | `systemctl --user list-unit-files 'marketvault*'` lists none |
+    | the image | `NEWSVAULT_IMAGE` back to v0.20.0's tag and digest, after the rows above: that image holds no `marketvault`. The news and filings services go back with it | the next news slot exits 0 or 8 |
+    | the store, started anew | `mv ~/.bellwether/marketvault ~/.bellwether/marketvault.replaced-<UTC date>`; `install -d -m 0700 ~/.bellwether/marketvault`. It costs the whole backfill again, as far as the days are still served | step 6's dry run. Deleting the moved store: owner |
+    | the copies in the folder | §13.5's table: the timers first, then the store, then the files | owner |
+    | the pace file of the vendor's host | stays: it holds one instant | — |
+
+  - Restore (a rehearsal is steps 2 to 8 and touches neither the live store nor a timer). `<nc>` and `<dir>` are those of §10's restore runbook of the vault's packs; `R` is `~/.cache/bellwether/restored-market`. The notes under that runbook hold here too.
+
+    | step | what | go on when |
+    |---|---|---|
+    | 1 | A real restore only: `systemctl --user disable --now marketvault-collect.timer marketvault-backup.timer` | `systemctl --user is-active marketvault-collect.service marketvault-backup.service` prints `inactive` or `failed` twice |
+    | 2 | `<nc> ls -1 <dir>` | at least one `bellwether-marketvault-log-*.tar.gz`; one manifest for each `bellwether-marketvault-blobs-*.tar` |
+    | 3 | `install -d -m 0700 "$R" "$R.facts" "$R.facts/manifests"`; the newest log archive: `<nc> cat "<dir>/<log archive>" \| tar -xzf - -C "$R"` | `ls "$R"` prints `market.sqlite3` and no `blobs` |
+    | 4 | `<nc> sh -c 'cd "$1" && for f in bellwether-marketvault-blobs-*.tar; do n=$(wc -c <"$f") && s=$(sha256sum <"$f") \|\| exit; echo "$f" $n "${s%% *}"; done' sh "<dir>" >"$R.facts/have"`; `<nc> sh -c 'cd "$1" && tar -cf - bellwether-marketvault-blobs-*.tar.manifest' sh "<dir>" \| tar -xf - -C "$R.facts/manifests"` | `wc -l <"$R.facts/have"` and `ls "$R.facts/manifests" \| wc -l` each print the number of packs of step 2 |
+    | 5 | `docker run --rm --pull never --network none --read-only --user "$(id -u):$(id -g)" --mount "type=bind,src=$R,dst=/marketvault,readonly" --mount "type=bind,src=$R.facts,dst=/facts,readonly" --entrypoint /usr/bin/tini "$IMAGE" -- /usr/local/bin/marketvault blobs pack --dry-run --store /marketvault --log /marketvault/market.sqlite3 --have /facts/have --manifests /facts/manifests --format json; echo "exit=$?"` | `exit=0`, `packed` 0, `held` equal to `named`: the packs hold every blob the log names. Else that runbook's step 5, "otherwise" |
+    | 6 | `for pack in $(cut -d' ' -f1 "$R.facts/have"); do <nc> cat "<dir>/$pack" \| tar -xf - -C "$R" \|\| echo "$pack does not unpack"; done` | no such line; `ls "$R"` now prints `blobs` too |
+    | 7 | `read_store "$R" blobs verify --store /marketvault --format json; echo "exit=$?"`; then step 9's `ledger check` over `"$R"` and over the live store, `--at` the log archive's stamp in RFC 3339 for both | `exit=0` with `failed` 0, `indexed.absent` 0, `indexed.length_differs` 0 and `indexed.rows` above 0; the two answers name the same `sessions` counts |
+    | 8 | A rehearsal ends: `rm -rf "$R" "$R.facts"` | both are gone |
+    | 9 | A real restore: `mv ~/.bellwether/marketvault ~/.bellwether/marketvault.replaced-<UTC date>`; `mv "$R" ~/.bellwether/marketvault`. Nothing is deleted | `stat -L -c %a ~/.bellwether/marketvault` prints `700` |
+    | 10 | `systemctl --user start --no-block marketvault-collect.service`, read as in step 11 of the first run | exit 0 or 8. It asks again the sessions held since the archive |
+    | 11 | `systemctl --user enable --now marketvault-collect.timer marketvault-backup.timer` | `systemctl --user list-timers` shows both |
+
+    - `blobs pack --dry-run` answers the same for a `--store` that does not exist ("Step 3a-5 as built", §13.8), so step 5 proves the packs and step 7 the restored store.
+  - Unguarded: no test reads this runbook.
 
 ### 13.7 Splitting `news-provider` (`FV-Q10`)
 
@@ -15996,7 +16178,8 @@ What the terms say:
 | 3b-3 | new, built 2026-12-30 (below): the image's `COPY` lines and smoke steps, the collect unit and its timer, the lock scan over three stores, `sessions collect` in the pace-root scan | 3b-1 |
 | 3b-4 | new, built 2026-12-30 (below): `ledger check --format prometheus`, `marketvault-coverage` as the collect unit's last line, the collect unit's four alerts | 3b-3 |
 | 3b-5 | new, built 2026-12-30 (below): the `marketvault` case of `newsvault-backup`, the backup unit and its timer, two alerts; and a test that a collect run undoes an interrupted write | 3a-5, 3b-4 |
-| 3b | what remains: the runbook of the first run, the backup and the restore (step 3b-6), then the release and the first run on the VPS | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-5; the owner places the key |
+| 3b-6 | new, built 2026-12-30 (below): §13.6's runbook of the release, the first run, the timers, the way back and the restore; and the alert cases in four files that CI runs side by side | 3b-5 |
+| 3b | what remains: the release and the first run on the VPS, by §13.6's runbook | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-6; the owner's two yeses and the key, which the owner places |
 | 3b-2 | not built: a command that closes or reopens a session by hand, with a table of its decisions; built after the first run, so it brings a migration of the store from `user_version` 3 to 4 (the reason: §13.10) | 3b; sooner when a session of the real store stays missing under "Step 3a-3b as built", "The cost of the rule" |
 | 4 | `actions`, and the export's contract crate with the adjuster that reads them | a registered study that reads prices |
 | 5 | the bar reader, the second fetch with `corrections`, and `identities` | the same |
@@ -16298,18 +16481,19 @@ What the terms say:
 
 **Open before the first real request (step 3b).**
 
-- Whether a robots.txt 200 that is no robots.txt, reading `no_rules_no_group`, stops the run. Today it lets the run go on and the report names the reading.
-- A count-only check after the first run that no stored file holds the key. Whether the vendor echoes a credential in a body is unknown, and every body is stored as received.
+- Nothing here holds the first request back since step 3b-6 (2026-12-30): each point is settled below, or waits for an answer that only the vendor can give.
+- A robots.txt 200 that is no robots.txt, reading `no_rules_no_group`, does not stop a run, as built, and the report names the reading. §13.6's runbook, step 9, has that one body read by eye before the full run.
+- Whether the vendor echoes the key in a body is unknown, and every body is stored as received. The runbook's steps 10 and 12 count the stored files that hold the key, before the full run and before the first copy.
 - Whether a 404, or a 403 that is not `NOT_AUTHORIZED`, for one session is counted among the three or stops the run, as built in step 3a-3: decided once a real answer for a closed weekday is read. Since step 3a-3b such a session is asked after the sessions never asked once it has a closed attempt: from its second ask on its stop ends no ask of a session never asked; its first ask still does ("Step 3a-3b as built", the liveness table's fourth row, run 1).
-- A `--dry-run` on the VPS before the first run, its `sessions.planned` read against the count of §13.4.
+- The dry run on the VPS before the first run is the runbook's step 6, its `sessions.planned` read against that step's table.
 - What the unit's alert reads of a store with a session that keeps refusing is settled in step 3b-4 (below, "Step 3b-4 as built"): no run of such a store exits 0, so the alert reads the gauges beside the exit.
   - A run that holds a session exits 8, `partial_collect`.
   - A run that finds no session opened since the run before it holds none: exit 7, `vendor_unreachable`, when each answer was a 200 that holds nothing, and exit 8, `vendor_refused_all`, when one was a permanent failure ("Step 3a-3b as built", the liveness table, the runs with no new session).
   - No session opens on a Sunday or a Monday, which the daily timer reaches each week, nor on the day after a market holiday (by reading the plan's rule: a session opens on the calendar day after its third later session).
-- What the vendor answers for a day outside its history when it is no 403 `NOT_AUTHORIZED`, read at the first backfill: any answer that leaves the oldest day asked and not closed `outside_history` keeps every later refused session missing and asked in rotation ("Step 3a-3b as built", "The cost of the rule").
+- What the vendor answers for a day outside its history when it is no 403 `NOT_AUTHORIZED`: read at the first backfill, and none is expected before about 2027-01-15 (§13.1). Any answer that leaves the oldest day asked and not closed `outside_history` keeps every later refused session missing and asked in rotation ("Step 3a-3b as built", "The cost of the rule").
 - A command that closes or reopens a session by hand is step 3b-2, after the first run (the build order above). Until then a session the rule keeps missing is closed only by its own 403 `NOT_AUTHORIZED` once every older day asked is closed so, and never once an older day is held ("Step 3a-3b as built", "The cost of the rule").
-- Whether the day's new session is asked before the refused sessions never asked: as built a backfill whose oldest day was asked and is not closed asks three older refused sessions a run and not the session that opened ("Step 3a-3b as built", "The cost of the rule").
-- What ends a rotation whose oldest day's turn keeps falling on a day no session opens: the command of step 3b-2, after the first run. Until then an operator sees exit 8 every day, and one or two extra runs are the way out measured ("Step 3a-3b as built", "The cost of the rule").
+- The day's new session is not asked before the refused sessions never asked, and step 3b-6 leaves it so: after one whole backfill every old session has been asked. Until then a backfill whose oldest day was asked and is not closed asks three older refused sessions a run and not the session that opened ("Step 3a-3b as built", "The cost of the rule").
+- A rotation whose oldest day's turn keeps falling on a day no session opens is ended by the command of step 3b-2, after the first run. Until then an operator sees exit 8 every day, and one or two extra runs are the way out measured ("Step 3a-3b as built", "The cost of the rule").
 
 **Step 3a-2b as built (2026-12-28).**
 
@@ -17945,7 +18129,7 @@ What the terms say:
 | Monday | 8 | 1 | 1 | both |
 | Tuesday, a new session | 8 | 2 | 1 | both |
 
-- The same key over a store with two sessions that keep refusing fires on that Saturday too, and with no break until the run that holds the new sessions: a case of `newsvault.rules.test.yml`, over a stretch of 3 days without a new session.
+- The same key over a store with two sessions that keep refusing fires on that Saturday too, and with no break until the run that holds the new sessions: a case of `marketvault.rules.test.yml`, over a stretch of 3 days without a new session.
 - A key refused after a Saturday's run on a store with nothing missing is not asked again before a session opens, 3 days at the most: those runs plan nothing and end 0.
 - Cost: a session refused for the first time beside a held one also ends 8 with a higher count, so the alert fires until 353,100 s later or until the session is held or closed; `MarketvaultSessionRefusedAgain` follows a run later.
 - Cost: an outage, a held lock or an unanswered robots.txt, exit 7, on a store with a session missing from an earlier run is quiet for 353,100 s; `MarketvaultSessionRefusedAgain` fires meanwhile and its text says to read the last run.
@@ -17954,7 +18138,7 @@ What the terms say:
 **What was run.**
 
 - `promtool`, by step 3b-5 on 2026-12-30, over the two files of `57afb58`: `check rules` and `test rules` exit 0, 42 rules (below, "Step 3b-5 as built", "What was run"). `deploy.yml` runs both on the pull request.
-- Before it, the same day: a throw-away evaluator of the expressions the rules file uses (`increase` left out), not kept, over `newsvault.rules.test.yml`.
+- Before it, the same day: a throw-away evaluator of the expressions the rules file uses (`increase` left out), not kept, over the cases, then all in `newsvault.rules.test.yml`.
   - It evaluated 184 of the file's 190 expectations, all as stated: this step's 52, and 132 of the 138 that stood before it. The other 6 are `ModelgateShadowTotalCapRunwayShort`'s.
 - `marketvault-coverage` was run under `dash` with docker and `timeout` replaced by stubs, never against a store in a container.
 - Lines, as CI's size step counts them, of the step's code commits against `14c8276`:
@@ -18035,7 +18219,7 @@ What the terms say:
 | metric file | `marketvault-backup.prom`, families `marketvault_backup_*` | the stamp is read by `MarketvaultBackupStale`; the two sizes by nobody (`UNREAD_FAMILIES`) |
 | result label | `marketbackup` | read by `MarketvaultBackupFailed` |
 
-- Before the first collect run there is no log and `snapshot` exits 4 (§8 row MV8), so the timer is enabled last (the runbook, step 3b-6).
+- Before the first collect run there is no log and `snapshot` exits 4 (§8 row MV8), so the timer is enabled last (§13.6's runbook, step 14).
 
 **An interrupted write, and what undoes it.**
 
@@ -18066,7 +18250,7 @@ What the terms say:
 | `57afb58`, step 3b-4 | 248 | no build |
 | this step | 304 | no build |
 
-- The job `prometheus-rules` has `timeout-minutes: 10`; its time on CI's runner was not read, so whether 10 minutes still suffice there is open.
+- The job `prometheus-rules` keeps its `timeout-minutes: 10`: step 3b-6 runs the cases in four files side by side (below, "Step 3b-6 as built").
 - `shellcheck` 0.10.0 the same way, over `newsvault-backup`, `marketvault-coverage` and `newsvault-unit-result`: exit 0. CI's version is its runner's.
 - The script under `/bin/dash`, its `docker run` the real `marketvault` binary, three nights: `services/marketvault/tests/backup.rs::the_script_copies_the_store_night_by_night_and_the_restore_verifies`.
 - The harness of those nights is the filings test's, moved to `services/filingvault/tests/support/nights.rs` with the vault as a value; the market test includes that file by its path. Rejected: a copy of it; it is 156 lines.
@@ -18121,6 +18305,78 @@ What the terms say:
 - The interrupted write is tested with a run that asks nothing too, since on a Sunday or a Monday no session opens.
 - One harness for two vaults through a file path between two contexts' tests. No manifest shows it, so a move of the file is a build error of the market test and of nothing earlier.
 
+**Step 3b-6 as built (2026-12-30).**
+
+- Built: §13.6's runbook, "Deploy runbook for step 3b": the release alone, the install, the 3-request test, the full run, the first backup and its rehearsal, the timers, what a run that ends 8 or 7 says, the sizes, the way back to nothing, the restore.
+- Built: the alert cases in four files, one for each prefix, which CI runs side by side; one series more in a market case.
+- Nothing is installed, no step of the runbook has been run, and no request has left for the vendor.
+
+| where the runbook differs from the step's plan | reason |
+|---|---|
+| the clock and the store directory's mode are checked by hand before the 3-request test | they are the unit's `ExecStartPre` lines, which a run by hand skips |
+| `git grep` of both `SCHEMA_VERSION` constants in place of counting the word in the diff | the word is on two lines of the diff v0.20.0 to `cb1e64c`, an import list; the values, 18 and 3, did not move |
+| two outcomes of the test more: fewer answers in time, and a held host lock | each is a normal end that no row of the plan named |
+| a 401, a 404 or an outage at 2 or 3 requests, the plan said 2 for the first two | the second session can be the refused one |
+| the key check again after the full run | the first one sees 2 bodies, and the first copy carries about 490 |
+| the vendor's terms are read on the day of the 3-request test, after the second yes | §13.5 asks for the day of the first call; the install may be days earlier |
+| the rules leave before the units on the way back | the `absent` arms fire once the units write nothing |
+| a read of the first day on the timers | the plan ends at the timers |
+
+**What was run.**
+
+- The words of `first_requests` against the unit's `ExecStart`, by a script: 47 words each, `%t`, `%U:%G`, `%h` and the image's variable written out; the one that differs is `30` for `7080`.
+- The runbook's shell block, its reads, its key check and its restore under `dash`, `bash` and `zsh` (the backup and the restore under `dash` alone), docker replaced by a stub that runs the built binary over the mounted paths, `--dry-run` added to `first_requests`, so nothing was sent.
+  - The store: 7 sessions and robots.txt written by the tests' stub `Exchange`; the key file: `no-key`, mode 0600.
+  - The dry run plans 487 sessions at 2026-12-30T03:15Z, the row before 08:00. The control of the key check finds 7 bodies and the check 0, and 1 once a body holding `no-key` is planted.
+  - `newsvault-backup marketvault` packs 8 of 8; the restore's step 5 exits 0 with `packed` 0, `blobs verify` exits 0, and `ledger check` answers the same counts over the restored and the live store.
+- `shellcheck` 0.10.0 over the shell block: exit 0.
+- Each outcome in the table of step 8 but the last two, over the stub `Exchange` at 2026-12-31T10:10Z with the requests bounded at 3, in a scratch test not kept: 17 stores; the requests, the exit and `stopped_by` are the table's.
+
+**The time of the alert cases.**
+
+- What a case costs: `promtool` evaluates every rule of the file at each `evaluation_interval`, 1 minute here, from 0 to the case's last `eval_time`. The longest market case, 11 days 10.5 hours, on the development machine (arm64), one run each:
+
+| that case with | seconds |
+|---|---|
+| nothing changed | 33 |
+| no input series but one of a single sample | 28 |
+| the 6 market rules alone in place of the 44 | 12 |
+| `evaluation_interval: 5m` | 7 |
+
+- So the length of the case and the number of rules cost, not the length of a series. The five runway cases of `modelgate`, 8 to 11 days each, take 118 s of the 315 s the 58 cases take one by one.
+- CI's image and command, whole set:
+
+| on the development machine | seconds |
+|---|---|
+| a container of 4 CPUs: the cases of `14c8276`, one file | 145 |
+| the same: this step's cases as one file | 255 |
+| the same: four files side by side | 135 |
+| all 10 CPUs: one process over the four files | 217 |
+| the same: `deploy.yml`'s step, four containers | 98 |
+
+- CI took 181 s for the job on 2026-12-29, before step 3b-4. At that ratio, 1.25, the four files take about 170 s there of the 600 allowed, and one file would take about 320 (arithmetic; the job was not run).
+- Built: `newsvault.rules.test.yml` cut at the alerts' prefixes; the cases joined again are the bytes of `cb1e64c`'s, and `evaluation_interval` stays 1 minute.
+- `xargs -P 4` runs one `promtool` a file and exits 123 when one fails (GNU findutils 4.10.0); with no file it hands the pattern itself to `promtool`, which fails.
+- Rejected: `evaluation_interval: 5m` for the market cases. Symptom: of the 60 mutations below, two turn green: a wait of 9 minutes for 10, and windows of 353,040 s for 353,100.
+- Rejected: a longer `timeout-minutes`; the next cases would meet it again.
+
+**Mutations (2026-12-30).**
+
+- 60 mutations of the six market rules, each alone, over CI's `promtool` and `marketvault.rules.test.yml`, with the market rules alone in the rules file: `check rules` exit 0 and `test rules` exit 1 each; the rules unchanged exit 0.
+  - They are written anew from the tables of steps 3b-4 and 3b-5: the waits, the thresholds, the windows, each arm dropped, each exit no longer excused, `min` for `max`, another unit, another gauge, no `absent`.
+  - One was green on the cases of `cb1e64c`: `MarketvaultCollectMissed` reading the stamp of every unit, green in `cargo test` too. A fresh stamp of the news collect in one case turns it red.
+- 5 of `deploy.yml` and of the files, each alone, over `newsvault`'s target `deploy`, each red in one test: the pattern naming one file, a failure ignored, `check rules` for `test rules` in `the_deploy_workflow_runs_each_validator_on_its_file`; the market file gone, the `modelgate` file named out of the pattern in the test of that prefix's cases.
+
+- Lines, as CI's size step counts them, against `cb1e64c`: `services/newsvault/tests/deploy.rs` +14 of test, no source line. The tree has 49,983 and 84,462 (1.690×), and 2,045 `#[test]` lines as before.
+- Unguarded: the runbook; no test reads it, so a changed option or unit leaves it wrong.
+- Not run: any step of the runbook on a server, `systemctl`, `flock`, real docker with the image, the image build, CI's job, any vendor request.
+
+**Decided by the builder of step 3b-6 (changeable: §13.10).**
+
+- The runbook stands in §13.6, where §12.2 holds the filings one.
+- The run by hand is a shell function that spells the unit's line out. Rejected: a drop-in that changes the unit's deadline; it would have to be removed before the full run.
+- The first night on the release holds nothing of `marketvault`: a fault of that night is then the `vendor-wire` split's or an older one.
+
 ### 13.9 Gates planned (each becomes a §8 row only after its named test has gone red under its mutation)
 
 - None is left: the last, a `marketvault` unit holds its own host lock and no other store's, is part of §8 row FV8 since step 3b-3 (2026-12-30).
@@ -18167,3 +18423,4 @@ What the terms say:
 - Taken in the review of PRs #225 and #226 on 2026-12-30 and changeable here (§13.8, "Step 3b-1 as built" and "Step 3b-3 as built"): the store check follows a symlink; the messages of `input_schema_mismatch` and `robots_refused` compared whole, though a message may change; `image.yml` holds no `if:` but its two jobs' own and no `continue-on-error:`; the readers of `STORES` written a second time in the test.
 - Taken by the builder of step 3b-4 on 2026-12-30 and changeable here (§13.8, "Step 3b-4 as built"): the four alerts of severity `warning`; `MarketvaultCollectFailed` firing at exit 8 while the count of missing sessions stands above its lowest of 353,100 s, against the step's plan, which left exit 8 out; its exit 7 excused by a session missing from an earlier run, until every run of 353,100 s ended 7; its wait of 10 minutes; a closed attempt of any outcome read as an ask in `missing_from_an_earlier_run`; no refusal of the gauges before the first run; `gauges` in the manifest and no new schema version.
 - Taken by the builder of step 3b-5 on 2026-12-30 and changeable here (§13.8, "Step 3b-5 as built"): the backup at 12:30 UTC with the filings backup's bound and thresholds; `MarketvaultBackupStale` `critical` and `MarketvaultBackupFailed` `warning`; no step of the script for an interrupted write, which the next collect run undoes; the backup nights' harness shared by path between the two vaults' tests.
+- Taken by the builder of step 3b-6 on 2026-12-30 and changeable here (§13.8, "Step 3b-6 as built"; §13.6's runbook): the release watched alone for one night before anything of `marketvault` is installed; the owner's two yeses, the first for the release and the install, the second for the requests and the daily timer; a first test of 3 requests bounded by `--deadline-after 30`, with no option that counts sessions; the full run within 24 hours of it; a robots.txt with no rules group read by eye before the full run; the key counted in the stored files twice; the timers enabled last; the alert cases in one file a prefix with `evaluation_interval` kept at 1 minute.
