@@ -1,6 +1,8 @@
 //! What the daily backup runs against a store (architecture.md section 12.2, "Backup"):
 //! `snapshot` under the lease, `blobs verify`, and the restore of the copy.
 
+#[path = "support/nights.rs"]
+mod nights;
 mod support;
 
 use std::path::Path;
@@ -245,143 +247,8 @@ fn blobs_verify_answers_0_for_a_whole_store_and_1_for_each_kind_of_damage() -> T
 }
 
 const NIGHTS: [&str; 2] = ["20261202T091000Z", "20261203T091000Z"];
-const FOLDER: &str = "stub/ncdata/ncuser/files/Backups/bellwether";
-/// Stands in for docker under the backup script. `run`: this build's binary on the words after
-/// `--` and its path, with `/filingvault` and `/out` mapped to their mounts; after a `snapshot`
-/// that exits 0, `$STUB_AFTER`, when set, replaces the live log. `exec`: the Nextcloud container as
-/// a shell over `$STUB_DIR/ncdata`; `occ` exits 0.
-const BACKUP_DOCKER: &str = r#"#!/bin/sh
-if [ "$1" = run ]; then
-    for arg; do
-        case $arg in
-            type=bind,src=*,dst=/filingvault,readonly) store=${arg#type=bind,src=}; store=${store%%,dst=*} ;;
-            type=bind,src=*,dst=/out) out=${arg#type=bind,src=}; out=${out%%,dst=*} ;;
-        esac
-    done
-    while [ "$1" != -- ]; do shift; done
-    shift 2
-    n=$#
-    for arg; do
-        case $arg in
-            /out/*) arg="$out/${arg#/out/}" ;;
-            /filingvault) arg=$store ;;
-        esac
-        set -- "$@" "$arg"
-    done
-    shift "$n"
-    [ "$1" = snapshot ] && [ -n "${STUB_AFTER-}" ] || exec "$STUB_FILINGVAULT" "$@"
-    "$STUB_FILINGVAULT" "$@" || exit
-    exec cp "$STUB_AFTER" "$store/filings.sqlite3"
-fi
-shift
-while :; do
-    case $1 in -i) shift ;; -u) shift 2 ;; *) break ;; esac
-done
-shift
-n=$#
-for arg; do
-    case $arg in /mnt/ncdata/*) arg="$STUB_DIR/ncdata/${arg#/mnt/ncdata/}" ;; esac
-    set -- "$@" "$arg"
-done
-shift "$n"
-case $1 in
-    php) exit 0 ;;
-    sh | mkdir | rm | mv | ls) cmd=$1; shift; exec "/bin/$cmd" "$@" ;;
-esac
-exit 127
-"#;
-/// `date -u +%s` and the name's stamp: each night is the one the test names.
-const DATE_STUB: &str = "#!/bin/sh\ncase $2 in +%s) echo 0 ;; *) echo \"$STUB_STAMP\" ;; esac\n";
-
-/// A home whose filings store is `store`, an empty Nextcloud data directory and the two stubs.
-fn backup_bench(store: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt;
-    let work = TempDir::new()?;
-    for dir in [
-        "home/.bellwether",
-        "stub/bin",
-        "stub/ncdata/ncuser/files",
-        "textfile",
-    ] {
-        std::fs::create_dir_all(work.path().join(dir))?;
-    }
-    std::os::unix::fs::symlink(store, work.path().join("home/.bellwether/filingvault"))?;
-    for (name, text) in [("docker", BACKUP_DOCKER), ("date", DATE_STUB)] {
-        let path = work.path().join("stub/bin").join(name);
-        std::fs::write(&path, text)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(work)
-}
-
-/// One run of `deploy/systemd/newsvault-backup filingvault` under the unit's shell; `after`, when
-/// given, is the live log from the snapshot on.
-fn night(work: &Path, stamp: &str, after: Option<&Path>) -> Result<Output, std::io::Error> {
-    let mut script = Command::new("/bin/dash");
-    script
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/systemd/newsvault-backup"))
-        .arg("filingvault")
-        .current_dir(work)
-        .env_clear()
-        .env("HOME", work.join("home"))
-        // macOS keeps `sha256sum` in /sbin.
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin:/sbin", work.join("stub/bin").display()),
-        )
-        .env("NEWSVAULT_IMAGE", "newsvault:test")
-        .env("NEWSVAULT_TEXTFILE_DIR", work.join("textfile"))
-        .env("NEXTCLOUD_CONTAINER", "nextcloud-aio-nextcloud")
-        .env("NEXTCLOUD_DATA", "/mnt/ncdata")
-        .env("NEXTCLOUD_USER", "ncuser")
-        .env("NEXTCLOUD_FOLDER", "Backups/bellwether")
-        .env("STUB_DIR", work.join("stub"))
-        .env("STUB_FILINGVAULT", env!("CARGO_BIN_EXE_filingvault"))
-        .env("STUB_STAMP", stamp)
-        .stdin(std::process::Stdio::null());
-    if let Some(after) = after {
-        script.env("STUB_AFTER", after);
-    }
-    script.output()
-}
-
-fn names(dir: &Path) -> Result<Vec<String>, std::io::Error> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        names.push(entry?.file_name().to_string_lossy().into_owned());
-    }
-    names.sort();
-    Ok(names)
-}
-
-/// The restore runbook's unpacking: the newest log archive, then every pack, into one directory
-/// whose log is the archive's `filings.sqlite3`.
-fn restore(folder: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
-    let into = TempDir::new()?;
-    let all = names(folder)?;
-    let newest = all
-        .iter()
-        .rfind(|name| name.ends_with(".tar.gz"))
-        .ok_or("no log archive")?;
-    let mut unpacked = vec![("-xzf", newest.clone())];
-    unpacked.extend(
-        all.iter()
-            .filter(|name| name.ends_with(".tar"))
-            .map(|name| ("-xf", name.clone())),
-    );
-    for (flag, name) in unpacked {
-        let done = Command::new("tar")
-            .arg(flag)
-            .arg(folder.join(&name))
-            .arg("-C")
-            .arg(into.path())
-            .status()?;
-        if !done.success() {
-            return Err(format!("tar {flag} {name}: {done}").into());
-        }
-    }
-    Ok(into)
-}
+/// What the harness runs: the script's argument and this build's binary.
+const VAULT: (&str, &str) = ("filingvault", env!("CARGO_BIN_EXE_filingvault"));
 
 /// Section 8 row FV9. The first night packs every blob the snapshot names, the second, with no
 /// blob added, writes no pack; no log archive holds a blob or the live log's WAL, and the second
@@ -393,8 +260,8 @@ fn restore(folder: &Path) -> Result<TempDir, Box<dyn std::error::Error>> {
 fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult {
     let _alone = alone();
     let store = collected()?;
-    let work = backup_bench(store.path())?;
-    let folder = work.path().join(FOLDER);
+    let work = nights::bench(VAULT.0, store.path())?;
+    let folder = work.path().join(nights::FOLDER);
     let after = work.path().join("stub/after");
     std::fs::create_dir(&after)?;
     std::fs::copy(store.path().join(LOG), after.join(LOG))?;
@@ -402,13 +269,13 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
         .execute_batch("CREATE TABLE written_after_the_snapshot (x)")?;
     let mut exits = Vec::new();
     for (stamp, after) in NIGHTS.into_iter().zip([None, Some(after.join(LOG))]) {
-        let ran = night(work.path(), stamp, after.as_deref())?;
+        let ran = nights::night(VAULT, work.path(), stamp, after.as_deref())?;
         exits.push((
             ran.status.code(),
             String::from_utf8_lossy(&ran.stderr).into_owned(),
         ));
     }
-    let restored = restore(&folder)?;
+    let restored = nights::restore(&folder)?;
     let verified = verify(restored.path())?;
     let rows = support::rows(store.path(), "SELECT count(*) FROM blobs")?.join("");
     let manifest = std::fs::read_to_string(folder.join(format!(
@@ -416,14 +283,14 @@ fn each_night_packs_what_no_pack_holds_and_the_restore_verifies() -> TestResult 
         NIGHTS[0]
     )))?;
     let prom = std::fs::read_to_string(work.path().join("textfile/filingvault-backup.prom"))?;
-    let restored_names = names(restored.path())?;
+    let restored_names = nights::listed(restored.path());
     let late = "SELECT count(*) FROM sqlite_master WHERE name = 'written_after_the_snapshot'";
     let restored_late = support::rows(restored.path(), late)?;
     let live_late = support::rows(store.path(), late)?;
     assert_eq!(
         (
             exits.iter().map(|(exit, _)| *exit).collect::<Vec<_>>(),
-            names(&folder)?,
+            nights::listed(&folder),
             manifest.lines().last().map(str::to_owned),
             restored_names,
             verified.status.code(),
