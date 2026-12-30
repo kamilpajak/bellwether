@@ -216,6 +216,17 @@ fn unit_values(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The lines of one section of a unit file: systemd reads a key only under its own.
+fn section(text: &str, name: &str) -> String {
+    let header = format!("[{name}]");
+    text.lines()
+        .skip_while(|line| *line != header)
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 fn slots() -> Vec<(u32, u32)> {
     SLOTS.iter().map(|slot| (slot.hour, slot.minute)).collect()
 }
@@ -3096,8 +3107,9 @@ const MARKET_SHARED: &str = "/usr/share/bellwether/marketvault";
 const MARKET_KEY: &str = "--mount type=bind,src=%h/.config/bellwether/massive-key,\
      dst=/run/secrets/massive-key,readonly --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key";
 /// `%%a` reaches the shell as `%a`: systemd reads a single `%` as its own specifier.
-const MARKET_STORE_CHECK: &str = "/bin/sh -c 'test \"$$(stat -c %%a %h/.bellwether/marketvault)\" \
-     = 700 || { echo \"the market store is not a directory of mode 0700\" >&2; exit 1; }'";
+const MARKET_STORE_CHECK: &str = "/bin/sh -c 'test \"$$(stat -L -c %%a \
+     %h/.bellwether/marketvault)\" = 700 || \
+     { echo \"the market store is not a directory of mode 0700\" >&2; exit 1; }'";
 
 /// The market collect, word for word: its own lock and container name, the store, the pace root
 /// and the key file mounted, a synced clock and a closed store directory first, exit 8 a success,
@@ -3149,6 +3161,7 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
 {
     for (name, fires) in VAULT_COLLECTS {
         let unit = read(&format!("deploy/systemd/{name}.service"))?;
+        let unit = section(&unit, "Service");
         let timer = read(&format!("deploy/systemd/{name}.timer"))?;
         let start = only(&unit, "TimeoutStartSec");
         let deadline = option_value(&container_args(&unit), "--deadline-after");
@@ -3732,17 +3745,27 @@ fn dockerfile() -> Result<Vec<String>, Box<dyn Error>> {
         .collect())
 }
 
-/// For the build and the publish job in turn, whether one line of it holds every word of each step.
+/// For the build and the publish job in turn, whether one line of it holds every word of each step
+/// and ends with the last, so no `|| true` follows; no step is conditional or may fail.
 fn smoked<const STEPS: usize>(
     steps: [&[&str]; STEPS],
 ) -> Result<[[bool; STEPS]; 2], Box<dyn Error>> {
     let image = read(".github/workflows/image.yml")?;
+    let conditions = trimmed(&image)
+        .iter()
+        .filter(|line| {
+            let key = line.trim_start_matches("- ");
+            key.starts_with("if:") || key.starts_with("continue-on-error:")
+        })
+        .count();
+    assert_eq!(conditions, 2, "each job's own `if:`, and none on a step");
     Ok(["build", "publish"].map(|name| {
         let lines = job(&image, name);
         steps.map(|words| {
-            lines
-                .iter()
-                .any(|line| words.iter().all(|word| line.contains(word)))
+            lines.iter().any(|line| {
+                words.iter().all(|word| line.contains(word))
+                    && words.last().is_some_and(|last| line.ends_with(last))
+            })
         })
     }))
 }

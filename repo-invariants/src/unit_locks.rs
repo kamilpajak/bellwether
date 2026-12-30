@@ -162,7 +162,7 @@ mod tests {
     }
 
     /// Section 8 row FV8, which lists the mutations. Each store's files are named, so a scan that
-    /// reads fewer of them is red.
+    /// reads fewer of them is red, and each excused reader is named a second time.
     #[test]
     fn no_unit_takes_another_stores_lock() {
         let root = here();
@@ -170,6 +170,10 @@ mod tests {
             .iter()
             .map(|store| scanned(&root, store).unwrap())
             .collect();
+        assert_eq!(
+            STORES.map(|store| store.readers),
+            [&["newsvault-watchdog.service"][..], &[], &[]]
+        );
         assert_eq!(
             read,
             vec![
