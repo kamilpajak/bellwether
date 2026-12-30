@@ -373,9 +373,10 @@ groups:
       # The market collect unit's stamp and exit, and the gauges marketvault-coverage writes after
       # each run (section 13.6). Exit 8 is every day of a store with a refused session, and exit 7
       # its days on which no session opens, so 7 alerts while no session missing from an earlier run
-      # explains it, or once every run of 353,100 s ended 7. A refused key ends 8 too: there the
-      # missing sessions rise. 353,100 s: 4 days, one more than the longest stretch in which no
-      # session opens, plus one run's bound. for: the exit is written up to 300 s before the gauges.
+      # explains it, or once every run of 353,100 s ended 7. A refused key ends 8 too, and an outage
+      # beside a refused session 7: there the missing sessions rise. 353,100 s: 4 days, one more than
+      # the longest stretch in which no session opens, plus one run's bound. for: the exit is written
+      # up to 300 s before the gauges.
       - alert: MarketvaultCollectFailed
         expr: |
           max by (unit) (newsvault_unit_exit_status{unit="market"} != 0 and newsvault_unit_exit_status{unit="market"} != 7 and newsvault_unit_exit_status{unit="market"} != 8)
@@ -386,13 +387,13 @@ groups:
             and min_over_time(newsvault_unit_exit_status{unit="market"}[353100s]) == 7
             and max_over_time(newsvault_unit_exit_status{unit="market"}[353100s]) == 7
           )
-          or max by (unit) (newsvault_unit_exit_status{unit="market"} == 8)
+          or max by (unit) (newsvault_unit_exit_status{unit="market"} == 8 or newsvault_unit_exit_status{unit="market"} == 7)
             and on() max(marketvault_sessions_missing) > max(min_over_time(marketvault_sessions_missing[353100s]))
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: marketvault's last collect run failed; or ended 8 after the count of missing sessions rose in the last 4 days (a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. Its envelope in the journal names why.
+          summary: marketvault's last collect run failed; or ended 7 or 8 after the count of missing sessions rose in the last 4 days (an outage, a refused key, or a newly refused session); or ended 7 with no older session missing, or as every run of 4 days did. The unit's journal names why.
 
       # One daily interval plus one run's bound (86,400 s + TimeoutStartSec 7,200 s + TimeoutStopSec
       # 300 s): the stamp is written when a run ends, so a run that ends late stays quiet.
@@ -411,7 +412,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: marketvault still misses {{ $value }} sessions that a run before the last one already asked; ledger check names each with its last answer. Read the last run in the journal too, because its exit 7 raises no alert of its own meanwhile.
+          summary: marketvault still misses {{ $value }} sessions that a run before the last one already asked; ledger check names each with its last answer. Read the last run in the journal too, because its exit 7 raises no alert of its own while the count of all missing sessions does not rise.
 
       # The ledger read the collect unit writes after each run; the threshold is
       # MarketvaultCollectMissed's, as the read follows the run's end.
