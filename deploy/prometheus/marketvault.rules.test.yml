@@ -331,9 +331,12 @@ tests:
         alertname: MarketvaultCollectFailed
         exp_alerts: []
 
-  # One run and one ledger read that ended at t=0: quiet at 93,600 s, missed and stale at 94,200 s.
+  # One run and one ledger read that ended at t=0: quiet at 93,600 s, missed and stale at 94,200 s,
+  # beside a fresh stamp of another unit.
   - interval: 5m
     input_series:
+      - series: 'newsvault_unit_result_timestamp_seconds{unit="collect"}'
+        values: '0+300x400'
       - series: 'newsvault_unit_result_timestamp_seconds{unit="market"}'
         values: '0x400'
       - series: 'marketvault_ledger_at_timestamp_seconds{schema="marketvault.prom/1"}'
