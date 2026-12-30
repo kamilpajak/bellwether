@@ -65,7 +65,7 @@ keep passing.
 | `providers/` | one crate per vendor adapter, and two crates of a vendor's facts: `sec-edgar`, what is true of SEC's host for every caller, and `massive`, what is true of the price vendor's host for its one caller. Each declares no HTTP dependency at all |
 | `vault-core/` | store mechanics every archive needs, whatever it stores: the blob store and its verify walk, the lease, the one SQLite opener, the log copy and the backup's pack. It depends on no other crate of this repository |
 | `services/newsvault/` | the archive: the commit log, the coverage reader and the segment export, in Rust |
-| `services/filingvault/` | the filings context: which annual reports SEC lists per index day, with an attempt row for every call and `ledger check` over days. It has never sent a request to SEC |
+| `services/filingvault/` | the filings context: which annual reports SEC lists per index day, with an attempt row for every call and `ledger check` over days |
 | `services/marketvault/` | the market context: which sessions' daily bars the price vendor served, with an attempt row for every call and a committed session calendar. No command prints a price. It has never sent a request to the vendor |
 | `services/modelgate/` | the only exit to a language model: `decide` calls behind an attempt ledger, a cost cap and a pinned build, and the record-only `shadow run`. Nothing has been sent to a model |
 | `snapshot-contract/` | the Snapshot contract `vault` hands `derive`: the column list, the manifest, the visibility predicate every reader of stored times calls, the writer and the validator `newsvault cut` runs before it renames a cut into place |
