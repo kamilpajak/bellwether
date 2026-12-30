@@ -164,6 +164,33 @@ mod tests {
         Ok(())
     }
 
+    /// `MarketvaultCollectFailed` reads one day more than the longest stretch of daily runs at
+    /// which no session opened, plus one run's bound of 7,500 s: a calendar with a longer stretch
+    /// is red here. Mutations: architecture.md section 13.8, "Step 3b-4 as built".
+    #[test]
+    fn the_failed_alert_reads_one_day_more_than_the_longest_stretch_without_a_new_session(
+    ) -> TestResult {
+        let calendar = crate::calendar::read(Path::new(COMMITTED))?;
+        let mut at: DateTime<Utc> = "2025-01-22T10:10:00Z".parse()?;
+        let (mut known, mut stretch, mut longest) = (0, 0_i64, 0_i64);
+        while let Ok(open) = missing(&calendar, &BTreeSet::new(), &Asked::new(), at) {
+            stretch = if open.len() > known { 0 } else { stretch + 1 };
+            known = open.len();
+            longest = longest.max(stretch);
+            at += chrono::TimeDelta::days(1);
+        }
+        let rules = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../deploy/prometheus/newsvault.rules.yml"
+        ))?;
+        let window = format!("[{}s]", (longest + 1) * 86_400 + 7_500);
+        assert_eq!(
+            (known, longest, rules.matches(&window).count()),
+            (741, 3, 3)
+        );
+        Ok(())
+    }
+
     /// The calendar holds 8 sessions before the start. Mutation 2026-12-28, the start ignored:
     /// red here.
     #[test]

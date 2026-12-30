@@ -55,7 +55,8 @@ const VALIDATORS: [(&str, &str); 9] = [
         "systemd-units",
         "run: shellcheck deploy/systemd/newsvault-watchdog deploy/systemd/newsvault-backup \
          deploy/systemd/newsvault-unit-result deploy/systemd/modelgate-shadow \
-         deploy/systemd/filingvault-coverage deploy/monitoring/newsvault-monitoring-check",
+         deploy/systemd/filingvault-coverage deploy/systemd/marketvault-coverage \
+         deploy/monitoring/newsvault-monitoring-check",
     ),
     (
         "systemd-units",
@@ -160,6 +161,14 @@ const COVERAGE_FAMILIES: [&str; 9] = [
     "filingvault_sections_cut_through_timestamp_seconds",
     "filingvault_open_filings_failed_again",
 ];
+/// `marketvault ledger check --format prometheus`'s, through `deploy/systemd/marketvault-coverage`;
+/// `services/marketvault/tests/cli.rs` holds the text the command writes.
+const MARKET_COVERAGE_FAMILIES: [&str; 4] = [
+    "marketvault_ledger_at_timestamp_seconds",
+    "marketvault_sessions_missing",
+    "marketvault_sessions_missing_from_an_earlier_run",
+    "marketvault_blob_stored_bytes",
+];
 /// `deploy/systemd/newsvault-backup filingvault`'s.
 const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
     "filingvault_backup_last_success_timestamp_seconds",
@@ -168,7 +177,7 @@ const FILINGS_BACKUP_FAMILIES: [&str; 3] = [
 ];
 /// Written for a person reading the textfile or a dashboard; no alert reads them. The filings
 /// fill's open days page nobody (section 12.2).
-const UNREAD_FAMILIES: [&str; 9] = [
+const UNREAD_FAMILIES: [&str; 10] = [
     "newsvault_backup_last_success_bytes",
     "newsvault_backup_packs_bytes",
     "modelgate_backup_last_success_bytes",
@@ -178,6 +187,7 @@ const UNREAD_FAMILIES: [&str; 9] = [
     "filingvault_blob_stored_bytes",
     "filingvault_backup_last_success_bytes",
     "filingvault_backup_packs_bytes",
+    "marketvault_blob_stored_bytes",
 ];
 /// The roster fetch's requests: one robots.txt and one file (`cmd_roster::FILES`).
 const ROSTER_REQUESTS: i32 = 2;
@@ -389,11 +399,12 @@ fn the_kubernetes_cron_lines_cover_exactly_the_slots_and_share_one_job() -> Test
     Ok(())
 }
 
-/// Every `newsvault_`, `modelgate_` and `filingvault_` name an alert rule's `expr` reads.
+/// Every `newsvault_`, `modelgate_`, `filingvault_` and `marketvault_` name an alert rule's `expr`
+/// reads.
 fn read_families(rules: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for word in rules.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-        if ["newsvault_", "modelgate_", "filingvault_"]
+        if ["newsvault_", "modelgate_", "filingvault_", "marketvault_"]
             .iter()
             .any(|prefix| word.starts_with(prefix))
         {
@@ -423,6 +434,7 @@ fn every_metric_written_has_an_alert_rule_and_no_rule_reads_another() -> TestRes
         .chain(&GATE_BACKUP_FAMILIES)
         .chain(&SHADOW_FAMILIES)
         .chain(&COVERAGE_FAMILIES)
+        .chain(&MARKET_COVERAGE_FAMILIES)
         .chain(&FILINGS_BACKUP_FAMILIES)
         .filter(|family| !UNREAD_FAMILIES.contains(family))
         .map(|family| (*family).to_owned())
@@ -580,6 +592,7 @@ fn no_unit_or_script_mounts_a_host_path_with_volume() -> TestResult {
         "deploy/systemd/filingvault-extract.service",
         "deploy/systemd/filingvault-coverage",
         "deploy/systemd/marketvault-collect.service",
+        "deploy/systemd/marketvault-coverage",
     ] {
         let text = read(file)?;
         volumes.extend(
@@ -2495,12 +2508,14 @@ fn the_unit_result_names_success_and_the_exit_status_through_a_renamed_hidden_fi
 }
 
 /// The scripts that write node-exporter textfiles, each with the arguments its unit passes.
-const TEXTFILE_SCRIPTS: [(&str, &[&str]); 5] = [
+const TEXTFILE_SCRIPTS: [(&str, &[&str]); 7] = [
     ("deploy/systemd/newsvault-backup", &["modelgate"]),
     ("deploy/systemd/modelgate-shadow", &[]),
     ("deploy/systemd/newsvault-watchdog", &[]),
     ("deploy/systemd/newsvault-unit-result", &["collect"]),
     ("deploy/systemd/newsvault-backup", &[]),
+    ("deploy/systemd/filingvault-coverage", &[]),
+    ("deploy/systemd/marketvault-coverage", &[]),
 ];
 
 /// The template's textfile directory is a placeholder, since installs differ: each script refuses
@@ -2811,37 +2826,11 @@ fn the_shadow_unit_succeeds_on_exit_7_records_its_result_and_ends_before_its_nex
     Ok(())
 }
 
-/// `promtool` runs the cases in CI only and counts none, so a removed case is red here: each
-/// modelgate alert keeps a case that expects it quiet and one that expects it firing, and the
+/// Each modelgate alert keeps a case that expects it quiet and one that expects it firing, and the
 /// gate copy's stale alert one that fires with its stamp never written.
 #[test]
 fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
-    let rules = read("deploy/prometheus/newsvault.rules.yml")?;
-    let cases = trimmed(&read("deploy/prometheus/newsvault.rules.test.yml")?);
-    let mut seen = Vec::new();
-    for alert in rules
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("- alert: Modelgate"))
-    {
-        let named = format!("alertname: Modelgate{alert}");
-        let expectations = |quiet: bool| {
-            cases
-                .windows(2)
-                .filter(|pair| {
-                    matches!(pair, [name, expected]
-                        if *name == named
-                            && expected.starts_with("exp_alerts:")
-                            && (expected == "exp_alerts: []") == quiet)
-                })
-                .count()
-        };
-        seen.push((
-            alert.to_owned(),
-            expectations(true) > 0,
-            expectations(false) > 0,
-        ));
-    }
-    let expected: Vec<_> = [
+    let expected = [
         "ShadowFailed",
         "ShadowStale",
         "ShadowCostCapReached",
@@ -2849,11 +2838,8 @@ fn each_modelgate_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
         "ShadowTotalCapRunwayShort",
         "BackupStale",
         "BackupFailed",
-    ]
-    .iter()
-    .map(|alert| ((*alert).to_owned(), true, true))
-    .collect();
-    assert_eq!(seen, expected);
+    ];
+    assert_eq!(held_both_ways("Modelgate")?, expected);
     let never_written = read("deploy/prometheus/newsvault.rules.test.yml")?
         .split("\n  - interval:")
         .filter(|group| !group.contains(GATE_BACKUP_FAMILIES[0]))
@@ -3008,12 +2994,10 @@ fn the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs
 
 const FILINGS_COLLECT: &str = "deploy/systemd/filingvault-collect.service";
 const FILINGS_BACKUP: &str = "deploy/systemd/filingvault-backup.service";
-const FILINGS_COVERAGE: &str = "deploy/systemd/filingvault-coverage";
 /// The filings units' host lock (architecture.md section 12.2), never `STORE_LOCK`.
 const FILINGS_LOCK: &str =
     "/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-filingvault.lock";
 const FILINGS_SHARED: &str = "/usr/share/bellwether/filingvault";
-const FILINGS_PROM: &str = "filingvault.prom";
 
 /// One integer value of `key` in a unit, or `None` unless there is exactly one.
 fn only(unit: &str, key: &str) -> Option<i64> {
@@ -3139,6 +3123,7 @@ fn the_market_collect_runs_marketvault_under_its_own_lock_with_the_key_file_moun
             after: vec![
                 result_line("market"),
                 format!("-{}", removal("marketvault-collect")),
+                format!("-{SCRIPTS}/marketvault-coverage"),
             ],
             succeeds: vec!["8".to_owned()],
             restarts: 0,
@@ -3155,7 +3140,8 @@ const VAULT_COLLECTS: [(&str, i64); 2] = [
 ];
 
 /// Each vault's collect fires once a day, on the second and never late, is bounded at 7,200 s and
-/// 300 s to stop, and reserves no request in the last `TIMEOUT_MARGIN` before its start bound.
+/// 300 s to stop, inside which its coverage script's bound and kill grace end, and reserves no
+/// request in the last `TIMEOUT_MARGIN` before its start bound.
 #[test]
 fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_bound() -> TestResult
 {
@@ -3165,6 +3151,10 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
         let timer = read(&format!("deploy/systemd/{name}.timer"))?;
         let start = only(&unit, "TimeoutStartSec");
         let deadline = option_value(&container_args(&unit), "--deadline-after");
+        let coverage = read(&format!(
+            "deploy/systemd/{}",
+            name.replace("collect", "coverage")
+        ))?;
         assert_eq!(
             (
                 daily_times(&timer),
@@ -3175,6 +3165,8 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
                 start
                     .zip(deadline)
                     .map(|(start, deadline)| start - deadline),
+                script_constant(&coverage, "bound"),
+                script_constant(&coverage, "kill_after"),
             ),
             (
                 vec![Some(fires)],
@@ -3183,6 +3175,8 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
                 Some(7_200),
                 Some(300),
                 Some(TIMEOUT_MARGIN.num_seconds()),
+                Some(240),
+                Some(20),
             ),
             "{name}"
         );
@@ -3190,12 +3184,13 @@ fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_b
     Ok(())
 }
 
-/// The filings units against each other and the alerts: the coverage script's bound and kill grace
-/// end inside `TimeoutStopSec`. The missed and stale thresholds are one day plus the
-/// run's start and stop bounds; the backup's stale threshold is two days plus its run's bound and
-/// systemd's stop timeout. The backup fires after the collect's hard bound.
+/// The filings and the market units against the alerts. Each vault's missed and stale thresholds
+/// are one day plus the collect's start and stop bounds; the filings backup's stale threshold is two
+/// days plus its run's bound and systemd's stop timeout, and it fires after the collect's hard
+/// bound. `MarketvaultCollectFailed` reads 4 days plus the run's bounds
+/// (`marketvault::plan`'s tests hold the 4) and waits longer than the gauges may come late.
 #[test]
-fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestResult {
+fn the_vaults_schedule_bounds_and_thresholds_derive_from_the_units() -> TestResult {
     let (collect, timer) = (
         read(FILINGS_COLLECT)?,
         read("deploy/systemd/filingvault-collect.timer")?,
@@ -3204,36 +3199,54 @@ fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestRes
         read(FILINGS_BACKUP)?,
         read("deploy/systemd/filingvault-backup.timer")?,
     );
-    let (rules, coverage) = (
-        read("deploy/prometheus/newsvault.rules.yml")?,
-        read(FILINGS_COVERAGE)?,
-    );
+    let rules = read("deploy/prometheus/newsvault.rules.yml")?;
+    let market = read(MARKET_COLLECT)?;
+    let market_bound = only(&market, "TimeoutStartSec").unwrap_or_default()
+        + only(&market, "TimeoutStopSec").unwrap_or_default();
+    let failed = rules
+        .split("- alert: MarketvaultCollectFailed\n")
+        .nth(1)
+        .and_then(|rule| rule.split("labels:").next())
+        .unwrap_or_default();
+    let waits = failed
+        .split("for: ")
+        .nth(1)
+        .and_then(|rest| rest.split_once("m\n"))
+        .and_then(|(minutes, _)| minutes.parse::<i64>().ok())
+        .map(|minutes| minutes * 60);
+    let window = 4 * DAY_S + market_bound;
     let start = only(&collect, "TimeoutStartSec").unwrap_or_default();
     let stop = only(&collect, "TimeoutStopSec").unwrap_or_default();
     let fires = daily_times(&timer).first().copied().flatten();
     let collect_end = fires.unwrap_or_default() + start + stop;
     let backup_start = daily_times(&backup_timer).first().copied().flatten();
-    let script_bound = script_constant(&coverage, "bound").unwrap_or_default()
-        + script_constant(&coverage, "kill_after").unwrap_or_default();
     let missed = DAY_S + start + stop;
     let backup_stale =
         2 * DAY_S + only(&backup, "TimeoutStartSec").unwrap_or_default() + DEFAULT_TIMEOUT_STOP_S;
     assert_eq!(
         (
             unit_values(&backup_timer, "Persistent").len(),
-            script_bound < stop,
             backup_start.is_some_and(|backup| backup > collect_end),
             threshold(&rules, "FilingvaultCollectMissed"),
             threshold(&rules, "FilingvaultCoverageStale"),
             threshold(&rules, "FilingvaultBackupStale"),
+            threshold(&rules, "MarketvaultCollectMissed"),
+            threshold(&rules, "MarketvaultLedgerStale"),
+            ranges(&rules, "MarketvaultCollectFailed"),
+            failed.matches(&format!("offset {window}s ")).count(),
+            waits.is_some_and(|waits| waits > only(&market, "TimeoutStopSec").unwrap_or(waits)),
         ),
         (
             0,
             true,
-            true,
             Some(missed),
             Some(missed),
             Some(backup_stale),
+            Some(DAY_S + market_bound),
+            Some(DAY_S + market_bound),
+            vec![Some(window); 3],
+            1,
+            true,
         )
     );
     Ok(())
@@ -3538,17 +3551,32 @@ fn the_extracts_hand_start_windows_are_the_runbooks() -> TestResult {
     Ok(())
 }
 
-/// One run of `deploy/systemd/filingvault-coverage`, docker and `timeout` replaced by stubs: the
-/// exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
-/// The exit, the textfile directory's names, `filingvault.prom` and the stub's calls.
+/// Each vault with a coverage script, `deploy/systemd/<vault>-coverage`, and the words its
+/// `ledger check` ends with.
+const COVERED: [(&str, &str); 2] = [
+    (
+        "filingvault",
+        "--store /filingvault --rules /usr/share/bellwether/filingvault/filingvault.rules.json \
+         --holidays /usr/share/bellwether/filingvault/holidays.json --limit 0 --format prometheus",
+    ),
+    (
+        "marketvault",
+        "--store /marketvault --calendar /usr/share/bellwether/marketvault/sessions.json \
+         --format prometheus",
+    ),
+];
+
+/// The exit, the textfile directory's names, `<vault>.prom` and the stub's calls.
 type Covered = (Option<i32>, Vec<String>, String, String);
 
-fn coverage(status: i32) -> Result<Covered, Box<dyn Error>> {
+/// One run of a vault's coverage script, docker and `timeout` replaced by stubs.
+fn coverage(vault: &str, status: i32) -> Result<Covered, Box<dyn Error>> {
+    let prom = format!("{vault}.prom");
     let work = tempfile::TempDir::new()?;
     let (textfile, bin) = (work.path().join("textfile"), work.path().join("bin"));
     std::fs::create_dir(&textfile)?;
     std::fs::create_dir(&bin)?;
-    std::fs::write(textfile.join(FILINGS_PROM), OLD_METRICS)?;
+    std::fs::write(textfile.join(&prom), OLD_METRICS)?;
     let (stub, calls, script) = (
         work.path().join("docker"),
         work.path().join("calls"),
@@ -3557,10 +3585,10 @@ fn coverage(status: i32) -> Result<Covered, Box<dyn Error>> {
     std::fs::write(
         &stub,
         "echo \"$*\" >>\"$STUB_CALLS\"\n[ \"$1\" = rm ] && exit 0\n\
-         printf 'filingvault_stub{exit=\"%s\"} 1\\n' \"$STUB_EXIT\"\nexit \"$STUB_EXIT\"\n",
+         printf 'vault_stub{exit=\"%s\"} 1\\n' \"$STUB_EXIT\"\nexit \"$STUB_EXIT\"\n",
     )?;
     executable(&bin.join("timeout"), "#!/bin/sh\nshift 3\nexec \"$@\"\n")?;
-    let text = read(FILINGS_COVERAGE)?;
+    let text = read(&format!("deploy/systemd/{vault}-coverage"))?;
     std::fs::write(
         &script,
         text.replace("/usr/bin/docker", &format!("/bin/sh '{}'", stub.display())),
@@ -3579,65 +3607,74 @@ fn coverage(status: i32) -> Result<Covered, Box<dyn Error>> {
     Ok((
         output.status.code(),
         sorted_names(&textfile)?,
-        read_or_empty(&textfile.join(FILINGS_PROM)),
+        read_or_empty(&textfile.join(&prom)),
         read_or_empty(&calls),
     ))
 }
 
-/// The ledger's 0 and 1 replace `filingvault.prom` with what it printed; an error keeps the last
-/// file and writes no 0 in its place (section 8 row R6), and a run past its bound is exit 7 with
-/// its container removed. The read is `ledger check` over the store read-only with no network.
-/// Mutation 2026-12-01, the file renamed for every exit: red here.
+/// The ledger's 0 and 1 replace `<vault>.prom` with what it printed; an error keeps the last file
+/// and writes no 0 in its place (section 8 row R6), and a run past its bound, ended by TERM (124) or
+/// by `--kill-after` (137), is exit 7 with its container removed. The read is `ledger check` over the
+/// store read-only with no network. Mutation 2026-12-01, the file renamed for every exit: red here.
 #[test]
 fn the_coverage_script_renames_for_0_and_1_and_keeps_the_last_file_otherwise() -> TestResult {
-    let mut got = Vec::new();
-    for status in [0, 1, 2, 124] {
-        let (exit, names, prom, calls) = coverage(status)?;
-        got.push((
-            status,
-            exit,
-            names,
-            prom,
-            calls.contains("rm --force filingvault-coverage"),
-        ));
+    for (vault, asked) in COVERED {
+        let mut got = Vec::new();
+        for status in [0, 1, 2, 124, 137] {
+            let (exit, names, prom, calls) = coverage(vault, status)?;
+            let removed = calls.contains(&format!("rm --force {vault}-coverage"));
+            got.push((status, exit, names, prom, removed));
+        }
+        let (_, _, _, calls) = coverage(vault, 0)?;
+        let (shape, words) = calls.split_once(" ledger check --at ").unwrap_or_default();
+        let fresh = |status: i32| format!("vault_stub{{exit=\"{status}\"}} 1\n");
+        let kept = vec![format!("{vault}.prom")];
+        let old = OLD_METRICS.to_owned();
+        assert_eq!(
+            (
+                got,
+                words.trim_end().split_once(' ').map(|(_, asked)| asked),
+                [
+                    &format!("run --rm --name {vault}-coverage --pull never --user ")[..],
+                    " --read-only --network none --cap-drop ALL \
+                     --security-opt no-new-privileges --mount ",
+                    &format!("/.bellwether/{vault},dst=/{vault},readonly "),
+                    &format!("-- /usr/local/bin/{vault}"),
+                ]
+                .map(|part| shape.contains(part)),
+            ),
+            (
+                vec![
+                    (0, Some(0), kept.clone(), fresh(0), false),
+                    (1, Some(0), kept.clone(), fresh(1), false),
+                    (2, Some(2), kept.clone(), old.clone(), false),
+                    (124, Some(7), kept.clone(), old.clone(), true),
+                    (137, Some(7), kept, old, true),
+                ],
+                Some(asked),
+                [true; 4],
+            ),
+            "{vault}"
+        );
     }
-    let (_, _, _, calls) = coverage(0)?;
-    let fresh = |status: i32| format!("filingvault_stub{{exit=\"{status}\"}} 1\n");
-    let kept = vec![FILINGS_PROM.to_owned()];
-    assert_eq!(
-        (
-            got,
-            calls.contains("--network none")
-                && calls.contains("dst=/filingvault,readonly")
-                && calls.contains("ledger check --at ")
-                && calls.contains(&format!("--holidays {FILINGS_SHARED}/holidays.json"))
-                && calls.contains("--format prometheus"),
-        ),
-        (
-            vec![
-                (0, Some(0), kept.clone(), fresh(0), false),
-                (1, Some(0), kept.clone(), fresh(1), false),
-                (2, Some(2), kept.clone(), OLD_METRICS.to_owned(), false),
-                (124, Some(7), kept, OLD_METRICS.to_owned(), true),
-            ],
-            true
-        )
-    );
     Ok(())
 }
 
-/// `promtool` counts no case, so a removed one is red here: each filings alert keeps a case
-/// that expects it quiet and one that expects it firing.
-#[test]
-fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
+/// An alert's name without its prefix, its quiet and its firing expectations.
+type AlertCases = (String, usize, usize);
+
+/// Each alert of the rules file whose name starts with `prefix`, and how often
+/// `promtool`'s cases expect it quiet and firing: `promtool` counts no case, so a removed one is
+/// seen here alone.
+fn promtool_cases(prefix: &str) -> Result<Vec<AlertCases>, Box<dyn Error>> {
     let rules = read("deploy/prometheus/newsvault.rules.yml")?;
     let cases = trimmed(&read("deploy/prometheus/newsvault.rules.test.yml")?);
     let mut seen = Vec::new();
     for alert in rules
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("- alert: Filingvault"))
+        .filter_map(|line| line.trim().strip_prefix(&format!("- alert: {prefix}")))
     {
-        let named = format!("alertname: Filingvault{alert}");
+        let named = format!("alertname: {prefix}{alert}");
         let expectations = |quiet: bool| {
             cases
                 .windows(2)
@@ -3649,13 +3686,23 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
                 })
                 .count()
         };
-        seen.push((
-            alert.to_owned(),
-            expectations(true) > 0,
-            expectations(false) > 0,
-        ));
+        seen.push((alert.to_owned(), expectations(true), expectations(false)));
     }
-    let expected: Vec<_> = [
+    Ok(seen)
+}
+
+/// The alerts of `prefix` with a case that expects them quiet and one that expects them firing.
+fn held_both_ways(prefix: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(promtool_cases(prefix)?
+        .into_iter()
+        .filter(|(_, quiet, firing)| *quiet > 0 && *firing > 0)
+        .map(|(alert, _, _)| alert)
+        .collect())
+}
+
+#[test]
+fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
+    let expected = [
         "CollectFailed",
         "CollectMissed",
         "CoverageOpen",
@@ -3669,11 +3716,23 @@ fn each_filingvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult
         "ExtractBacklog",
         "ExtractWindowMissed",
         "SectionsWaiting",
+    ];
+    assert_eq!(held_both_ways("Filingvault")?, expected);
+    Ok(())
+}
+
+/// Every expectation of the market alerts is counted, so a removed one is red: the arms of
+/// `MarketvaultCollectFailed` are held by its cases alone, which only `promtool` runs.
+#[test]
+fn each_marketvault_alert_has_a_quiet_and_a_firing_promtool_case() -> TestResult {
+    let expected = [
+        ("CollectFailed", 27, 15),
+        ("CollectMissed", 1, 2),
+        ("SessionRefusedAgain", 2, 2),
+        ("LedgerStale", 1, 2),
     ]
-    .iter()
-    .map(|alert| ((*alert).to_owned(), true, true))
-    .collect();
-    assert_eq!(seen, expected);
+    .map(|(alert, quiet, firing)| (alert.to_owned(), quiet, firing));
+    assert_eq!(promtool_cases("Marketvault")?, expected);
     Ok(())
 }
 
@@ -3847,42 +3906,22 @@ fn the_image_carries_marketvault_and_its_calendar_and_each_image_job_runs_it_on_
     Ok(())
 }
 
-/// `timeout --kill-after` exits 137 when its KILL ends the read: the same exit 7 and kept file as
-/// 124, with the container removed.
-#[test]
-fn the_coverage_script_treats_a_killed_read_as_past_its_bound() -> TestResult {
-    let (exit, names, prom, calls) = coverage(137)?;
-    assert_eq!(
-        (
-            exit,
-            names,
-            prom,
-            calls.contains("rm --force filingvault-coverage")
-        ),
-        (
-            Some(7),
-            vec![FILINGS_PROM.to_owned()],
-            OLD_METRICS.to_owned(),
-            true
-        )
-    );
-    Ok(())
-}
-
 /// The read's `--at` is not before the script started: a whole-second `--at` read the store as of
 /// before the run's last close (2026-12-11, a close at 06:10:41.195539Z left out of a read at 41Z).
 #[test]
 fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
-    let before = Utc::now();
-    let (_, _, _, calls) = coverage(0)?;
-    let at = calls
-        .split_whitespace()
-        .skip_while(|word| *word != "--at")
-        .nth(1)
-        .map(DateTime::parse_from_rfc3339);
-    assert!(
-        matches!(at, Some(Ok(at)) if at >= before),
-        "--at {at:?} is before {before}"
-    );
+    for (vault, _) in COVERED {
+        let before = Utc::now();
+        let (_, _, _, calls) = coverage(vault, 0)?;
+        let at = calls
+            .split_whitespace()
+            .skip_while(|word| *word != "--at")
+            .nth(1)
+            .map(DateTime::parse_from_rfc3339);
+        assert!(
+            matches!(at, Some(Ok(at)) if at >= before),
+            "{vault}: --at {at:?} is before {before}"
+        );
+    }
     Ok(())
 }

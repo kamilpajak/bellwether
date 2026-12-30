@@ -205,6 +205,7 @@ mod tests {
                 vec![
                     "marketvault-collect.service",
                     "marketvault-collect.timer",
+                    "marketvault-coverage",
                     "newsvault-unit-result",
                 ],
             ]
