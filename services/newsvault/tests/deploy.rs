@@ -76,14 +76,21 @@ const VALIDATORS: [(&str, &str); 9] = [
          \"$RUNNER_TEMP/drift.out\" | grep -x 3",
     ),
 ];
+/// The Dockerfile's two lines that build and copy every binary.
+const IMAGE_BUILDS: &str =
+    "RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault";
+const IMAGE_BINARIES: &str =
+    "COPY --from=build /src/target/release/newsvault /src/target/release/modelgate \
+     /src/target/release/filingvault /src/target/release/marketvault /usr/local/bin/";
 const IMAGE_IDENTITY: &str =
     "docker inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}'";
 const IMAGE_IDENTITY_EXPECTED: &str =
     "| grep -Fx '10001 [\"/usr/bin/tini\",\"--\",\"/usr/local/bin/newsvault\"]'";
-const SERVICES: [&str; 10] = [
+const SERVICES: [&str; 11] = [
     "filingvault-backup.service",
     "filingvault-collect.service",
     "filingvault-extract.service",
+    "marketvault-collect.service",
     "modelgate-backup.service",
     "modelgate-shadow.service",
     "newsvault-collect.service",
@@ -206,6 +213,17 @@ fn unit_values(text: &str, key: &str) -> Vec<String> {
         .iter()
         .filter_map(|line| line.strip_prefix(&prefix))
         .map(|value| value.split_whitespace().collect::<Vec<&str>>().join(" "))
+        .collect()
+}
+
+/// The lines of one section of a unit file: systemd reads a key only under its own.
+fn section(text: &str, name: &str) -> String {
+    let header = format!("[{name}]");
+    text.lines()
+        .skip_while(|line| *line != header)
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .map(|line| format!("{line}\n"))
         .collect()
 }
 
@@ -561,6 +579,7 @@ fn no_unit_or_script_mounts_a_host_path_with_volume() -> TestResult {
         "deploy/systemd/filingvault-backup.service",
         "deploy/systemd/filingvault-extract.service",
         "deploy/systemd/filingvault-coverage",
+        "deploy/systemd/marketvault-collect.service",
     ] {
         let text = read(file)?;
         volumes.extend(
@@ -783,6 +802,7 @@ fn each_timer_starts_its_own_service() -> TestResult {
         "filingvault-collect.timer",
         "filingvault-backup.timer",
         "filingvault-extract.timer",
+        "marketvault-collect.timer",
     ] {
         let unit = read(&format!("deploy/systemd/{timer}"))?;
         started.push((timer, unit_values(&unit, "Unit")));
@@ -825,6 +845,10 @@ fn each_timer_starts_its_own_service() -> TestResult {
             (
                 "filingvault-extract.timer",
                 vec!["filingvault-extract.service".to_owned()]
+            ),
+            (
+                "marketvault-collect.timer",
+                vec!["marketvault-collect.service".to_owned()]
             ),
         ]
     );
@@ -2962,11 +2986,8 @@ fn the_image_carries_modelgate_and_its_question_file_and_each_image_job_dry_runs
         .collect();
     assert_eq!(
         (
-            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault"),
-            held(
-                "COPY --from=build /src/target/release/newsvault \
-                 /src/target/release/modelgate /src/target/release/filingvault /usr/local/bin/"
-            ),
+            held(IMAGE_BUILDS),
+            held(IMAGE_BINARIES),
             held(
                 "COPY services/modelgate/questions/ripple-shadow-3.json \
                  /usr/share/bellwether/questions/"
@@ -3011,15 +3032,40 @@ fn option_value(words: &[String], option: &str) -> Option<i64> {
         .and_then(|value| value.parse().ok())
 }
 
+/// What a store's unit runs: the words before the image, the container's name and the words after
+/// the image; the lines before and after the run, the exits it succeeds on, its `Restart=` lines.
+#[derive(Debug, PartialEq)]
+struct UnitRun {
+    shape: String,
+    name: Option<String>,
+    args: String,
+    before: Vec<String>,
+    after: Vec<String>,
+    succeeds: Vec<String>,
+    restarts: usize,
+}
+
+fn unit_run(path: &str) -> Result<UnitRun, Box<dyn Error>> {
+    let unit = read(path)?;
+    let (shape, name) = container_shape(&unit);
+    Ok(UnitRun {
+        shape: shape.join(" "),
+        name,
+        args: container_args(&unit).join(" "),
+        before: unit_values(&unit, "ExecStartPre"),
+        after: unit_values(&unit, "ExecStopPost"),
+        succeeds: unit_values(&unit, "SuccessExitStatus"),
+        restarts: unit_values(&unit, "Restart").len(),
+    })
+}
+
 /// The filings collect: the filings lock and its own container name, the store and the pace root
 /// mounted as the news collect mounts them, filingvault behind `--entrypoint`, a synced clock,
 /// exit 8 a success, no restart, and the result written first. Mutations 2026-12-01, each red
 /// here: the NTP check dropped; the unit given `STORE_LOCK`.
 #[test]
 fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -> TestResult {
-    let unit = read(FILINGS_COLLECT)?;
-    let (shape, name) = container_shape(&unit);
-    let expected = format!(
+    let shape = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
          --cgroupns private --mount type=bind,src=%h/.bellwether/filingvault,dst=/filingvault \
@@ -3034,35 +3080,118 @@ fn the_filings_collect_runs_filingvault_under_its_own_lock_on_a_synced_clock() -
          --deadline-after 7080 --non-interactive --format json"
     );
     assert_eq!(
-        (
-            shape.join(" "),
-            name.clone(),
-            container_args(&unit).join(" "),
-            unit_values(&unit, "ExecStartPre"),
-            unit_values(&unit, "ExecStopPost"),
-            unit_values(&unit, "SuccessExitStatus"),
-            unit_values(&unit, "Restart").len(),
-        ),
-        (
-            expected,
-            Some("filingvault-collect".to_owned()),
+        unit_run(FILINGS_COLLECT)?,
+        UnitRun {
+            shape,
+            name: Some("filingvault-collect".to_owned()),
             args,
-            vec![NTP_CHECK.to_owned()],
-            vec![
+            before: vec![NTP_CHECK.to_owned()],
+            after: vec![
                 result_line("filings"),
                 format!("-{}", removal("filingvault-collect")),
                 format!("-{SCRIPTS}/filingvault-coverage"),
             ],
-            vec!["8".to_owned()],
-            0,
-        )
+            succeeds: vec!["8".to_owned()],
+            restarts: 0,
+        }
     );
     Ok(())
 }
 
-/// FV-Q8's slot and bound: one firing at 06:10 UTC with no `Persistent=`; `--deadline-after`
-/// stops issuing `TIMEOUT_MARGIN` before `TimeoutStartSec`; the coverage script's bound and
-/// kill grace end inside `TimeoutStopSec`. The missed and stale thresholds are one day plus the
+const MARKET_COLLECT: &str = "deploy/systemd/marketvault-collect.service";
+/// The market units' host lock (architecture.md section 13.6).
+const MARKET_LOCK: &str =
+    "/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-marketvault.lock";
+const MARKET_SHARED: &str = "/usr/share/bellwether/marketvault";
+/// The vendor's key as a file, read-only, and the variable that names it: never its value.
+const MARKET_KEY: &str = "--mount type=bind,src=%h/.config/bellwether/massive-key,\
+     dst=/run/secrets/massive-key,readonly --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key";
+/// `%%a` reaches the shell as `%a`: systemd reads a single `%` as its own specifier.
+const MARKET_STORE_CHECK: &str = "/bin/sh -c 'test \"$$(stat -L -c %%a \
+     %h/.bellwether/marketvault)\" = 700 || \
+     { echo \"the market store is not a directory of mode 0700\" >&2; exit 1; }'";
+
+/// The market collect, word for word: its own lock and container name, the store, the pace root
+/// and the key file mounted, a synced clock and a closed store directory first, exit 8 a success,
+/// no restart, the result written first. The mutations: architecture.md section 13.8.
+#[test]
+fn the_market_collect_runs_marketvault_under_its_own_lock_with_the_key_file_mounted() -> TestResult
+{
+    let shape = format!(
+        "{MARKET_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
+         --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
+         --mount type=bind,src=%h/.bellwether/marketvault,dst=/marketvault \
+         --mount type=bind,src=%h/.bellwether/shared,dst=/shared {MARKET_KEY} \
+         --entrypoint /usr/bin/tini"
+    );
+    let args = format!(
+        "-- /usr/local/bin/marketvault sessions collect --store /marketvault --pace-root /shared \
+         --calendar {MARKET_SHARED}/sessions.json \
+         --deadline-after 7080 --non-interactive --format json"
+    );
+    assert_eq!(
+        unit_run(MARKET_COLLECT)?,
+        UnitRun {
+            shape,
+            name: Some("marketvault-collect".to_owned()),
+            args,
+            before: vec![NTP_CHECK.to_owned(), MARKET_STORE_CHECK.to_owned()],
+            after: vec![
+                result_line("market"),
+                format!("-{}", removal("marketvault-collect")),
+            ],
+            succeeds: vec!["8".to_owned()],
+            restarts: 0,
+        }
+    );
+    Ok(())
+}
+
+/// Each vault's daily collect and its firing, in seconds after 00:00 UTC: 06:10 (FV-Q8) and 10:10
+/// (architecture.md section 13.6).
+const VAULT_COLLECTS: [(&str, i64); 2] = [
+    ("filingvault-collect", 6 * 3_600 + 10 * 60),
+    ("marketvault-collect", 10 * 3_600 + 10 * 60),
+];
+
+/// Each vault's collect fires once a day, on the second and never late, is bounded at 7,200 s and
+/// 300 s to stop, and reserves no request in the last `TIMEOUT_MARGIN` before its start bound.
+#[test]
+fn each_vault_collect_fires_once_a_day_and_stops_asking_two_minutes_before_its_bound() -> TestResult
+{
+    for (name, fires) in VAULT_COLLECTS {
+        let unit = read(&format!("deploy/systemd/{name}.service"))?;
+        let unit = section(&unit, "Service");
+        let timer = read(&format!("deploy/systemd/{name}.timer"))?;
+        let start = only(&unit, "TimeoutStartSec");
+        let deadline = option_value(&container_args(&unit), "--deadline-after");
+        assert_eq!(
+            (
+                daily_times(&timer),
+                unit_values(&timer, "Persistent").len(),
+                unit_values(&timer, "AccuracySec"),
+                start,
+                only(&unit, "TimeoutStopSec"),
+                start
+                    .zip(deadline)
+                    .map(|(start, deadline)| start - deadline),
+            ),
+            (
+                vec![Some(fires)],
+                0,
+                vec!["1s".to_owned()],
+                Some(7_200),
+                Some(300),
+                Some(TIMEOUT_MARGIN.num_seconds()),
+            ),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+/// The filings units against each other and the alerts: the coverage script's bound and kill grace
+/// end inside `TimeoutStopSec`. The missed and stale thresholds are one day plus the
 /// run's start and stop bounds; the backup's stale threshold is two days plus its run's bound and
 /// systemd's stop timeout. The backup fires after the collect's hard bound.
 #[test]
@@ -3081,9 +3210,8 @@ fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestRes
     );
     let start = only(&collect, "TimeoutStartSec").unwrap_or_default();
     let stop = only(&collect, "TimeoutStopSec").unwrap_or_default();
-    let deadline = option_value(&container_args(&collect), "--deadline-after").unwrap_or_default();
-    let fires = daily_times(&timer);
-    let collect_end = fires.first().copied().flatten().unwrap_or_default() + start + stop;
+    let fires = daily_times(&timer).first().copied().flatten();
+    let collect_end = fires.unwrap_or_default() + start + stop;
     let backup_start = daily_times(&backup_timer).first().copied().flatten();
     let script_bound = script_constant(&coverage, "bound").unwrap_or_default()
         + script_constant(&coverage, "kill_after").unwrap_or_default();
@@ -3092,10 +3220,7 @@ fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestRes
         2 * DAY_S + only(&backup, "TimeoutStartSec").unwrap_or_default() + DEFAULT_TIMEOUT_STOP_S;
     assert_eq!(
         (
-            fires,
-            unit_values(&timer, "Persistent").len(),
             unit_values(&backup_timer, "Persistent").len(),
-            (start, start - deadline),
             script_bound < stop,
             backup_start.is_some_and(|backup| backup > collect_end),
             threshold(&rules, "FilingvaultCollectMissed"),
@@ -3103,10 +3228,7 @@ fn the_filings_schedule_bounds_and_thresholds_derive_from_the_units() -> TestRes
             threshold(&rules, "FilingvaultBackupStale"),
         ),
         (
-            vec![Some(6 * 3_600 + 10 * 60)],
             0,
-            0,
-            (7_200, TIMEOUT_MARGIN.num_seconds()),
             true,
             true,
             Some(missed),
@@ -3156,9 +3278,7 @@ const FILINGS_EXTRACT_TIMER: &str = "deploy/systemd/filingvault-extract.timer";
 #[test]
 fn the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_root() -> TestResult
 {
-    let unit = read(FILINGS_EXTRACT)?;
-    let (shape, name) = container_shape(&unit);
-    let expected = format!(
+    let shape = format!(
         "{FILINGS_LOCK} /usr/bin/docker run --rm --name <name> --pull never --user %U:%G \
          --read-only --tmpfs /tmp:rw,size=16m --cap-drop ALL --security-opt no-new-privileges \
          --cgroupns private --network none \
@@ -3166,29 +3286,21 @@ fn the_filings_extract_cuts_under_the_filings_lock_with_no_network_and_no_pace_r
          --entrypoint /usr/bin/tini"
     );
     assert_eq!(
-        (
-            shape.join(" "),
-            name.clone(),
-            container_args(&unit).join(" "),
-            unit_values(&unit, "ExecStartPre"),
-            unit_values(&unit, "ExecStopPost"),
-            unit_values(&unit, "SuccessExitStatus"),
-            unit_values(&unit, "Restart").len(),
-        ),
-        (
-            expected,
-            Some("filingvault-extract".to_owned()),
-            "-- /usr/local/bin/filingvault sections extract --store /filingvault \
-             --deadline-after 780 --non-interactive --format json"
+        unit_run(FILINGS_EXTRACT)?,
+        UnitRun {
+            shape,
+            name: Some("filingvault-extract".to_owned()),
+            args: "-- /usr/local/bin/filingvault sections extract --store /filingvault \
+                   --deadline-after 780 --non-interactive --format json"
                 .to_owned(),
-            Vec::<String>::new(),
-            vec![
+            before: Vec::new(),
+            after: vec![
                 result_line("filingsextract"),
                 format!("-{}", removal("filingvault-extract")),
             ],
-            vec!["8".to_owned()],
-            0,
-        )
+            succeeds: vec!["8".to_owned()],
+            restarts: 0,
+        }
     );
     Ok(())
 }
@@ -3624,50 +3736,65 @@ fn the_filings_backup_copies_its_own_log_under_its_own_names() -> TestResult {
     Ok(())
 }
 
+/// The Dockerfile's instructions, one a line, continuations joined.
+fn dockerfile() -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(read("Dockerfile")?
+        .replace("\\\n", " ")
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<&str>>().join(" "))
+        .collect())
+}
+
+/// For the build and the publish job in turn, whether one line of it holds every word of each step
+/// and ends with the last, so no `|| true` follows; no step is conditional or may fail.
+fn smoked<const STEPS: usize>(
+    steps: [&[&str]; STEPS],
+) -> Result<[[bool; STEPS]; 2], Box<dyn Error>> {
+    let image = read(".github/workflows/image.yml")?;
+    let conditions = trimmed(&image)
+        .iter()
+        .filter(|line| {
+            let key = line.trim_start_matches("- ");
+            key.starts_with("if:") || key.starts_with("continue-on-error:")
+        })
+        .count();
+    assert_eq!(conditions, 2, "each job's own `if:`, and none on a step");
+    Ok(["build", "publish"].map(|name| {
+        let lines = job(&image, name);
+        steps.map(|words| {
+            lines.iter().any(|line| {
+                words.iter().all(|word| line.contains(word))
+                    && words.last().is_some_and(|last| line.ends_with(last))
+            })
+        })
+    }))
+}
+
 /// The image builds and ships filingvault and its three files under their own directory, and
 /// each image job runs it on them: a collect dry run over the rules and the lag policy, and a
 /// ledger check that reads the holiday list before it finds no store. Mutation 2026-12-01, the
 /// holiday list left out of the `COPY`: red here.
 #[test]
 fn the_image_carries_filingvault_and_its_files_and_each_image_job_runs_it_on_them() -> TestResult {
-    let dockerfile: Vec<String> = read("Dockerfile")?
-        .replace("\\\n", " ")
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<&str>>().join(" "))
-        .collect();
-    let image = read(".github/workflows/image.yml")?;
+    let dockerfile = dockerfile()?;
     let held = |line: &str| dockerfile.contains(&line.to_owned());
-    let smoked: Vec<(bool, bool)> = ["build", "publish"]
-        .iter()
-        .map(|name| {
-            let lines = job(&image, name);
-            let runs = |words: &[&str]| {
-                lines
-                    .iter()
-                    .any(|line| words.iter().all(|word| line.contains(word)))
-            };
-            (
-                runs(&[
-                    "-- /usr/local/bin/filingvault filings collect",
-                    &format!("--rules {FILINGS_SHARED}/filingvault.rules.json"),
-                    &format!("--lag-policy {FILINGS_SHARED}/observation-lag.json"),
-                    "--dry-run --format json | jq -e '.dry_run and .lag.seconds == 86741'",
-                ]),
-                runs(&[
-                    "-- /usr/local/bin/filingvault ledger check",
-                    &format!("--holidays {FILINGS_SHARED}/holidays.json"),
-                    "jq -e '.code == \"input_absent\" and .message == \"/none/filings.sqlite3 does not exist\"'",
-                ]),
-            )
-        })
-        .collect();
+    let smoked = smoked([
+        &[
+            "-- /usr/local/bin/filingvault filings collect",
+            &format!("--rules {FILINGS_SHARED}/filingvault.rules.json"),
+            &format!("--lag-policy {FILINGS_SHARED}/observation-lag.json"),
+            "--dry-run --format json | jq -e '.dry_run and .lag.seconds == 86741'",
+        ],
+        &[
+            "-- /usr/local/bin/filingvault ledger check",
+            &format!("--holidays {FILINGS_SHARED}/holidays.json"),
+            "jq -e '.code == \"input_absent\" and .message == \"/none/filings.sqlite3 does not exist\"'",
+        ],
+    ])?;
     assert_eq!(
         (
-            held("RUN cargo build --locked --release -p newsvault -p modelgate -p filingvault -p marketvault"),
-            held(
-                "COPY --from=build /src/target/release/newsvault /src/target/release/modelgate \
-                 /src/target/release/filingvault /usr/local/bin/"
-            ),
+            held(IMAGE_BUILDS),
+            held(IMAGE_BINARIES),
             held(
                 "COPY services/filingvault/rules/filingvault.rules.json \
                  services/filingvault/rules/holidays.json \
@@ -3676,7 +3803,46 @@ fn the_image_carries_filingvault_and_its_files_and_each_image_job_runs_it_on_the
             ),
             smoked,
         ),
-        (true, true, true, vec![(true, true), (true, true)])
+        (true, true, true, [[true; 2]; 2])
+    );
+    Ok(())
+}
+
+/// The image ships marketvault and its session calendar, and each image job runs it on them with
+/// no network: a dry run over no store as the runner's own user, whose throwaway key file is mode
+/// 0600, and a ledger check that reads the calendar before it finds no store.
+#[test]
+fn the_image_carries_marketvault_and_its_calendar_and_each_image_job_runs_it_on_it() -> TestResult {
+    let dockerfile = dockerfile()?;
+    let held = |line: &str| dockerfile.contains(&line.to_owned());
+    let calendar = format!("--calendar {MARKET_SHARED}/sessions.json");
+    let smoked = smoked([
+        &[
+            "run: umask 077 && echo no-key >\"$RUNNER_TEMP/massive-key\" && docker run --rm \
+             --read-only --network none --user \"$(id -u):$(id -g)\"",
+            "--mount \"type=bind,src=$RUNNER_TEMP/massive-key,dst=/run/secrets/massive-key,readonly\" \
+             --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key",
+            "-- /usr/local/bin/marketvault sessions collect --store /none",
+            &calendar,
+            "--dry-run --format json | jq -e '.dry_run and .sessions.planned > 0'",
+        ],
+        &[
+            "run: docker run --rm --read-only --network none",
+            "-- /usr/local/bin/marketvault ledger check",
+            &calendar,
+            "jq -e '.code == \"input_absent\" and .message == \"/none/market.sqlite3 does not exist\"'",
+        ],
+    ])?;
+    assert_eq!(
+        (
+            held(IMAGE_BUILDS),
+            held(IMAGE_BINARIES),
+            held(&format!(
+                "COPY services/marketvault/rules/sessions.json {MARKET_SHARED}/"
+            )),
+            smoked,
+        ),
+        (true, true, true, [[true; 2]; 2])
     );
     Ok(())
 }

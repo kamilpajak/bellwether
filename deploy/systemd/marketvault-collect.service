@@ -1,0 +1,41 @@
+# One market collect run a day (architecture.md section 13.6; section 13.8, "Step 3b-3 as built").
+# services/newsvault/tests/deploy.rs holds each line of [Service] below, and sees no line added
+# under a key it does not name; repo-invariants reads the lock and the mount of the pace root.
+[Unit]
+Description=marketvault collect, the daily run of the US price sessions
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/bellwether/newsvault.env
+# A session's observed_at is the host's clock, as a news item's is.
+ExecStartPre=/bin/sh -c 'test "$$(timedatectl show --property=NTPSynchronized --value)" = yes || { echo "the clock is not NTP-synchronised" >&2; exit 1; }'
+# The store's files take the container's umask, not the unit's, so a directory closed to every
+# other user is what keeps them unread. %%a: a single % is systemd's own specifier. -L: a symlink
+# to the store is read as the directory it names.
+ExecStartPre=/bin/sh -c 'test "$$(stat -L -c %%a %h/.bellwether/marketvault)" = 700 || { echo "the market store is not a directory of mode 0700" >&2; exit 1; }'
+# The market lock, never another store's (section 8 row FV8): held by another market unit, the run
+# exits 7 as lease_held does. /shared is the deployable's pace root (section 12.2).
+# --deadline-after 7080: no request is reserved past 120 s before TimeoutStartSec.
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 7 %t/bellwether-marketvault.lock \
+    /usr/bin/docker run --rm --name marketvault-collect --pull never \
+    --user %U:%G --read-only --tmpfs /tmp:rw,size=16m \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --mount type=bind,src=%h/.bellwether/marketvault,dst=/marketvault \
+    --mount type=bind,src=%h/.bellwether/shared,dst=/shared \
+    --mount type=bind,src=%h/.config/bellwether/massive-key,dst=/run/secrets/massive-key,readonly \
+    --env MASSIVE_API_KEY_FILE=/run/secrets/massive-key \
+    --entrypoint /usr/bin/tini \
+    ${NEWSVAULT_IMAGE} \
+    -- /usr/local/bin/marketvault sessions collect --store /marketvault --pace-root /shared \
+    --calendar /usr/share/bellwether/marketvault/sessions.json \
+    --deadline-after 7080 --non-interactive --format json
+# The run's result as metrics; first, and `-`, so it never changes the unit's result.
+ExecStopPost=-%h/.local/lib/bellwether/newsvault-unit-result market
+ExecStopPost=-/bin/sh -c 'if [ "$$SERVICE_RESULT" = timeout ]; then /usr/bin/docker rm --force marketvault-collect; fi'
+# Exit 8 is a partial run: a session that may be asked is still missing (section 13.4).
+SuccessExitStatus=8
+# The filings collect's two bounds. No Restart=, and no Persistent= on the timer: the next run asks
+# whatever this one left.
+TimeoutStartSec=7200
+TimeoutStopSec=300

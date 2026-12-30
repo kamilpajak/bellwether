@@ -575,8 +575,9 @@ fn an_error_writes_one_object_to_stderr_and_nothing_to_stdout() -> TestResult {
     Ok(())
 }
 
-/// Another `user_version` is refused with the log's path and both numbers in `details`, by the
-/// writer and by a reader. Mutations: architecture.md section 13.8, "Step 3b-1 as built".
+/// Another `user_version` is refused with the log's path and both numbers in the message and in
+/// `details`, by the writer and by a reader.
+/// Mutations: architecture.md section 13.8, "Step 3b-1 as built".
 #[test]
 fn a_store_of_another_version_is_named_in_details() -> TestResult {
     let (store, root) = (TempDir::new()?, TempDir::new()?);
@@ -590,9 +591,17 @@ fn a_store_of_another_version_is_named_in_details() -> TestResult {
     for out in [marketvault(&argv, Some(&key))?, marketvault(&reader, None)?] {
         let object: Value = serde_json::from_slice(&out.stderr)?;
         assert_eq!(
-            (refusal(&out)?, object["details"].clone()),
+            (
+                refusal(&out)?,
+                object["message"].clone(),
+                object["details"].clone()
+            ),
             (
                 (Some(2), 0, json!("input_schema_mismatch")),
+                json!(format!(
+                    "{} is at user_version {older}; this build reads {SCHEMA_VERSION}",
+                    text(&log)
+                )),
                 json!({"path": text(&log), "found": older, "expected": SCHEMA_VERSION})
             )
         );

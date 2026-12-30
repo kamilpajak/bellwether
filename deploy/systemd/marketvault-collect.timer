@@ -1,0 +1,14 @@
+# One market run a day at 10:10 UTC (architecture.md section 13.6), after the earliest instant a
+# session may be asked (08:00 UTC, section 13.4) and after the filings units' three starts. No
+# Persistent=: a missed run is not run late at boot; the next one asks what it left.
+[Unit]
+Description=marketvault collect, daily (UTC)
+Documentation=https://github.com/kamilpajak/bellwether/blob/main/docs/design/architecture.md
+
+[Timer]
+OnCalendar=*-*-* 10:10:00 UTC
+AccuracySec=1s
+Unit=marketvault-collect.service
+
+[Install]
+WantedBy=timers.target

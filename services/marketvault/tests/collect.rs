@@ -161,16 +161,21 @@ fn robots_that_disallow_the_grouped_daily_path_ask_nothing_else() -> TestResult 
     assert_eq!(
         (
             *reason,
+            refused.as_ref().err().map(ToString::to_string),
             report["exit"].clone(),
             stub.asked(),
-            rows(temp.path(), "SELECT exit, stopped_by FROM runs")?,
+            rows(
+                temp.path(),
+                "SELECT exit, stopped_by, planned, left_missing FROM runs"
+            )?,
             rows(temp.path(), "SELECT kind, verdict FROM attempts")?
         ),
         (
             "disallowed",
+            Some("robots.txt of api.massive.com refuses the run: disallowed".to_owned()),
             json!({"code": 2, "error_code": "robots_refused", "retryable": false}),
             vec![robots_url()],
-            vec!["2|robots".to_owned()],
+            vec!["2|robots|3|3".to_owned()],
             vec!["robots|usable".to_owned()]
         )
     );
@@ -187,6 +192,8 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
     for reply in [
         Reply::Status(401, Vec::new()),
         Reply::Status(403, Vec::new()),
+        Reply::Status(408, Vec::new()),
+        Reply::Status(302, Vec::new()),
         Reply::OverLimit(OK, ROBOTS.to_vec()),
         Reply::Status(429, Vec::new()),
         Reply::Status(503, Vec::new()),
@@ -203,9 +210,10 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
         let verdict = rows(temp.path(), "SELECT verdict FROM attempts")?.join(",");
         seen.push((
             object["details"]["reason"].clone(),
-            verdict,
+            verdict.clone(),
             json!([exit, object["code"], object["suggestions"]]),
-            object["details"]["report"]["exit"]["error_code"] == object["code"],
+            object["details"]["report"]["exit"]["error_code"] == object["code"]
+                && object["details"]["report"]["robots"]["verdict"] == verdict,
             stub.asked().len(),
         ));
     }
@@ -217,6 +225,8 @@ fn a_robots_answer_that_is_neither_200_nor_404_asks_nothing_else() -> TestResult
     assert_eq!(
         seen,
         vec![
+            ended("not_answered", "permanent_failure", refused.clone()),
+            ended("not_answered", "permanent_failure", refused.clone()),
             ended("not_answered", "permanent_failure", refused.clone()),
             ended("not_answered", "permanent_failure", refused.clone()),
             ended("not_answered", "permanent_failure", refused.clone()),
@@ -445,8 +455,8 @@ const SESSION_ROWS: &str = "SELECT s.session, s.state, a.target, d.target
       JOIN attempts d ON d.seq = s.decided_seq ORDER BY s.session";
 
 /// The run stops at the third answer in a row that left its session missing, whatever the
-/// refusal, `third_refusal` in the run's row and in `ledger check`; a 401 after two is `refused`;
-/// a session held or closed starts the count again; `--limit` bounds only the list.
+/// refusal, `third_refusal` in the run's row and in `ledger check`; after two, a 401 or an unproved
+/// 403 is `refused`; a session held or closed starts the count again; `--limit` bounds the list.
 /// Mutations: architecture.md section 13.8, "Step 3a-3", "3a-3b" and "Step 3b-1 as built".
 #[test]
 fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_again() -> TestResult
@@ -498,6 +508,15 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
     let probing = TempDir::new()?;
     drop(run(probing.path(), &at_a_probe, "2025-01-23T10:10:00Z")?);
     let probed = run(probing.path(), &at_a_probe, NEXT_RUN)??;
+    let left_pending = failing(&[
+        ("2025-01-15", Reply::OverLimit(PARTIAL, NOT_JSON.to_vec())),
+        ("2025-01-16", under_floor()),
+        ("2025-01-17", under_floor()),
+    ])
+    .answering(&session_url("2025-01-15"), not_served());
+    let pending = TempDir::new()?;
+    drop(run(pending.path(), &left_pending, "2025-01-22T10:10:00Z")?);
+    let left = run(pending.path(), &left_pending, RUN)??;
     let (first, second, third) = (TempDir::new()?, TempDir::new()?, TempDir::new()?);
     let after_two = run(TempDir::new()?.path(), &key_died, LATER_RUN)??;
     let two_listed = ask_by(first.path(), None, 2)?;
@@ -549,7 +568,9 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 checked(second.path(), "2025-01-30T12:00:00Z")??.value["last_run"]["stopped_by"],
                 after_two.value["stopped_by"],
                 probed.value["stopped_by"],
-                probed.value["stopped"]["session"]
+                probed.value["stopped"]["session"],
+                left.value["stopped_by"],
+                left.value["stopped"]["session"]
             ]),
             last_asked,
             closed_between.value["sessions"].clone(),
@@ -573,7 +594,14 @@ fn the_third_refusal_in_a_row_stops_the_run_and_a_held_session_starts_the_count_
                 json!(4999)
             ),
             Some("2025-01-21".to_owned()),
-            json!(["third_refusal", "refused", "third_refusal", "2025-01-16"]),
+            json!([
+                "third_refusal",
+                "refused",
+                "third_refusal",
+                "2025-01-16",
+                "refused",
+                "2025-01-15"
+            ]),
             vec![Some("2025-01-21".to_owned()); 4],
             json!({"planned": 7, "asked": 7, "held": 2, "closed_outside": 1, "left_missing": 4}),
             json!(null)
@@ -1091,6 +1119,13 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
         Stub::serving(&PLANNED).replacing(&first, Reply::GateHeld),
         Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(500, Vec::new())),
         Stub::serving(&PLANNED).replacing(&robots_url(), Reply::Status(403, Vec::new())),
+        Stub::serving(&PLANNED).replacing(
+            &robots_url(),
+            Reply::Status(
+                OK,
+                b"User-agent: *\nDisallow: /v2/aggs/*/2025-01-16\n".to_vec(),
+            ),
+        ),
         late(Stub::serving(&PLANNED), &first),
         late(
             Stub::serving(&PLANNED).replacing(&first, under_floor()),
@@ -1137,6 +1172,7 @@ fn every_bucket_of_the_exit_table_has_one_arm() -> TestResult {
             bucket(json!("vendor_unreachable"), 7, None, "third_refusal"),
             bucket(json!("gate_refused"), 7, None, "gate_refused"),
             bucket(json!("robots_stopped"), 7, None, "robots"),
+            bucket(json!("robots_refused"), 2, None, "robots"),
             bucket(json!("robots_refused"), 2, None, "robots"),
             bucket(json!("partial_collect"), 8, Some(false), "deadline"),
             bucket(json!("vendor_unreachable"), 7, None, "deadline"),

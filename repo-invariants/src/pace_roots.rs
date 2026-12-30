@@ -18,11 +18,12 @@ const ROOT_RESOLVED: &str = "PaceRoot::resolve(";
 const FROM_THE_OPTION: &str = "self.pace_root";
 /// The commands that build a `Wire`, by binary, one per file [`wire_sites`] finds. A new site adds
 /// its command here, and its unit then needs the mount.
-pub const SENDING_COMMANDS: [(&str, &[&str]); 4] = [
+pub const SENDING_COMMANDS: [(&str, &[&str]); 5] = [
     ("newsvault", &["collect"]),
     ("newsvault", &["robots", "refresh"]),
     ("newsvault", &["roster", "fetch"]),
     ("filingvault", &["filings", "collect"]),
+    ("marketvault", &["sessions", "collect"]),
 ];
 /// The image's entrypoint runs `newsvault`; a unit runs another binary either as
 /// `--entrypoint /usr/bin/tini` with `--` and the binary's path after the image, or as an
@@ -262,10 +263,8 @@ mod tests {
         )
     }
 
-    /// One file per sending command: the three of `SENDING_COMMANDS` and `filings collect`,
-    /// whose unit arrives in step 17 (architecture.md section 12.8). A `Wire` built anywhere
-    /// else is red here. Mutation 2026-11-27, a second `Wire::new(` in `filingvault`: red.
-    /// `sessions collect` joins `SENDING_COMMANDS` with its unit (section 13.8 step 3b).
+    /// One file per command of `SENDING_COMMANDS`; a `Wire` built anywhere else is red here.
+    /// Mutation 2026-11-27, a second `Wire::new(` in `filingvault`: red.
     /// Mutation 2026-12-28, a second `Wire::new(` in `services/marketvault/src/plan.rs`: red;
     /// the same day in its `ledger.rs`, the reader of step 3a-2b: red.
     #[test]
@@ -350,6 +349,7 @@ mod tests {
             sending_units(&root).unwrap(),
             vec![
                 unit("filingvault-collect.service", "filings collect"),
+                unit("marketvault-collect.service", "sessions collect"),
                 unit("newsvault-collect.service", "collect"),
                 unit("newsvault-robots-refresh.service", "robots refresh"),
                 unit("newsvault-roster.service", "roster fetch"),
