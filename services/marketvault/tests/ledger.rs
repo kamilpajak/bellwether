@@ -248,7 +248,7 @@ fn a_refused_session_is_outside_history_from_the_close_that_decided_it_and_is_co
 /// `missing_from_an_earlier_run` counts a missing session once a run before the last one started
 /// by `--at` closed an attempt of it, however often: 0 before any run and while the asking run is
 /// the last; from the next run's start until the close that holds it. A session only the last run
-/// asked, one never asked and an attempt still open count for nothing.
+/// asked and one never asked count for nothing.
 /// Mutations: architecture.md section 13.8, "Step 3b-4 as built".
 #[test]
 fn a_missing_session_counts_from_the_start_of_the_run_after_the_one_that_asked_it() -> TestResult {

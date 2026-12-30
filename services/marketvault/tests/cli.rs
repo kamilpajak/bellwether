@@ -324,7 +324,9 @@ fn the_schema_states_ledger_check_as_a_reader_whose_exit_1_is_an_answer() -> Tes
             String::from_utf8_lossy(&help.stdout).contains(
                 "stdout: for exit 0 or 1, one marketvault.ledger/1 object under --format json or \
                  its fields, one a line, under --format human, or the gauges of \
-                 marketvault.prom/1 under --format prometheus; nothing otherwise."
+                 marketvault.prom/1 under --format prometheus; nothing otherwise.\n  stderr: for \
+                 every other exit, one marketvault.error/1 object under --format json or \
+                 prometheus or `error: "
             )
         ),
         (
@@ -835,7 +837,8 @@ fn ledger_check_answers_no_on_stdout_with_exit_1_and_yes_with_exit_0() -> TestRe
 
 /// `--format prometheus`: the read's instant and the three gauges on stdout for exits 0 and 1, and
 /// every refusal as the JSON object on stderr with stdout empty, the parser's own among them. A
-/// report without a gauge's member writes no gauge, never a 0 (section 8 row R6).
+/// report without a gauge's member writes no gauge, never a 0 (section 8 row R6). Every
+/// `marketvault_` name an alert rule reads is one of the gauges.
 /// Mutations: architecture.md section 13.8, "Step 3b-4 as built".
 #[test]
 fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
@@ -892,6 +895,16 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
     }
     let mut partial = Vec::new();
     let lacking = marketvault::ledger::prometheus(&report, &mut partial).is_err();
+    let rules = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/prometheus/newsvault.rules.yml"
+    ))?;
+    let written = gauges(no_at, 2, 1, &stored)?;
+    let unwritten: Vec<&str> = rules
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| word.starts_with("marketvault_"))
+        .filter(|word| !written.contains(&format!("# TYPE {word} gauge\n")))
+        .collect();
     assert_eq!(
         (
             (
@@ -903,13 +916,15 @@ fn ledger_check_writes_its_gauges_for_exits_0_and_1() -> TestResult {
             refusal(&check(&temp.path().join("absent"), no_at)?)?,
             refusal(&check(temp.path(), "not-an-instant")?)?,
             (lacking, partial.len()),
+            unwritten,
         ),
         (
-            (Some(1), gauges(no_at, 2, 1, &stored)?, 0),
+            (Some(1), written, 0),
             (Some(0), gauges(yes_at, 0, 0, "0")?),
             (Some(4), 0, json!("input_absent")),
             (Some(2), 0, json!("invalid_argument")),
             (true, 0),
+            Vec::new(),
         )
     );
     Ok(())

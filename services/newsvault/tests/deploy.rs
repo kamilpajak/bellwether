@@ -3602,6 +3602,7 @@ fn coverage(vault: &str, status: i32) -> Result<Covered, Box<dyn Error>> {
         .env("NEWSVAULT_TEXTFILE_DIR", &textfile)
         .env("STUB_EXIT", status.to_string())
         .env("STUB_CALLS", &calls)
+        .env("TZ", FAR_ZONE)
         .stdin(Stdio::null())
         .output()?;
     Ok((
@@ -3906,7 +3907,7 @@ fn the_image_carries_marketvault_and_its_calendar_and_each_image_job_runs_it_on_
     Ok(())
 }
 
-/// The read's `--at` is not before the script started: a whole-second `--at` read the store as of
+/// The read's `--at` is the UTC now of the script's run, whatever the host's zone: a whole-second `--at` read the store as of
 /// before the run's last close (2026-12-11, a close at 06:10:41.195539Z left out of a read at 41Z).
 #[test]
 fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
@@ -3919,8 +3920,8 @@ fn the_coverage_read_is_not_before_the_script_started() -> TestResult {
             .nth(1)
             .map(DateTime::parse_from_rfc3339);
         assert!(
-            matches!(at, Some(Ok(at)) if at >= before),
-            "{vault}: --at {at:?} is before {before}"
+            matches!(at, Some(Ok(at)) if at >= before && at <= Utc::now()),
+            "{vault}: --at {at:?} is not between {before} and now"
         );
     }
     Ok(())

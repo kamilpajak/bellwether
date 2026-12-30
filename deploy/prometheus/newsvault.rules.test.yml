@@ -1359,8 +1359,10 @@ tests:
         values: '1x122 0x1300'
       - series: 'marketvault_sessions_missing'
         values: '0x122 1x1300'
-      - series: 'marketvault_sessions_missing_from_an_earlier_run'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="a",job="node"}'
         values: '0x410 1x1012'
+      - series: 'marketvault_sessions_missing_from_an_earlier_run{instance="b",job="node"}'
+        values: '0x1423'
     alert_rule_test:
       - eval_time: 10h10m
         alertname: MarketvaultCollectFailed
