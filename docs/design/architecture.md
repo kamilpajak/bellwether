@@ -41,7 +41,7 @@
 | `ledger` | Reads outcomes, which nothing upstream may see. One-way edge. | none |
 
 - Each service is one deployable.
-- `vault` is one deployable over three contexts (memo §3): `newsvault` and `filingvault` are built (§12, owner decision 2026-11-24); `marketvault` is built in part (§13.8: steps 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-5, 3b-1 and 3b-3 to 3b-6; no vendor call), and the roster, which moves to it in §13.8 step 7, lives in `newsvault` (§10). A context is a crate with a store of its own, not a service, and depends on no sibling context (§12.1; §8 row FV1's context clause).
+- `vault` is one deployable over three contexts (memo §3): `newsvault` and `filingvault` are built (§12, owner decision 2026-11-24); `marketvault` is built in part (§13.8: steps 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-5, 3b-1 and 3b-3 to 3b-6; first run on the VPS 2026-12-31, "The first run" there), and the roster, which moves to it in §13.8 step 7, lives in `newsvault` (§10). A context is a crate with a store of its own, not a service, and depends on no sibling context (§12.1; §8 row FV1's context clause).
 - Statistics stay in Python, inside this repository, on the far side of a file boundary from
   `derive` (§3.4, §4). Memo D-4 is why they are not a sixth service and not a second repository.
 
@@ -15239,7 +15239,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 
 ---
 
-## 13. `marketvault` — daily US prices as the market context (design, 2026-12-26; owner decisions `MV-Q1` to `MV-Q4` of 2026-12-27, §13.10; `MV-Q5` open; of §13.8, steps 1, 3a-1, 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-4, 3a-5, 3b-1 and 3b-3 to 3b-6 are built and step 2 in part; no vendor call)
+## 13. `marketvault` — daily US prices as the market context (design, 2026-12-26; owner decisions `MV-Q1` to `MV-Q4` of 2026-12-27, §13.10; `MV-Q5` open; of §13.8, steps 1, 3a-1, 3a-2, 3a-2b, 3a-3, 3a-3b, 3a-4, 3a-5, 3b-1 and 3b-3 to 3b-6 are built and step 2 in part; first run on the VPS 2026-12-31)
 
 - Replaces a sketch of 2026-12-07 kept outside the repository, written before the two Massive probes ran (§10, "The Massive probe" and "The Massive revision and as-of reference probes").
 - Vendor terms: read as saved 2026-12-07 (Individuals Terms, updated 2026-11-24; Market Data Terms, "MDT" below, updated 2026-11-03). Not read again on 2026-12-26.
@@ -15276,14 +15276,15 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
 | a past ticker joins to its CIK through `ticker=…&date=…` | measured, 8 of 8 hand-picked cases; not a rate | §10, probe B |
 | which ticker a CIK had on a past session (`cik=…&date=…`) | **unknown**; not probed | — |
 | splits and dividends are served | measured as two 200 answers and their field names; history depth, paging and corrections **unknown** | §10, Q6 |
-| first session served | measured 2026-12-07: after 2024-11-05, at or before 2025-01-15 | §10, Q7 |
+| first session served | measured 2026-12-07: after 2024-11-05, at or before 2025-01-15; 2025-01-15 still served 2026-12-31 | §10, Q7; §13.8, "The first run" |
 | the served range is 2 years and moves forward | assumed: the plan states 2 years of history; not measured | — |
 | the answer for a session outside the served range | 403 whose body's `status` member is `NOT_AUTHORIZED`, 2 of 2 (the row "members of a not-served body"); what a refused key answers is **unknown** | §10, Q7 |
 | the answer for a weekday with no session | **unknown**; not probed | — |
 | OTC names | no source, by the registered rule (44.72% against 80%) | §10, Q1 |
-| bytes of a payload | measured: 1,134,652 to 1,390,686 B for the three `include_otc=false` answers with rows (10,743 to 12,717 rows), as the probe saved them; file sizes only, read 2026-12-26. Stored (zstd) bytes **unknown** | §10, Q1 and Q7 |
+| bytes of a payload | measured: 1,134,652 to 1,390,686 B for the three `include_otc=false` answers with rows (10,743 to 12,717 rows), as the probe saved them; file sizes only, read 2026-12-26. Measured 2026-12-31 over the 489 sessions 2025-01-15 to 2026-12-30: at most 1,407,723 B, 10,718 to 12,885 rows; all 491 stored bodies 607,592,435 B, 165,883,235 B after zstd | §10, Q1 and Q7; §13.8, "The first run" |
 | whether the bar's `c` is the official closing-auction price, and whether `v` counts overnight trades | **unknown** | — |
-| what `api.massive.com/robots.txt` answers | **unknown**; neither probe asked | — |
+| what `api.massive.com/robots.txt` answers | 404, 4 of 4 runs of 2026-12-31 | §13.8, "The first run" |
+| how the vendor counts 5 requests a minute | the one 429 of 495 requests fell in the one clock minute with 6 answers; a limit per clock minute, counted near the answer, fits it. One case, read after the fact | §13.8, "The first run" |
 | members of a not-served body | measured 2026-12-28, 2 of 2 such bodies: `message`, `request_id`, `status`; `status` is `NOT_AUTHORIZED` in 2 of 2; the text "past historical entitlements" is in `message` in 2 of 2 (§10's Q7 table quotes it for one of the two dates). Construction: a script over the bodies the probe of 2026-12-07 saved printed member names and types; without printing a value it compared `status` with the literals `NOT_AUTHORIZED` and `OK`, searched `message` for the phrase, and compared `count`, `queryCount` and `resultsCount` with the number of rows; no member of a row had its value read | the bodies §10's Q7 saved |
 | members of a usable body | measured 2026-12-28, 2 bodies, the same construction: `adjusted` (bool), `count`, `queryCount`, `resultsCount` (integers, each equal to the number of rows), `request_id`, `results` (list), `status` (`OK`). So the body states a row count: `resultsCount` | the bodies the probe of 2026-12-07 saved |
 | members of a row of `results` | measured 2026-12-28, the same construction; every row of both usable bodies has every member: `T` (string, the ticker), `o`, `h`, `l`, `c`, `v`, `vw` (a JSON integer or a float), `n`, `t` (integers). So a parser accepts a JSON integer where a price is expected | the same bodies |
@@ -15374,7 +15375,7 @@ Built in step 17 (2026-12-01), six rules; in step 15 `FilingvaultExtractFailed` 
   - Rejected: `rows` above 0 as the evidence, as built until step 3a-3b. Symptom, over the stub on `9c1d9af` (the review's third pass and its verifier, 2026-12-28, scratch tests not kept): a 200 for 2025-01-15 that stored no such count (0 rows, no `results`, an unparseable body, a body over the limit), a 403 `NOT_AUTHORIZED` for 2025-01-16 closed `outside_history` in the same run, and 2025-01-15 held by the next run.
   - Rejected: an attempt of status 200 alone precedes, as built in step 3a-3b until its review. Symptom, over the stub on `407830d` (the review and its verifier, 2026-12-29, scratch tests not kept): run 1 asked 2025-01-15 alone, a 503; run 2 asked 2025-01-16 first, a 403 `NOT_AUTHORIZED`, closed it `outside_history` and held 2025-01-15 last, exit 0. On `6281291` the same answers close nothing and leave 2025-01-16 missing (§13.8, "Step 3a-3b as built", "The effects of the rule").
   - Cost: any answer that leaves the oldest day asked and not closed `outside_history` leaves every later refused session missing and asked in turn until that day is closed `outside_history`; once it is held they stay missing for good, and no command closes a session by hand (§13.8, "Step 3a-3b as built", "The cost of the rule").
-  - What the vendor answers for a day outside its history, when it is no 403 `NOT_AUTHORIZED`, is unknown: no request was sent.
+  - What the vendor answers for a day outside its history, when it is no 403 `NOT_AUTHORIZED`, is unknown: the first run asked for no such day.
 - 3 is fixed in the step's plan of 2026-12-28, before this command read any answer of the vendor; a session held, or closed `outside_history`, starts the count again.
 - So no session is closed `outside_history` without a usable answer for a later session in the same run, none while an older day was asked and is not itself closed `outside_history`, and none that was answered 200.
 - No store of the review's random scripts holds a session closed `outside_history` that is newer than a held one (§13.8, "Step 3a-3b as built", "The effects of the rule").
@@ -15540,12 +15541,12 @@ What the terms say:
 - The collect unit has 7,200 s to run and 300 s to stop, the filings unit's two bounds, and passes `--deadline-after 7080` (built 2026-12-30, step 3b-3).
 - The collect unit starts only when the store directory is of mode 0700, so no other user reads the store whatever the modes of its files.
 - Backup timer (built 2026-12-30, step 3b-5; not enabled): daily at 12:30 UTC, after the collect unit's hard end of 12:15 (10:10 + 7,200 s + 300 s); the backup unit has 1,800 s to run.
-- Backup (built 2026-12-30, step 3b-5; not installed): `newsvault-backup marketvault`, one more case of the script (§12.2, "Backup"), under the market lock without waiting; no other store's unit takes that lock.
+- Backup (built 2026-12-30, step 3b-5; installed 2026-12-31): `newsvault-backup marketvault`, one more case of the script (§12.2, "Backup"), under the market lock without waiting; no other store's unit takes that lock.
 - Its files in the backup folder: `bellwether-marketvault-log-*`, of which the 7 newest stay, and `bellwether-marketvault-blobs-*` with their manifests, which nothing deletes; its metric file is `marketvault-backup.prom`.
 - The backup's three commands are built (2026-12-29; §13.8, "Step 3a-5 as built"): `snapshot` copies `market.sqlite3` under `LOCK`; `blobs pack` packs the blobs that copy names and no pack of the folder holds; `blobs verify` reads a store, or a restore, back.
 - The script runs the first two; `blobs verify` is run by hand over a restore (the runbook below).
-- Alerts of the collect unit, built 2026-12-30 (step 3b-4) and not installed: four rules in `deploy/prometheus/newsvault.rules.yml`, each a `warning`, as a missed day loses nothing while the vendor still serves it (§13.2).
-- Alerts of the backup unit, built 2026-12-30 (step 3b-5) and not installed: the last two rows below, `critical` and `warning` as the filings pair.
+- Alerts of the collect unit, built 2026-12-30 (step 3b-4), installed 2026-12-31: four rules in `deploy/prometheus/newsvault.rules.yml`, each a `warning`, as a missed day loses nothing while the vendor still serves it (§13.2).
+- Alerts of the backup unit, built 2026-12-30 (step 3b-5), installed 2026-12-31: the last two rows below, `critical` and `warning` as the filings pair.
 
 | alert | fires when | first look (the runbook below has the functions and the tables) |
 |---|---|---|
@@ -15594,8 +15595,8 @@ What the terms say:
 | a query and no path: `https://host.test?x=1` | `/` | `/?x=1` |
 | a fragment after a path: `https://host.test/a#f` | `/a#f` | `/a` |
 
-- Unmeasured: free disk on the VPS against 0.55 to 0.68 GB of backfill before zstd (§13.4), stored once in the store and once in the packs.
-- Deploy runbook for step 3b: the release, the first run, the timers (written 2026-12-30, step 3b-6; no step has been run). The operator's, as the VPS user, from a checkout of the tagged commit. `<image>:<version>` is a placeholder. Times are UTC.
+- Disk on the VPS, read 2026-12-31: 100.2 GB free before the first run; after it the store holds 166,362,467 B (`du -sb`) and the one pack 166,261,248 B.
+- Deploy runbook for step 3b: the release, the first run, the timers (written 2026-12-30, step 3b-6; steps 0 to 14 run 2026-12-30 and 12-31, §13.8, "The first run"). The operator's, as the VPS user, from a checkout of the tagged commit. `<image>:<version>` is a placeholder. Times are UTC.
   - Two yeses of the owner hold it, each asked before the step under it; neither is given by this text or by a merge. The whole runbook costs 0 USD.
   - Before about 2027-01-15: from then on each session waited loses one old session of prices (§13.1; the 2-year range is assumed, not measured, §13.2). A backfill whose oldest days are all served enters neither case that keeps a session missing for good (§13.8, "Step 3a-3b as built", "The cost of the rule").
   - The functions below, for `sh`, `bash` or `zsh` (an interactive `zsh` takes `setopt interactivecomments` first), pasted once a session, and again after each change of `NEWSVAULT_IMAGE`. `first_requests` is the unit's `ExecStart` with `%t`, `%U:%G` and `%h` written out and `--deadline-after 30`; the others send nothing.
@@ -16223,7 +16224,7 @@ What the terms say:
 | 3b-4 | new, built 2026-12-30 (below): `ledger check --format prometheus`, `marketvault-coverage` as the collect unit's last line, the collect unit's four alerts | 3b-3 |
 | 3b-5 | new, built 2026-12-30 (below): the `marketvault` case of `newsvault-backup`, the backup unit and its timer, two alerts; and a test that a collect run undoes an interrupted write | 3a-5, 3b-4 |
 | 3b-6 | new, built 2026-12-30 (below): §13.6's runbook of the release, the first run, the timers, the way back and the restore; and the alert cases in four files that CI runs side by side | 3b-5 |
-| 3b | what remains: the release and the first run on the VPS, by §13.6's runbook | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-6; the owner's two yeses and the key, which the owner places |
+| 3b | the release and the first run on the VPS, by §13.6's runbook: steps 0 to 14 run 2026-12-30 and 12-31 ("The first run", below); step 15 is due 2027-01-01 after 13:02 UTC | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-6; the owner's two yeses and the key, which the owner places |
 | 3b-2 | not built: a command that closes or reopens a session by hand, with a table of its decisions; built after the first run, so it brings a migration of the store from `user_version` 3 to 4 (the reason: §13.10) | 3b; sooner when a session of the real store stays missing under "Step 3a-3b as built", "The cost of the rule" |
 | 4 | `actions`, and the export's contract crate with the adjuster that reads them | a registered study that reads prices |
 | 5 | the bar reader, the second fetch with `corrections`, and `identities` | the same |
@@ -16502,7 +16503,7 @@ What the terms say:
 **Unguarded, and what was not run.**
 
 - The calendar: its rule is written from memory; its dates of 2025 to 2027 equal the exchange's releases (above). A later year is read against the exchange's page when the file is extended.
-- What the vendor's host answers to this command: no request was sent. Unknown still: `/robots.txt`, a weekday with no session, a refused key (§13.2).
+- What the vendor answers for a weekday with no session, and to a refused key: unknown (§13.2).
 - A run given no deadline sleeps inside a server's hold (above).
 - That `massive` holds no session rule, row floor or body limit: §8 row MV1. No scan checks it; a text scan would name words, not rules.
 - A ticker or a number of a real answer written in a `.rs` test file, or in a fixture of any other crate.
@@ -17138,7 +17139,7 @@ What the terms say:
 
 **Unguarded, and what was not run.**
 
-- What the vendor answers: no request was sent. The 403's member names are §13.2's measurement of 2 bodies; were the member not `status`, every such 403 would read `Refused` and each run would stop at the first session outside the history, nothing closed.
+- What the vendor answers for a day outside its history: the first run asked for none. The 403's member names are §13.2's measurement of 2 bodies; were the member not `status`, every such 403 would read `Refused` and each run would stop at the first session outside the history, nothing closed.
 - A session closed `outside_history` is never asked again, and no command reopens one: a wrong close is undone by hand, by deleting its row.
 - No command lists the sessions closed `outside_history`: `ledger check` states their count, their oldest day and their newest.
 - The rule reads a 403 `NOT_AUTHORIZED` as "outside the history" whatever its cause, once the key is proved in that run, for a session that was never answered 200 and that no older day asked and not closed `outside_history` precedes.
@@ -17385,7 +17386,7 @@ What the terms say:
 - It ends when that day is closed `outside_history`, by its own 403 `NOT_AUTHORIZED` in a run that holds a later session; under one run a day that run need not come (below, the oldest day's turn).
 - It never ends once that day is held: a session refused after a held one is not outside the history by this rule.
 - No command closes a session `outside_history` by hand, and none reopens one ("Step 3a-3 as built", "Decided by the builder").
-- What the vendor answers for a day outside its history, when it is no 403 `NOT_AUTHORIZED`, is unknown: no request was sent (§13.2).
+- What the vendor answers for a day outside its history, when it is no 403 `NOT_AUTHORIZED`, is unknown: the first run asked for no such day (§13.2).
 - Measured 2026-12-29 over the stub `Exchange` on `2a5b677` and again on `6281291`, the same cells, in a scratch test not kept: a backfill of 37 sessions from 2025-03-14T10:10Z, the oldest answering a 200 with no `results`, the next 7 a 403 `NOT_AUTHORIZED`, the rest usable; six runs, the second three days after the first, then daily, each after the first with one new session.
 
 | run | requests | held | asked |
@@ -17643,7 +17644,7 @@ What the terms say:
 
 **Unguarded, and what was not run.**
 
-- What the vendor answers: no request was sent. The cost of the rule above rests on answers nobody has read.
+- The cost of the rule above rests on answers the first run did not meet: it met no 403 and no 200 that held nothing.
 - A store with a session that keeps refusing never exits 0: what an alert reads of it is in "Step 3b-4 as built".
 - The two green mutations of the build: a store whose closes do not rise with `seq`.
 - A close stored after the instant a plan is made for: the plan not counting it as an ask is green (2026-12-29, "Mutations of the review"); only a wall clock that steps back stores one.
@@ -17659,7 +17660,7 @@ What the terms say:
 - `ledger check`: a session with a closed attempt and another in flight at `--at` keeps the place its latest close gives it; no test has such a session beside one never asked (green 2026-12-29 on `6281291`: that session left out of the asks).
 - The stability of the order among sessions of one close is held for 2 tied sessions: an unstable sort is green, and reorders ties at 40, 42 and 120 asked sessions, half on each of two closes (the review's scratch test of the plan, 2026-12-29, not kept). One writer closes one attempt an instant, so only hand-written rows tie.
 - A dry run under a live writer states the order of the rows closed when it read: the writer's later closes move it.
-- The cost of the four reads that take `attempts` whole is not measured: no store of this context exists outside a test.
+- The cost of the four reads that take `attempts` whole is not measured.
 - Of the two-run test's 12 mutations of the build, 2 were run again in the build, those of the probe's choice, which this step rewrote, and 5 more in the review, those whose code it changed; of the open-writer test's 16 of step 3a-2b, 8.
 - Not mutated again: every mutation of the earlier blocks but those the table names.
 - Not run: the image build, `gate-measure.yml`, any production store, any server, any vendor request; the command on a store of 489 sessions.
@@ -18131,7 +18132,6 @@ What the terms say:
 **Step 3b-4 as built (2026-12-30).**
 
 - Built: `ledger check --format prometheus`; `deploy/systemd/marketvault-coverage`, the collect unit's last `ExecStopPost`; four alerts and their `promtool` cases; the script in `deploy.yml`'s `shellcheck` line and in its `systemd-analyze` job.
-- Nothing is installed, and no request has left for the vendor.
 
 | gauge | what it is | read by |
 |---|---|---|
@@ -18269,7 +18269,7 @@ What the terms say:
 **Step 3b-5 as built (2026-12-30).**
 
 - Built: the `marketvault` case of `deploy/systemd/newsvault-backup`; `marketvault-backup.service` and its timer; `MarketvaultBackupStale` and `MarketvaultBackupFailed` with their `promtool` cases; the test of an interrupted write.
-- Nothing is installed, no file of the repository enables the timer, and no request has left for the vendor.
+- No file of the repository enables the timer.
 - The script's shared lines run as before but for one: outside the new case its header, one comment and the usage line changed, and the listing of packs and manifests takes names that end in the stamp's `Z` and `.tar` or `.tar.manifest`.
   - Rejected: `-*.tar` and `-*.tar.manifest`, every store's listing until the review of 2026-12-30. Symptom: with a conflict copy named `… (conflicted copy).tar` in the folder each night ended 2, `Illegal number`; with the packs' pattern alone corrected and a copy of the manifest beside it, each night ended 8, a pack `lost`.
 
@@ -18361,7 +18361,7 @@ What the terms say:
 
 - Unguarded: the `[Install]` section of the timer: without it the timer starts once by hand and never again after a boot.
 - Unguarded: a writer killed by a signal, which the test stands in for by a copy taken inside the transaction; `ledger check` over a hot journal, whose exit 2 the review of PR #224 measured by hand.
-- Unguarded: the script's steps in a real Nextcloud container, and the first copy's length against the 1,800 s (§11.5 step 7, PR 7; not measured for this store).
+- Unguarded: the script's steps in a real Nextcloud container, in a test; the first real copy took 6 s of the 1,800 (2026-12-31, "The first run" below).
 - Not run: `systemd-analyze` (CI runs it); the unit on any server; any vendor request.
 
 **Decided by the builder of step 3b-5 (changeable: §13.10).**
@@ -18375,7 +18375,6 @@ What the terms say:
 
 - Built: §13.6's runbook, "Deploy runbook for step 3b": the release alone, the install, the 3-request test, the full run, the first backup and its rehearsal, the timers, what a run that ends 8 or 7 says, the sizes, the way back to nothing, the restore.
 - Built: the alert cases in four files, one for each prefix, which CI runs side by side; one series more in a market case.
-- Nothing is installed, no step of the runbook has been run, and no request has left for the vendor.
 
 | where the runbook differs from the step's plan | reason |
 |---|---|
@@ -18450,6 +18449,28 @@ What the terms say:
 - The runbook stands in §13.6, where §12.2 holds the filings one.
 - The run by hand is a shell function that spells the unit's line out. Rejected: a drop-in that changes the unit's deadline; it would have to be removed before the full run.
 - The first night on the release holds nothing of `marketvault`: a fault of that night is then the `vendor-wire` split's or an older one.
+
+**The first run (2026-12-30 and 12-31, UTC).**
+
+- Release v0.21.0, tag on `6759190`, image `sha256:9953cdde…`; `NEWSVAULT_IMAGE` switched 2026-12-30 09:52:04. The night after it met step 2's condition, read 2026-12-31 10:34; a news collect ended 8 at least once in those 23 hours.
+- The owner's first yes 2026-12-30, the second 2026-12-31. Both terms carried the dates of §13 on 2026-12-31.
+- 489 of 489 sessions held, 2025-01-15 to 2026-12-30, none closed `outside_history`, by 495 requests: 489 sessions held, 2 that failed, 4 for robots.txt.
+
+| run | requests, robots.txt included | sessions held | ended |
+|---|---|---|---|
+| the 3-request test, 10:36:26 | 3 | 2 | 8, `deadline`, as meant |
+| 10:37:12 to 11:15:50, 2,318 s | 177 | 175 | 8, `transient`: no answer in 30 s for 2025-09-30 |
+| 12:16:03 to 12:58:57, 2,574 s | 199 | 197 | 8, `transient`: a 429 for 2026-07-16 |
+| 14:00:10 to 14:25:06, 1,495 s | 116 | 115 | 0 |
+
+- Time to an answer over the 489 held: median 0.21 s, 95th percentile 0.68 s, longest 11.0 s; 21 over 2 s. Construction: `received_at` less `requested_at` of the `attempts` rows with status 200.
+- The 429 carried no `Retry-After`. A request sent 12:57:52 was answered 12:58:03, and five more were sent in 12:58; no other clock minute of the four runs received more than 5 answers.
+  - 13 spans of 60 s that also received 6 answers, each across two clock minutes, met no 429.
+  - `providers/massive`'s 13 s spaces the sends, not the answers, so a slow answer can put a sixth request into a minute. A backfill meets that; a daily run asks for 1 session and robots.txt.
+- The unanswered request of 11:15:20 is not explained by it.
+- Checked after the last run: `ledger check` exit 0, `missing` 0; `blobs verify` over 491 blobs, 0 failed; the key found in 0 blobs and 0 lines of the log, the control in 489.
+- The first backup, 14:25:29: exit 0 in 6 s, 491 blobs in one pack. The restore rehearsal: `blobs pack --dry-run` `held` 491 of 491, `blobs verify` 0 failed, the restored ledger's `sessions` equal to the live store's.
+- The 44 rules loaded 14:26:19, `newsvault-monitoring-check` exit 0; both timers enabled by 14:27:35. At 14:41:31 no alert was firing or pending.
 
 ### 13.9 Gates planned (each becomes a §8 row only after its named test has gone red under its mutation)
 
