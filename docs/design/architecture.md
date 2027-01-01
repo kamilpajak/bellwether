@@ -15596,7 +15596,7 @@ What the terms say:
 | a fragment after a path: `https://host.test/a#f` | `/a#f` | `/a` |
 
 - Disk on the VPS, read 2026-12-31: 100.2 GB free before the first run; after it the store holds 166,362,467 B (`du -sb`) and the one pack 166,261,248 B.
-- Deploy runbook for step 3b: the release, the first run, the timers (written 2026-12-30, step 3b-6; steps 0 to 14 run 2026-12-30 and 12-31, §13.8, "The first run"). The operator's, as the VPS user, from a checkout of the tagged commit. `<image>:<version>` is a placeholder. Times are UTC.
+- Deploy runbook for step 3b: the release, the first run, the timers (written 2026-12-30, step 3b-6; all steps run 2026-12-30 to 2027-01-01, §13.8, "The first run"). The operator's, as the VPS user, from a checkout of the tagged commit. `<image>:<version>` is a placeholder. Times are UTC.
   - Two yeses of the owner hold it, each asked before the step under it; neither is given by this text or by a merge. The whole runbook costs 0 USD.
   - Before about 2027-01-15: from then on each session waited loses one old session of prices (§13.1; the 2-year range is assumed, not measured, §13.2). A backfill whose oldest days are all served enters neither case that keeps a session missing for good (§13.8, "Step 3a-3b as built", "The cost of the rule").
   - The functions below, for `sh`, `bash` or `zsh` (an interactive `zsh` takes `setopt interactivecomments` first), pasted once a session, and again after each change of `NEWSVAULT_IMAGE`. `first_requests` is the unit's `ExecStart` with `%t`, `%U:%G` and `%h` written out and `--deadline-after 30`; the others send nothing.
@@ -16224,8 +16224,8 @@ What the terms say:
 | 3b-4 | new, built 2026-12-30 (below): `ledger check --format prometheus`, `marketvault-coverage` as the collect unit's last line, the collect unit's four alerts | 3b-3 |
 | 3b-5 | new, built 2026-12-30 (below): the `marketvault` case of `newsvault-backup`, the backup unit and its timer, two alerts; and a test that a collect run undoes an interrupted write | 3a-5, 3b-4 |
 | 3b-6 | new, built 2026-12-30 (below): §13.6's runbook of the release, the first run, the timers, the way back and the restore; and the alert cases in four files that CI runs side by side | 3b-5 |
-| 3b | the release and the first run on the VPS, by §13.6's runbook: steps 0 to 14 run 2026-12-30 and 12-31 ("The first run", below, with the two checks still due) | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-6; the owner's two yeses and the key, which the owner places |
-| 3b-2 | not built: a command that closes or reopens a session by hand, with a table of its decisions; built after the first run, so it brings a migration of the store from `user_version` 3 to 4 (the reason: §13.10) | 3b; sooner when a session of the real store stays missing under "Step 3a-3b as built", "The cost of the rule" |
+| 3b | the release and the first run on the VPS, by §13.6's runbook: all steps run 2026-12-30 to 2027-01-01 ("The first run", below) | 3a-1 to 3a-5, all seven rows; 3b-1; 3b-3 to 3b-6; the owner's two yeses and the key, which the owner places |
+| 3b-2 | not built: a command that closes or reopens a session by hand, with a table of its decisions; it brings a migration of the store from `user_version` 3 to 4 (the reason: §13.10) | owner decision 2027-01-01: not built for now; proposed again when a session of the real store stays missing under "Step 3a-3b as built", "The cost of the rule" |
 | 4 | `actions`, and the export's contract crate with the adjuster that reads them | a registered study that reads prices |
 | 5 | the bar reader, the second fetch with `corrections`, and `identities` | the same |
 | 6 | the export to the statistics tier, through that contract crate | the same, and `MV-Q5` before a result is published |
@@ -18448,7 +18448,7 @@ What the terms say:
 - The run by hand is a shell function that spells the unit's line out. Rejected: a drop-in that changes the unit's deadline; it would have to be removed before the full run.
 - The first night on the release holds nothing of `marketvault`: a fault of that night is then the `vendor-wire` split's or an older one.
 
-**The first run (2026-12-30 and 12-31, UTC).**
+**The first run (2026-12-30 to 2027-01-01, UTC).**
 
 - Release v0.21.0: tag on `6759190`, image `sha256:9953cdde…`; `NEWSVAULT_IMAGE` switched 2026-12-30 09:52:04.
 - The night after the switch met step 2's condition, read 2026-12-31 10:34. A news collect ended 8 at least once in that time, which the condition allows.
@@ -18476,7 +18476,9 @@ What the terms say:
 - The restore rehearsal: `blobs pack --dry-run` `held` 491 of 491; `blobs verify` 0 failed; the restored ledger's `sessions` equal to the live store's.
 - The 44 rules loaded 14:26:19, `newsvault-monitoring-check` exit 0; at 14:41:31 no alert was firing or pending.
 - Both timers enabled 14:27:35.
-- Not yet read: step 4's 22:55 news backup under the new script, due 2026-12-31; step 15, due 2027-01-01 after 13:02.
+- Step 4's last condition: the 22:55 news backup of 2026-12-31, the first under the new script, exit 0.
+- Step 15, the first day on the timers, read 2027-01-01 13:05:58: the collect ended 10:10:19, exit 0, `asked` 1, `held` 1, `left_missing` 0; the backup ended 12:30:08, exit 0, `held` 491, `packed` 1, `named` 492.
+- The store after step 15: 490 sessions held, 2025-01-15 to 2026-12-28, `missing` 0; no alert fired in the 24 hours before the read.
 
 ### 13.9 Gates planned (each becomes a §8 row only after its named test has gone red under its mutation)
 
@@ -18495,6 +18497,10 @@ What the terms say:
 | `MV-Q3` | steps 1 to 3 are built now; steps 4 to 6 when a study that reads prices is registered | building nothing until then: it loses §13.1's first row | four PRs (1, 2, 3a, 3b) no research question needs today, 3a being the seven rows 3a-1 to 3a-5 of §13.8 since 2026-12-28; PR 2 changes the code the news collector runs and, as built, no stored byte (§13.7, "Stored bytes") |
 | `MV-Q4` | the roster moves to `marketvault`: the decision of 2026-11-24 stands | keeping it in `newsvault` | a change with a plan of its own, after step 3b and not dated (§13.8 step 7) |
 | step 2 (§13.8), no id | of the two ways to build step 2, variant A is built, "as a transitional state". Variant A takes the eight fields out of the core's types now (§13.7, "Where each of the eight fields is now") and leaves the two listing counts in the core | the alternative: all ten leave now, the two counts through a second run-time channel at the close on the collector's path (§13.7, "Rejected", fourth row) | the "Named debt" of §13.7 |
+
+**Decided 2027-01-01.**
+
+- Step 3b-2, the command that closes or reopens a session by hand, is not built for now. Rejected: building it at once; no session of the store was missing that day (§13.8, "The first run"). What it leaves: `MarketvaultSessionRefusedAgain` repeats every 24 h for a session the vendor keeps refusing, until a silence or that command.
 
 **Open.**
 
